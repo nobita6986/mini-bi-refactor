@@ -22,6 +22,7 @@ import {
   computeCreateReconciliationFingerprint,
   computeEndProjectAccountantFingerprint,
   computeFundSharedAdvanceFingerprint,
+  computeRecordEntriesBatchFingerprint,
   computeRecordEntryFingerprint,
   computeRecordPaymentWithOffsetFingerprint,
   computeRecordVendorRefundFingerprint,
@@ -49,7 +50,9 @@ import {
   parseListVendorReconciliationsQuery,
   parseMonthlyReportQuery,
   parseNoQueryParams,
+  parsePreviewVendorFinanceEntriesBatchBody,
   parseRecordPaymentWithOffsetBody,
+  parseRecordVendorFinanceEntriesBatchBody,
   parseRecordVendorFinanceEntryBody,
   parseRecordVendorRefundBody,
   parseReopenAccountingPeriodBody,
@@ -76,8 +79,13 @@ import {
   vendorFinanceExportFilename,
   vendorFinanceMonthlyReportExportFilename,
 } from "./vendor-finance-xlsx.ts";
+import {
+  buildVendorFinanceBulkTemplateXlsx,
+  type VendorFinanceBulkTemplateInput,
+} from "./bulk-import-xlsx.ts";
 
 export const MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES = 8_192;
+export const MAX_VENDOR_FINANCE_BATCH_JSON_BYTES = 262_144;
 
 const DISALLOWED_AUTHORITY_HEADERS = [
   "x-app-user-id",
@@ -98,6 +106,7 @@ export type VendorFinanceApiDependencies = {
   buildExportXlsx?(vendors: readonly VendorFinanceExportVendorItem[]): Promise<Uint8Array>;
   buildProjectExportXlsx?(projects: readonly VendorFinanceExportProjectItem[]): Promise<Uint8Array>;
   buildMonthlyReportExportXlsx?(report: VendorFinanceMonthlyReportResponse): Promise<Uint8Array>;
+  buildBulkImportTemplateXlsx?(input: VendorFinanceBulkTemplateInput): Promise<Uint8Array>;
 };
 
 function vfinError(code: VendorFinanceErrorCode): Response {
@@ -642,6 +651,154 @@ export async function handlePostVendorFinanceEntry(
   if (!saved.ok) return vfinError(saved.code);
 
   return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
+}
+
+// -----------------------------------------------------------------------------
+// 4b. Bulk Entries Import (`POST /api/vendor-finance/entries/batch/preview`,
+//     `POST /api/vendor-finance/entries/batch`, `GET /api/vendor-finance/entries/batch/template`)
+// -----------------------------------------------------------------------------
+export async function handlePostPreviewVendorFinanceEntriesBatch(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
+  if (!actor.ok) return actor.response;
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_BATCH_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parsePreviewVendorFinanceEntriesBatchBody(boundedBody.value);
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const preview = await dependencies.repository.previewEntriesBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    items: parsedBody.value.items,
+  });
+  if (!preview.ok) return vfinError(preview.code);
+
+  return vfinOk(preview.data, 200);
+}
+
+export async function handlePostRecordVendorFinanceEntriesBatch(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
+  if (!actor.ok) return actor.response;
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_BATCH_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseRecordVendorFinanceEntriesBatchBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeRecordEntriesBatchFingerprint({
+    batch_reason: parsedBody.value.batch_reason,
+    items: parsedBody.value.items,
+  });
+
+  const saved = await dependencies.repository.recordEntriesBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    items: parsedBody.value.items,
+    batch_reason: parsedBody.value.batch_reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+
+  return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
+}
+
+export async function handleGetVendorFinanceEntriesBatchTemplate(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
+  if (!actor.ok) return actor.response;
+
+  const ctx = await dependencies.repository.listContextOptions({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+  });
+  if (!ctx.ok) return vfinError(ctx.code);
+
+  let xlsxBytes: Uint8Array;
+  try {
+    const buildTemplate =
+      dependencies.buildBulkImportTemplateXlsx ?? buildVendorFinanceBulkTemplateXlsx;
+    xlsxBytes = await buildTemplate({
+      authorization_date: ctx.data.authorization_date,
+      projects: ctx.data.projects,
+      vendors: ctx.data.vendors,
+      collaborators: ctx.data.collaborators,
+    });
+  } catch {
+    console.error("[vendor-finance] bulk import template xlsx build failed");
+    return vfinError("VENDOR_FINANCE_UNAVAILABLE");
+  }
+
+  return buildXlsxAttachmentResponse(
+    xlsxBytes,
+    `mau-nhap-cong-no-hang-loat-${ctx.data.authorization_date}.xlsx`,
+  );
 }
 
 // -----------------------------------------------------------------------------

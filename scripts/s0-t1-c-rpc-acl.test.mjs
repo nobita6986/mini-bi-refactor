@@ -206,6 +206,8 @@ import {
   OFFBOARDING_REPORT_RPC_SIGNATURES,
   BI_UNIVERSAL_HOME_MIGRATION_NAME,
   BI_UNIVERSAL_HOME_RPC_SIGNATURES,
+  VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME,
+  VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1307,6 +1309,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)
           ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES
           : []),
+        ...(names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)
+          ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1467,6 +1472,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)
             ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES
+            : []),
+          ...(names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)
+            ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2347,6 +2355,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "HRP tech fixes session verify RPC grants EXECUTE only to service_role",
         );
       }
+      if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
+        const batchMigration = await readFile(
+          path.join(MIGRATION_DIR, VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
+          "utf8",
+        );
+        const batchNormalized = batchMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES) {
+          assert.ok(
+            batchNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Vendor Finance Batch RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            batchNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Vendor Finance Batch RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+
       if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
         const crmMigration = await readFile(
           path.join(MIGRATION_DIR, CRM_V1_FOUNDATION_MIGRATION_NAME),
@@ -3734,9 +3768,131 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
+          for (const spec of [
+            {
+              sig: "public.vendor_finance_preview_entries_batch(uuid, uuid, jsonb)",
+              vol: "s",
+            },
+            {
+              sig: "public.vendor_finance_record_entries_batch(uuid, uuid, jsonb, text, uuid, text)",
+              vol: "v",
+            },
+          ]) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      p.provolatile::text as vol,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                      exists (
+                        select 1
+                          from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                         where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+                      ) as public_acl_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [spec.sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                vol: spec.vol,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+                public_acl_exec: false,
+              },
+              `${spec.sig} must enforce SECURITY DEFINER, search_path, BYPASSRLS owner, volatility=${spec.vol}, and service_role-only EXECUTE`,
+            );
+          }
+
+          for (const fnName of [
+            "vendor_finance_preview_entries_batch",
+            "vendor_finance_record_entries_batch",
+          ]) {
+            const { rows: overloadRows } = await client.query(
+              `select p.proname
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public'
+                  and p.proname = $1`,
+              [fnName],
+            );
+            assert.equal(
+              overloadRows.length,
+              1,
+              `zero PGRST203 overloads allowed on public.${fnName}`,
+            );
+          }
+
+          for (const role of ["anon", "authenticated"]) {
+            await client.query(`set role ${role}`);
+            try {
+              await assert.rejects(
+                client.query(
+                  "select public.vendor_finance_preview_entries_batch($1::uuid, $2::uuid, '[]'::jsonb)",
+                  ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+                ),
+                (error) => error?.code === "42501",
+                `${role} must be denied EXECUTE on vendor_finance_preview_entries_batch`,
+              );
+              await assert.rejects(
+                client.query(
+                  "select public.vendor_finance_record_entries_batch($1::uuid, $2::uuid, '[]'::jsonb, 'test', $3::uuid, $4)",
+                  [
+                    "00000000-0000-4000-8000-000000000001",
+                    "00000000-0000-4000-8000-000000000002",
+                    "00000000-0000-4000-8000-000000000003",
+                    "0".repeat(64),
+                  ],
+                ),
+                (error) => error?.code === "42501",
+                `${role} must be denied EXECUTE on vendor_finance_record_entries_batch`,
+              );
+            } finally {
+              await client.query("reset role");
+            }
+          }
+        }
+
         // CRM V1 Foundation, Phase 2, Phase 3 & Phase 4 strict security boundary: FORCE-RLS 0-grant tables,
         // service_role-only public RPCs, and 0-grant crm__internal_* helpers.
-        if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
+        if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
+        const batchMigration = await readFile(
+          path.join(MIGRATION_DIR, VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
+          "utf8",
+        );
+        const batchNormalized = batchMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES) {
+          assert.ok(
+            batchNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Vendor Finance Batch RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            batchNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Vendor Finance Batch RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+
+      if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
           const crmPhase2Applied = names.includes(CRM_V1_PHASE2_MIGRATION_NAME);
           const crmPhase3Applied = names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME);
           const crmPhase4Applied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);

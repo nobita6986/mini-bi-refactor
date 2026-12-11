@@ -26,6 +26,8 @@ import {
   projectReverseSharedAdvanceMovementMutation,
   projectSharedAdvanceMovementsPage,
   projectUpdatePartnerTaxTypeResponse,
+  projectVendorFinanceBatchPreviewResponse,
+  projectVendorFinanceBatchRecordResponse,
   projectVendorFinanceEntriesPage,
   projectVendorFinanceSingleEntry,
   projectVendorFinanceVendorDetail,
@@ -44,6 +46,9 @@ import {
   type VendorFinanceApplySharedAdvanceOffsetResponse,
   type VendorFinanceAssignProjectAccountantResponse,
   type VendorFinanceBalanceFilter,
+  type VendorFinanceBatchEntryInputItem,
+  type VendorFinanceBatchPreviewResponse,
+  type VendorFinanceBatchRecordResponse,
   type VendorFinanceClassifySubLedgerResponse,
   type VendorFinanceContractType,
   type VendorFinanceContractTypeFilter,
@@ -259,6 +264,21 @@ export type VendorFinanceRepository = {
   ): Promise<
     VendorFinanceRepoResult<{ entry: VendorFinanceEntryProjection; replayed: boolean }>
   >;
+
+  previewEntriesBatch(
+    input: VendorFinanceActorRef & {
+      items: readonly VendorFinanceBatchEntryInputItem[];
+    },
+  ): Promise<VendorFinanceRepoResult<VendorFinanceBatchPreviewResponse>>;
+
+  recordEntriesBatch(
+    input: VendorFinanceActorRef & {
+      items: readonly VendorFinanceBatchEntryInputItem[];
+      batch_reason: string;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<VendorFinanceBatchRecordResponse>>;
 
   fundSharedAdvance(
     input: VendorFinanceActorRef & {
@@ -572,6 +592,9 @@ const KNOWN_RPC_TOKENS: ReadonlyArray<readonly [string, VendorFinanceErrorCode]>
   ["VENDOR_FINANCE_ACCOUNTANT_NOT_ELIGIBLE", "VENDOR_FINANCE_ACCOUNT_NOT_ELIGIBLE"],
   ["VENDOR_FINANCE_ENTRY_ALREADY_REVERSED", "VENDOR_FINANCE_ENTRY_ALREADY_REVERSED"],
   ["VENDOR_FINANCE_EVIDENCE_TARGET_INVALID", "VENDOR_FINANCE_EVIDENCE_TARGET_INVALID"],
+  ["VENDOR_FINANCE_BATCH_INVALID_ITEMS", "VENDOR_FINANCE_BATCH_INVALID_ITEMS"],
+  ["VENDOR_FINANCE_BATCH_LIMIT_EXCEEDED", "VENDOR_FINANCE_BATCH_LIMIT_EXCEEDED"],
+  ["VENDOR_FINANCE_BATCH_ROW_INVALID", "VENDOR_FINANCE_BATCH_ROW_INVALID"],
   ["VENDOR_FINANCE_REFERENCE_DOC_INVALID", "VENDOR_FINANCE_REFERENCE_DOC_INVALID"],
   ["VENDOR_FINANCE_REVERSAL_DATE_INVALID", "VENDOR_FINANCE_REVERSAL_DATE_INVALID"],
   ["VENDOR_FINANCE_PARTNER_KIND_INVALID", "VENDOR_FINANCE_PARTNER_KIND_INVALID"],
@@ -1330,6 +1353,61 @@ export function createVendorFinanceRepository(
             : {}),
         },
         projectRecordEntryMutation,
+      );
+    },
+
+    previewEntriesBatch(input) {
+      return callProjected(
+        "previewEntriesBatch",
+        "read",
+        "vendor_finance_preview_entries_batch",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_items: input.items.map((item) => ({
+            ...(item.row_number !== undefined ? { row_number: item.row_number } : {}),
+            partner_kind: item.partner_kind,
+            partner_id: item.partner_id,
+            project_id: item.project_id,
+            contract_type: item.contract_type,
+            entry_type: item.entry_type,
+            amount_minor: item.amount_minor,
+            effective_date: item.effective_date,
+            due_date: item.due_date,
+            reference_document_no: item.reference_document_no,
+            reason: item.reason,
+          })),
+        },
+        projectVendorFinanceBatchPreviewResponse,
+      );
+    },
+
+    recordEntriesBatch(input) {
+      return callProjected(
+        "recordEntriesBatch",
+        "mutation",
+        "vendor_finance_record_entries_batch",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_items: input.items.map((item) => ({
+            ...(item.row_number !== undefined ? { row_number: item.row_number } : {}),
+            partner_kind: item.partner_kind,
+            partner_id: item.partner_id,
+            project_id: item.project_id,
+            contract_type: item.contract_type,
+            entry_type: item.entry_type,
+            amount_minor: item.amount_minor,
+            effective_date: item.effective_date,
+            due_date: item.due_date,
+            reference_document_no: item.reference_document_no,
+            reason: item.reason,
+          })),
+          p_batch_reason: input.batch_reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectVendorFinanceBatchRecordResponse,
       );
     },
 

@@ -290,6 +290,9 @@ export type VendorFinanceErrorCode =
   | "VENDOR_FINANCE_OPENING_BATCH_SIZE_INVALID"
   | "VENDOR_FINANCE_OPENING_BATCH_DUPLICATE_VENDOR"
   | "VENDOR_FINANCE_OPENING_BATCH_EMPTY"
+  | "VENDOR_FINANCE_BATCH_INVALID_ITEMS"
+  | "VENDOR_FINANCE_BATCH_LIMIT_EXCEEDED"
+  | "VENDOR_FINANCE_BATCH_ROW_INVALID"
   | "VENDOR_FINANCE_RECONCILIATION_NOT_FOUND"
   | "VENDOR_FINANCE_IDEMPOTENCY_CONFLICT"
   | "VENDOR_FINANCE_EVIDENCE_TARGET_INVALID"
@@ -348,6 +351,8 @@ export function vendorFinanceHttpStatusForError(code: VendorFinanceErrorCode): n
     case "VENDOR_FINANCE_ENTRY_INVALID":
     case "VENDOR_FINANCE_SHARED_ADVANCE_MOVEMENT_INVALID":
     case "VENDOR_FINANCE_EVIDENCE_TARGET_INVALID":
+    case "VENDOR_FINANCE_BATCH_INVALID_ITEMS":
+    case "VENDOR_FINANCE_BATCH_LIMIT_EXCEEDED":
       return 400;
     case "VENDOR_FINANCE_PROJECT_NOT_FOUND":
     case "VENDOR_FINANCE_SUBLEDGER_NOT_FOUND":
@@ -411,6 +416,7 @@ export function vendorFinanceHttpStatusForError(code: VendorFinanceErrorCode): n
     case "VENDOR_FINANCE_OPENING_BATCH_SIZE_INVALID":
     case "VENDOR_FINANCE_OPENING_BATCH_DUPLICATE_VENDOR":
     case "VENDOR_FINANCE_OPENING_BATCH_EMPTY":
+    case "VENDOR_FINANCE_BATCH_ROW_INVALID":
     case "VENDOR_FINANCE_EVIDENCE_MIME_INVALID":
     case "VENDOR_FINANCE_EVIDENCE_SIZE_INVALID":
     case "VENDOR_FINANCE_EVIDENCE_CHECKSUM_INVALID":
@@ -2305,6 +2311,228 @@ export function parseRecordVendorFinanceEntryBody(
   };
 }
 
+export const MAX_VENDOR_FINANCE_BATCH_ITEMS = 500;
+
+export type VendorFinanceBatchEntryInputItem = {
+  row_number?: number;
+  partner_kind: VendorFinancePartnerKind;
+  partner_id: string;
+  project_id: string;
+  contract_type: ClassifiedVendorFinanceContractType;
+  entry_type: NormalVendorFinanceEntryType;
+  amount_minor: string;
+  effective_date: string;
+  due_date: string | null;
+  reference_document_no: string | null;
+  reason: string;
+};
+
+export type PreviewVendorFinanceEntriesBatchBody = {
+  items: readonly VendorFinanceBatchEntryInputItem[];
+};
+
+export type RecordVendorFinanceEntriesBatchBody = {
+  items: readonly VendorFinanceBatchEntryInputItem[];
+  batch_reason: string;
+  idempotency_key: string;
+};
+
+function parseVendorFinanceBatchEntryItem(
+  rawItem: unknown,
+  fallbackRowNumber: number,
+):
+  | { ok: true; value: VendorFinanceBatchEntryInputItem }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  const forbidden = checkForbiddenVendorFinanceClientFields(rawItem);
+  if (!forbidden.ok) return forbidden;
+
+  if (!isRecord(rawItem)) {
+    return { ok: false, code: "VENDOR_FINANCE_BATCH_INVALID_ITEMS" };
+  }
+
+  for (const key of Object.keys(rawItem)) {
+    if (
+      key !== "row_number" &&
+      key !== "partner_kind" &&
+      key !== "partner_id" &&
+      key !== "vendor_id" &&
+      key !== "project_id" &&
+      key !== "contract_type" &&
+      key !== "entry_type" &&
+      key !== "amount_minor" &&
+      key !== "effective_date" &&
+      key !== "due_date" &&
+      key !== "reference_document_no" &&
+      key !== "reason"
+    ) {
+      return { ok: false, code: "VENDOR_FINANCE_BATCH_INVALID_ITEMS" };
+    }
+  }
+
+  let rowNumber = fallbackRowNumber;
+  if (rawItem.row_number !== undefined && rawItem.row_number !== null) {
+    if (
+      typeof rawItem.row_number !== "number" ||
+      !Number.isSafeInteger(rawItem.row_number) ||
+      rawItem.row_number < 1
+    ) {
+      return { ok: false, code: "VENDOR_FINANCE_BATCH_INVALID_ITEMS" };
+    }
+    rowNumber = rawItem.row_number;
+  }
+
+  const partnerKindRes = parseOptionalSinglePartnerKindValue(rawItem.partner_kind);
+  if (!partnerKindRes.ok) return partnerKindRes;
+
+  const rawPartnerId =
+    rawItem.partner_id !== undefined && rawItem.partner_id !== null
+      ? rawItem.partner_id
+      : rawItem.vendor_id;
+  const partnerId = parseVendorIdParam(rawPartnerId);
+  if (!partnerId.ok) return partnerId;
+
+  if (
+    rawItem.partner_id !== undefined &&
+    rawItem.partner_id !== null &&
+    rawItem.vendor_id !== undefined &&
+    rawItem.vendor_id !== null &&
+    rawItem.partner_id !== rawItem.vendor_id
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_VENDOR_INVALID" };
+  }
+
+  const projectId = parseProjectIdParam(rawItem.project_id);
+  if (!projectId.ok) return projectId;
+
+  if (
+    typeof rawItem.contract_type !== "string" ||
+    !(CLASSIFIED_VENDOR_FINANCE_CONTRACT_TYPES as readonly string[]).includes(
+      rawItem.contract_type,
+    )
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_CONTRACT_TYPE_INVALID" };
+  }
+
+  if (
+    typeof rawItem.entry_type !== "string" ||
+    !(NORMAL_VENDOR_FINANCE_ENTRY_TYPES as readonly string[]).includes(rawItem.entry_type)
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_ENTRY_TYPE_INVALID" };
+  }
+  const entryType = rawItem.entry_type as NormalVendorFinanceEntryType;
+
+  const amount = parsePositiveMinorAmount(rawItem.amount_minor);
+  if (!amount.ok) return amount;
+
+  const effectiveDate = parseBusinessCalendarDate(rawItem.effective_date);
+  if (!effectiveDate.ok) return effectiveDate;
+
+  let dueDate: string | null = null;
+  if (rawItem.due_date !== undefined && rawItem.due_date !== null && rawItem.due_date !== "") {
+    if (!DEBT_INCREASING_VENDOR_FINANCE_ENTRY_TYPES.has(entryType)) {
+      return { ok: false, code: "VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED" };
+    }
+    const parsedDue = parseBusinessCalendarDate(rawItem.due_date);
+    if (!parsedDue.ok) return parsedDue;
+    if (parsedDue.date < effectiveDate.date) {
+      return { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" };
+    }
+    dueDate = parsedDue.date;
+  }
+
+  const refDocRes = parseOptionalReferenceDocumentNo(rawItem.reference_document_no);
+  if (!refDocRes.ok) return refDocRes;
+
+  const reason = parseReasonText(rawItem.reason);
+  if (!reason.ok) return reason;
+
+  return {
+    ok: true,
+    value: {
+      row_number: rowNumber,
+      partner_kind: partnerKindRes.partner_kind,
+      partner_id: partnerId.vendor_id,
+      project_id: projectId.project_id,
+      contract_type: rawItem.contract_type as ClassifiedVendorFinanceContractType,
+      entry_type: entryType,
+      amount_minor: amount.canonical,
+      effective_date: effectiveDate.date,
+      due_date: dueDate,
+      reference_document_no: refDocRes.reference_document_no,
+      reason: reason.reason,
+    },
+  };
+}
+
+function parseVendorFinanceBatchItemsArray(
+  rawItems: unknown,
+):
+  | { ok: true; items: VendorFinanceBatchEntryInputItem[] }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  if (!Array.isArray(rawItems) || rawItems.length < 1) {
+    return { ok: false, code: "VENDOR_FINANCE_BATCH_INVALID_ITEMS" };
+  }
+  if (rawItems.length > MAX_VENDOR_FINANCE_BATCH_ITEMS) {
+    return { ok: false, code: "VENDOR_FINANCE_BATCH_LIMIT_EXCEEDED" };
+  }
+
+  const items: VendorFinanceBatchEntryInputItem[] = [];
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const parsed = parseVendorFinanceBatchEntryItem(rawItems[i], i + 1);
+    if (!parsed.ok) return parsed;
+    items.push(parsed.value);
+  }
+  return { ok: true, items };
+}
+
+export function parsePreviewVendorFinanceEntriesBatchBody(
+  body: unknown,
+):
+  | { ok: true; value: PreviewVendorFinanceEntriesBatchBody }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  const forbidden = checkForbiddenVendorFinanceClientFields(body);
+  if (!forbidden.ok) return forbidden;
+  if (!isRecord(body) || !requiredAndOptionalKeysOnly(body, ["items"], [])) {
+    return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
+  }
+  const itemsRes = parseVendorFinanceBatchItemsArray(body.items);
+  if (!itemsRes.ok) return itemsRes;
+  return { ok: true, value: { items: itemsRes.items } };
+}
+
+export function parseRecordVendorFinanceEntriesBatchBody(
+  body: unknown,
+  idempotencyHeader: string | null,
+):
+  | { ok: true; value: RecordVendorFinanceEntriesBatchBody }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  const forbidden = checkForbiddenVendorFinanceClientFields(body);
+  if (!forbidden.ok) return forbidden;
+  if (
+    !isRecord(body) ||
+    !requiredAndOptionalKeysOnly(body, ["items", "batch_reason", "idempotency_key"], [])
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
+  }
+  const itemsRes = parseVendorFinanceBatchItemsArray(body.items);
+  if (!itemsRes.ok) return itemsRes;
+
+  const batchReason = parseReasonText(body.batch_reason);
+  if (!batchReason.ok) return batchReason;
+
+  const idem = resolveIdempotencyKey(idempotencyHeader, body.idempotency_key);
+  if (!idem.ok) return idem;
+
+  return {
+    ok: true,
+    value: {
+      items: itemsRes.items,
+      batch_reason: batchReason.reason,
+      idempotency_key: idem.idempotency_key,
+    },
+  };
+}
+
 // 2. Reverse Entry (`POST /api/vendor-finance/entries/[entryId]/reverse`)
 export type ReverseVendorFinanceEntryBody = {
   effective_date: string | null;
@@ -3403,6 +3631,28 @@ export function computeRecordEntryFingerprint(input: {
     ...(input.due_date ? { due_date: input.due_date } : {}),
     ...(input.reference_document_no ? { reference_document_no: input.reference_document_no } : {}),
     reason: input.reason,
+  });
+}
+
+export function computeRecordEntriesBatchFingerprint(input: {
+  batch_reason: string;
+  items: readonly VendorFinanceBatchEntryInputItem[];
+}): string {
+  return sha256Json({
+    op: "RECORD_ENTRIES_BATCH",
+    batch_reason: input.batch_reason,
+    items: input.items.map((item) => ({
+      partner_kind: item.partner_kind,
+      partner_id: item.partner_id,
+      project_id: item.project_id,
+      contract_type: item.contract_type,
+      entry_type: item.entry_type,
+      amount_minor: item.amount_minor,
+      effective_date: item.effective_date,
+      ...(item.due_date ? { due_date: item.due_date } : {}),
+      ...(item.reference_document_no ? { reference_document_no: item.reference_document_no } : {}),
+      reason: item.reason,
+    })),
   });
 }
 
@@ -10005,6 +10255,333 @@ export function projectEndGlobalRoleMutation(
     role_grant_id: roleGrantId,
     account_ref: accountRef,
     valid_to: validTo,
+    replayed,
+  };
+}
+
+export type VendorFinanceBatchPreviewRow = {
+  row_index: number;
+  row_number: number;
+  valid: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  partner_kind: VendorFinancePartnerKind | null;
+  partner_id: string | null;
+  partner_display_name: string | null;
+  project_id: string | null;
+  project_display_name: string | null;
+  responsible_accountant_user_id: string | null;
+  responsible_accountant_display_name: string | null;
+  contract_type: ClassifiedVendorFinanceContractType | null;
+  entry_type: NormalVendorFinanceEntryType | null;
+  amount_minor: string | null;
+  effective_date: string | null;
+  due_date: string | null;
+  reference_document_no: string | null;
+  reason: string | null;
+  balance_before_minor: string | null;
+  balance_delta_minor: string | null;
+  balance_after_minor: string | null;
+  projected_sequence: number | null;
+  existing_subledger: boolean;
+};
+
+export type VendorFinanceBatchPreviewError = {
+  row_index: number;
+  row_number: number;
+  error_code: string;
+  error_message: string;
+};
+
+export type VendorFinanceBatchPreviewResponse = {
+  total_rows: number;
+  valid_rows: number;
+  invalid_rows: number;
+  can_commit: boolean;
+  total_positive_minor: string;
+  total_negative_minor: string;
+  net_delta_minor: string;
+  rows: readonly VendorFinanceBatchPreviewRow[];
+  errors: readonly VendorFinanceBatchPreviewError[];
+};
+
+export type VendorFinanceBatchRecordResponse = {
+  batch_id: string;
+  entry_count: number;
+  total_positive_minor: string;
+  total_negative_minor: string;
+  net_delta_minor: string;
+  entries: readonly VendorFinanceEntryProjection[];
+  replayed: boolean;
+};
+
+function nullableBatchRawStr(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" ? value : undefined;
+}
+
+export function projectVendorFinanceBatchPreviewResponse(
+  value: unknown,
+): VendorFinanceBatchPreviewResponse | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      "total_rows",
+      "valid_rows",
+      "invalid_rows",
+      "can_commit",
+      "total_positive_minor",
+      "total_negative_minor",
+      "net_delta_minor",
+      "rows",
+      "errors",
+    ]) ||
+    !Array.isArray(value.rows) ||
+    !Array.isArray(value.errors)
+  ) {
+    return null;
+  }
+
+  const totalRows = posInt(value.total_rows);
+  const validRows = nonNegInt(value.valid_rows);
+  const invalidRows = nonNegInt(value.invalid_rows);
+  const canCommit = boolVal(value.can_commit);
+  const totalPositive = nonNegativeMoneyStr(value.total_positive_minor);
+  const totalNegative = nonNegativeMoneyStr(value.total_negative_minor);
+  const netDelta = signedMoneyStr(value.net_delta_minor);
+
+  if (
+    totalRows === null ||
+    validRows === null ||
+    invalidRows === null ||
+    canCommit === null ||
+    totalPositive === null ||
+    totalNegative === null ||
+    netDelta === null
+  ) {
+    return null;
+  }
+
+  const rows: VendorFinanceBatchPreviewRow[] = [];
+  for (const rawRow of value.rows) {
+    if (
+      !isRecord(rawRow) ||
+      !exactKeys(rawRow, [
+        "row_index",
+        "row_number",
+        "valid",
+        "error_code",
+        "error_message",
+        "partner_kind",
+        "partner_id",
+        "partner_display_name",
+        "project_id",
+        "project_display_name",
+        "responsible_accountant_user_id",
+        "responsible_accountant_display_name",
+        "contract_type",
+        "entry_type",
+        "amount_minor",
+        "effective_date",
+        "due_date",
+        "reference_document_no",
+        "reason",
+        "balance_before_minor",
+        "balance_delta_minor",
+        "balance_after_minor",
+        "projected_sequence",
+        "existing_subledger",
+      ])
+    ) {
+      return null;
+    }
+
+    const rowIndex = nonNegInt(rawRow.row_index);
+    const rowNumber = posInt(rawRow.row_number);
+    const valid = boolVal(rawRow.valid);
+    const errorCode = nullableBatchRawStr(rawRow.error_code);
+    const errorMessage = nullableBatchRawStr(rawRow.error_message);
+    const partnerKind =
+      rawRow.partner_kind === null ? null : partnerKindVal(rawRow.partner_kind);
+    const partnerId = nullableBatchRawStr(rawRow.partner_id);
+    const partnerDisplayName = nullableBatchRawStr(rawRow.partner_display_name);
+    const projectId = nullableBatchRawStr(rawRow.project_id);
+    const projectDisplayName = nullableBatchRawStr(rawRow.project_display_name);
+    const acctId =
+      rawRow.responsible_accountant_user_id === null
+        ? null
+        : uuidStr(rawRow.responsible_accountant_user_id);
+    const acctName = nullableBatchRawStr(rawRow.responsible_accountant_display_name);
+    const contractType =
+      rawRow.contract_type === null
+        ? null
+        : classifiedContractTypeVal(rawRow.contract_type);
+    const entryType =
+      rawRow.entry_type === null
+        ? null
+        : typeof rawRow.entry_type === "string" &&
+            (NORMAL_VENDOR_FINANCE_ENTRY_TYPES as readonly string[]).includes(rawRow.entry_type)
+          ? (rawRow.entry_type as NormalVendorFinanceEntryType)
+          : undefined;
+    const amountMinor = nullableBatchRawStr(rawRow.amount_minor);
+    const effectiveDate = nullableBatchRawStr(rawRow.effective_date);
+    const dueDate = nullableBatchRawStr(rawRow.due_date);
+    const refDocNo = nullableBatchRawStr(rawRow.reference_document_no);
+    const reason = nullableBatchRawStr(rawRow.reason);
+    const balanceBefore =
+      rawRow.balance_before_minor === null ? null : signedMoneyStr(rawRow.balance_before_minor);
+    const balanceDelta =
+      rawRow.balance_delta_minor === null ? null : signedMoneyStr(rawRow.balance_delta_minor);
+    const balanceAfter =
+      rawRow.balance_after_minor === null ? null : signedMoneyStr(rawRow.balance_after_minor);
+    const projectedSeq =
+      rawRow.projected_sequence === null ? null : posInt(rawRow.projected_sequence);
+    const existingSubledger = boolVal(rawRow.existing_subledger);
+
+    if (
+      rowIndex === null ||
+      rowNumber === null ||
+      valid === null ||
+      errorCode === undefined ||
+      errorMessage === undefined ||
+      partnerKind === null && rawRow.partner_kind !== null ||
+      partnerId === undefined ||
+      partnerDisplayName === undefined ||
+      projectId === undefined ||
+      projectDisplayName === undefined ||
+      acctId === null && rawRow.responsible_accountant_user_id !== null ||
+      acctName === undefined ||
+      contractType === null && rawRow.contract_type !== null ||
+      entryType === undefined ||
+      amountMinor === undefined ||
+      effectiveDate === undefined ||
+      dueDate === undefined ||
+      refDocNo === undefined ||
+      reason === undefined ||
+      balanceBefore === null && rawRow.balance_before_minor !== null ||
+      balanceDelta === null && rawRow.balance_delta_minor !== null ||
+      balanceAfter === null && rawRow.balance_after_minor !== null ||
+      projectedSeq === null && rawRow.projected_sequence !== null ||
+      existingSubledger === null
+    ) {
+      return null;
+    }
+
+    rows.push({
+      row_index: rowIndex,
+      row_number: rowNumber,
+      valid,
+      error_code: errorCode,
+      error_message: errorMessage,
+      partner_kind: partnerKind,
+      partner_id: partnerId,
+      partner_display_name: partnerDisplayName,
+      project_id: projectId,
+      project_display_name: projectDisplayName,
+      responsible_accountant_user_id: acctId,
+      responsible_accountant_display_name: acctName,
+      contract_type: contractType,
+      entry_type: entryType,
+      amount_minor: amountMinor,
+      effective_date: effectiveDate,
+      due_date: dueDate,
+      reference_document_no: refDocNo,
+      reason,
+      balance_before_minor: balanceBefore,
+      balance_delta_minor: balanceDelta,
+      balance_after_minor: balanceAfter,
+      projected_sequence: projectedSeq,
+      existing_subledger: existingSubledger,
+    });
+  }
+
+  const errors: VendorFinanceBatchPreviewError[] = [];
+  for (const rawErr of value.errors) {
+    if (
+      !isRecord(rawErr) ||
+      !exactKeys(rawErr, ["row_index", "row_number", "error_code", "error_message"])
+    ) {
+      return null;
+    }
+    const rowIndex = nonNegInt(rawErr.row_index);
+    const rowNumber = posInt(rawErr.row_number);
+    const errorCode = nonEmptyStr(rawErr.error_code);
+    const errorMessage = typeof rawErr.error_message === "string" ? rawErr.error_message : null;
+    if (rowIndex === null || rowNumber === null || errorCode === null || errorMessage === null) {
+      return null;
+    }
+    errors.push({
+      row_index: rowIndex,
+      row_number: rowNumber,
+      error_code: errorCode,
+      error_message: errorMessage,
+    });
+  }
+
+  return {
+    total_rows: totalRows,
+    valid_rows: validRows,
+    invalid_rows: invalidRows,
+    can_commit: canCommit,
+    total_positive_minor: totalPositive,
+    total_negative_minor: totalNegative,
+    net_delta_minor: netDelta,
+    rows,
+    errors,
+  };
+}
+
+export function projectVendorFinanceBatchRecordResponse(
+  value: unknown,
+): VendorFinanceBatchRecordResponse | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      "batch_id",
+      "entry_count",
+      "total_positive_minor",
+      "total_negative_minor",
+      "net_delta_minor",
+      "entries",
+      "replayed",
+    ]) ||
+    !Array.isArray(value.entries)
+  ) {
+    return null;
+  }
+
+  const batchId = uuidStr(value.batch_id);
+  const entryCount = posInt(value.entry_count);
+  const totalPositive = nonNegativeMoneyStr(value.total_positive_minor);
+  const totalNegative = nonNegativeMoneyStr(value.total_negative_minor);
+  const netDelta = signedMoneyStr(value.net_delta_minor);
+  const replayed = boolVal(value.replayed);
+
+  if (
+    batchId === null ||
+    entryCount === null ||
+    totalPositive === null ||
+    totalNegative === null ||
+    netDelta === null ||
+    replayed === null
+  ) {
+    return null;
+  }
+
+  const entries: VendorFinanceEntryProjection[] = [];
+  for (const rawEntry of value.entries) {
+    const projected = projectVendorFinanceEntry(rawEntry);
+    if (!projected) return null;
+    entries.push(projected);
+  }
+
+  return {
+    batch_id: batchId,
+    entry_count: entryCount,
+    total_positive_minor: totalPositive,
+    total_negative_minor: totalNegative,
+    net_delta_minor: netDelta,
+    entries,
     replayed,
   };
 }

@@ -40,7 +40,9 @@ import type {
   FundSharedAdvanceBody,
   NormalSharedAdvanceMovementType,
   NormalVendorFinanceEntryType,
+  PreviewVendorFinanceEntriesBatchBody,
   RecordPaymentWithOffsetBody,
+  RecordVendorFinanceEntriesBatchBody,
   RecordVendorFinanceEntryBody,
   RecordVendorRefundBody,
   ReopenAccountingPeriodBody,
@@ -57,6 +59,11 @@ import type {
   VendorFinanceAssignProjectAccountantResponse,
   VendorFinanceBalanceDirection,
   VendorFinanceBalanceFilter,
+  VendorFinanceBatchEntryInputItem,
+  VendorFinanceBatchPreviewError,
+  VendorFinanceBatchPreviewResponse,
+  VendorFinanceBatchPreviewRow,
+  VendorFinanceBatchRecordResponse,
   VendorFinanceCategoryTotals,
   VendorFinanceClassifySubLedgerResponse,
   VendorFinanceCompanySummary,
@@ -1391,6 +1398,18 @@ export function buildVendorExportUrl(params?: {
   }
   const qs = sp.toString();
   return qs ? `/api/vendor-finance/vendors/export?${qs}` : "/api/vendor-finance/vendors/export";
+}
+
+export function buildEntriesBatchPreviewUrl(): string {
+  return "/api/vendor-finance/entries/batch/preview";
+}
+
+export function buildEntriesBatchRecordUrl(): string {
+  return "/api/vendor-finance/entries/batch";
+}
+
+export function buildEntriesBatchTemplateUrl(): string {
+  return "/api/vendor-finance/entries/batch/template";
 }
 
 export function buildVendorSharedAdvancesUrl(
@@ -5160,6 +5179,348 @@ export function parseSingleEntryEnvelope(
   };
 }
 
+export function buildPreviewEntriesBatchRequest(
+  items: readonly VendorFinanceBatchEntryInputItem[],
+):
+  | {
+      ok: true;
+      request: {
+        headers: Record<string, string>;
+        body: PreviewVendorFinanceEntriesBatchBody;
+      };
+    }
+  | { ok: false; message: string } {
+  if (!Array.isArray(items) || items.length < 1) {
+    return { ok: false, message: "Cần tối thiểu 1 dòng hợp lệ để kiểm tra." };
+  }
+  if (items.length > 500) {
+    return { ok: false, message: "Mỗi lô import chỉ hỗ trợ tối đa 500 dòng." };
+  }
+  return {
+    ok: true,
+    request: {
+      headers: { "content-type": "application/json" },
+      body: { items },
+    },
+  };
+}
+
+export function buildRecordEntriesBatchRequest(input: {
+  items: readonly VendorFinanceBatchEntryInputItem[];
+  batch_reason: string;
+  idempotency_key: string;
+}):
+  | {
+      ok: true;
+      request: {
+        headers: Record<string, string>;
+        body: RecordVendorFinanceEntriesBatchBody;
+      };
+    }
+  | { ok: false; message: string } {
+  if (!Array.isArray(input.items) || input.items.length < 1) {
+    return { ok: false, message: "Cần tối thiểu 1 dòng hợp lệ để hạch toán hàng loạt." };
+  }
+  if (input.items.length > 500) {
+    return { ok: false, message: "Mỗi lô import chỉ hỗ trợ tối đa 500 dòng." };
+  }
+  const trimmedReason = input.batch_reason.trim();
+  if (trimmedReason.length < 1 || trimmedReason.length > VFIN_UI_MAX_REASON_LENGTH) {
+    return { ok: false, message: "Vui lòng nhập lý do chung cho lô chứng từ (1–4000 ký tự)." };
+  }
+  if (!isUuidString(input.idempotency_key)) {
+    return { ok: false, message: "Khóa chống trùng lặp (idempotency_key) không hợp lệ." };
+  }
+  const key = input.idempotency_key.toLowerCase();
+  return {
+    ok: true,
+    request: {
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": key,
+      },
+      body: {
+        items: input.items,
+        batch_reason: trimmedReason,
+        idempotency_key: key,
+      },
+    },
+  };
+}
+
+function nullableRawStringVal(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" ? value : undefined;
+}
+
+export function parseEntriesBatchPreviewEnvelope(
+  envelope: unknown,
+): VendorFinanceBatchPreviewResponse | null {
+  const data = unwrapOkDataEnvelope(envelope);
+  if (
+    !isRecord(data) ||
+    !exactKeys(data, [
+      "total_rows",
+      "valid_rows",
+      "invalid_rows",
+      "can_commit",
+      "total_positive_minor",
+      "total_negative_minor",
+      "net_delta_minor",
+      "rows",
+      "errors",
+    ]) ||
+    !Array.isArray(data.rows) ||
+    !Array.isArray(data.errors)
+  ) {
+    return null;
+  }
+
+  const totalRows = posInt(data.total_rows);
+  const validRows = nonNegInt(data.valid_rows);
+  const invalidRows = nonNegInt(data.invalid_rows);
+  const canCommit = boolVal(data.can_commit);
+  const totalPositive = nonNegativeMoneyStr(data.total_positive_minor);
+  const totalNegative = nonNegativeMoneyStr(data.total_negative_minor);
+  const netDelta = signedMoneyStr(data.net_delta_minor);
+  if (
+    totalRows === null ||
+    validRows === null ||
+    invalidRows === null ||
+    canCommit === null ||
+    totalPositive === null ||
+    totalNegative === null ||
+    netDelta === null
+  ) {
+    return null;
+  }
+
+  const rows: VendorFinanceBatchPreviewRow[] = [];
+  for (const rawRow of data.rows) {
+    if (
+      !isRecord(rawRow) ||
+      !exactKeys(rawRow, [
+        "row_index",
+        "row_number",
+        "valid",
+        "error_code",
+        "error_message",
+        "partner_kind",
+        "partner_id",
+        "partner_display_name",
+        "project_id",
+        "project_display_name",
+        "responsible_accountant_user_id",
+        "responsible_accountant_display_name",
+        "contract_type",
+        "entry_type",
+        "amount_minor",
+        "effective_date",
+        "due_date",
+        "reference_document_no",
+        "reason",
+        "balance_before_minor",
+        "balance_delta_minor",
+        "balance_after_minor",
+        "projected_sequence",
+        "existing_subledger",
+      ])
+    ) {
+      return null;
+    }
+
+    const rowIndex = nonNegInt(rawRow.row_index);
+    const rowNumber = posInt(rawRow.row_number);
+    const valid = boolVal(rawRow.valid);
+    const errorCode = nullableRawStringVal(rawRow.error_code);
+    const errorMessage = nullableRawStringVal(rawRow.error_message);
+    const partnerKind =
+      rawRow.partner_kind === null ? null : partnerKindVal(rawRow.partner_kind);
+    const partnerId = nullableRawStringVal(rawRow.partner_id);
+    const partnerName = nullableRawStringVal(rawRow.partner_display_name);
+    const projectId = nullableRawStringVal(rawRow.project_id);
+    const projectName = nullableRawStringVal(rawRow.project_display_name);
+    const acctId =
+      rawRow.responsible_accountant_user_id === null
+        ? null
+        : uuidStr(rawRow.responsible_accountant_user_id);
+    const acctName = nullableRawStringVal(rawRow.responsible_accountant_display_name);
+    const contractType =
+      rawRow.contract_type === null
+        ? null
+        : rawRow.contract_type === "SEASONAL" || rawRow.contract_type === "OFFICIAL"
+          ? rawRow.contract_type
+          : undefined;
+    const entryType =
+      rawRow.entry_type === null
+        ? null
+        : typeof rawRow.entry_type === "string" &&
+            (VFIN_UI_DIALOG_RECORD_ENTRY_TYPES as readonly string[]).includes(rawRow.entry_type)
+          ? (rawRow.entry_type as NormalVendorFinanceEntryType)
+          : undefined;
+    const amountMinor = nullableRawStringVal(rawRow.amount_minor);
+    const effectiveDate = nullableRawStringVal(rawRow.effective_date);
+    const dueDate = nullableRawStringVal(rawRow.due_date);
+    const refDocNo = nullableRawStringVal(rawRow.reference_document_no);
+    const reason = nullableRawStringVal(rawRow.reason);
+    const balanceBefore =
+      rawRow.balance_before_minor === null ? null : signedMoneyStr(rawRow.balance_before_minor);
+    const balanceDelta =
+      rawRow.balance_delta_minor === null ? null : signedMoneyStr(rawRow.balance_delta_minor);
+    const balanceAfter =
+      rawRow.balance_after_minor === null ? null : signedMoneyStr(rawRow.balance_after_minor);
+    const projectedSeq =
+      rawRow.projected_sequence === null ? null : posInt(rawRow.projected_sequence);
+    const existingSubledger = boolVal(rawRow.existing_subledger);
+
+    if (
+      rowIndex === null ||
+      rowNumber === null ||
+      valid === null ||
+      errorCode === undefined ||
+      errorMessage === undefined ||
+      (partnerKind === null && rawRow.partner_kind !== null) ||
+      partnerId === undefined ||
+      partnerName === undefined ||
+      projectId === undefined ||
+      projectName === undefined ||
+      (acctId === null && rawRow.responsible_accountant_user_id !== null) ||
+      acctName === undefined ||
+      contractType === undefined ||
+      entryType === undefined ||
+      amountMinor === undefined ||
+      effectiveDate === undefined ||
+      dueDate === undefined ||
+      refDocNo === undefined ||
+      reason === undefined ||
+      (balanceBefore === null && rawRow.balance_before_minor !== null) ||
+      (balanceDelta === null && rawRow.balance_delta_minor !== null) ||
+      (balanceAfter === null && rawRow.balance_after_minor !== null) ||
+      (projectedSeq === null && rawRow.projected_sequence !== null) ||
+      existingSubledger === null
+    ) {
+      return null;
+    }
+
+    rows.push({
+      row_index: rowIndex,
+      row_number: rowNumber,
+      valid,
+      error_code: errorCode,
+      error_message: errorMessage,
+      partner_kind: partnerKind,
+      partner_id: partnerId,
+      partner_display_name: partnerName,
+      project_id: projectId,
+      project_display_name: projectName,
+      responsible_accountant_user_id: acctId,
+      responsible_accountant_display_name: acctName,
+      contract_type: contractType,
+      entry_type: entryType,
+      amount_minor: amountMinor,
+      effective_date: effectiveDate,
+      due_date: dueDate,
+      reference_document_no: refDocNo,
+      reason,
+      balance_before_minor: balanceBefore,
+      balance_delta_minor: balanceDelta,
+      balance_after_minor: balanceAfter,
+      projected_sequence: projectedSeq,
+      existing_subledger: existingSubledger,
+    });
+  }
+
+  const errors: VendorFinanceBatchPreviewError[] = [];
+  for (const rawErr of data.errors) {
+    if (
+      !isRecord(rawErr) ||
+      !exactKeys(rawErr, ["row_index", "row_number", "error_code", "error_message"])
+    ) {
+      return null;
+    }
+    const rowIndex = nonNegInt(rawErr.row_index);
+    const rowNumber = posInt(rawErr.row_number);
+    const errorCode = nonEmptyStr(rawErr.error_code);
+    const errorMessage = typeof rawErr.error_message === "string" ? rawErr.error_message : null;
+    if (rowIndex === null || rowNumber === null || errorCode === null || errorMessage === null) {
+      return null;
+    }
+    errors.push({
+      row_index: rowIndex,
+      row_number: rowNumber,
+      error_code: errorCode,
+      error_message: errorMessage,
+    });
+  }
+
+  return {
+    total_rows: totalRows,
+    valid_rows: validRows,
+    invalid_rows: invalidRows,
+    can_commit: canCommit,
+    total_positive_minor: totalPositive,
+    total_negative_minor: totalNegative,
+    net_delta_minor: netDelta,
+    rows,
+    errors,
+  };
+}
+
+export function parseEntriesBatchRecordEnvelope(
+  envelope: unknown,
+): VendorFinanceBatchRecordResponse | null {
+  const data = unwrapOkDataEnvelope(envelope);
+  if (
+    !isRecord(data) ||
+    !exactKeys(data, [
+      "batch_id",
+      "entry_count",
+      "total_positive_minor",
+      "total_negative_minor",
+      "net_delta_minor",
+      "entries",
+      "replayed",
+    ]) ||
+    !Array.isArray(data.entries)
+  ) {
+    return null;
+  }
+
+  const batchId = uuidStr(data.batch_id);
+  const entryCount = posInt(data.entry_count);
+  const totalPositive = nonNegativeMoneyStr(data.total_positive_minor);
+  const totalNegative = nonNegativeMoneyStr(data.total_negative_minor);
+  const netDelta = signedMoneyStr(data.net_delta_minor);
+  const replayed = boolVal(data.replayed);
+  if (
+    batchId === null ||
+    entryCount === null ||
+    totalPositive === null ||
+    totalNegative === null ||
+    netDelta === null ||
+    replayed === null
+  ) {
+    return null;
+  }
+
+  const entries: VendorFinanceEntryProjection[] = [];
+  for (const rawEntry of data.entries) {
+    const entry = parseEntryProjection(rawEntry);
+    if (!entry) return null;
+    entries.push(entry);
+  }
+
+  return {
+    batch_id: batchId,
+    entry_count: entryCount,
+    total_positive_minor: totalPositive,
+    total_negative_minor: totalNegative,
+    net_delta_minor: netDelta,
+    entries,
+    replayed,
+  };
+}
+
 export function parseRecordEntryEnvelope(
   envelope: unknown,
 ): { entry: VendorFinanceEntryProjection; replayed: boolean } | null {
@@ -7966,6 +8327,28 @@ export function classifyVendorFinanceError(
         code,
         message:
           "Dữ liệu lô khởi tạo công nợ đầu kỳ không hợp lệ. Toàn bộ lô đã bị từ chối, chưa có bút toán nào được ghi.",
+        shouldRotateIdempotencyKey: true,
+        isWholeBatchRollback: true,
+      };
+    case "VENDOR_FINANCE_BATCH_INVALID_ITEMS":
+      return {
+        code,
+        message: "Danh sách bút toán trong lô import không hợp lệ hoặc đang trống.",
+        shouldRotateIdempotencyKey: true,
+        isWholeBatchRollback: true,
+      };
+    case "VENDOR_FINANCE_BATCH_LIMIT_EXCEEDED":
+      return {
+        code,
+        message: "Mỗi lô import hàng loạt chỉ hỗ trợ tối đa 500 dòng. Vui lòng chia nhỏ tệp.",
+        shouldRotateIdempotencyKey: true,
+        isWholeBatchRollback: true,
+      };
+    case "VENDOR_FINANCE_BATCH_ROW_INVALID":
+      return {
+        code,
+        message:
+          "Một hoặc nhiều dòng trong lô import không hợp lệ. Toàn bộ lô đã được hoàn tác (chưa có chứng từ nào được ghi).",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: true,
       };

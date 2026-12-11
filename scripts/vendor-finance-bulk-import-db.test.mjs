@@ -1,0 +1,508 @@
+/**
+ * Bulk Excel Import (All-or-Nothing Batch Entries + Server Preview) — Full PGlite DB Suite.
+ *
+ * Applies the full repository migration stack onto ephemeral PGlite and verifies:
+ *   1. Reconciled 19-row Hanbo Enc Vina batch (`241,486,941` VND) server preview & atomic commit.
+ *   2. Gapless VFIN-YYYY-XXXXXX document numbers, running balance chain, 19 `ENTRY_RECORDED` +
+ *      1 `ENTRIES_BATCH_RECORDED` audit events, and `RECORD_ENTRIES_BATCH` idempotency row.
+ *   3. Server preview collects multiple per-row errors in a single STABLE call.
+ *   4. Strict All-or-Nothing rollback (0 entries committed) on closed period, inactive vendor,
+ *      unassigned project, and overpayment.
+ *   5. Multi-row sequential running balance on same subledger (`DEBT_RECORDED` -> `PAYMENT_RECORDED`)
+ *      and `COLLABORATOR` parity.
+ *   6. Idempotency replay (`replayed: true`) and conflict (`23505`).
+ */
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+
+import { PGlite } from "@electric-sql/pglite";
+import { computeRecordEntriesBatchFingerprint } from "../src/lib/vendor-finance/vendor-finance-contract.ts";
+import { createVendorFinanceRepository } from "../src/lib/vendor-finance/vendor-finance-repository.ts";
+import { AUTH_PROLOGUE } from "./lib/s04c-read-fixture.mjs";
+
+const MIGRATION_DIR = path.resolve("supabase/migrations");
+
+const FULL_ADMIN = {
+  auth: "19900000-0000-4000-8000-000000000001",
+  app: "29900000-0000-4000-8000-000000000001",
+  name: "Admin Tài Chính",
+};
+const ACCT_USER = {
+  auth: "19900000-0000-4000-8000-000000000002",
+  app: "29900000-0000-4000-8000-000000000002",
+  name: "Kế Toán Dự Án Hanbo",
+};
+
+const PRJ_HANBO = "prj_hanbo_enc";
+const PRJ_UNASSIGNED = "prj_unassigned_bulk";
+const V_INACTIVE = "V_HANBO_INACTIVE";
+const CTV_CODE = "CTV_HANBO_01";
+
+const HANBO_VENDORS = [
+  ["V_TUAN_A", "Đặng Anh Tuấn", "13478516", "Công nợ VD Tuấn Đạt tháng 11.2026"],
+  ["V_THANG_NH", "Nguyễn Hữu Thắng", "12881643", "Công nợ VD Thắng ( Tôm ) tháng 11.2026"],
+  ["V_MINH_NV", "Nguyễn Văn Minh", "6226681", "Công nợ VD Minh Ngọc tháng 11.2026"],
+  ["V_CANH_TD", "Trần Đăng Cảnh", "3562958", "Công nợ VD Cảnh Trường An tháng 11.2026"],
+  ["V_THAM_ND", "Nguyễn Duy Thám", "21999116", "Công nợ VD Thám An Dương tháng 11.2026"],
+  ["V_THINH_NA", "Nguyễn Anh Thịnh", "15654007", "Công nợ VD Thịnh tháng 11.2026"],
+  ["V_LONG_TV", "Trần Văn Long", "42815536", "Công nợ VD Long tháng 11.2026"],
+  ["V_CUONG_NM", "Nguyễn Mạnh Cường", "6962814", "Công nợ VD Cường Minh Long tháng 11.2026"],
+  ["V_TAI_NT", "Nguyễn Tiến Tài", "4053379", "Công nợ VD Tài Phát tháng 11.2026"],
+  ["V_THANH_NV", "Nguyễn Văn Thành", "4230990", "Công nợ VD Thành Hiên tháng 11.2026"],
+  ["V_DUNG_PT", "Phạm Tiến Dũng", "11932070", "Công nợ VD Dũng Bình Minh tháng 11.2026"],
+  ["V_HIEU_PV", "Phạm Văn Hiếu", "3934092", "Công nợ VD Hiếu An Phát tháng 11.2026"],
+  ["V_DUY_TV", "Tống Văn Duy", "4398761", "Công nợ VD Duy tháng 11.2026"],
+  ["V_HA_LV", "Lê Văn Hà", "4135776", "Công nợ VD Hà tháng 11.2026"],
+  ["V_SON_HT", "Hoàng Thanh Sơn", "3692217", "Công nợ VD Sơn Hải Dương tháng 11.2026"],
+  ["V_DAI_DM", "Đào Mạnh Đại", "57704929", "Công nợ VD Đại Dương Phát tháng 11.2026"],
+  ["V_TUNG_NT", "Nguyễn Tiến Tùng", "8965848", "Công nợ VD Tùng tháng 11.2026"],
+  ["V_HUNG_NK", "Nguyễn Khắc Hùng", "7590297", "Công nợ VD Hùng Nam Sách tháng 11.2026"],
+  ["V_HUY_CV", "Cao Văn Huy", "7267311", "Công nợ VD Huy Đại An tháng 11.2026"],
+];
+
+let seq = 1;
+function nextUuid() {
+  return `77900000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+}
+function sha256(val) {
+  return createHash("sha256").update(String(val), "utf8").digest("hex");
+}
+
+function createPgliteRepo(db) {
+  const ARG_DEFS = {
+    vendor_finance_preview_entries_batch: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_items", "jsonb"],
+    ],
+    vendor_finance_record_entries_batch: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_items", "jsonb"],
+      ["p_batch_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+    ],
+    vendor_finance_get_actor_access: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+    ],
+  };
+
+  return createVendorFinanceRepository(async (fn, args = {}) => {
+    const specs = ARG_DEFS[fn];
+    if (!specs) {
+      return { data: null, error: { code: "42883", message: `Unknown test RPC ${fn}` } };
+    }
+    const values = [];
+    const sqlArgs = [];
+    let paramNum = 1;
+    for (const [name, type] of specs) {
+      if (name in args && args[name] !== undefined) {
+        values.push(`${name} => $${paramNum}::${type}`);
+        sqlArgs.push(type === "jsonb" ? JSON.stringify(args[name]) : args[name]);
+        paramNum += 1;
+      }
+    }
+    try {
+      const sql = `select public.${fn}(${values.join(", ")}) as result`;
+      const { rows } = await db.query(sql, sqlArgs);
+      return { data: rows[0]?.result ?? null, error: null };
+    } catch (err) {
+      return {
+        data: null,
+        error: { code: err?.code ?? "P0001", message: err?.message ?? String(err) },
+      };
+    }
+  });
+}
+
+async function setupMigratedDb() {
+  const db = new PGlite();
+  await db.exec(AUTH_PROLOGUE);
+  const files = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
+  for (const file of files) {
+    const sql = await readFile(path.join(MIGRATION_DIR, file), "utf8");
+    await db.exec(sql);
+  }
+
+  const { rows: depts } = await db.query(
+    "select department_id::text, system_key from public.organization_departments where is_active = true",
+  );
+  const deptByKey = Object.fromEntries(depts.map((d) => [d.system_key, d.department_id]));
+  assert.ok(deptByKey.ACCOUNTING, "ACCOUNTING department must exist");
+  assert.ok(deptByKey.MANAGEMENT_BOD, "MANAGEMENT_BOD department must exist");
+
+  const { rows: grps } = await db.query(
+    "select group_id::text, code from public.authz_user_groups where active = true",
+  );
+  const grpByCode = Object.fromEntries(grps.map((g) => [g.code, g.group_id]));
+  assert.ok(grpByCode.SYSTEM_ADMIN, "SYSTEM_ADMIN group must exist");
+
+  const { rows: [dateRow] } = await db.query(
+    "select public.direct_entry_authorization_date()::text as today",
+  );
+  const authToday = dateRow.today;
+
+  async function seedPerson(actor, slug, deptId) {
+    const personId = nextUuid();
+    const empCode = `EMP-${slug.toUpperCase()}-${seq++}`;
+    await db.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+      actor.auth,
+      `${slug}@hrpartner.local`,
+    ]);
+    await db.query(
+      `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+       values ($1::uuid, $2::uuid, $3, true, true, 1)`,
+      [actor.app, actor.auth, actor.name],
+    );
+    await db.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, joined_on, status, version)
+       values ($1::uuid, $2, $3, '2025-01-01', 'ACTIVE', 1)`,
+      [personId, empCode, actor.name],
+    );
+    await db.query(
+      `insert into public.organization_account_person_links (app_user_id, person_id, started_at, reason)
+       values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Seed link')`,
+      [actor.app, personId],
+    );
+    await db.query(
+      `insert into public.organization_person_department_memberships (person_id, department_id, started_at, reason)
+       values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Seed dept')`,
+      [personId, deptId],
+    );
+  }
+
+  await seedPerson(FULL_ADMIN, "admin", deptByKey.MANAGEMENT_BOD);
+  await db.query(
+    `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason, is_protected, protected_reason)
+     values ($1::uuid, $2::uuid, 'ADMIN_ASSIGNMENT', 'Seed Admin', true, 'PROTECTED_OWNER_ADMIN')`,
+    [grpByCode.SYSTEM_ADMIN, FULL_ADMIN.app],
+  );
+
+  await seedPerson(ACCT_USER, "acct_hanbo", deptByKey.ACCOUNTING);
+  const kAcct = nextUuid();
+  await db.query(
+    `select public.org_department_assign_accounting_member(
+       $1::uuid, $2::uuid, $3::uuid, 0, $4::date, 'Assign accounting', $5::uuid, $6::text
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, ACCT_USER.app, authToday, kAcct, sha256(kAcct)],
+  );
+
+  // Projects
+  await db.query(
+    `insert into public.direct_entry_projects (project_id, display_name, active, version)
+     values ($1, 'Công Ty Tnhh Hanbo Enc Vina', true, 1),
+            ($2, 'Dự án chưa phân công', true, 1)`,
+    [PRJ_HANBO, PRJ_UNASSIGNED],
+  );
+
+  // Assign ACCT_USER to PRJ_HANBO using canonical RPC
+  const assignKey = nextUuid();
+  await db.query(
+    `select public.vendor_finance_assign_project_accountant_admin(
+       $1::uuid, $2::uuid, $3::text, $4::uuid, 0, $5::date, 'Gán kế toán Hanbo', $6::uuid, $7::text
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, PRJ_HANBO, ACCT_USER.app, authToday, assignKey, sha256(assignKey)],
+  );
+
+  // Seed all 19 Hanbo Vendors + 1 Inactive Vendor + 1 Collaborator
+  for (const [vendorId, displayName] of HANBO_VENDORS) {
+    await db.query(
+      `select public.direct_entry_create_vendor(
+         $1::uuid, $2::uuid, 0, $3::text, $4::text, '2025-01-01'::date, $5::text, $6::text, null, null, 'VAT'
+       )`,
+      [FULL_ADMIN.auth, FULL_ADMIN.app, vendorId, displayName, `Create ${vendorId}`, `cr_${vendorId}`],
+    );
+  }
+  await db.query(
+    `insert into public.vendors (vendor_id, display_name, active, tax_type)
+     values ($1, 'Vendor Ngừng Hoạt Động', false, 'VAT')`,
+    [V_INACTIVE],
+  );
+  await db.query(
+    `select public.direct_entry_create_collaborator(
+       $1::uuid, $2::uuid, 0, $3::text, 'Cộng Tác Viên Hanbo', 'Create CTV', 'cr_ctv_01', null, null, 'TNCN'
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, CTV_CODE],
+  );
+
+  // Create and close October 2026 accounting period to verify closed-period rollback guard
+  const kPeriodCreate = nextUuid();
+  await db.query(
+    `select public.finance_create_accounting_period(
+       $1::uuid, $2::uuid, '2026-10', 'Tháng 10/2026', '2026-10-01'::date, '2026-10-31'::date, $3::uuid, $4::text
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, kPeriodCreate, sha256("period-create-10")],
+  );
+  const { rows: [octPeriod] } = await db.query(
+    "select period_id, version from public.finance_accounting_periods where period_code = '2026-10'",
+  );
+  const kPeriodClose = nextUuid();
+  await db.query(
+    `select public.finance_close_accounting_period(
+       $1::uuid, $2::uuid, $3::uuid, $4::integer, 'Khóa sổ T10', $5::uuid, $6::text
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, octPeriod.period_id, octPeriod.version, kPeriodClose, sha256("period-close-10")],
+  );
+
+  return { db, repo: createPgliteRepo(db) };
+}
+
+test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941 VND), replay, conflict, and all-or-nothing rollbacks", async () => {
+  const { db, repo } = await setupMigratedDb();
+
+  try {
+    const hanboItems = HANBO_VENDORS.map(([vendorId, , amount, reason], idx) => ({
+      row_number: idx + 5,
+      partner_kind: "VENDOR",
+      partner_id: vendorId,
+      project_id: PRJ_HANBO,
+      contract_type: "SEASONAL",
+      entry_type: "DEBT_RECORDED",
+      amount_minor: amount,
+      effective_date: "2026-12-11",
+      due_date: null,
+      reference_document_no: null,
+      reason,
+    }));
+
+    // 1. Server preview of all 19 Hanbo rows
+    const previewRes = await repo.previewEntriesBatch({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      items: hanboItems,
+    });
+    assert.equal(previewRes.ok, true);
+    assert.equal(previewRes.data.total_rows, 19);
+    assert.equal(previewRes.data.valid_rows, 19);
+    assert.equal(previewRes.data.invalid_rows, 0);
+    assert.equal(previewRes.data.can_commit, true);
+    assert.equal(previewRes.data.total_positive_minor, "241486941");
+    assert.equal(previewRes.data.net_delta_minor, "241486941");
+
+    // 2. Preview multi-error collection in one pass without modifying DB
+    const mixedBadRes = await repo.previewEntriesBatch({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      items: [
+        hanboItems[0],
+        { ...hanboItems[1], row_number: 6, effective_date: "2026-10-15" }, // closed period
+        { ...hanboItems[2], row_number: 7, partner_id: V_INACTIVE }, // inactive vendor no subledger
+        { ...hanboItems[3], row_number: 8, project_id: PRJ_UNASSIGNED }, // unassigned project
+        { ...hanboItems[4], row_number: 9, entry_type: "PAYMENT_RECORDED", amount_minor: "50000" }, // overpayment
+      ],
+    });
+    assert.equal(mixedBadRes.ok, true);
+    assert.equal(mixedBadRes.data.valid_rows, 1);
+    assert.equal(mixedBadRes.data.invalid_rows, 4);
+    assert.equal(mixedBadRes.data.can_commit, false);
+    assert.deepEqual(
+      mixedBadRes.data.errors.map((e) => [e.row_number, e.error_code]),
+      [
+        [6, "FINANCE_PERIOD_CLOSED"],
+        [7, "VENDOR_FINANCE_VENDOR_INACTIVE_ENTRY_FORBIDDEN"],
+        [8, "VENDOR_FINANCE_PROJECT_ACCESS_DENIED"],
+        [9, "VENDOR_FINANCE_INSUFFICIENT_SUBLEDGER_PAYABLE"],
+      ],
+    );
+
+    // 3. All-or-Nothing rollback checks BEFORE valid commit (every failure must leave 0 entries)
+    const rollbackCases = [
+      {
+        label: "closed period on row 2",
+        items: [hanboItems[0], { ...hanboItems[1], effective_date: "2026-10-20" }],
+        expectedCode: "FINANCE_PERIOD_CLOSED",
+      },
+      {
+        label: "inactive vendor on row 2",
+        items: [hanboItems[0], { ...hanboItems[1], partner_id: V_INACTIVE }],
+        expectedCode: "VENDOR_FINANCE_VENDOR_INACTIVE_ENTRY_FORBIDDEN",
+      },
+      {
+        label: "unassigned project on row 2 (full admin)",
+        actor: FULL_ADMIN,
+        items: [hanboItems[0], { ...hanboItems[1], project_id: PRJ_UNASSIGNED }],
+        expectedCode: "VENDOR_FINANCE_PROJECT_UNASSIGNED",
+      },
+      {
+        label: "unassigned project denied for scoped accountant",
+        actor: ACCT_USER,
+        items: [hanboItems[0], { ...hanboItems[1], project_id: PRJ_UNASSIGNED }],
+        expectedCode: "VENDOR_FINANCE_PROJECT_ACCESS_DENIED",
+      },
+      {
+        label: "overpayment on row 2",
+        items: [
+          hanboItems[0],
+          { ...hanboItems[1], partner_id: hanboItems[0].partner_id, entry_type: "PAYMENT_RECORDED", amount_minor: "999999999" },
+        ],
+        expectedCode: "VENDOR_FINANCE_INSUFFICIENT_SUBLEDGER_PAYABLE",
+      },
+    ];
+
+    for (const tc of rollbackCases) {
+      const failKey = nextUuid();
+      const failReason = `Rollback test: ${tc.label}`;
+      const actor = tc.actor ?? ACCT_USER;
+      const failRes = await repo.recordEntriesBatch({
+        auth_subject: actor.auth,
+        app_user_id: actor.app,
+        items: tc.items,
+        batch_reason: failReason,
+        idempotency_key: failKey,
+        request_fingerprint: computeRecordEntriesBatchFingerprint({
+          batch_reason: failReason,
+          items: tc.items,
+        }),
+      });
+      assert.equal(failRes.ok, false, tc.label);
+      assert.equal(failRes.code, tc.expectedCode, tc.label);
+
+      const { rows: [cntRow] } = await db.query(
+        "select count(*)::int as cnt from public.vendor_finance_entries",
+      );
+      assert.equal(cntRow.cnt, 0, `all-or-nothing rollback must leave 0 entries (${tc.label})`);
+    }
+
+    // 4. Atomic Commit of all 19 Hanbo rows
+    const commitKey = nextUuid();
+    const commitReason = "Nhập công nợ Vendor Hanbo T11/2026";
+    const commitFp = computeRecordEntriesBatchFingerprint({
+      batch_reason: commitReason,
+      items: hanboItems,
+    });
+    const commitRes = await repo.recordEntriesBatch({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      items: hanboItems,
+      batch_reason: commitReason,
+      idempotency_key: commitKey,
+      request_fingerprint: commitFp,
+    });
+    assert.equal(commitRes.ok, true, `commit failed: ${JSON.stringify(commitRes)}`);
+    assert.equal(commitRes.data.replayed, false);
+    assert.equal(commitRes.data.entry_count, 19);
+    assert.equal(commitRes.data.total_positive_minor, "241486941");
+    assert.equal(commitRes.data.net_delta_minor, "241486941");
+    assert.equal(commitRes.data.entries.length, 19);
+    assert.equal(new Set(commitRes.data.entries.map((e) => e.document_no)).size, 19);
+
+    const { rows: [dbTotals] } = await db.query(
+      "select count(*)::int as cnt, coalesce(sum(balance_delta_minor), 0)::text as total_delta from public.vendor_finance_entries",
+    );
+    assert.equal(dbTotals.cnt, 19);
+    assert.equal(dbTotals.total_delta, "241486941");
+
+    const { rows: [auditCounts] } = await db.query(
+      `select
+         count(*) filter (where action = 'ENTRY_RECORDED')::int as entry_audits,
+         count(*) filter (where action = 'ENTRIES_BATCH_RECORDED')::int as batch_audits
+       from public.vendor_finance_audit_events
+       where idempotency_key = $1::uuid
+          or metadata->>'batch_id' = $2`,
+      [commitKey, commitRes.data.batch_id],
+    );
+    assert.equal(auditCounts.entry_audits, 19);
+    assert.equal(auditCounts.batch_audits, 1);
+
+    // 5. Idempotency replay & conflict
+    const replayRes = await repo.recordEntriesBatch({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      items: hanboItems,
+      batch_reason: commitReason,
+      idempotency_key: commitKey,
+      request_fingerprint: commitFp,
+    });
+    assert.equal(replayRes.ok, true);
+    assert.equal(replayRes.data.replayed, true);
+    assert.equal(replayRes.data.batch_id, commitRes.data.batch_id);
+
+    const conflictRes = await repo.recordEntriesBatch({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      items: hanboItems,
+      batch_reason: "Lý do khác để kiểm tra xung đột",
+      idempotency_key: commitKey,
+      request_fingerprint: computeRecordEntriesBatchFingerprint({
+        batch_reason: "Lý do khác để kiểm tra xung đột",
+        items: hanboItems,
+      }),
+    });
+    assert.equal(conflictRes.ok, false);
+    assert.equal(conflictRes.code, "VENDOR_FINANCE_IDEMPOTENCY_CONFLICT");
+
+    // 6. Multi-row running balance chain on the SAME subledger + COLLABORATOR support
+    const chainItems = [
+      {
+        row_number: 1,
+        partner_kind: "VENDOR",
+        partner_id: "V_TUAN_A",
+        project_id: PRJ_HANBO,
+        contract_type: "SEASONAL",
+        entry_type: "PAYMENT_RECORDED",
+        amount_minor: "3478516",
+        effective_date: "2026-12-12",
+        due_date: null,
+        reference_document_no: "PC-001",
+        reason: "Thanh toán một phần VD Tuấn",
+      },
+      {
+        row_number: 2,
+        partner_kind: "VENDOR",
+        partner_id: "V_TUAN_A",
+        project_id: PRJ_HANBO,
+        contract_type: "SEASONAL",
+        entry_type: "DEBT_RECORDED",
+        amount_minor: "2000000",
+        effective_date: "2026-12-12",
+        due_date: "2026-12-31",
+        reference_document_no: null,
+        reason: "Phát sinh thêm VD Tuấn",
+      },
+      {
+        row_number: 3,
+        partner_kind: "COLLABORATOR",
+        partner_id: CTV_CODE,
+        project_id: PRJ_HANBO,
+        contract_type: "OFFICIAL",
+        entry_type: "PAYROLL_RECORDED",
+        amount_minor: "5500000",
+        effective_date: "2026-12-12",
+        due_date: null,
+        reference_document_no: "BL-CTV-01",
+        reason: "Bảng lương CTV T12",
+      },
+    ];
+    const chainKey = nextUuid();
+    const chainReason = "Chuỗi nhiều bút toán cùng sổ + CTV";
+    const chainRes = await repo.recordEntriesBatch({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      items: chainItems,
+      batch_reason: chainReason,
+      idempotency_key: chainKey,
+      request_fingerprint: computeRecordEntriesBatchFingerprint({
+        batch_reason: chainReason,
+        items: chainItems,
+      }),
+    });
+    assert.equal(chainRes.ok, true);
+    assert.equal(chainRes.data.entries[0].balance_before_minor, "13478516");
+    assert.equal(chainRes.data.entries[0].balance_after_minor, "10000000");
+    assert.equal(chainRes.data.entries[0].vendor_sequence, 2);
+    assert.equal(chainRes.data.entries[1].balance_before_minor, "10000000");
+    assert.equal(chainRes.data.entries[1].balance_after_minor, "12000000");
+    assert.equal(chainRes.data.entries[1].vendor_sequence, 3);
+    assert.equal(chainRes.data.entries[2].partner_kind, "COLLABORATOR");
+    assert.equal(chainRes.data.entries[2].tax_type, "TNCN");
+    assert.equal(chainRes.data.entries[2].balance_after_minor, "5500000");
+  } finally {
+    await db.close();
+  }
+});

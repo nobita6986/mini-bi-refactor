@@ -887,6 +887,12 @@ export const BI_UNIVERSAL_HOME_MIGRATION_NAME =
 export const BI_UNIVERSAL_HOME_RPC_SIGNATURES = Object.freeze([
   "public.bi_home_get_summary_v1(uuid, uuid)",
 ]);
+export const VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME =
+  "20261211150000_vendor_finance_entries_batch_import.sql";
+export const VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_preview_entries_batch(uuid, uuid, jsonb)",
+  "public.vendor_finance_record_entries_batch(uuid, uuid, jsonb, text, uuid, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
