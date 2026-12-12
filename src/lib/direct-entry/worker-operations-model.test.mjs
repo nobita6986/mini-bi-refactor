@@ -1783,4 +1783,65 @@ test("PR87 Fix #3: isCccdLikeSearchQuery detects 9-12 digit CCCD/CMND inputs and
   );
 });
 
+test("PR #104 Track A/B: canActorFlexibleStatusEdit & sanitized reopen/overlap messages", async () => {
+  const { canActorFlexibleStatusEdit, privilegedEditErrorMessage } = await import(
+    "./worker-operations-model.ts"
+  );
+  const baseRow = { is_project_manager: false, allowed_actions: { direct_edit: true } };
+  assert.equal(canActorFlexibleStatusEdit(null, { ...baseRow, is_project_manager: true }), true);
+  assert.equal(
+    canActorFlexibleStatusEdit(
+      {
+        capabilities: ["entry_admin"],
+        scopes: [{ kind: "all" }],
+        effective_grants: [{ capability: "entry_admin", scope_kind: "ALL", scope_id: null }],
+      },
+      baseRow,
+    ),
+    true,
+  );
+  assert.equal(
+    canActorFlexibleStatusEdit(
+      {
+        capabilities: ["entry_privileged_edit"],
+        scopes: [{ kind: "all" }],
+        effective_grants: [{ capability: "entry_privileged_edit", scope_kind: "ALL", scope_id: null }],
+      },
+      baseRow,
+    ),
+    true,
+  );
+  // Team Leader & own-scoped actors must NOT see flexible OFF -> ON reopen controls
+  assert.equal(
+    canActorFlexibleStatusEdit(
+      {
+        capabilities: ["entry_privileged_edit"],
+        scopes: [{ kind: "team" }],
+        effective_grants: [
+          { capability: "entry_privileged_edit", scope_kind: "CONTEXT_TEAM", scope_id: "t1" },
+        ],
+      },
+      baseRow,
+    ),
+    false,
+  );
+  assert.equal(
+    canActorFlexibleStatusEdit(
+      { capabilities: ["entry_admin"], scopes: [{ kind: "all" }] },
+      { is_project_manager: true, allowed_actions: { direct_edit: false } },
+    ),
+    false,
+  );
+
+  assert.match(
+    privilegedEditErrorMessage(409, "WORKER_CLOSED_EPISODE_OVERLAP"),
+    /trùng với một đợt đã nghỉ việc trước đó/,
+  );
+  assert.match(
+    privilegedEditErrorMessage(400, "WORKER_EDIT_REASON_REQUIRED"),
+    /Vui lòng nhập lý do khi khôi phục/,
+  );
+});
+
+
 

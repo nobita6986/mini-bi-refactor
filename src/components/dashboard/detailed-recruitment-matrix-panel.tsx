@@ -22,10 +22,13 @@ import { formatTimestamp } from "@/lib/format";
 import { formatVnDate } from "@/lib/vn-date-format";
 import {
   ALL_RECRUITERS_TEAM_FILTER,
+  DETAILED_MATRIX_ADS_SOURCE_OPTIONS,
   buildDetailedMatrixTeamDropdownOptions,
   canShowDetailedMatrixCtvBreakdown,
   clampDetailedMatrixZoom,
   computeDetailedMatrixZoomMetrics,
+  normalizeDetailedMatrixAdsSource,
+  type DetailedMatrixAdsSource,
   DETAILED_MATRIX_FIXED_CELL_PAD_X_PX,
   DETAILED_MATRIX_FIXED_CELL_PAD_Y_PX,
   DETAILED_MATRIX_FIXED_FONT_SIZE_PX,
@@ -168,6 +171,7 @@ export function buildDetailedMatrixFilterSignature(data: ReportingData): string 
     a.collaborator ?? "",
     a.employment ?? "",
     a.status ?? "",
+    a.ads_source ?? "",
     a.source ?? "",
   ].join("|");
 }
@@ -179,6 +183,7 @@ export function buildDetailedMatrixUrl(
     teamId?: string;
     provider?: DetailedMatrixProvider;
     collaborator?: string;
+    adsSource?: DetailedMatrixAdsSource;
   },
 ): string {
   const query = new URLSearchParams();
@@ -198,6 +203,10 @@ export function buildDetailedMatrixUrl(
 
   if (a.employment) query.set("employment", a.employment);
   if (a.status) query.set("status", a.status);
+  const adsSource = options?.adsSource
+    ? normalizeDetailedMatrixAdsSource(options.adsSource)
+    : normalizeDetailedMatrixAdsSource(a.ads_source);
+  if (adsSource !== "all") query.set("ads_source", adsSource);
   if (a.source) query.set("source", a.source);
 
   const resolution = options?.resolution ?? "day";
@@ -254,6 +263,17 @@ export function DetailedRecruitmentMatrixPanel({
   const filterSignature = buildDetailedMatrixFilterSignature(data);
   const [selectedProvider, setSelectedProvider] =
     useState<DetailedMatrixProvider>("hrp");
+  const appliedAdsSource = normalizeDetailedMatrixAdsSource(
+    data.applied.ads_source,
+  );
+  const [adsSourceOverride, setAdsSourceOverride] = useState<{
+    applied: DetailedMatrixAdsSource;
+    value: DetailedMatrixAdsSource;
+  } | null>(null);
+  const selectedAdsSource =
+    adsSourceOverride && adsSourceOverride.applied === appliedAdsSource
+      ? adsSourceOverride.value
+      : appliedAdsSource;
   const [resolution, setResolution] = useState<TrendResolution>("day");
   const [selectedTeamId, setSelectedTeamId] = useState<string>(
     ALL_RECRUITERS_TEAM_FILTER,
@@ -279,7 +299,7 @@ export function DetailedRecruitmentMatrixPanel({
   const syncingScrollTimerRef = useRef<number | null>(null);
   const notify = useNotify();
 
-  const requestKey = `${filterSignature}|${selectedProvider}|${resolution}|${selectedTeamId}`;
+  const requestKey = `${filterSignature}|${selectedProvider}|${selectedAdsSource}|${resolution}|${selectedTeamId}`;
 
   const [state, setState] = useState<{
     requestKey: string;
@@ -319,6 +339,7 @@ export function DetailedRecruitmentMatrixPanel({
         resolution,
         teamId: selectedTeamId,
         provider: selectedProvider,
+        adsSource: selectedAdsSource,
       }),
       {
         method: "GET",
@@ -382,6 +403,7 @@ export function DetailedRecruitmentMatrixPanel({
     reloadToken,
     requestKey,
     resolution,
+    selectedAdsSource,
     selectedProvider,
     selectedTeamId,
   ]);
@@ -632,6 +654,29 @@ export function DetailedRecruitmentMatrixPanel({
                         { showCtv: showCtvCounts, provider: selectedProvider },
                       )}
                     </strong>
+                    {typeof effectiveMatrix.grandSelfTotal === "number" &&
+                    typeof effectiveMatrix.grandAdsTotal === "number" ? (
+                      <>
+                        {" · "}
+                        <span className="tabular-nums">
+                          Tự tuyển:{" "}
+                          <strong className="font-mono text-foreground">
+                            {effectiveMatrix.grandSelfTotal}
+                          </strong>
+                        </span>
+                        {" · "}
+                        <span className="tabular-nums text-amber-700">
+                          Từ Ads:{" "}
+                          <strong className="font-mono">
+                            {effectiveMatrix.grandAdsTotal}
+                          </strong>
+                          {(effectiveMatrix.grandZaloAdsTotal ?? 0) > 0 ||
+                          (effectiveMatrix.grandFbAdsTotal ?? 0) > 0
+                            ? ` (Zalo ${effectiveMatrix.grandZaloAdsTotal ?? 0} / FB ${effectiveMatrix.grandFbAdsTotal ?? 0})`
+                            : ""}
+                        </span>
+                      </>
+                    ) : null}
                   </>
                 ) : null}
               </p>
@@ -672,6 +717,34 @@ export function DetailedRecruitmentMatrixPanel({
                   className="min-h-9 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   {DETAILED_MATRIX_PROVIDER_OPTIONS.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="detailed-matrix-ads-source-select"
+                  className="text-xs font-medium whitespace-nowrap text-muted"
+                >
+                  Nguồn Ads
+                </label>
+                <select
+                  id="detailed-matrix-ads-source-select"
+                  data-testid="detailed-matrix-ads-source-select"
+                  aria-label="Nguồn Ads"
+                  value={selectedAdsSource}
+                  onChange={(event) =>
+                    setAdsSourceOverride({
+                      applied: appliedAdsSource,
+                      value: normalizeDetailedMatrixAdsSource(event.target.value),
+                    })
+                  }
+                  className="min-h-9 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  {DETAILED_MATRIX_ADS_SOURCE_OPTIONS.map((opt) => (
                     <option key={opt.key} value={opt.key}>
                       {opt.label}
                     </option>
@@ -932,6 +1005,30 @@ export function DetailedRecruitmentMatrixPanel({
                       <th
                         scope="col"
                         style={{
+                          minWidth: "var(--matrix-total-min-w)",
+                          fontSize: "var(--matrix-font-size)",
+                          padding:
+                            "var(--matrix-cell-py) var(--matrix-cell-px)",
+                        }}
+                        className="border-l border-border bg-surface-muted text-right align-middle font-medium whitespace-nowrap"
+                      >
+                        Tự tuyển
+                      </th>
+                      <th
+                        scope="col"
+                        style={{
+                          minWidth: "96px",
+                          fontSize: "var(--matrix-font-size)",
+                          padding:
+                            "var(--matrix-cell-py) var(--matrix-cell-px)",
+                        }}
+                        className="bg-surface-muted text-right align-middle font-medium text-amber-700 whitespace-nowrap"
+                      >
+                        Từ Ads (Zalo / FB)
+                      </th>
+                      <th
+                        scope="col"
+                        style={{
                           width: "var(--matrix-total-min-w)",
                           minWidth: "var(--matrix-total-min-w)",
                           fontSize: "var(--matrix-font-size)",
@@ -948,7 +1045,7 @@ export function DetailedRecruitmentMatrixPanel({
                     {effectiveMatrix.rows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={3 + effectiveMatrix.buckets.length}
+                          colSpan={5 + effectiveMatrix.buckets.length}
                           className="px-4 py-8 text-center text-sm text-muted"
                         >
                           Không có nhân viên tuyển dụng nào khớp bộ lọc đang chọn.
@@ -1022,6 +1119,30 @@ export function DetailedRecruitmentMatrixPanel({
                             })}
                             <td
                               style={{
+                                minWidth: "var(--matrix-total-min-w)",
+                                fontSize: "var(--matrix-font-size)",
+                                padding:
+                                  "var(--matrix-cell-py) var(--matrix-cell-px)",
+                              }}
+                              className="border-l border-border text-right align-middle tabular-nums text-foreground whitespace-nowrap"
+                            >
+                              {row.selfTotal ?? 0}
+                            </td>
+                            <td
+                              style={{
+                                minWidth: "96px",
+                                fontSize: "var(--matrix-font-size)",
+                                padding:
+                                  "var(--matrix-cell-py) var(--matrix-cell-px)",
+                              }}
+                              className="text-right align-middle tabular-nums text-amber-700 whitespace-nowrap"
+                            >
+                              {(row.adsTotal ?? 0) > 0
+                                ? `${row.adsTotal} (${row.zaloAdsTotal ?? 0}/${row.fbAdsTotal ?? 0})`
+                                : "0"}
+                            </td>
+                            <td
+                              style={{
                                 width: "var(--matrix-total-min-w)",
                                 minWidth: "var(--matrix-total-min-w)",
                                 fontSize: "var(--matrix-font-size)",
@@ -1090,6 +1211,30 @@ export function DetailedRecruitmentMatrixPanel({
                           )}
                         </td>
                       ))}
+                      <td
+                        style={{
+                          minWidth: "var(--matrix-total-min-w)",
+                          fontSize: "var(--matrix-font-size)",
+                          padding:
+                            "var(--matrix-cell-py) var(--matrix-cell-px)",
+                        }}
+                        className="border-l border-border bg-surface-muted text-right align-middle tabular-nums text-foreground whitespace-nowrap"
+                      >
+                        {effectiveMatrix.grandSelfTotal ?? 0}
+                      </td>
+                      <td
+                        style={{
+                          minWidth: "96px",
+                          fontSize: "var(--matrix-font-size)",
+                          padding:
+                            "var(--matrix-cell-py) var(--matrix-cell-px)",
+                        }}
+                        className="bg-surface-muted text-right align-middle tabular-nums text-amber-700 whitespace-nowrap"
+                      >
+                        {(effectiveMatrix.grandAdsTotal ?? 0) > 0
+                          ? `${effectiveMatrix.grandAdsTotal} (${effectiveMatrix.grandZaloAdsTotal ?? 0}/${effectiveMatrix.grandFbAdsTotal ?? 0})`
+                          : "0"}
+                      </td>
                       <td
                         style={{
                           width: "var(--matrix-total-min-w)",

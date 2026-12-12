@@ -180,6 +180,7 @@ export const Network = makeIcon("Network");
 export const Newspaper = makeIcon("Newspaper");
 export const NotebookPen = makeIcon("NotebookPen");
 export const Palette = makeIcon("Palette");
+export const PenLine = makeIcon("PenLine");
 export const Phone = makeIcon("Phone");
 export const PhoneCall = makeIcon("PhoneCall");
 export const Pin = makeIcon("Pin");

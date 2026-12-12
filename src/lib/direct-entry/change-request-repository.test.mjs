@@ -204,4 +204,22 @@ test("transport failures are sanitized and never leak raw detail", async () => {
     }),
     { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" },
   );
+
+  for (const error of [
+    { code: "23P01", message: "worker_closed_episode_overlap" },
+    { code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  ]) {
+    assert.equal(classifyChangeRequestError(error), "conflict");
+    const closedOverlapRepo = createChangeRequestRepository(async () => ({ data: null, error }));
+    assert.deepEqual(
+      await closedOverlapRepo.approveChangeRequest({
+        ...actor,
+        request_id: requestId,
+        expected_version: 2,
+        reason: "Approve closed overlap",
+        idempotency_key: `k-ov-${error.code}`,
+      }),
+      { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
+    );
+  }
 });

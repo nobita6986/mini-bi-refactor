@@ -55,7 +55,7 @@ export const WORKER_EXPORT_ROW_KEYS = [
 export const WORKER_EXPORT_OK_KEYS = ["status", "rows"] as const;
 export const WORKER_EXPORT_TOO_MANY_KEYS = ["status", "limit"] as const;
 
-/** 24 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
+/** 26 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
 export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   header: string;
   key:
@@ -63,7 +63,9 @@ export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
     | "worker_code"
     | "collaborator_display_name"
     | "worker_login_account_status"
-    | "gender";
+    | "gender"
+    | "is_ads_lead"
+    | "ads_source_channel";
   text: boolean;
 }> = Object.freeze([
   { header: "Mã NLĐ", key: "worker_code", text: true },
@@ -90,7 +92,12 @@ export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   { header: "Ghi chú thanh toán", key: "payment_note", text: true },
   { header: "Ghi chú", key: "general_note", text: true },
   { header: "Giới tính", key: "gender", text: true },
+  { header: "Nguồn Ads", key: "is_ads_lead", text: true },
+  { header: "Kênh Ads", key: "ads_source_channel", text: true },
 ]);
+
+export const WORKER_EXPORT_ADS_SOURCE_CHANNELS = ["ZALO_OA", "FACEBOOK"] as const;
+export type WorkerExportAdsSourceChannel = (typeof WORKER_EXPORT_ADS_SOURCE_CHANNELS)[number];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PROJECT_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
@@ -230,6 +237,8 @@ export type WorkerExportRow = {
   payment_note: string | null;
   general_note: string | null;
   gender?: WorkerExportGender | null;
+  is_ads_lead?: boolean | null;
+  ads_source_channel?: WorkerExportAdsSourceChannel | null;
 };
 
 export type WorkerExportEnvelope =
@@ -242,6 +251,8 @@ const WORKER_EXPORT_OPTIONAL_ROW_KEYS = [
   "collaborator_display_name",
   "worker_login_account_status",
   "gender",
+  "is_ads_lead",
+  "ads_source_channel",
 ] as const;
 
 export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
@@ -263,6 +274,15 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
   if (Object.hasOwn(value, "gender") && value.gender !== null &&
       (typeof value.gender !== "string" ||
        !(WORKER_EXPORT_GENDERS as readonly string[]).includes(value.gender))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "is_ads_lead") && value.is_ads_lead !== null &&
+      typeof value.is_ads_lead !== "boolean") {
+    return null;
+  }
+  if (Object.hasOwn(value, "ads_source_channel") && value.ads_source_channel !== null &&
+      (typeof value.ads_source_channel !== "string" ||
+       !(WORKER_EXPORT_ADS_SOURCE_CHANNELS as readonly string[]).includes(value.ads_source_channel))) {
     return null;
   }
   if (!isNullableText(value.employee_code, 64)) return null;
@@ -339,6 +359,12 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
     general_note: value.general_note,
     ...(Object.hasOwn(value, "gender")
       ? { gender: value.gender as WorkerExportGender | null }
+      : {}),
+    ...(Object.hasOwn(value, "is_ads_lead")
+      ? { is_ads_lead: value.is_ads_lead as boolean | null }
+      : {}),
+    ...(Object.hasOwn(value, "ads_source_channel")
+      ? { ads_source_channel: value.ads_source_channel as WorkerExportAdsSourceChannel | null }
       : {}),
   };
 }

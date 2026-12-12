@@ -1396,6 +1396,8 @@ test("10. SQL error classifier maps every Phase 2 SQLSTATE/message token without
     [{ code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" }, 409, "WORKER_IDENTITY_REVIEW_REQUIRED"],
     [{ code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }, 409, "WORKER_CCCD_LOCKED_BY_ACCOUNT"],
     [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, 409, "WORKER_DUPLICATE_EPISODE"],
+    [{ code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" }, 409, "WORKER_CLOSED_EPISODE_OVERLAP"],
+    [{ code: "23P01", message: "worker_closed_episode_overlap" }, 409, "WORKER_CLOSED_EPISODE_OVERLAP"],
     [{ code: "23505", message: "WORKER_IDENTITY_DUPLICATE_CCCD" }, 409, "WORKER_IDENTITY_DUPLICATE_CCCD"],
     [{ code: "22023", message: "idempotency key reused with different input" }, 409, "IDEMPOTENCY_CONFLICT"],
     [{ code: "22023", message: "WORKER_NATIONAL_ID_INVALID" }, 400, "WORKER_NATIONAL_ID_INVALID"],

@@ -75,6 +75,7 @@ import {
   WORKER_PROPOSE_TARGET_LABELS,
   WORKER_PROVIDER_TYPES,
   applyPage,
+  canActorFlexibleStatusEdit,
   canSelectQuickOffboardingWorker,
   buildDirectEditEntryFieldProposal,
   buildDirectEditPaymentPatch,
@@ -408,6 +409,7 @@ export function WorkerOperations({
   const [cccdSearch, setCccdSearch] = useState<DirectoryCccdSearchState>({ status: "idle" });
   const [cccdSearchRetryTick, setCccdSearchRetryTick] = useState(0);
   const [directOffboardRow, setDirectOffboardRow] = useState<WorkerDirectoryRow | null>(null);
+  const [directReopenRow, setDirectReopenRow] = useState<WorkerDirectoryRow | null>(null);
   const propDeepLinkSignature = [
     initialPageTab ?? "",
     initialScope ?? "",
@@ -431,6 +433,7 @@ export function WorkerOperations({
   });
   const pageTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const directOffboardOpenerRef = useRef<HTMLElement | null>(null);
+  const directReopenOpenerRef = useRef<HTMLElement | null>(null);
   const intakeConfirmationFilterId = useId();
   const [filterCatalogState, setFilterCatalogState] =
     useState<"loading" | "ready" | "denied" | "unavailable">(
@@ -2319,6 +2322,7 @@ export function WorkerOperations({
         {!cccdSearchBlocksDirectory && workerPage !== null && workerPage.state === "ready" ? (
           <>
             <WorkerTable rows={workerPage.items}
+              actor={actor}
               focusedEntryId={(filters.entryId ?? "").trim()}
               workerPortalEnabled={workerPortalEnabled}
               onAccountProvisioned={markAccountProvisioned}
@@ -2332,6 +2336,10 @@ export function WorkerOperations({
               onDirectOffboard={(row, opener) => {
                 directOffboardOpenerRef.current = opener;
                 setDirectOffboardRow(row);
+              }}
+              onDirectReopen={(row, opener) => {
+                directReopenOpenerRef.current = opener;
+                setDirectReopenRow(row);
               }}
               loanDecisionBusyEntryId={loanDecisionBusyEntryId}
               canDecideTemporaryLoanAsAdmin={
@@ -2413,6 +2421,7 @@ export function WorkerOperations({
         key={drawerRow === null ? "none" : drawerRow.entry_id + ":" + drawerMode}
         row={drawerRow}
         mode={drawerMode}
+        actor={actor}
         canUploadDocuments={canUploadDocuments}
         openerRef={drawerOpenerRef}
         catalogDenied={filterCatalogState === "denied"}
@@ -2510,6 +2519,29 @@ export function WorkerOperations({
         }}
         onReloadRequested={() => {
           setDirectOffboardRow(null);
+          void reload();
+        }}
+      />
+      <DirectReopenDialog
+        key={directReopenRow === null ? "reopen-none" : directReopenRow.entry_id + ":" + directReopenRow.entry_version}
+        row={directReopenRow}
+        today={today}
+        openerRef={directReopenOpenerRef}
+        onOpenChange={(open) => { if (!open) setDirectReopenRow(null); }}
+        onDone={(doneMessage) => {
+          setDirectReopenRow(null);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+          }
+          void reload();
+          notify.success({ title: doneMessage, dedupeKey: "worker-direct-reopen-done" });
+        }}
+        onConflict={() => {
+          setConflict(WORKER_CONFLICT_MESSAGE);
+          notify.warning({ title: WORKER_CONFLICT_MESSAGE, dedupeKey: "worker-conflict" });
+        }}
+        onReloadRequested={() => {
+          setDirectReopenRow(null);
           void reload();
         }}
       />
@@ -2649,11 +2681,12 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 }
 
 function WorkerTable({
-  rows, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
-  onDirectOffboard, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
+  rows, actor, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
+  onDirectOffboard, onDirectReopen, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
   loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision,
 }: {
   rows: readonly WorkerDirectoryDisplayRow[];
+  actor?: WorkerOperationsActor | null;
   focusedEntryId: string;
   workerPortalEnabled: boolean;
   onAccountProvisioned: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
@@ -2665,6 +2698,7 @@ function WorkerTable({
   selectedQuickOffboardingIds: ReadonlySet<string>;
   onToggleQuickOffboarding: (entryId: string) => void;
   onDirectOffboard: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
+  onDirectReopen?: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   /** W2S1: mo dialog chi tiet dung chung; `allowed_actions.view` luon true theo server. */
   onViewDetail: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   /** P2.5-HF-R5A: nhan kem nut da bam de tra focus khi dong drawer. */
@@ -2705,6 +2739,8 @@ function WorkerTable({
             const canQuickOffboard = canSelectQuickOffboardingWorker(row);
             const canDirectOffboard = canDirectEdit &&
               (row.employment_status === "ON" || row.employment_status === "UNCONFIRMED");
+            const canDirectReopen =
+              row.employment_status === "OFF" && canActorFlexibleStatusEdit(actor, row);
             const isAlreadyOff = canDirectEdit && row.employment_status === "OFF";
             const isFocused = focusedEntryId !== "" && row.entry_id === focusedEntryId;
             const isActivePendingConfirmation =
@@ -2914,6 +2950,15 @@ function WorkerTable({
                               ? "Kết thúc tăng cường"
                               : "Cho nghỉ"}
                           </button>
+                        ) : canDirectReopen ? (
+                          <button
+                            type="button"
+                            data-testid="worker-row-reopen-btn"
+                            className={rowSoftBtn}
+                            onClick={(event) => onDirectReopen?.(row, event.currentTarget)}
+                          >
+                            Khôi phục làm việc
+                          </button>
                         ) : isAlreadyOff ? (
                           <button
                             type="button"
@@ -3067,11 +3112,12 @@ async function fetchBaseline(entryId: string): Promise<EntryBaseline | null> {
 }
 
 function ProposeDrawer({
-  row, mode, canUploadDocuments = false, openerRef, catalogDenied, catalogFor, ensureCatalog,
+  row, mode, actor, canUploadDocuments = false, openerRef, catalogDenied, catalogFor, ensureCatalog,
   onOpenChange, onSyncSuccess, onDone, onConflict,
 }: {
   row: WorkerDirectoryRow | null;
   mode: "proposal" | "correction";
+  actor?: WorkerOperationsActor | null;
   canUploadDocuments?: boolean;
   openerRef: { current: HTMLElement | null };
   /** True khi catalog bi tu choi (403) — gap #2 da biet; copy phai la gioi han quyen, khong phai loi. */
@@ -3287,6 +3333,11 @@ function ProposeDrawer({
           patch.payment = paymentBuilt.proposal;
         }
         if (targetStatus !== "") {
+          if (baseline.status === "OFF" && actionReason === null) {
+            setMessage("Vui lòng nhập lý do khi khôi phục hoặc chỉnh sửa trạng thái nghỉ việc.");
+            return;
+          }
+          const allowFlexible = canActorFlexibleStatusEdit(actor, row);
           const status = buildWorkStatusProposal({
             baseline: baseline.status === null ? null : {
               status: baseline.status, effective_date: baseline.effectiveDate ?? row.first_work_date,
@@ -3296,6 +3347,8 @@ function ProposeDrawer({
               ? (baseline.effectiveDate ?? row.first_work_date) : effectiveDate,
             leaveReason,
             today,
+            firstWorkDate: baseline.firstWorkDate,
+            allowFlexibleReopen: allowFlexible,
           });
           if (!status.ok) { setMessage(proposalErrorMessage(status.code)); return; }
           patch.employment_status = status.proposal;
@@ -4052,15 +4105,21 @@ function ProposeDrawer({
                       <option value="">
                         {mode === "correction" ? "Giữ nguyên trạng thái" : "Chọn trạng thái"}
                       </option>
-                      {allowedWorkStatusTargets(baseline?.status ?? null).map((status) => (
-                        <option key={status} value={status}>{workerStatusLabel(status)}</option>
-                      ))}
+                      {mode === "correction" && canActorFlexibleStatusEdit(actor, row)
+                        ? allowedWorkStatusTargets(baseline?.status ?? null, { allowFlexibleReopen: true }).map((status) => (
+                            <option key={status} value={status}>{workerStatusLabel(status)}</option>
+                          ))
+                        : <>{allowedWorkStatusTargets(baseline?.status ?? null).map((status) => (
+                            <option key={status} value={status}>{workerStatusLabel(status)}</option>
+                          ))}</>}
                     </select>
                   </div>
                   {targetStatus !== "" ? <div className="flex flex-col gap-1.5">
                     <label htmlFor="worker-effective-date" className="text-sm font-medium">Ngày hiệu lực</label>
                     <VnDateField id="worker-effective-date" className={inputClass}
-                      min={baseline?.effectiveDate ?? row?.first_work_date ?? undefined}
+                      min={(mode === "correction" && canActorFlexibleStatusEdit(actor, row)
+                        ? (baseline?.firstWorkDate ?? row?.first_work_date)
+                        : (baseline?.effectiveDate ?? row?.first_work_date)) ?? undefined}
                       max={today} value={effectiveDate}
                       disabled={loading || baseline === null}
                       onChange={(iso) => setEffectiveDate(iso)} />
@@ -4132,10 +4191,15 @@ function ProposeDrawer({
 
               <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface p-4 shadow-[var(--shadow-card)]">
                 <label htmlFor={reasonId} className="text-sm font-medium text-navy">
-                  {mode === "correction" ? "Lý do chỉnh sửa (không bắt buộc)" : "Lý do đề xuất (không bắt buộc)"}
+                  {mode === "correction" && baseline?.status === "OFF" && targetStatus !== ""
+                    ? "Lý do khôi phục / chỉnh sửa trạng thái (bắt buộc)"
+                    : mode === "correction"
+                      ? "Lý do chỉnh sửa (không bắt buộc)"
+                      : "Lý do đề xuất (không bắt buộc)"}
                 </label>
                 <textarea id={reasonId}
                   maxLength={mode === "correction" ? 1000 : 4000}
+                  aria-required={mode === "correction" && baseline?.status === "OFF" && targetStatus !== "" ? "true" : undefined}
                   className="min-h-24 w-full rounded-md border border-border bg-surface-muted p-3 text-sm
                     text-foreground outline-none focus:bg-surface focus-visible:ring-2 focus-visible:ring-ring/40"
                   value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -5214,6 +5278,285 @@ function DirectOffboardDialog({
                     : isTemporaryLoan
                       ? "Xác nhận kết thúc tăng cường"
                       : "Xác nhận cho nghỉ"}
+                </button>
+              </footer>
+            </form>
+          ) : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function DirectReopenDialog({
+  row,
+  today,
+  openerRef,
+  onOpenChange,
+  onDone,
+  onConflict,
+  onReloadRequested,
+}: {
+  row: WorkerDirectoryRow | null;
+  today: string;
+  openerRef: { current: HTMLElement | null };
+  onOpenChange: (open: boolean) => void;
+  onDone: (doneMessage: string) => void;
+  onConflict: () => void;
+  onReloadRequested: () => void;
+}) {
+  const statusId = useId();
+  const dateId = useId();
+  const reasonId = useId();
+  const [targetStatus, setTargetStatus] = useState<"ON" | "UNCONFIRMED">("ON");
+  const [effectiveDate, setEffectiveDate] = useState(today);
+  const [reopenReason, setReopenReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [hasVersionConflict, setHasVersionConflict] = useState(false);
+  const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  async function submit(): Promise<void> {
+    if (row === null || busy) return;
+    const trimmedReason = reopenReason.trim();
+    if (trimmedReason.length === 0) {
+      setErrorText("Vui lòng nhập lý do khôi phục trạng thái làm việc.");
+      return;
+    }
+    if (trimmedReason.length > DIRECT_OFFBOARD_REASON_MAX) {
+      setErrorText("Lý do khôi phục không được vượt quá 1.000 ký tự.");
+      return;
+    }
+    const built = buildWorkStatusProposal({
+      baseline:
+        row.employment_status === null
+          ? null
+          : { status: row.employment_status, effective_date: row.first_work_date },
+      status: targetStatus,
+      effectiveDate,
+      leaveReason: "",
+      today,
+      firstWorkDate: row.first_work_date,
+      allowFlexibleReopen: true,
+    });
+    if (!built.ok) {
+      setErrorText(proposalErrorMessage(built.code));
+      return;
+    }
+    const fingerprint = [
+      row.entry_id,
+      String(row.entry_version),
+      targetStatus,
+      effectiveDate,
+      trimmedReason,
+    ].join("|");
+    if (idempotencyRef.current?.fingerprint !== fingerprint) {
+      idempotencyRef.current = { fingerprint, key: makeStableKey() };
+    }
+    const requestKey = idempotencyRef.current.key;
+    const payloadText = JSON.stringify({
+      expected_entry_version: row.entry_version,
+      patch: { employment_status: built.proposal },
+      reason: trimmedReason,
+    });
+
+    setBusy(true);
+    setErrorText(null);
+    setHasVersionConflict(false);
+    try {
+      const response = await fetch(
+        API + "/entries/" + encodeURIComponent(row.entry_id) + "/privileged-edit",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": requestKey,
+          },
+          credentials: "same-origin",
+          body: payloadText,
+        },
+      );
+      const payload = await readJson(response);
+      setBusy(false);
+      if (response.status === 200) {
+        onDone(
+          `Đã khôi phục trạng thái ${workerStatusLabel(targetStatus)} cho ${row.display_name}.`,
+        );
+        return;
+      }
+      const errorCode =
+        typeof payload === "object" &&
+        payload !== null &&
+        typeof (payload as { code?: unknown }).code === "string"
+          ? (payload as { code: string }).code
+          : undefined;
+      if (response.status === 409 && (errorCode === undefined || errorCode === "VERSION_CONFLICT")) {
+        setHasVersionConflict(true);
+        setErrorText(WORKER_CONFLICT_MESSAGE);
+        onConflict();
+        return;
+      }
+      setErrorText(privilegedEditErrorMessage(response.status, errorCode));
+    } catch {
+      setBusy(false);
+      setErrorText(
+        "Mất kết nối khi khôi phục trạng thái. Bạn có thể bấm Xác nhận khôi phục lại an toàn (không bị ghi trùng).",
+      );
+    }
+  }
+
+  return (
+    <Dialog.Root
+      open={row !== null}
+      onOpenChange={(next) => {
+        if (!next && !busy) onOpenChange(false);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay
+          className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-[7px]"
+          data-ui-overlay-motion="true"
+        />
+        <Dialog.Content
+          data-testid="worker-direct-reopen-dialog"
+          data-ui-dialog-motion="true"
+          onCloseAutoFocus={(event) => {
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              event.preventDefault();
+              opener.focus();
+            }
+          }}
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface text-foreground shadow-[var(--shadow-dialog)] outline-none"
+        >
+          {row ? (
+            <form
+              className="flex min-h-0 w-full flex-col"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-4 py-4 sm:px-5">
+                <div>
+                  <Dialog.Title className="text-lg font-semibold text-navy">
+                    Khôi phục làm việc — {row.display_name}
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs text-muted">
+                    {row.worker_code ? `${row.worker_code} · ` : ""}
+                    {row.employee_code} · {row.project_display}
+                  </Dialog.Description>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng xác nhận khôi phục"
+                  disabled={busy}
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-lg text-muted hover:bg-muted/10"
+                  onClick={() => onOpenChange(false)}
+                >
+                  ×
+                </button>
+              </header>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4 sm:px-5">
+                <p className={infoClass} role="status">
+                  Cập nhật trực tiếp trên đợt làm việc hiện có và không tạo đợt tuyển dụng mới.
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={statusId} className="text-sm font-medium text-navy">
+                    Trạng thái khôi phục
+                  </label>
+                  <select
+                    id={statusId}
+                    data-testid="direct-reopen-target-status"
+                    className={inputClass}
+                    value={targetStatus}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setTargetStatus(event.target.value as "ON" | "UNCONFIRMED");
+                      setErrorText(null);
+                    }}
+                  >
+                    <option value="ON">{workerStatusLabel("ON")}</option>
+                    <option value="UNCONFIRMED">{workerStatusLabel("UNCONFIRMED")}</option>
+                  </select>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={dateId} className="text-sm font-medium text-navy">
+                    Ngày hiệu lực
+                  </label>
+                  <VnDateField
+                    id={dateId}
+                    data-testid="direct-reopen-effective-date"
+                    className={inputClass}
+                    min={row.first_work_date}
+                    max={today}
+                    value={effectiveDate}
+                    disabled={busy}
+                    onChange={(iso) => {
+                      setEffectiveDate(iso);
+                      setErrorText(null);
+                    }}
+                  />
+                  <span className="text-xs text-muted">
+                    Từ ngày bắt đầu đợt ({formatVnDate(row.first_work_date)}) đến hôm nay ({formatVnDate(today)}).
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={reasonId} className="text-sm font-medium text-navy">
+                    Lý do khôi phục (bắt buộc)
+                  </label>
+                  <textarea
+                    id={reasonId}
+                    data-testid="direct-reopen-reason"
+                    maxLength={DIRECT_OFFBOARD_REASON_MAX}
+                    required
+                    aria-required="true"
+                    disabled={busy}
+                    placeholder="Ví dụ: Nhập nhầm trạng thái nghỉ việc / NLĐ tiếp tục làm việc tại dự án"
+                    className="min-h-20 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
+                    value={reopenReason}
+                    onChange={(event) => {
+                      setReopenReason(event.target.value);
+                      setErrorText(null);
+                    }}
+                  />
+                </div>
+                {errorText ? (
+                  <div role="alert" data-testid="direct-reopen-error" className={"flex flex-col gap-2 " + errorClass}>
+                    <span>{errorText}</span>
+                    {hasVersionConflict ? (
+                      <button
+                        type="button"
+                        data-testid="direct-reopen-reload-btn"
+                        className={buttonClass}
+                        onClick={onReloadRequested}
+                      >
+                        Tải lại dữ liệu
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <footer className={styles.dialogFooterSticky}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  disabled={busy}
+                  onClick={() => onOpenChange(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  data-testid="direct-reopen-confirm-btn"
+                  className={primaryClass}
+                  disabled={busy || effectiveDate === "" || reopenReason.trim() === ""}
+                  aria-busy={busy}
+                >
+                  {busy ? "Đang khôi phục…" : "Xác nhận khôi phục"}
                 </button>
               </footer>
             </form>

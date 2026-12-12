@@ -115,6 +115,15 @@ function classifyReviewError(error: { code?: string; message?: string }): {
     }
     return { kind: "conflict" };
   }
+  if (error.code === "23P01") {
+    if (
+      error.message === "worker_closed_episode_overlap" ||
+      error.message === "WORKER_CLOSED_EPISODE_OVERLAP"
+    ) {
+      return { kind: "conflict", error_code: "WORKER_CLOSED_EPISODE_OVERLAP" };
+    }
+    return { kind: "conflict" };
+  }
   if (error.code === "40001") return { kind: "conflict" };
   if (error.code === "23505") {
     if (error.message === "worker_active_episode_exists") {

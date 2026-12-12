@@ -26,10 +26,24 @@ const DATE_EXPORT_KEYS = new Set<string>([
   "leave_date",
 ]);
 
+function adsLeadUiLabel(value: unknown): string {
+  if (value === true) return "Có";
+  if (value === false) return "Không";
+  return "";
+}
+
+function adsChannelUiLabel(value: unknown): string {
+  if (value === "ZALO_OA") return "Zalo OA";
+  if (value === "FACEBOOK") return "Facebook";
+  return "";
+}
+
 function cellText(row: WorkerExportRow, key: (typeof WORKER_EXPORT_COLUMNS)[number]["key"]): string {
   const value = row[key];
-  if (key === "gender") return genderUiLabel(value);
-  if (DATE_EXPORT_KEYS.has(key)) return formatVnDateOrEmpty(value);
+  if (key === "gender") return genderUiLabel(row.gender);
+  if (key === "is_ads_lead") return adsLeadUiLabel(row.is_ads_lead);
+  if (key === "ads_source_channel") return adsChannelUiLabel(row.ads_source_channel);
+  if (DATE_EXPORT_KEYS.has(key)) return formatVnDateOrEmpty(typeof value === "string" ? value : null);
   return value === null || value === undefined ? "" : String(value);
 }
 

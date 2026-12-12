@@ -846,11 +846,41 @@ describe("Reporting Overview RPC (PG18 Integration)", () => {
       chDirect.kpi.hired_in_period_count + chCtv.kpi.hired_in_period_count + chVendor.kpi.hired_in_period_count,
       6,
     );
+    assert.deepEqual(chDirect.breakdowns.by_channel, [
+      {
+        key: "hrp_direct",
+        display: "HRP Trực tiếp",
+        count: 4,
+        self_count: 4,
+        ads_count: 0,
+        ads_zalo_oa_count: 0,
+        ads_facebook_count: 0,
+        share_pct: 100,
+      },
+    ]);
     assert.deepEqual(chCtv.breakdowns.by_channel, [
-      { key: "hrp_ctv", display: "HRP CTV", count: 1, share_pct: 100 },
+      {
+        key: "hrp_ctv",
+        display: "HRP CTV",
+        count: 1,
+        self_count: 0,
+        ads_count: 0,
+        ads_zalo_oa_count: 0,
+        ads_facebook_count: 0,
+        share_pct: 100,
+      },
     ]);
     assert.deepEqual(chVendor.breakdowns.by_channel, [
-      { key: "vendor", display: "Vendor", count: 1, share_pct: 100 },
+      {
+        key: "vendor",
+        display: "Vendor",
+        count: 1,
+        self_count: 0,
+        ads_count: 0,
+        ads_zalo_oa_count: 0,
+        ads_facebook_count: 0,
+        share_pct: 100,
+      },
     ]);
   });
 

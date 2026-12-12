@@ -44,19 +44,45 @@ async function reload(bytes) {
   return { excel, sheet: workbook.getWorksheet("Người lao động") };
 }
 
-test("the workbook has exactly the 24 headers in order with separate Mã NLĐ and Mã nhân viên", async () => {
+test("the workbook has exactly the 26 headers in order with separate Mã NLĐ, Mã nhân viên, Nguồn Ads, and Kênh Ads", async () => {
   const { sheet } = await reload(await buildWorkerExportXlsx([row({ worker_code: "NLD-0000001" })]));
   const header = sheet.getRow(1);
   assert.deepEqual(
     WORKER_EXPORT_COLUMNS.map((_, index) => header.getCell(index + 1).value),
     WORKER_EXPORT_COLUMNS.map((column) => column.header));
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 26);
   assert.equal(header.getCell(1).value, "Mã NLĐ");
   assert.equal(header.getCell(2).value, "Mã nhân viên");
   assert.equal(header.getCell(15).value, "Tài khoản đăng nhập");
   assert.equal(header.getCell(24).value, "Giới tính");
+  assert.equal(header.getCell(25).value, "Nguồn Ads");
+  assert.equal(header.getCell(26).value, "Kênh Ads");
   assert.equal(sheet.getRow(2).getCell(1).value, "NLD-0000001");
   assert.equal(sheet.getRow(2).getCell(2).value, "hrp-2026-300001");
+});
+
+test("exports Nguồn Ads (Có/Không) and Kênh Ads (Zalo OA / Facebook / empty) as literal text", async () => {
+  const { sheet } = await reload(await buildWorkerExportXlsx([
+    row({ is_ads_lead: true, ads_source_channel: "ZALO_OA" }),
+    row({ is_ads_lead: true, ads_source_channel: "FACEBOOK" }),
+    row({ is_ads_lead: false, ads_source_channel: null }),
+    row(),
+  ]));
+  const adsFlagIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "is_ads_lead") + 1;
+  const adsChIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "ads_source_channel") + 1;
+  assert.equal(adsFlagIndex, 25);
+  assert.equal(adsChIndex, 26);
+  assert.equal(sheet.getRow(2).getCell(adsFlagIndex).value, "Có");
+  assert.equal(sheet.getRow(2).getCell(adsChIndex).value, "Zalo OA");
+  assert.equal(sheet.getRow(3).getCell(adsFlagIndex).value, "Có");
+  assert.equal(sheet.getRow(3).getCell(adsChIndex).value, "Facebook");
+  assert.equal(sheet.getRow(4).getCell(adsFlagIndex).value, "Không");
+  const r4Ch = sheet.getRow(4).getCell(adsChIndex).value;
+  assert.ok(r4Ch === null || r4Ch === "");
+  const r5Flag = sheet.getRow(5).getCell(adsFlagIndex).value;
+  assert.ok(r5Flag === null || r5Flag === "");
+  assert.equal(sheet.getRow(2).getCell(adsFlagIndex).numFmt, "@");
+  assert.equal(sheet.getRow(2).getCell(adsChIndex).numFmt, "@");
 });
 
 test("exports the 3 worker_login_account_status values as literal text", async () => {

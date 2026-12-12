@@ -206,6 +206,8 @@ const HEADER_ALIASES: Readonly<Record<WorkerBatchColumnKey, readonly string[]>> 
     "Team",
     "Tài khoản đăng nhập",
     "Ghi chú thanh toán",
+    "Nguồn Ads",
+    "Kênh Ads",
   ],
 });
 

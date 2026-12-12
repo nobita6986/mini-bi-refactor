@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Clock, X } from "lucide-react";
+import { Check, Clock, PenLine, X } from "lucide-react";
 import { Popover } from "radix-ui";
 
 import {
@@ -291,6 +291,7 @@ export function CrmQuickLogPopover({
           className={triggerClassName}
           onClick={(e) => e.stopPropagation()}
         >
+          <PenLine className="h-3 w-3 shrink-0" aria-hidden />
           <span>{triggerLabel}</span>
         </Button>
       </Popover.Trigger>

@@ -25,6 +25,29 @@ import { P2_W04A_DIRECT_ENTRY_SOURCE_ID } from "./p2-w04a-cutover.ts";
 
 export const ALL_RECRUITERS_TEAM_FILTER = "all";
 
+export type DetailedMatrixAdsSource = "all" | "non_ads" | "ads" | "zalo_ads" | "fb_ads";
+
+export const DETAILED_MATRIX_ADS_SOURCE_OPTIONS: readonly {
+  key: DetailedMatrixAdsSource;
+  label: string;
+}[] = [
+  { key: "all", label: "Tất cả nguồn" },
+  { key: "non_ads", label: "Tự tuyển (Ngoài Ads)" },
+  { key: "ads", label: "Từ Ads (Zalo / FB)" },
+  { key: "zalo_ads", label: "Ads · Zalo OA" },
+  { key: "fb_ads", label: "Ads · Fanpage Facebook" },
+];
+
+export function normalizeDetailedMatrixAdsSource(
+  raw: string | null | undefined,
+): DetailedMatrixAdsSource {
+  const val = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (val === "non_ads" || val === "ads" || val === "zalo_ads" || val === "fb_ads") {
+    return val;
+  }
+  return "all";
+}
+
 export const DETAILED_MATRIX_ZOOM_MIN = 70;
 export const DETAILED_MATRIX_ZOOM_MAX = 130;
 export const DETAILED_MATRIX_ZOOM_STEP = 10;
@@ -98,8 +121,13 @@ export type DetailedMatrixRecruiterRow = {
   workMonths: number | null;
   counts: number[];
   ctvCounts: number[];
+  adsCounts: number[];
   total: number;
   ctvTotal: number;
+  adsTotal: number;
+  selfTotal: number;
+  zaloAdsTotal: number;
+  fbAdsTotal: number;
 };
 
 export type DetailedRecruitmentMatrixReport = {
@@ -113,8 +141,13 @@ export type DetailedRecruitmentMatrixReport = {
   rows: DetailedMatrixRecruiterRow[];
   columnTotals: number[];
   columnCtvTotals: number[];
+  columnAdsTotals: number[];
   grandTotal: number;
   grandCtvTotal: number;
+  grandAdsTotal: number;
+  grandSelfTotal: number;
+  grandZaloAdsTotal: number;
+  grandFbAdsTotal: number;
 };
 
 function normalizeKey(value: string | null | undefined): string {
@@ -437,10 +470,13 @@ export function buildDetailedRecruitmentMatrix(input: {
       ? input.teamId.trim()
       : ALL_RECRUITERS_TEAM_FILTER;
 
-  // 1. Single-pass filter and accumulation of total & CTV counts by (recruiter_key, business_date).
+  // 1. Single-pass filter and accumulation of total, self, CTV, and Ads counts by (recruiter_key, business_date).
   const factsByRecruiterAndDate = new Map<
     string,
-    Map<string, { total: number; ctv: number }>
+    Map<
+      string,
+      { total: number; self: number; ctv: number; ads: number; zaloAds: number; fbAds: number }
+    >
   >();
   const displayCountsByRecruiterKey = new Map<string, Map<string, number>>();
   const matchedFactByDate: Record<string, number> = {};
@@ -452,8 +488,17 @@ export function buildDetailedRecruitmentMatrix(input: {
     matchedFactByDate[row.business_date] =
       (matchedFactByDate[row.business_date] ?? 0) + row.recruited_count;
 
-    const ctvIncrement =
-      resolveFactRecruitmentChannel(row) === "hrp_ctv" ? row.recruited_count : 0;
+    const channel = resolveFactRecruitmentChannel(row);
+    const isHrpDirect = channel === "hrp_direct";
+    const ctvIncrement = channel === "hrp_ctv" ? row.recruited_count : 0;
+    const isHrpAds = isHrpDirect && row.is_ads_lead === true;
+    const selfIncrement =
+      isHrpDirect && row.is_ads_lead !== true ? row.recruited_count : 0;
+    const adsIncrement = isHrpAds ? row.recruited_count : 0;
+    const zaloAdsIncrement =
+      isHrpAds && row.ads_source_channel === "ZALO_OA" ? row.recruited_count : 0;
+    const fbAdsIncrement =
+      isHrpAds && row.ads_source_channel === "FACEBOOK" ? row.recruited_count : 0;
 
     const rKey = row.recruiter_key;
     let dispMap = displayCountsByRecruiterKey.get(rKey);
@@ -468,17 +513,25 @@ export function buildDetailedRecruitmentMatrix(input: {
 
     let dateMap = factsByRecruiterAndDate.get(rKey);
     if (!dateMap) {
-      dateMap = new Map<string, { total: number; ctv: number }>();
+      dateMap = new Map();
       factsByRecruiterAndDate.set(rKey, dateMap);
     }
     const existing = dateMap.get(row.business_date);
     if (existing) {
       existing.total += row.recruited_count;
+      existing.self += selfIncrement;
       existing.ctv += ctvIncrement;
+      existing.ads += adsIncrement;
+      existing.zaloAds += zaloAdsIncrement;
+      existing.fbAds += fbAdsIncrement;
     } else {
       dateMap.set(row.business_date, {
         total: row.recruited_count,
+        self: selfIncrement,
         ctv: ctvIncrement,
+        ads: adsIncrement,
+        zaloAds: zaloAdsIncrement,
+        fbAds: fbAdsIncrement,
       });
     }
   }
@@ -544,26 +597,80 @@ export function buildDetailedRecruitmentMatrix(input: {
   function computeBucketCounts(
     recruiterKey: string,
     consumeFacts: boolean,
-  ): { counts: number[]; ctvCounts: number[]; total: number; ctvTotal: number } {
+  ): {
+    counts: number[];
+    ctvCounts: number[];
+    adsCounts: number[];
+    total: number;
+    ctvTotal: number;
+    adsTotal: number;
+    selfTotal: number;
+    zaloAdsTotal: number;
+    fbAdsTotal: number;
+  } {
     const counts = new Array<number>(baseBuckets.length).fill(0);
     const ctvCounts = new Array<number>(baseBuckets.length).fill(0);
+    const adsCounts = new Array<number>(baseBuckets.length).fill(0);
     let total = 0;
     let ctvTotal = 0;
-    if (!consumeFacts) return { counts, ctvCounts, total, ctvTotal };
+    let adsTotal = 0;
+    let selfTotal = 0;
+    let zaloAdsTotal = 0;
+    let fbAdsTotal = 0;
+    if (!consumeFacts) {
+      return {
+        counts,
+        ctvCounts,
+        adsCounts,
+        total,
+        ctvTotal,
+        adsTotal,
+        selfTotal,
+        zaloAdsTotal,
+        fbAdsTotal,
+      };
+    }
 
     const dateMap = factsByRecruiterAndDate.get(recruiterKey);
-    if (!dateMap) return { counts, ctvCounts, total, ctvTotal };
+    if (!dateMap) {
+      return {
+        counts,
+        ctvCounts,
+        adsCounts,
+        total,
+        ctvTotal,
+        adsTotal,
+        selfTotal,
+        zaloAdsTotal,
+        fbAdsTotal,
+      };
+    }
 
     for (const [date, entry] of dateMap.entries()) {
       const bucketIdx = dateToBucketIndex.get(date);
       if (bucketIdx !== undefined) {
         counts[bucketIdx] += entry.total;
         ctvCounts[bucketIdx] += entry.ctv;
+        adsCounts[bucketIdx] += entry.ads;
         total += entry.total;
+        selfTotal += entry.self;
         ctvTotal += entry.ctv;
+        adsTotal += entry.ads;
+        zaloAdsTotal += entry.zaloAds;
+        fbAdsTotal += entry.fbAds;
       }
     }
-    return { counts, ctvCounts, total, ctvTotal };
+    return {
+      counts,
+      ctvCounts,
+      adsCounts,
+      total,
+      ctvTotal,
+      adsTotal,
+      selfTotal,
+      zaloAdsTotal,
+      fbAdsTotal,
+    };
   }
 
   // 4. Build candidate rows depending on `rawTeamId`.
@@ -584,10 +691,7 @@ export function buildDetailedRecruitmentMatrix(input: {
       const rKey = normalizeKey(member.recruiterKey || member.displayName);
       const shouldConsume = !consumedFactKeys.has(rKey);
       if (shouldConsume) consumedFactKeys.add(rKey);
-      const { counts, ctvCounts, total, ctvTotal } = computeBucketCounts(
-        rKey,
-        shouldConsume,
-      );
+      const metrics = computeBucketCounts(rKey, shouldConsume);
       unsortedRows.push({
         recruiterId: member.recruiterId,
         recruiterKey: rKey,
@@ -595,10 +699,7 @@ export function buildDetailedRecruitmentMatrix(input: {
         personnelCode: member.personnelCode,
         workStartDate: member.workStartDate,
         workMonths: computeCompletedWorkMonths(member.workStartDate, asOfDate),
-        counts,
-        ctvCounts,
-        total,
-        ctvTotal,
+        ...metrics,
       });
     }
   } else {
@@ -610,10 +711,7 @@ export function buildDetailedRecruitmentMatrix(input: {
 
       const shouldConsume = !consumedFactKeys.has(rKey);
       if (shouldConsume) consumedFactKeys.add(rKey);
-      const { counts, ctvCounts, total, ctvTotal } = computeBucketCounts(
-        rKey,
-        shouldConsume,
-      );
+      const metrics = computeBucketCounts(rKey, shouldConsume);
       unsortedRows.push({
         recruiterId: rec.recruiterId,
         recruiterKey: rKey,
@@ -621,10 +719,7 @@ export function buildDetailedRecruitmentMatrix(input: {
         personnelCode: rec.personnelCode,
         workStartDate: rec.workStartDate,
         workMonths: computeCompletedWorkMonths(rec.workStartDate, asOfDate),
-        counts,
-        ctvCounts,
-        total,
-        ctvTotal,
+        ...metrics,
       });
     }
 
@@ -635,11 +730,8 @@ export function buildDetailedRecruitmentMatrix(input: {
       if (consumedFactKeys.has(rKey)) continue;
       consumedFactKeys.add(rKey);
 
-      const { counts, ctvCounts, total, ctvTotal } = computeBucketCounts(
-        rKey,
-        true,
-      );
-      if (total <= 0) continue;
+      const metrics = computeBucketCounts(rKey, true);
+      if (metrics.total <= 0) continue;
 
       const catalogMatch = primaryCatalogByRecruiterKey.get(rKey);
       const dispMap = displayCountsByRecruiterKey.get(rKey);
@@ -656,10 +748,7 @@ export function buildDetailedRecruitmentMatrix(input: {
         personnelCode,
         workStartDate,
         workMonths: computeCompletedWorkMonths(workStartDate, asOfDate),
-        counts,
-        ctvCounts,
-        total,
-        ctvTotal,
+        ...metrics,
       });
     }
   }
@@ -682,17 +771,27 @@ export function buildDetailedRecruitmentMatrix(input: {
     ...row,
   }));
 
-  // 6. Compute columnTotals, columnCtvTotals, grandTotal, grandCtvTotal, and populate bucket totals.
+  // 6. Compute columnTotals, columnCtvTotals, columnAdsTotals, grand totals, and populate bucket totals.
   const columnTotals = new Array<number>(baseBuckets.length).fill(0);
   const columnCtvTotals = new Array<number>(baseBuckets.length).fill(0);
+  const columnAdsTotals = new Array<number>(baseBuckets.length).fill(0);
   let grandTotal = 0;
   let grandCtvTotal = 0;
+  let grandAdsTotal = 0;
+  let grandSelfTotal = 0;
+  let grandZaloAdsTotal = 0;
+  let grandFbAdsTotal = 0;
   for (const row of rows) {
     grandTotal += row.total;
     grandCtvTotal += row.ctvTotal;
+    grandAdsTotal += row.adsTotal;
+    grandSelfTotal += row.selfTotal;
+    grandZaloAdsTotal += row.zaloAdsTotal;
+    grandFbAdsTotal += row.fbAdsTotal;
     for (let j = 0; j < baseBuckets.length; j += 1) {
       columnTotals[j] += row.counts[j] ?? 0;
       columnCtvTotals[j] += row.ctvCounts[j] ?? 0;
+      columnAdsTotals[j] += row.adsCounts[j] ?? 0;
     }
   }
 
@@ -712,7 +811,12 @@ export function buildDetailedRecruitmentMatrix(input: {
     rows,
     columnTotals,
     columnCtvTotals,
+    columnAdsTotals,
     grandTotal,
     grandCtvTotal,
+    grandAdsTotal,
+    grandSelfTotal,
+    grandZaloAdsTotal,
+    grandFbAdsTotal,
   };
 }

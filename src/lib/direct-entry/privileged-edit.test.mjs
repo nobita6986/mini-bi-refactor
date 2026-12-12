@@ -187,6 +187,18 @@ test("R3: repository classification and API mapping never forward the raw DB mes
     code: "42501", message: "privileged edit requires a draft or submitted entry",
   });
   assert.deepEqual(stateLock, { ok: false, kind: "denied", code: "PRIVILEGED_EDIT_STATE_LOCKED" });
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "23P01", message: "worker_closed_episode_overlap" }),
+    { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  );
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" }),
+    { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  );
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "22023", message: "WORKER_EDIT_REASON_REQUIRED" }),
+    { ok: false, kind: "invalid", code: "WORKER_EDIT_REASON_REQUIRED" },
+  );
 });
 
 test("R3: the repository sends only server actor refs and validates the result shape", async () => {

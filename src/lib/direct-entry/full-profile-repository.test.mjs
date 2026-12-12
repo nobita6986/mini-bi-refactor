@@ -86,6 +86,12 @@ test("repository sanitizes conflict, authorization, validation, and infrastructu
       [{ code: "23505", message: "national-id value leaked" }, {
         ok: false, kind: "invalid", code: "BATCH_INVALID",
       }],
+      [{ code: "23P01", message: "worker_closed_episode_overlap" }, {
+        ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP",
+      }],
+      [{ code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" }, {
+        ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP",
+      }],
     ]) {
       const repository = createFullProfileRepository(async () => ({
         data: null,

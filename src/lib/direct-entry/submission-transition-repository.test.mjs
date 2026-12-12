@@ -147,3 +147,18 @@ test("transport failures are sanitized and never leak the raw error", async () =
     console.error = originalError;
   }
 });
+
+test("closed episode overlap (23P01 / PT409) classifies as sanitized conflict", async () => {
+  assert.equal(classifySubmissionTransitionError({ code: "23P01", message: "worker_closed_episode_overlap" }), "conflict");
+  for (const error of [
+    { code: "23P01", message: "worker_closed_episode_overlap" },
+    { code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  ]) {
+    const repository = createSubmissionTransitionRepository(async () => ({ data: null, error }));
+    assert.deepEqual(await repository.transitionSubmission(input({ target_state: "SUBMITTED" })), {
+      ok: false,
+      kind: "conflict",
+      code: "WORKER_CLOSED_EPISODE_OVERLAP",
+    });
+  }
+});

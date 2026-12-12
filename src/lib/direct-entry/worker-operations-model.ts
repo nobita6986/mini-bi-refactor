@@ -914,11 +914,41 @@ export function workerListErrorMessage(status: number): string {
   return WORKER_LOAD_FAILED_MESSAGE;
 }
 
+export function canActorFlexibleStatusEdit(
+  actor: WorkerOperationsActor | null | undefined,
+  row: Pick<WorkerDirectoryRow, "is_project_manager" | "allowed_actions"> | null,
+): boolean {
+  if (row === null || row.allowed_actions.direct_edit !== true) return false;
+  if (row.is_project_manager === true) return true;
+  if (!actor) return false;
+  if (Array.isArray(actor.effective_grants) && actor.effective_grants.length > 0) {
+    return actor.effective_grants.some(
+      (grant) =>
+        (grant.capability === "entry_admin" || grant.capability === "entry_privileged_edit") &&
+        grant.scope_kind === "ALL" &&
+        (grant.scope_id === undefined || grant.scope_id === null || grant.scope_id === ""),
+    );
+  }
+  const hasAdminOrPrivCap =
+    actor.capabilities.includes("entry_admin") ||
+    actor.capabilities.includes("entry_privileged_edit");
+  const hasAllScope = actor.scopes.some(
+    (scope) => scope.kind.toLowerCase() === "all",
+  );
+  return hasAdminOrPrivCap && hasAllScope;
+}
+
 /**
  * Ánh xạ mã lỗi sanitized từ POST /api/direct-entry/entries/[entryId]/privileged-edit
  * sang thông báo tiếng Việt rõ ràng mà không bao giờ lộ raw PostgreSQL message.
  */
 export function privilegedEditErrorMessage(status: number, code?: string | null): string {
+  if (code === "WORKER_CLOSED_EPISODE_OVERLAP") {
+    return "Khoảng thời gian làm việc bị trùng với một đợt đã nghỉ việc trước đó của người lao động.";
+  }
+  if (code === "WORKER_EDIT_REASON_REQUIRED") {
+    return "Vui lòng nhập lý do khi khôi phục hoặc chỉnh sửa trạng thái nghỉ việc.";
+  }
   if (code === "WORKER_ACTIVE_EPISODE_EXISTS") {
     return "Người lao động đang có một đợt làm việc hiệu lực khác (trùng CCCD đang làm).";
   }

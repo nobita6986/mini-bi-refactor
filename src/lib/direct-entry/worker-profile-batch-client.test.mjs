@@ -670,3 +670,15 @@ test("P1 #1 & P2 regressions: stable previewKey prevents post-commit/re-render p
   const fixedKey = batchPreviewInputKey(evalFixed.map((r) => r.previewRowInput).filter(Boolean));
   assert.notEqual(fixedKey, key1);
 });
+
+test("parseWorkerBatchPasteText ignores exported Nguồn Ads and Kênh Ads columns", () => {
+  const tsv = [
+    "Mã NLĐ\tMã nhân viên\tCMT/CCCD\tHọ và tên\tDự án\tNgày bắt đầu làm việc\tNgười tuyển / Vendor\tLoại hình LĐ\tNguồn Ads\tKênh Ads",
+    "NLD-0000010\thrp-2026-300010\t001234567899\tTrần Văn Đạt\tDự án Alpha\t06/12/2026\tNguyễn Tuyển\tThời vụ\tCó\tZalo OA",
+  ].join("\n");
+  const parsed = parseWorkerBatchPasteText(tsv);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.unknownHeaders, []);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].displayName, "Trần Văn Đạt");
+});

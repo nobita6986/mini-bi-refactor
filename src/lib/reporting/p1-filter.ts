@@ -26,6 +26,10 @@ export type EmploymentFilter = (typeof EMPLOYMENT_FILTER_VALUES)[number];
 export const WORK_STATUS_FILTER_VALUES = ["ON", "OFF", "UNCONFIRMED"] as const;
 export type WorkStatusFilter = (typeof WORK_STATUS_FILTER_VALUES)[number];
 
+/** Nguồn Ads filter (`non_ads` / `ads` / `zalo_ads` / `fb_ads`). */
+export const ADS_SOURCE_FILTER_VALUES = ["ads", "non_ads", "zalo_ads", "fb_ads"] as const;
+export type AdsSourceFilter = (typeof ADS_SOURCE_FILTER_VALUES)[number];
+
 export interface ReportingFilters {
   from?: string;
   to?: string;
@@ -35,6 +39,7 @@ export interface ReportingFilters {
   collaborator?: string;
   employment?: EmploymentFilter;
   status?: WorkStatusFilter;
+  ads_source?: AdsSourceFilter;
   source?: string;
 }
 
@@ -80,6 +85,7 @@ export function parseReportingFilters(
   const collaborator = firstString(params.collaborator);
   const employment = firstString(params.employment);
   const status = firstString(params.status);
+  const adsSource = firstString(params.ads_source);
   const source = firstString(params.source);
 
   const filters: ReportingFilters = {};
@@ -135,6 +141,16 @@ export function parseReportingFilters(
       return fail("status phải là ON|OFF|UNCONFIRMED");
     }
     filters.status = status as WorkStatusFilter;
+  }
+
+  if (adsSource !== undefined && adsSource !== "") {
+    const normalizedAds = adsSource.trim().toLowerCase();
+    if (normalizedAds !== "all") {
+      if (!(ADS_SOURCE_FILTER_VALUES as readonly string[]).includes(normalizedAds)) {
+        return fail("ads_source phải là all|non_ads|ads|zalo_ads|fb_ads");
+      }
+      filters.ads_source = normalizedAds as AdsSourceFilter;
+    }
   }
 
   if (source !== undefined && source !== "") {

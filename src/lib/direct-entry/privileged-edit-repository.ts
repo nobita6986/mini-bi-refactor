@@ -29,6 +29,7 @@ export const PRIVILEGED_EDIT_RPC_NAMES: readonly string[] = Object.freeze([
 const SAFE_GUARD_CODES: Record<string, string> = {
   worker_active_episode_exists: "WORKER_ACTIVE_EPISODE_EXISTS",
   worker_episode_reopen_forbidden: "WORKER_EPISODE_REOPEN_FORBIDDEN",
+  worker_closed_episode_overlap: "WORKER_CLOSED_EPISODE_OVERLAP",
   WORKER_IDENTITY_DUPLICATE_CCCD: "WORKER_IDENTITY_DUPLICATE_CCCD",
 };
 
@@ -36,6 +37,7 @@ const SAFE_PT409_CODES = new Set([
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
   "WORKER_IDENTITY_REVIEW_REQUIRED",
   "WORKER_DUPLICATE_EPISODE",
+  "WORKER_CLOSED_EPISODE_OVERLAP",
 ]);
 
 export function classifyPrivilegedEditError(
@@ -62,7 +64,17 @@ export function classifyPrivilegedEditError(
     };
   }
   if (error.code === "22023" || error.code === "23514" || error.code === "22008") {
+    if (error.code === "22023" && error.message === "WORKER_EDIT_REASON_REQUIRED") {
+      return { ok: false, kind: "invalid", code: "WORKER_EDIT_REASON_REQUIRED" };
+    }
     return { ok: false, kind: "invalid", code: "PRIVILEGED_EDIT_INVALID" };
+  }
+  if (error.code === "23P01") {
+    const alias = typeof error.message === "string" ? SAFE_GUARD_CODES[error.message] : undefined;
+    if (error.message === "WORKER_CLOSED_EPISODE_OVERLAP" || alias === "WORKER_CLOSED_EPISODE_OVERLAP") {
+      return { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" };
+    }
+    return { ok: false, kind: "conflict", code: "PRIVILEGED_EDIT_CONFLICT" };
   }
   if (error.code === "23505") {
     const alias = typeof error.message === "string" ? SAFE_GUARD_CODES[error.message] : undefined;

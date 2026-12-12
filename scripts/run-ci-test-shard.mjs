@@ -94,6 +94,8 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/bi-home-summary-db.test.mjs",
   "scripts/crm-qlda-handoff-db.test.mjs",
   "scripts/worker-temporary-loan-db.test.mjs",
+  "scripts/worker-status-reopen-overlap-db.test.mjs",
+  "scripts/crm-ads-attribution-credit-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);
@@ -308,6 +310,8 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:crm-v1-hotfix2": 21,
   "test:bi-home-db": 15,
   "test:crm-qlda-handoff": 18,
+  "test:worker-status-reopen-overlap": 20,
+  "test:crm-ads-attribution-credit": 20,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,
   "test:vendor-referrer-attribution": 9,

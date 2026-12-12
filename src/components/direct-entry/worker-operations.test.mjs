@@ -314,12 +314,12 @@ test("W06 hotfix: modal opaque, correctly layered, scroll body only, theme token
 });
 
 test("W06 hotfix: status choices use loaded baseline and a bounded VnDateField input", () => {
-  assert.match(source, /allowedWorkStatusTargets\(baseline\?\.status \?\? null\)/);
+  assert.match(source, /allowedWorkStatusTargets\([\s\S]{0,80}baseline\?\.status \?\? null/);
   assert.match(source, /projectWorkerDetailsForProposal\(row\.worker_details\)/);
   assert.match(source, /expectedVersion: baseline\.version/);
   assert.match(source, /<VnDateField id="worker-effective-date"/);
   assert.doesNotMatch(source, /type="date"/);
-  assert.match(source, /min=\{baseline\?\.effectiveDate/);
+  assert.match(source, /baseline\?\.effectiveDate/);
   assert.match(source, /max=\{today\}/);
   assert.match(source, /setEffectiveDate\(hcmTodayDate\(\)\)/);
 });
@@ -4232,4 +4232,16 @@ test("PR #101 HF1: narrow-filter 403 on project_id/entry_id preserves managed & 
   assert.match(source, /if\s*\(!isNarrowFiltered\)\s*\{[\s\S]{0,160}setRevokedTabs/);
   assert.match(source, /data-testid="worker-clear-narrow-filters"/);
   assert.match(source, /Xem tất cả dự án tôi quản lý/);
+});
+
+test("PR #104 Track A: DirectReopenDialog & ProposeDrawer expose OFF -> ON reopen for QLDA/Admin only", () => {
+  assert.match(source, /canActorFlexibleStatusEdit/);
+  assert.match(source, /data-testid="worker-row-reopen-btn"/);
+  assert.match(source, /data-testid="worker-direct-reopen-dialog"/);
+  assert.match(source, /data-testid="direct-reopen-target-status"/);
+  assert.match(source, /data-testid="direct-reopen-effective-date"/);
+  assert.match(source, /data-testid="direct-reopen-reason"/);
+  assert.match(source, /data-testid="direct-reopen-confirm-btn"/);
+  assert.match(source, /allowFlexibleReopen:\s*true/);
+  assert.match(source, /Vui lòng nhập lý do khi khôi phục hoặc chỉnh sửa trạng thái nghỉ việc\./);
 });

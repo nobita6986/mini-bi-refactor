@@ -421,7 +421,7 @@
 .kanbanActionBtn {
   min-height: 1.75rem !important;
   height: 1.75rem;
-  padding-inline: 0.4375rem !important;
+  padding-inline: 0.375rem !important;
   padding-block: 0.25rem !important;
   font-size: 0.6875rem !important;
   gap: 0.25rem !important;

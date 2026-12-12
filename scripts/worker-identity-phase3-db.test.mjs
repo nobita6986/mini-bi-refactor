@@ -1715,7 +1715,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
             ADMIN.app,
             aRace.entry_id,
             1,
-            JSON.stringify({ employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "Đua nghỉ" } }),
+            JSON.stringify({ employment_status: { status: "OFF", effective_date: YESTERDAY_VN, leave_reason: "Đua nghỉ" } }),
             `Race off ${round}`,
             nextKey(`conc_off_${round}`),
           ],

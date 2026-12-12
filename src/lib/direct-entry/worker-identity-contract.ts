@@ -203,6 +203,7 @@ export type WorkerIdentityErrorCode =
   | "WORKER_IDENTITY_DUPLICATE_CCCD"
   | "WORKER_CCCD_LOCKED_BY_ACCOUNT"
   | "WORKER_DUPLICATE_EPISODE"
+  | "WORKER_CLOSED_EPISODE_OVERLAP"
   | "WORKER_IDENTITY_SERVICE_UNAVAILABLE";
 
 export type WorkerIdentityStatus =
@@ -1161,6 +1162,7 @@ export function workerIdentityHttpStatusForError(code: WorkerIdentityErrorCode):
     code === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
     code === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
     code === "WORKER_DUPLICATE_EPISODE" ||
+    code === "WORKER_CLOSED_EPISODE_OVERLAP" ||
     code === "LOAN_HOME_ENTRY_AMBIGUOUS" ||
     code === "LOAN_ALREADY_ACTIVE_AT_PROJECT"
   ) {
@@ -1194,10 +1196,20 @@ export function classifyWorkerIdentityRpcError(error: {
       message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
       message === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
       message === "WORKER_DUPLICATE_EPISODE" ||
+      message === "WORKER_CLOSED_EPISODE_OVERLAP" ||
       message === "LOAN_HOME_ENTRY_AMBIGUOUS" ||
       message === "LOAN_ALREADY_ACTIVE_AT_PROJECT"
     ) {
       return { status: 409, code: message };
+    }
+    return { status: 409, code: "VERSION_CONFLICT" };
+  }
+  if (sqlstate === "23P01") {
+    if (
+      message === "worker_closed_episode_overlap" ||
+      message === "WORKER_CLOSED_EPISODE_OVERLAP"
+    ) {
+      return { status: 409, code: "WORKER_CLOSED_EPISODE_OVERLAP" };
     }
     return { status: 409, code: "VERSION_CONFLICT" };
   }

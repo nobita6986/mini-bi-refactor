@@ -535,8 +535,10 @@ test("worker detail, directory, export, and edit options support active and deac
   assert.equal(dirRow?.collaborator_id, "CTV002");
   assert.equal(dirRow?.collaborator_display_name, "Lê CTV Ngừng");
 
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 26);
   assert.equal(WORKER_EXPORT_COLUMNS[23]?.header, "Giới tính");
+  assert.equal(WORKER_EXPORT_COLUMNS[24]?.header, "Nguồn Ads");
+  assert.equal(WORKER_EXPORT_COLUMNS[25]?.header, "Kênh Ads");
   const expRow = projectWorkerExportRow({
     employee_code: "hrp-2026-000001",
     display_name: "Nguyễn Văn A",
