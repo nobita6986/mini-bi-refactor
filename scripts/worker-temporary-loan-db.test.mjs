@@ -2105,7 +2105,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       workerId: wNoKpi.workerId,
       projectId: PRJ_B,
       firstWorkDate: DAYS_AGO_4,
-      recruiterId: REC_PM_B,
+      recruiterId: REC_PM_A,
       provider_type: "hrp",
       employmentStatus: "ON",
       assignmentKind: "TEMPORARY_LOAN",
@@ -2190,7 +2190,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       workerId: wReconcile.workerId,
       projectId: PRJ_C,
       firstWorkDate: TODAY_VN,
-      recruiterId: REC_PM_C,
+      recruiterId: REC_PM_A,
       provider_type: "hrp",
       employmentStatus: "ON",
       assignmentKind: "TEMPORARY_LOAN",
@@ -2223,7 +2223,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       workerId: wHold.workerId,
       projectId: PRJ_C,
       firstWorkDate: TODAY_VN,
-      recruiterId: REC_PM_C,
+      recruiterId: REC_PM_A,
       provider_type: "hrp",
       employmentStatus: "ON",
       assignmentKind: "TEMPORARY_LOAN",
@@ -2259,5 +2259,311 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     assert.equal(holdLoanRow.intake_confirmation_status, "CONFIRMED");
     assert.equal(holdLoanRow.counts_for_recruitment_kpi, false);
     assert.equal(holdLoanRow.loan_counts_for_recruitment_kpi, false);
+  });
+
+  it("9. 0-KPI loan keeps the original home recruiter (HRP/CTV/Vendor/inactive), +1 KPI stays HRP-only, and the source is immutable", async () => {
+    const LOCKED = /LOAN_ZERO_KPI_RECRUITER_LOCKED/;
+    const attachErr = (actor, workerId, payload, code, pattern) =>
+      expectRpcError(
+        "worker_identity_attach_project",
+        [
+          actor.auth,
+          actor.app,
+          workerId,
+          JSON.stringify({
+            project_id: PRJ_B,
+            first_work_date: TODAY_VN,
+            labor_type: "TEMPORARY",
+            submission_state: "SUBMITTED",
+            employment_status: "ON",
+            assignment_kind: "TEMPORARY_LOAN",
+            ...payload,
+          }),
+          nextKey("zk_err"),
+        ],
+        ["uuid", "uuid", "uuid", "jsonb", "text"],
+        code,
+        pattern,
+      );
+    const zeroKpiLoan = (workerId, homeEntryId, source) =>
+      attachProject({
+        actor: PM_B,
+        workerId,
+        projectId: PRJ_B,
+        assignmentKind: "TEMPORARY_LOAN",
+        loanHomeEntryId: homeEntryId,
+        loanCountsForRecruitmentKpi: false,
+        ...source,
+      });
+    const readSource = async (entryId) => {
+      const { rows: [r] } = await setup.query(
+        `select recruiter_id::text, team_id::text, provider_type, vendor_id, collaborator_id,
+                intake_confirmation_status, counts_for_recruitment_kpi, loan_counts_for_recruitment_kpi, version
+           from public.direct_entries where entry_id = $1::uuid`,
+        [entryId],
+      );
+      return r;
+    };
+
+    // Home recruiter that later leaves (inactive) and is linked to an active organization person
+    const REC_LEFT = await seedRecruiterAndPm({ name: "Người Tuyển Đã Nghỉ" });
+    await setup.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, joined_on, status, recruiter_id, version)
+       values ($1::uuid, 'HRP9LEFT', 'Trần Thị Tuyển Gốc', '2025-01-01', 'ACTIVE', $2::uuid, 1)`,
+      [nextUuid(), REC_LEFT],
+    );
+
+    const wHrp = await createWorkerProfile({ actor: PM_A, displayName: "Tăng Cường Gốc HRP" });
+    const wCtv = await createWorkerProfile({ actor: PM_A, displayName: "Tăng Cường Gốc CTV" });
+    const wVnd = await createWorkerProfile({ actor: ADMIN, displayName: "Tăng Cường Gốc Vendor" });
+    const wLeft = await createWorkerProfile({ actor: ADMIN, displayName: "Tăng Cường Gốc Đã Nghỉ" });
+    const homeHrp = await attachProject({ actor: PM_A, workerId: wHrp.workerId, projectId: PRJ_A, firstWorkDate: DAYS_AGO_5 });
+    const homeCtv = await attachProject({
+      actor: PM_A,
+      workerId: wCtv.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      providerType: "ctv",
+      collaboratorId: COLLAB_ID,
+    });
+    const homeVnd = await attachProject({
+      actor: ADMIN,
+      workerId: wVnd.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_VENDOR,
+      providerType: "vendor",
+    });
+    const homeLeft = await attachProject({
+      actor: ADMIN,
+      workerId: wLeft.workerId,
+      projectId: PRJ_D,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_LEFT,
+    });
+    await setup.query("update public.recruiters set active = false where recruiter_id = $1::uuid", [REC_LEFT]);
+    const srcVnd = await readSource(homeVnd.entry_id);
+    assert.equal(srcVnd.provider_type, "vendor");
+    assert.equal(srcVnd.vendor_id, VENDOR_LOAN);
+
+    // 9a. Out-of-scope masked lookup exposes the 8 home source fields (no phone / CCCD in candidates)
+    const expectCandidate = async (cccd, homeEntryId, expected) => {
+      const lookup = await serviceRpc("worker_identity_lookup_by_cccd", [PM_B.auth, PM_B.app, cccd], ["uuid", "uuid", "text"]);
+      assert.equal(lookup.status, "EXISTING_PROFILE");
+      assert.equal(lookup.profile.phone_masked, true);
+      const cand = lookup.profile.loan_home_candidates.find((c) => c.entry_id === homeEntryId);
+      assert.ok(cand, "home candidate must be listed");
+      assert.deepEqual(
+        Object.keys(cand).sort(),
+        [
+          "collaborator_display_name", "collaborator_id", "entry_id", "first_work_date", "project_id", "project_name",
+          "provider_type", "recruiter_display_name", "recruiter_id", "team_id", "vendor_display_name", "vendor_id",
+        ],
+      );
+      for (const [k, v] of Object.entries(expected)) assert.equal(cand[k], v, `candidate.${k}`);
+      return cand;
+    };
+    await expectCandidate(wHrp.cccd, homeHrp.entry_id, {
+      recruiter_id: REC_PM_A, recruiter_display_name: "QLDA A", provider_type: "hrp", team_id: TEAM_LOAN,
+      collaborator_id: null, collaborator_display_name: null, vendor_id: null, vendor_display_name: null,
+    });
+    await expectCandidate(wCtv.cccd, homeCtv.entry_id, {
+      recruiter_id: REC_PM_A, provider_type: "hrp", collaborator_id: COLLAB_ID,
+      collaborator_display_name: "CTV Loan Test", vendor_id: null,
+    });
+    const vndCand = await expectCandidate(wVnd.cccd, homeVnd.entry_id, {
+      recruiter_id: REC_VENDOR, provider_type: "vendor", team_id: srcVnd.team_id,
+      collaborator_id: null, vendor_id: VENDOR_LOAN, vendor_display_name: "Vendor Loan Test",
+    });
+    assert.equal(typeof vndCand.recruiter_display_name, "string");
+    await expectCandidate(wLeft.cccd, homeLeft.entry_id, {
+      recruiter_id: REC_LEFT, recruiter_display_name: "Trần Thị Tuyển Gốc", provider_type: "hrp",
+    });
+
+    // 9b. +1 KPI loans stay HRP-direct only (vendor / CTV / inactive rejected)
+    await attachErr(ADMIN, wVnd.workerId, {
+      recruiter_id: REC_VENDOR, provider_type: "vendor", loan_home_entry_id: homeVnd.entry_id,
+    }, "22023", /LOAN_INTERNAL_HRP_ONLY/);
+    await attachErr(PM_B, wCtv.workerId, {
+      recruiter_id: REC_PM_A, provider_type: "ctv", collaborator_id: COLLAB_ID,
+      loan_home_entry_id: homeCtv.entry_id, loan_counts_for_recruitment_kpi: true,
+    }, "22023", /LOAN_INTERNAL_HRP_ONLY/);
+    await attachErr(PM_B, wLeft.workerId, {
+      recruiter_id: REC_LEFT, provider_type: "hrp", loan_home_entry_id: homeLeft.entry_id,
+    }, "22023", /RECRUITER_NOT_ACTIVE/);
+
+    // 9c. 0-KPI loans must match the home source exactly
+    const zk = { loan_counts_for_recruitment_kpi: false };
+    await attachErr(PM_B, wHrp.workerId, {
+      ...zk, recruiter_id: REC_PM_B, provider_type: "hrp", loan_home_entry_id: homeHrp.entry_id,
+    }, "22023", LOCKED);
+    await attachErr(PM_B, wHrp.workerId, {
+      ...zk, recruiter_id: REC_PM_A, team_id: nextUuid(), provider_type: "hrp", loan_home_entry_id: homeHrp.entry_id,
+    }, "22023", LOCKED);
+    await attachErr(PM_B, wHrp.workerId, {
+      ...zk, recruiter_id: REC_PM_A, provider_type: "ctv", collaborator_id: COLLAB_ID, loan_home_entry_id: homeHrp.entry_id,
+    }, "22023", LOCKED);
+    await attachErr(PM_B, wCtv.workerId, {
+      ...zk, recruiter_id: REC_PM_A, provider_type: "hrp", loan_home_entry_id: homeCtv.entry_id,
+    }, "22023", LOCKED);
+    await attachErr(PM_B, wVnd.workerId, {
+      ...zk, recruiter_id: REC_VENDOR, provider_type: "hrp", loan_home_entry_id: homeVnd.entry_id,
+    }, "22023", LOCKED);
+    await attachErr(PM_B, wLeft.workerId, {
+      ...zk, recruiter_id: REC_LEFT, provider_type: "hrp", employment_status: "UNCONFIRMED", loan_home_entry_id: homeLeft.entry_id,
+    }, "22023", /LOAN_REQUIRES_ACTIVE_STATUS/);
+
+    // Raw INSERT of a 0-KPI loan with a mismatched source is rejected by the trigger
+    const { rows: [homeRow] } = await setup.query(
+      "select submission_id::text, worker_details from public.direct_entries where entry_id = $1::uuid",
+      [homeHrp.entry_id],
+    );
+    await assert.rejects(
+      setup.query(
+        `insert into public.direct_entries (
+           submission_id, candidate_id, created_by_user_id, project_id, first_work_date, employee_code,
+           worker_details, recruiter_id, team_id, provider_type, labor_type, worker_id,
+           assignment_kind, loan_home_entry_id, intake_confirmation_status, counts_for_recruitment_kpi,
+           loan_counts_for_recruitment_kpi
+         ) values (
+           $1::uuid, (select candidate_id from public.direct_entries where entry_id = $2::uuid), $3::uuid, $4, $5::date,
+           'hrp-2099-999999', $6::jsonb, $7::uuid, $8::uuid, 'hrp', 'TEMPORARY', $9::uuid,
+           'TEMPORARY_LOAN', $2::uuid, 'PENDING', false, false
+         )`,
+        [homeRow.submission_id, homeHrp.entry_id, ADMIN.app, PRJ_B, TODAY_VN, homeRow.worker_details, REC_PM_B, TEAM_LOAN, wHrp.workerId],
+      ),
+      (err) => err.code === "22023" && LOCKED.test(err.message),
+    );
+
+    // 9d. 0-KPI loans from HRP / CTV / Vendor / inactive recruiter copy the home source verbatim
+    const loanHrp = await zeroKpiLoan(wHrp.workerId, homeHrp.entry_id, { recruiterId: REC_PM_A, providerType: "hrp" });
+    const loanCtv = await zeroKpiLoan(wCtv.workerId, homeCtv.entry_id, {
+      recruiterId: REC_PM_A, providerType: "ctv", collaboratorId: COLLAB_ID,
+    });
+    const loanVnd = await zeroKpiLoan(wVnd.workerId, homeVnd.entry_id, { recruiterId: REC_VENDOR, providerType: "vendor" });
+    const loanLeft = await zeroKpiLoan(wLeft.workerId, homeLeft.entry_id, { recruiterId: REC_LEFT, providerType: "hrp" });
+    for (const [loan, home] of [[loanHrp, homeHrp], [loanCtv, homeCtv], [loanVnd, homeVnd], [loanLeft, homeLeft]]) {
+      assert.equal(loan.outcome, "CREATED");
+      assert.equal(loan.intake_confirmation_status, "PENDING");
+      assert.equal(loan.loan_counts_for_recruitment_kpi, false);
+      const [ls, hs] = [await readSource(loan.entry_id), await readSource(home.entry_id)];
+      for (const k of ["recruiter_id", "team_id", "provider_type", "vendor_id", "collaborator_id"]) {
+        assert.equal(ls[k], hs[k], `loan ${k} copied from home`);
+      }
+    }
+
+    // APPROVE by the home PM keeps counts_for_recruitment_kpi = false and the source untouched
+    for (const [loan, homePm] of [[loanHrp, PM_A], [loanCtv, PM_A], [loanVnd, PM_A], [loanLeft, PM_D]]) {
+      const dec = await decideLoan({ actor: homePm, entryId: loan.entry_id, decision: "APPROVE" });
+      assert.equal(dec.intake_confirmation_status, "CONFIRMED");
+      assert.equal(dec.counts_for_recruitment_kpi, false);
+      assert.equal(dec.loan_counts_for_recruitment_kpi, false);
+    }
+    assert.equal((await readSource(loanLeft.entry_id)).recruiter_id, REC_LEFT);
+
+    // 9e. Post-creation immutability across every write path
+    const privEdit = (entryId, version, patch) =>
+      tryServiceRpc(
+        "direct_entry_privileged_edit",
+        [ADMIN.auth, ADMIN.app, entryId, version, JSON.stringify(patch), "Sửa nguồn tăng cường 0 công", nextKey("zk_pe")],
+        ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+      );
+    let src = await readSource(loanHrp.entry_id);
+    for (const patch of [{ recruiter_id: REC_PM_B }, { collaborator_id: COLLAB_ID }]) {
+      const res = await privEdit(loanHrp.entry_id, src.version, patch);
+      assert.equal(res.ok, false, `privileged_edit ${JSON.stringify(patch)} must be rejected`);
+      assert.equal(res.code, "22023");
+      assert.match(res.message, LOCKED);
+    }
+    const ctvSrc = await readSource(loanCtv.entry_id);
+    const ctvClear = await privEdit(loanCtv.entry_id, ctvSrc.version, { collaborator_id: null });
+    assert.equal(ctvClear.ok, false);
+    assert.match(ctvClear.message, LOCKED);
+
+    // Non-recruiter edit (same source echoed back) is still allowed
+    const okEdit = await privEdit(loanCtv.entry_id, ctvSrc.version, {
+      recruiter_id: REC_PM_A, collaborator_id: COLLAB_ID, labor_type: "PERMANENT",
+    });
+    assert.equal(okEdit.ok, true, okEdit.message);
+    const ctvAfter = await readSource(loanCtv.entry_id);
+    assert.equal(ctvAfter.collaborator_id, COLLAB_ID);
+    assert.equal(ctvAfter.recruiter_id, REC_PM_A);
+
+    // create_change_request rejects ENTRY_FIELD recruiter / collaborator proposals
+    for (const proposal of [{ recruiter_id: REC_PM_B }, { collaborator_id: COLLAB_ID }]) {
+      await expectRpcError(
+        "direct_entry_create_change_request",
+        [
+          PM_B.auth,
+          PM_B.app,
+          JSON.stringify([{ entry_id: loanHrp.entry_id, target_kind: "ENTRY_FIELD", expected_version: src.version, proposal }]),
+          "Đề xuất đổi người tuyển",
+          nextKey("zk_cr"),
+        ],
+        ["uuid", "uuid", "jsonb", "text", "text"],
+        "22023",
+        LOCKED,
+      );
+    }
+
+    // decide_change_request re-checks pre-existing requests before applying
+    const cr = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        PM_B.auth,
+        PM_B.app,
+        JSON.stringify([{ entry_id: loanHrp.entry_id, target_kind: "ENTRY_FIELD", expected_version: src.version, proposal: { labor_type: "PERMANENT" } }]),
+        "Đề xuất đổi loại lao động",
+        nextKey("zk_cr_ok"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    await setup.query(
+      `update public.direct_entry_change_request_items
+          set proposal = proposal || jsonb_build_object('recruiter_id', $2::text)
+        where request_id = $1::uuid`,
+      [cr.request_id, REC_PM_B],
+    );
+    await expectRpcError(
+      "direct_entry_approve_change_request",
+      [ADMIN.auth, ADMIN.app, cr.request_id, 1, "Duyệt đề xuất cũ", nextKey("zk_cr_dec")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+      "22023",
+      LOCKED,
+    );
+
+    // Raw UPDATE is blocked by triggers
+    await assert.rejects(
+      setup.query(
+        "update public.direct_entries set recruiter_id = $2::uuid, version = version + 1 where entry_id = $1::uuid",
+        [loanHrp.entry_id, REC_PM_B],
+      ),
+      (err) => err.code === "22023" && LOCKED.test(err.message),
+    );
+    await assert.rejects(
+      setup.query(
+        "update public.direct_entries set vendor_id = null, version = version + 1 where entry_id = $1::uuid",
+        [loanVnd.entry_id],
+      ),
+      (err) => err.code === "22023" && LOCKED.test(err.message),
+    );
+
+    // CRM approval sync is a no-op on 0-KPI loans
+    const { rows: [crm] } = await setup.query(
+      "select public.crm__internal_sync_entry_recruiter_on_approval($1::uuid, $2::uuid, null, null, 'Đối soát CRM') as r",
+      [loanHrp.entry_id, PM_B.app],
+    );
+    assert.equal(crm.r.updated, false);
+    assert.equal(crm.r.reason, "LOAN_ZERO_KPI_RECRUITER_LOCKED");
+
+    src = await readSource(loanHrp.entry_id);
+    assert.equal(src.recruiter_id, REC_PM_A);
+    assert.equal(src.collaborator_id, null);
+    assert.equal(src.counts_for_recruitment_kpi, false);
+
+    // OFF after CONFIRMED still works and keeps the source
+    await markEntryOff({ actor: PM_B, entryId: loanHrp.entry_id, effectiveDate: TODAY_VN });
+    assert.equal((await readEntryState(loanHrp.entry_id)).latest_status, "OFF");
+    assert.equal((await readSource(loanHrp.entry_id)).recruiter_id, REC_PM_A);
   });
 });

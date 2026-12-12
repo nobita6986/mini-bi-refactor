@@ -124,6 +124,10 @@ const SAFE_CHANGE_REQUEST_CONFLICT_CODES = new Set([
   "INTAKE_PENDING_CANNOT_OFFBOARD",
 ]);
 
+const SAFE_CHANGE_REQUEST_INVALID_CODES = new Set([
+  "LOAN_ZERO_KPI_RECRUITER_LOCKED",
+]);
+
 function mapOutcome(kind: OutcomeKind, notFoundCode: string, detailCode?: string): Response {
   if (kind === "denied") {
     return fail(
@@ -142,7 +146,14 @@ function mapOutcome(kind: OutcomeKind, notFoundCode: string, detailCode?: string
       409,
     );
   }
-  if (kind === "invalid") return fail("CHANGE_REQUEST_INVALID", 400);
+  if (kind === "invalid") {
+    return fail(
+      detailCode && SAFE_CHANGE_REQUEST_INVALID_CODES.has(detailCode)
+        ? detailCode
+        : "CHANGE_REQUEST_INVALID",
+      400,
+    );
+  }
   console.error("[direct-entry] change request unavailable");
   return fail("CHANGE_REQUEST_UNAVAILABLE", 500);
 }

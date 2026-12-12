@@ -62,6 +62,9 @@ function classifyChangeRequestFailure(
   if (error.code === "23505" && error.message === "WORKER_IDENTITY_DUPLICATE_CCCD") {
     return { ok: false, kind: "conflict", code: "WORKER_IDENTITY_DUPLICATE_CCCD" };
   }
+  if (error.code === "22023" && error.message === "LOAN_ZERO_KPI_RECRUITER_LOCKED") {
+    return { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
+  }
   if (error.code === "42501" && error.message === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED") {
     return { ok: false, kind: "denied", code: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" };
   }

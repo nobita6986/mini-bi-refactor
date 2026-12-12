@@ -53,6 +53,8 @@ import type {
   WorkerAttachProjectResult,
   WorkerCreateProfileRequest,
   WorkerGender,
+  WorkerIdentityEpisodeSummary,
+  WorkerLoanHomeCandidate,
   WorkerLookupResult,
   WorkerProfileSummary,
   WorkerSearchItem,
@@ -253,26 +255,86 @@ async function decodeQrRawTextFromImageFile(file: File): Promise<string | null> 
 function resolveLoanHomeCandidates(
   profile: WorkerProfileSummary | null,
   targetProjectId: string,
-): Array<{
-  entry_id: string;
-  project_id: string;
-  project_name: string;
-  first_work_date: string;
-}> {
+): WorkerLoanHomeCandidate[] {
   if (!profile) return [];
-  const base =
+  const base: WorkerLoanHomeCandidate[] =
     profile.loan_home_candidates ??
     profile.active_episodes
       .filter(
         (ep) => ep.employment_status === "ON" && ep.assignment_kind !== "TEMPORARY_LOAN",
       )
-      .map((ep) => ({
-        entry_id: ep.entry_id,
-        project_id: ep.project_id,
-        project_name: ep.project_name,
-        first_work_date: ep.first_work_date,
-      }));
+      .map((ep) => {
+        const extra = ep as WorkerIdentityEpisodeSummary & Partial<WorkerLoanHomeCandidate>;
+        return {
+          entry_id: ep.entry_id,
+          project_id: ep.project_id,
+          project_name: ep.project_name,
+          first_work_date: ep.first_work_date,
+          recruiter_id: ep.recruiter_id ?? null,
+          recruiter_display_name: extra.recruiter_display_name ?? null,
+          provider_type: ep.provider_type ?? null,
+          team_id: ep.team_id ?? null,
+          collaborator_id: extra.collaborator_id ?? null,
+          collaborator_display_name: extra.collaborator_display_name ?? null,
+          vendor_id: extra.vendor_id ?? null,
+          vendor_display_name: extra.vendor_display_name ?? null,
+        };
+      });
   return base.filter((ep) => !targetProjectId || ep.project_id !== targetProjectId);
+}
+
+export function applyLockedHomeRecruiterToStep2Form(
+  form: WorkerIntakeStep2Form,
+  homeCandidate: WorkerLoanHomeCandidate | null | undefined,
+): WorkerIntakeStep2Form {
+  if (!homeCandidate || !homeCandidate.recruiter_id) return form;
+  const nextProvider: WorkerIntakeStep2Form["provider_type"] =
+    homeCandidate.provider_type === "vendor"
+      ? "vendor"
+      : homeCandidate.collaborator_id
+        ? "ctv"
+        : "hrp";
+  const nextRecruiterId = homeCandidate.recruiter_id;
+  const nextCollaboratorId =
+    nextProvider === "ctv" ? (homeCandidate.collaborator_id ?? "") : "";
+  if (
+    form.provider_type === nextProvider &&
+    form.recruiter_id === nextRecruiterId &&
+    form.collaborator_id === nextCollaboratorId
+  ) {
+    return form;
+  }
+  return {
+    ...form,
+    provider_type: nextProvider,
+    recruiter_id: nextRecruiterId,
+    collaborator_id: nextCollaboratorId,
+  };
+}
+
+function isActiveHrpRecruiter(
+  catalog: DraftCatalog | null | undefined,
+  recruiterId: string,
+): boolean {
+  if (!recruiterId) return false;
+  return (catalog?.recruiters ?? []).some(
+    (r) => r.recruiter_id === recruiterId && r.provider_type === "hrp",
+  );
+}
+
+function resetStep2RecruiterForKpiLoan(
+  form: WorkerIntakeStep2Form,
+  catalog: DraftCatalog | null | undefined,
+): WorkerIntakeStep2Form {
+  const keepRecruiter =
+    (form.provider_type === "hrp" && (!catalog || isActiveHrpRecruiter(catalog, form.recruiter_id))) ||
+    isActiveHrpRecruiter(catalog, form.recruiter_id);
+  return {
+    ...form,
+    provider_type: "hrp",
+    collaborator_id: "",
+    recruiter_id: keepRecruiter ? form.recruiter_id : "",
+  };
 }
 
 export function WorkerIntakeTwoStep({
@@ -386,6 +448,24 @@ export function WorkerIntakeTwoStep({
     [catalog],
   );
 
+  const activeOtherHomeEpisodes = useMemo(
+    () => resolveLoanHomeCandidates(draft.selectedProfile, draft.step2Form.project_id),
+    [draft.selectedProfile, draft.step2Form.project_id],
+  );
+  const isTemporaryLoanSelected =
+    draft.step2Form.assignment_kind === "TEMPORARY_LOAN" && activeOtherHomeEpisodes.length > 0;
+  const selectedHomeCandidate = useMemo(
+    () =>
+      activeOtherHomeEpisodes.length === 1
+        ? activeOtherHomeEpisodes[0]
+        : (activeOtherHomeEpisodes.find(
+            (ep) => ep.entry_id === draft.step2Form.loan_home_entry_id,
+          ) ?? null),
+    [activeOtherHomeEpisodes, draft.step2Form.loan_home_entry_id],
+  );
+  const isZeroKpiLoanRecruiterLocked =
+    isTemporaryLoanSelected && !loanCountsForRecruitmentKpi;
+
   const projectComboboxOptions = useMemo<CatalogFilterOption[]>(
     () =>
       projectOptions.map((project) => ({
@@ -396,28 +476,85 @@ export function WorkerIntakeTwoStep({
     [projectOptions],
   );
 
-  const recruiterComboboxOptions = useMemo<CatalogFilterOption[]>(
-    () =>
-      filteredRecruiters.map((recruiter) => ({
-        id: recruiter.recruiter_id,
-        label: recruiter.label,
-        keywords:
-          recruiter.provider_type === "vendor"
-            ? `${recruiter.display_name} ${recruiter.vendor_id ?? ""}`.trim()
-            : `${recruiter.display_name} ${recruiter.personnel_code ?? ""} ${recruiter.team_display_name ?? ""}`.trim(),
-      })),
-    [filteredRecruiters],
-  );
+  const recruiterComboboxOptions = useMemo<CatalogFilterOption[]>(() => {
+    const options = filteredRecruiters.map((recruiter) => ({
+      id: recruiter.recruiter_id,
+      label: recruiter.label,
+      keywords:
+        recruiter.provider_type === "vendor"
+          ? `${recruiter.display_name} ${recruiter.vendor_id ?? ""}`.trim()
+          : `${recruiter.display_name} ${recruiter.personnel_code ?? ""} ${recruiter.team_display_name ?? ""}`.trim(),
+    }));
+    const currentRecruiterId = draft.step2Form.recruiter_id;
+    if (
+      isZeroKpiLoanRecruiterLocked &&
+      currentRecruiterId !== "" &&
+      !options.some((opt) => opt.id === currentRecruiterId)
+    ) {
+      const matchedHome =
+        selectedHomeCandidate?.recruiter_id === currentRecruiterId
+          ? selectedHomeCandidate
+          : null;
+      const fallbackLabel =
+        matchedHome?.recruiter_display_name?.trim() ||
+        matchedHome?.vendor_display_name?.trim() ||
+        currentRecruiterId;
+      options.unshift({
+        id: currentRecruiterId,
+        label: fallbackLabel,
+        keywords: fallbackLabel,
+      });
+    }
+    return options;
+  }, [
+    draft.step2Form.recruiter_id,
+    filteredRecruiters,
+    isZeroKpiLoanRecruiterLocked,
+    selectedHomeCandidate,
+  ]);
 
-  const collaboratorComboboxOptions = useMemo<CatalogFilterOption[]>(
-    () =>
-      activeCollaborators.map((collab) => ({
-        id: collab.collaborator_id,
-        label: `${collab.display_name} (${collab.collaborator_id})`,
-        keywords: `${collab.display_name} ${collab.collaborator_id}`,
-      })),
-    [activeCollaborators],
-  );
+  const collaboratorComboboxOptions = useMemo<CatalogFilterOption[]>(() => {
+    const options = activeCollaborators.map((collab) => ({
+      id: collab.collaborator_id,
+      label: `${collab.display_name} (${collab.collaborator_id})`,
+      keywords: `${collab.display_name} ${collab.collaborator_id}`,
+    }));
+    const currentCollabId = draft.step2Form.collaborator_id;
+    if (
+      isZeroKpiLoanRecruiterLocked &&
+      draft.step2Form.provider_type === "ctv" &&
+      currentCollabId !== "" &&
+      !options.some((opt) => opt.id === currentCollabId)
+    ) {
+      const matchedHome =
+        selectedHomeCandidate?.collaborator_id === currentCollabId
+          ? selectedHomeCandidate
+          : null;
+      const inactiveCollab = (catalog?.collaborators ?? []).find(
+        (c) => c.collaborator_id === currentCollabId,
+      );
+      const displayName =
+        matchedHome?.collaborator_display_name?.trim() ||
+        inactiveCollab?.display_name?.trim() ||
+        "";
+      const fallbackLabel = displayName
+        ? `${displayName} (${currentCollabId})`
+        : currentCollabId;
+      options.unshift({
+        id: currentCollabId,
+        label: fallbackLabel,
+        keywords: fallbackLabel,
+      });
+    }
+    return options;
+  }, [
+    activeCollaborators,
+    catalog?.collaborators,
+    draft.step2Form.collaborator_id,
+    draft.step2Form.provider_type,
+    isZeroKpiLoanRecruiterLocked,
+    selectedHomeCandidate,
+  ]);
 
   const canUploadDocuments = capabilities.includes("document_upload");
   const uploadRowKey = draft.selectedProfile
@@ -579,7 +716,13 @@ export function WorkerIntakeTwoStep({
     void Promise.resolve().then(() => {
       if (!active) return;
       setDraft((current) => {
-        if (current.step2Form.recruiter_id !== "") return current;
+        if (
+          current.step2Form.recruiter_id !== "" ||
+          (current.step2Form.assignment_kind === "TEMPORARY_LOAN" &&
+            current.step2Form.loan_counts_for_recruitment_kpi === false)
+        ) {
+          return current;
+        }
         return {
           ...current,
           step2Form: {
@@ -595,6 +738,35 @@ export function WorkerIntakeTwoStep({
       active = false;
     };
   }, [catalog, initialRecruiterId, initialWorkerId]);
+
+  // Keep locked original home recruiter synced after mount / F5 sessionStorage restore.
+  useEffect(() => {
+    if (!draftHydrated || !isZeroKpiLoanRecruiterLocked || !selectedHomeCandidate) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setDraft((curr) => {
+        if (
+          curr.step2Form.assignment_kind !== "TEMPORARY_LOAN" ||
+          curr.step2Form.loan_counts_for_recruitment_kpi !== false
+        ) {
+          return curr;
+        }
+        const nextForm = applyLockedHomeRecruiterToStep2Form(
+          curr.step2Form,
+          selectedHomeCandidate,
+        );
+        if (nextForm === curr.step2Form) return curr;
+        return {
+          ...curr,
+          step2Form: nextForm,
+        };
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [draftHydrated, isZeroKpiLoanRecruiterLocked, selectedHomeCandidate]);
 
   // Apply default labor_type once catalog finishes loading if still empty.
   useEffect(() => {
@@ -1396,15 +1568,38 @@ export function WorkerIntakeTwoStep({
       const profile = draft.selectedProfile;
       if (step2Busy || !profile) return;
 
-      const f2 = draft.step2Form;
-      if (!f2.project_id) {
+      const rawF2 = draft.step2Form;
+      if (!rawF2.project_id) {
         setStep2ValidationMessage("Vui lòng chọn Dự án.");
         return;
       }
-      if (!f2.first_work_date) {
+      if (!rawF2.first_work_date) {
         setStep2ValidationMessage("Vui lòng nhập Ngày bắt đầu làm việc (DD/MM/YYYY).");
         return;
       }
+
+      const loanCandidates = resolveLoanHomeCandidates(profile, rawF2.project_id);
+      const isTemporaryLoan =
+        rawF2.assignment_kind === "TEMPORARY_LOAN" && loanCandidates.length > 0;
+      const resolvedLoanHomeEntryId = isTemporaryLoan
+        ? loanCandidates.length === 1
+          ? loanCandidates[0].entry_id
+          : loanCandidates.some((ep) => ep.entry_id === rawF2.loan_home_entry_id)
+            ? rawF2.loan_home_entry_id
+            : ""
+        : "";
+      if (isTemporaryLoan && !loanCountsForRecruitmentKpi && !resolvedLoanHomeEntryId) {
+        setStep2ValidationMessage("Vui lòng chọn dự án chính đang giữ biên chế cho đợt tăng cường.");
+        return;
+      }
+      const resolvedHomeCandidate = resolvedLoanHomeEntryId
+        ? (loanCandidates.find((ep) => ep.entry_id === resolvedLoanHomeEntryId) ?? null)
+        : null;
+      const f2 =
+        isTemporaryLoan && !loanCountsForRecruitmentKpi
+          ? applyLockedHomeRecruiterToStep2Form(rawF2, resolvedHomeCandidate)
+          : rawF2;
+
       if (!f2.provider_type) {
         setStep2ValidationMessage("Vui lòng chọn Nguồn tuyển (HRP / Vendor / CTV).");
         return;
@@ -1430,13 +1625,8 @@ export function WorkerIntakeTwoStep({
         return;
       }
 
-      const loanCandidates = resolveLoanHomeCandidates(profile, f2.project_id);
-
-      const isTemporaryLoan =
-        f2.assignment_kind === "TEMPORARY_LOAN" && loanCandidates.length > 0;
-      let resolvedLoanHomeEntryId = "";
       if (isTemporaryLoan) {
-        if (f2.provider_type !== "hrp") {
+        if (loanCountsForRecruitmentKpi === true && f2.provider_type !== "hrp") {
           setStep2ValidationMessage(
             "Điều động tăng cường tạm thời chỉ áp dụng cho nguồn tuyển HRP trực tiếp (không áp dụng Vendor/CTV).",
           );
@@ -1448,12 +1638,6 @@ export function WorkerIntakeTwoStep({
           );
           return;
         }
-        resolvedLoanHomeEntryId =
-          loanCandidates.length === 1
-            ? loanCandidates[0].entry_id
-            : loanCandidates.some((ep) => ep.entry_id === f2.loan_home_entry_id)
-              ? f2.loan_home_entry_id
-              : "";
         if (!resolvedLoanHomeEntryId) {
           setStep2ValidationMessage("Vui lòng chọn dự án chính đang giữ biên chế cho đợt tăng cường.");
           return;
@@ -1681,11 +1865,6 @@ export function WorkerIntakeTwoStep({
     draft.step2Form.recruiter_id || initialRecruiterId,
   );
 
-  const activeOtherHomeEpisodes = useMemo(
-    () => resolveLoanHomeCandidates(draft.selectedProfile, draft.step2Form.project_id),
-    [draft.selectedProfile, draft.step2Form.project_id],
-  );
-
   const activeOtherProjectEpisodes = useMemo(() => {
     if (!draft.selectedProfile) return [];
     const seen = new Set<string>();
@@ -1717,11 +1896,6 @@ export function WorkerIntakeTwoStep({
     }
     return combined;
   }, [activeOtherHomeEpisodes, draft.selectedProfile, draft.step2Form.project_id]);
-
-  const isTemporaryLoanSelected =
-    draft.step2Form.assignment_kind === "TEMPORARY_LOAN" && activeOtherHomeEpisodes.length > 0;
-  const loanOptionBlockedByProvider =
-    draft.step2Form.provider_type === "vendor" || draft.step2Form.provider_type === "ctv";
 
   return (
     <section
@@ -2865,8 +3039,7 @@ export function WorkerIntakeTwoStep({
                       display: "flex",
                       alignItems: "flex-start",
                       gap: 8,
-                      cursor: loanOptionBlockedByProvider ? "not-allowed" : "pointer",
-                      opacity: loanOptionBlockedByProvider ? 0.6 : 1,
+                      cursor: "pointer",
                     }}
                   >
                     <input
@@ -2874,7 +3047,7 @@ export function WorkerIntakeTwoStep({
                       name="intake-step2-assignment-kind"
                       data-testid="intake-step2-assignment-loan"
                       checked={isTemporaryLoanSelected}
-                      disabled={step2Busy || loanOptionBlockedByProvider}
+                      disabled={step2Busy}
                       onChange={() => {
                         setStep2ValidationMessage(null);
                         setStep2Error(null);
@@ -2890,32 +3063,21 @@ export function WorkerIntakeTwoStep({
                           ...curr,
                           step2Indeterminate: false,
                           step2Form: {
-                            ...curr.step2Form,
+                            ...(curr.step2Form.provider_type !== "hrp"
+                              ? resetStep2RecruiterForKpiLoan(curr.step2Form, catalog)
+                              : { ...curr.step2Form, collaborator_id: "" }),
                             assignment_kind: "TEMPORARY_LOAN",
                             loan_home_entry_id: defaultHomeId,
                             loan_counts_for_recruitment_kpi: true,
                             employment_status: "ON",
-                            provider_type:
-                              curr.step2Form.provider_type === ""
-                                ? "hrp"
-                                : curr.step2Form.provider_type,
-                            collaborator_id: "",
                           },
                         }));
                       }}
                     />
                     <span>
                       <strong>Điều động tăng cường / Lương ngày (giữ biên chế dự án cũ)</strong> —
-                      Chỉ áp dụng nguồn tuyển HRP trực tiếp; mỗi cặp NLĐ + dự án tính công tuyển
-                      tối đa 1 lần trong 30 ngày.
-                      {loanOptionBlockedByProvider ? (
-                        <span
-                          className={styles.fieldHint}
-                          style={{ display: "block", marginTop: 2 }}
-                        >
-                          Đổi Nguồn tuyển sang HRP (trực tiếp) để bật chế độ tăng cường.
-                        </span>
-                      ) : null}
+                      Chọn <strong>+1 công</strong> áp dụng nguồn tuyển HRP trực tiếp (tối đa 1 lần / 30 ngày);
+                      chọn <strong>0 công</strong> giữ nguyên người tuyển gốc từ dự án chính.
                     </span>
                   </label>
 
@@ -2937,7 +3099,20 @@ export function WorkerIntakeTwoStep({
                           checked={loanCountsForRecruitmentKpi === true}
                           disabled={step2Busy}
                           onChange={() => {
-                            updateStep2Field("loan_counts_for_recruitment_kpi", true);
+                            setStep2ValidationMessage(null);
+                            setStep2Error(null);
+                            setStep2Outcome({ kind: "none" });
+                            setDraft((curr) => ({
+                              ...curr,
+                              step2Indeterminate: false,
+                              step2Form: resetStep2RecruiterForKpiLoan(
+                                {
+                                  ...curr.step2Form,
+                                  loan_counts_for_recruitment_kpi: true,
+                                },
+                                catalog,
+                              ),
+                            }));
                           }}
                         />
                         <span>
@@ -2953,12 +3128,37 @@ export function WorkerIntakeTwoStep({
                           checked={loanCountsForRecruitmentKpi === false}
                           disabled={step2Busy}
                           onChange={() => {
-                            updateStep2Field("loan_counts_for_recruitment_kpi", false);
+                            setStep2ValidationMessage(null);
+                            setStep2Error(null);
+                            setStep2Outcome({ kind: "none" });
+                            setDraft((curr) => {
+                              const candidates = resolveLoanHomeCandidates(
+                                curr.selectedProfile,
+                                curr.step2Form.project_id,
+                              );
+                              const homeCandidate =
+                                candidates.length === 1
+                                  ? candidates[0]
+                                  : (candidates.find(
+                                      (ep) => ep.entry_id === curr.step2Form.loan_home_entry_id,
+                                    ) ?? null);
+                              return {
+                                ...curr,
+                                step2Indeterminate: false,
+                                step2Form: applyLockedHomeRecruiterToStep2Form(
+                                  {
+                                    ...curr.step2Form,
+                                    loan_counts_for_recruitment_kpi: false,
+                                  },
+                                  homeCandidate,
+                                ),
+                              };
+                            });
                           }}
                         />
                         <span>
                           <strong>Không tính công tuyển dụng (0 công)</strong> — Chỉ ghi nhận điều
-                          động tăng cường &amp; chấm công, không cộng lượt tuyển.
+                          động tăng cường &amp; chấm công, giữ nguyên người tuyển gốc từ dự án chính.
                         </span>
                       </label>
                     </div>
@@ -2974,9 +3174,34 @@ export function WorkerIntakeTwoStep({
                         className={styles.select}
                         value={draft.step2Form.loan_home_entry_id}
                         disabled={step2Busy}
-                        onChange={(event) =>
-                          updateStep2Field("loan_home_entry_id", event.currentTarget.value)
-                        }
+                        onChange={(event) => {
+                          const nextHomeEntryId = event.currentTarget.value;
+                          setStep2ValidationMessage(null);
+                          setStep2Error(null);
+                          setStep2Outcome({ kind: "none" });
+                          setDraft((curr) => {
+                            const candidates = resolveLoanHomeCandidates(
+                              curr.selectedProfile,
+                              curr.step2Form.project_id,
+                            );
+                            const nextHome =
+                              candidates.find((ep) => ep.entry_id === nextHomeEntryId) ?? null;
+                            const baseForm: WorkerIntakeStep2Form = {
+                              ...curr.step2Form,
+                              loan_home_entry_id: nextHomeEntryId,
+                            };
+                            const nextForm =
+                              curr.step2Form.assignment_kind === "TEMPORARY_LOAN" &&
+                              curr.step2Form.loan_counts_for_recruitment_kpi === false
+                                ? applyLockedHomeRecruiterToStep2Form(baseForm, nextHome)
+                                : baseForm;
+                            return {
+                              ...curr,
+                              step2Indeterminate: false,
+                              step2Form: nextForm,
+                            };
+                          });
+                        }}
                       >
                         <option value="">Chọn dự án chính</option>
                         {activeOtherHomeEpisodes.map((ep) => (
@@ -3242,18 +3467,27 @@ export function WorkerIntakeTwoStep({
                                 )
                               ? curr.step2Form.loan_home_entry_id
                               : "";
+                        const nextKpi = stillHasLoan
+                          ? curr.step2Form.loan_counts_for_recruitment_kpi !== false
+                          : true;
+                        const nextHomeCandidate =
+                          stillHasLoan && nextLoanHomeId
+                            ? (nextCandidates.find((ep) => ep.entry_id === nextLoanHomeId) ?? null)
+                            : null;
+                        const baseForm: WorkerIntakeStep2Form = {
+                          ...curr.step2Form,
+                          project_id: nextProjectId,
+                          assignment_kind: stillHasLoan ? "TEMPORARY_LOAN" : "STANDARD",
+                          loan_home_entry_id: nextLoanHomeId,
+                          loan_counts_for_recruitment_kpi: nextKpi,
+                        };
                         return {
                           ...curr,
                           step2Indeterminate: false,
-                          step2Form: {
-                            ...curr.step2Form,
-                            project_id: nextProjectId,
-                            assignment_kind: stillHasLoan ? "TEMPORARY_LOAN" : "STANDARD",
-                            loan_home_entry_id: nextLoanHomeId,
-                            loan_counts_for_recruitment_kpi: stillHasLoan
-                              ? curr.step2Form.loan_counts_for_recruitment_kpi !== false
-                              : true,
-                          },
+                          step2Form:
+                            stillHasLoan && nextKpi === false
+                              ? applyLockedHomeRecruiterToStep2Form(baseForm, nextHomeCandidate)
+                              : baseForm,
                         };
                       });
                     }}
@@ -3280,7 +3514,7 @@ export function WorkerIntakeTwoStep({
                     data-testid="intake-step2-provider"
                     className={styles.select}
                     value={draft.step2Form.provider_type}
-                    disabled={step2Busy}
+                    disabled={step2Busy || isZeroKpiLoanRecruiterLocked}
                     onChange={(event) => {
                       const raw = event.currentTarget.value;
                       const nextProvider =
@@ -3352,10 +3586,14 @@ export function WorkerIntakeTwoStep({
                     }
                     options={recruiterComboboxOptions}
                     value={draft.step2Form.recruiter_id}
-                    disabled={step2Busy || draft.step2Form.provider_type === ""}
+                    disabled={
+                      step2Busy ||
+                      isZeroKpiLoanRecruiterLocked ||
+                      draft.step2Form.provider_type === ""
+                    }
                     includeAllOption={false}
                     hideLabel={true}
-                    allowClear={true}
+                    allowClear={!isZeroKpiLoanRecruiterLocked}
                     clearLabel="Xóa người tuyển"
                     searchOptionId={false}
                     inputClassName={styles.comboboxInput}
@@ -3374,6 +3612,14 @@ export function WorkerIntakeTwoStep({
                       }));
                     }}
                   />
+                  {isZeroKpiLoanRecruiterLocked && (
+                    <span
+                      className={styles.fieldHint}
+                      data-testid="intake-step2-loan-locked-recruiter-hint"
+                    >
+                      Đang giữ nguyên người tuyển gốc từ dự án chính (do chọn 0 công tuyển dụng).
+                    </span>
+                  )}
                 </div>
 
                 {draft.step2Form.provider_type === "ctv" && (
@@ -3393,10 +3639,14 @@ export function WorkerIntakeTwoStep({
                       }
                       options={collaboratorComboboxOptions}
                       value={draft.step2Form.collaborator_id}
-                      disabled={step2Busy || !draft.step2Form.recruiter_id}
+                      disabled={
+                        step2Busy ||
+                        isZeroKpiLoanRecruiterLocked ||
+                        !draft.step2Form.recruiter_id
+                      }
                       includeAllOption={false}
                       hideLabel={true}
-                      allowClear={true}
+                      allowClear={!isZeroKpiLoanRecruiterLocked}
                       clearLabel="Xóa CTV"
                       inputClassName={styles.comboboxInput}
                       onChange={(value) => updateStep2Field("collaborator_id", value)}

@@ -1007,11 +1007,17 @@ export function canActorFlexibleStatusEdit(
   return hasAdminOrPrivCap && hasAllScope;
 }
 
+export const LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE =
+  "Đợt điều động tăng cường không tính công tuyển dụng (0 công) bắt buộc giữ nguyên người tuyển gốc từ dự án chính.";
+
 /**
  * Ánh xạ mã lỗi sanitized từ POST /api/direct-entry/entries/[entryId]/privileged-edit
  * sang thông báo tiếng Việt rõ ràng mà không bao giờ lộ raw PostgreSQL message.
  */
 export function privilegedEditErrorMessage(status: number, code?: string | null): string {
+  if (code === "LOAN_ZERO_KPI_RECRUITER_LOCKED") {
+    return LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE;
+  }
   if (code === "INTAKE_PENDING_CANNOT_OFFBOARD") {
     return "Đợt làm việc đang chờ xác nhận — nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.";
   }

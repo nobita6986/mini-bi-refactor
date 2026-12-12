@@ -4527,8 +4527,9 @@ test("PR104 Item 1.2 & 5.2 runtime: CancelPendingIntakeDialog hides batch option
         };
       }
       if (request.endsWith(".css")) return new Proxy({}, { get: (_, k) => String(k) });
+      const notifyErrors = [];
       if (request === "@/components/ui/notify-provider") {
-        return { __esModule: true, useNotify: () => ({ success: () => {}, warning: () => {}, error: () => {} }) };
+        return { __esModule: true, useNotify: () => ({ success: () => {}, warning: () => {}, error: (e) => notifyErrors.push(e) }) };
       }
       if (request === "@/components/ui/badge") {
         return {
@@ -4649,6 +4650,221 @@ test("PR104 Item 1.2 & 5.2 runtime: CancelPendingIntakeDialog hides batch option
       undefined,
       "Must hide Tạo tài khoản when in_my_scope === false",
     );
+
+    // 3. ProposeDrawer 0-KPI TEMPORARY_LOAN locked vs unlocked states & LOAN_ZERO_KPI_RECRUITER_LOCKED error mapping
+    const { ProposeDrawer } = req(workerOpsPath);
+    const ENTRY_LOCKED = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const ENTRY_UNLOCKED = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const REC_A = "11111111-1111-4111-8111-111111111111";
+    const REC_B = "22222222-2222-4222-8222-222222222222";
+    const fakeDrawerCatalog = {
+      effective_date: "2026-12-12",
+      projects: [{ project_id: "PRJ_A", display_name: "Dự án A" }],
+      recruiters: [
+        { recruiter_id: REC_A, label: "Tuyển A", display_name: "Tuyển A", provider_type: "hrp", personnel_code: "tuyena" },
+        { recruiter_id: REC_B, label: "Tuyển B", display_name: "Tuyển B", provider_type: "hrp", personnel_code: "tuyenb" },
+      ],
+      labor_types: [{ labor_type_key: "TEMPORARY", display_name: "Thời vụ", active: true, sort_order: 1 }],
+      collaborators: [{ collaborator_id: "CTV_1", display_name: "CTV Một", active: true }],
+      banks: [],
+    };
+    const makeDrawerRow = (overrides) => ({
+      entry_id: ENTRY_LOCKED,
+      project_id: "PRJ_A",
+      project_display: "Dự án A",
+      first_work_date: "2026-12-01",
+      employee_code: "hrp-2612-000100",
+      display_name: "Nguyễn Văn A",
+      labor_type: "TEMPORARY",
+      labor_type_display: "Thời vụ",
+      employment_status: "ON",
+      recruiter_id: REC_A,
+      recruiter_display: "Tuyển A",
+      provider_type: "hrp",
+      collaborator_id: "CTV_1",
+      collaborator_display_name: "CTV Một",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_counts_for_recruitment_kpi: false,
+      is_project_manager: true,
+      allowed_actions: { direct_edit: true, propose_change: true },
+      payment: null,
+      pending_request: null,
+      last_decision: null,
+      ...overrides,
+    });
+    const prevFetchOps = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith("/api/direct-entry/entries/") && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          entry: {
+            version: 2,
+            project_id: "PRJ_A",
+            first_work_date: "2026-12-01",
+            employee_code: "hrp-2612-000100",
+            recruiter_id: REC_A,
+            collaborator_id: "CTV_1",
+            collaborator_display_name: "CTV Một",
+            labor_type: "TEMPORARY",
+            labor_type_display: "Thời vụ",
+            provider_type: "hrp",
+            cccd_locked: true,
+            worker_details: {
+              display_name: "Nguyễn Văn A",
+              phone: { state: "provided", value: "0912345678" },
+              date_of_birth: { state: "provided", value: "1995-01-01" },
+              gender: { state: "provided", value: "MALE" },
+              national_id: { state: "provided", value: "001095000111" },
+              address: { state: "provided", value: "Hà Nội" },
+              national_id_issued_at: { state: "provided", value: "2021-01-01" },
+              national_id_issued_place: { state: "provided", value: "Cục QLHC" },
+            },
+            employment_status: { status: "ON", effective_date: "2026-12-01" },
+            payment: { state: "omitted", account_number: null, bank_id: null, bank_name: null, account_holder_name: null },
+            documents: [],
+          },
+        });
+      }
+      if (u.endsWith("/privileged-edit") && init?.method === "POST") {
+        return Response.json(
+          { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED", message: "Locked" },
+          { status: 400 },
+        );
+      }
+      if (u === "/api/direct-entry/change-requests" && init?.method === "POST") {
+        return Response.json(
+          { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED", message: "Locked" },
+          { status: 400 },
+        );
+      }
+      return prevFetchOps(url, init);
+    };
+
+    const mountDrawer = async (props) => {
+      const dInst = { cursor: 0, slots: [], dirty: false, unmounted: false, pendingEffects: [], cleanups: new Set(), tree: null };
+      const renderDrawer = () => {
+        dInst.cursor = 0;
+        dInst.dirty = false;
+        activeInst = dInst;
+        try {
+          dInst.tree = ProposeDrawer(props);
+        } finally {
+          activeInst = null;
+        }
+      };
+      const flushDrawer = async () => {
+        for (let i = 0; i < 6; i += 1) {
+          while (!dInst.unmounted) {
+            if (dInst.dirty) renderDrawer();
+            const effects = dInst.pendingEffects.splice(0);
+            if (effects.length === 0) break;
+            for (const eff of effects) eff();
+          }
+          if (dInst.dirty && !dInst.unmounted) renderDrawer();
+          await new Promise((r) => setImmediate(r));
+        }
+      };
+      renderDrawer();
+      await flushDrawer();
+      return { dInst, flushDrawer };
+    };
+
+    // 3a. Locked state (TEMPORARY_LOAN + loan_counts_for_recruitment_kpi === false)
+    const lockedDrawer = await mountDrawer({
+      row: makeDrawerRow({ assignment_kind: "TEMPORARY_LOAN", loan_counts_for_recruitment_kpi: false }),
+      mode: "correction",
+      actor: null,
+      openerRef: { current: null },
+      catalogDenied: false,
+      catalogFor: () => fakeDrawerCatalog,
+      ensureCatalog: async () => fakeDrawerCatalog,
+      onOpenChange: () => {},
+      onDone: () => {},
+      onConflict: () => {},
+    });
+    const lockedNodes = collectNodes(lockedDrawer.dInst.tree);
+    assert.equal(
+      lockedNodes.find((n) => n.props?.id === "worker-recruiter")?.props?.disabled,
+      true,
+      "#worker-recruiter must be disabled for 0-KPI TEMPORARY_LOAN",
+    );
+    assert.equal(
+      lockedNodes.find((n) => n.props?.id === "worker-collaborator")?.props?.disabled,
+      true,
+      "#worker-collaborator must be disabled for 0-KPI TEMPORARY_LOAN",
+    );
+    assert.ok(
+      lockedNodes.find((n) => n.props?.["data-testid"] === "worker-edit-loan-locked-recruiter-hint"),
+      "Locked hint must render for 0-KPI TEMPORARY_LOAN",
+    );
+
+    // Privileged-edit submit returning LOAN_ZERO_KPI_RECRUITER_LOCKED displays Vietnamese error
+    lockedNodes.find((n) => n.props?.id === "worker-display-name").props.onChange({
+      target: { value: "Nguyễn Văn B" },
+    });
+    await lockedDrawer.flushDrawer();
+    await collectNodes(lockedDrawer.dInst.tree)
+      .find((n) => n.type === "form")
+      .props.onSubmit({ preventDefault() {} });
+    await lockedDrawer.flushDrawer();
+    assert.ok(
+      textOf(lockedDrawer.dInst.tree).includes(
+        "Đợt điều động tăng cường không tính công tuyển dụng (0 công) bắt buộc giữ nguyên người tuyển gốc từ dự án chính.",
+      ),
+    );
+    lockedDrawer.dInst.unmounted = true;
+    for (const c of [...lockedDrawer.dInst.cleanups]) c();
+
+    // 3b. Unlocked state (+1 KPI TEMPORARY_LOAN) + change-request LOAN_ZERO_KPI_RECRUITER_LOCKED error mapping
+    const unlockedDrawer = await mountDrawer({
+      row: makeDrawerRow({
+        entry_id: ENTRY_UNLOCKED,
+        assignment_kind: "TEMPORARY_LOAN",
+        loan_counts_for_recruitment_kpi: true,
+        collaborator_id: null,
+        collaborator_display_name: null,
+      }),
+      mode: "proposal",
+      actor: null,
+      openerRef: { current: null },
+      catalogDenied: false,
+      catalogFor: () => fakeDrawerCatalog,
+      ensureCatalog: async () => fakeDrawerCatalog,
+      onOpenChange: () => {},
+      onDone: () => {},
+      onConflict: () => {},
+    });
+    const unlockedNodes = collectNodes(unlockedDrawer.dInst.tree);
+    assert.equal(
+      unlockedNodes.find((n) => n.props?.id === "worker-recruiter")?.props?.disabled,
+      false,
+      "#worker-recruiter must be enabled for +1 KPI TEMPORARY_LOAN",
+    );
+    assert.equal(
+      unlockedNodes.find((n) => n.props?.id === "worker-collaborator")?.props?.disabled,
+      false,
+      "#worker-collaborator must be enabled for +1 KPI HRP TEMPORARY_LOAN",
+    );
+    assert.equal(
+      unlockedNodes.find((n) => n.props?.["data-testid"] === "worker-edit-loan-locked-recruiter-hint"),
+      undefined,
+      "Locked hint must NOT render for +1 KPI TEMPORARY_LOAN",
+    );
+    unlockedNodes.find((n) => n.props?.id === "worker-recruiter").props.onChange({
+      target: { value: REC_B },
+    });
+    await unlockedDrawer.flushDrawer();
+    await collectNodes(unlockedDrawer.dInst.tree)
+      .find((n) => n.type === "form")
+      .props.onSubmit({ preventDefault() {} });
+    await unlockedDrawer.flushDrawer();
+    assert.ok(
+      textOf(unlockedDrawer.dInst.tree).includes(
+        "Đợt điều động tăng cường không tính công tuyển dụng (0 công) bắt buộc giữ nguyên người tuyển gốc từ dự án chính.",
+      ),
+    );
+    unlockedDrawer.dInst.unmounted = true;
+    for (const c of [...unlockedDrawer.dInst.cleanups]) c();
   } finally {
     if (mountedInst) {
       mountedInst.unmounted = true;

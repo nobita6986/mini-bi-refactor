@@ -181,6 +181,8 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
     "Người lao động đang có nhiều dự án chính hoạt động. Vui lòng chọn rõ dự án chính.",
   LOAN_ALREADY_ACTIVE_AT_PROJECT:
     "Người lao động đang có đợt làm việc hoạt động tại dự án đích này.",
+  LOAN_ZERO_KPI_RECRUITER_LOCKED:
+    "Đợt điều động tăng cường không tính công tuyển dụng (0 công) bắt buộc giữ nguyên người tuyển gốc từ dự án chính.",
   INTAKE_PENDING_CANNOT_OFFBOARD:
     "Đợt làm việc đang chờ xác nhận — không thể cho nghỉ việc. Nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.",
 });

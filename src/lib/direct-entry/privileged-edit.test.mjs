@@ -537,3 +537,53 @@ test("PR #104 HF: offboarding a PENDING intake entry maps PT409 INTAKE_PENDING_C
   assert.equal(res.status, 409);
   assert.deepEqual(await res.json(), { ok: false, code: "INTAKE_PENDING_CANNOT_OFFBOARD" });
 });
+
+test("0-KPI loan lock: 22023 LOAN_ZERO_KPI_RECRUITER_LOCKED maps to 400 invalid with its public code", async () => {
+  const lockedErr = { code: "22023", message: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
+  assert.deepEqual(classifyPrivilegedEditError(lockedErr), {
+    ok: false,
+    kind: "invalid",
+    code: "LOAN_ZERO_KPI_RECRUITER_LOCKED",
+  });
+  // Other 22023 messages stay generic.
+  assert.deepEqual(classifyPrivilegedEditError({ code: "22023", message: "raw db text" }), {
+    ok: false,
+    kind: "invalid",
+    code: "PRIVILEGED_EDIT_INVALID",
+  });
+
+  const repo = createPrivilegedEditRepository(async () => ({ data: null, error: lockedErr }));
+  const repoResult = await repo.edit({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    entry_id: entryId,
+    expected_version: 3,
+    patch: { recruiter_id: "e1000000-0000-4000-8000-000000000009" },
+    reason: null,
+    idempotency_key: "00000000-0000-4000-8000-000000000902",
+  });
+  assert.deepEqual(repoResult, { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
+
+  const deps = dependencies({
+    async edit() {
+      return repoResult;
+    },
+  });
+  const res = await privilegedEditEntry(
+    request({
+      expected_entry_version: 3,
+      patch: {
+        employment_status: {
+          status: "OFF",
+          effective_date: "2026-12-12",
+          leave_reason: "Nghỉ việc",
+        },
+      },
+    }),
+    entryId,
+    "true",
+    deps,
+  );
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
+});
