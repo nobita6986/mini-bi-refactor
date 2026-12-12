@@ -357,3 +357,46 @@ test("worker_id and intake_confirmation_status delegate to worker_identity_list_
     { ok: false, kind: "unavailable" },
   );
 });
+
+test("falls back to legacy directory RPCs only on missing filtered RPC error without Phase 3 filters", async () => {
+  const calls = [];
+  const legacyRepo = createWorkerDirectoryRepository(async (name, args) => {
+    calls.push({ name, args });
+    if (name === "worker_identity_list_workers_filtered") {
+      return { data: null, error: { code: "42883", message: "function does not exist" } };
+    }
+    return { data: payload, error: null };
+  });
+  const okLegacy = await legacyRepo.listWorkers({ ...actor, ...query, scope: payload.scope });
+  assert.equal(okLegacy.ok, true);
+  assert.deepEqual(calls.map((c) => c.name), [
+    "worker_identity_list_workers_filtered",
+    "direct_entry_list_workers",
+  ]);
+
+  const portalCalls = [];
+  const portalLegacyRepo = createWorkerDirectoryRepository(async (name) => {
+    portalCalls.push(name);
+    if (name === "worker_identity_list_workers_filtered") {
+      return { data: null, error: { code: "PGRST202", message: "Could not find the function in the schema cache" } };
+    }
+    return { data: payload, error: null };
+  }, true);
+  const okPortalLegacy = await portalLegacyRepo.listWorkers({ ...actor, ...query, scope: payload.scope });
+  assert.equal(okPortalLegacy.ok, true);
+  assert.deepEqual(portalCalls, [
+    "worker_identity_list_workers_filtered",
+    "direct_entry_list_workers_with_account_state",
+  ]);
+
+  // Does NOT fall back when Phase 3 worker_id filter is supplied
+  const noFallbackCalls = [];
+  const filteredRepo = createWorkerDirectoryRepository(async (name) => {
+    noFallbackCalls.push(name);
+    return { data: null, error: { code: "42883", message: "function does not exist" } };
+  });
+  const workerId = "b1000000-0000-4000-8000-000000000001";
+  const failFiltered = await filteredRepo.listWorkers({ ...actor, ...query, worker_id: workerId });
+  assert.deepEqual(failFiltered, { ok: false, kind: "unavailable" });
+  assert.deepEqual(noFallbackCalls, ["worker_identity_list_workers_filtered"]);
+});
