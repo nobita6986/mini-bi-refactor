@@ -143,10 +143,10 @@ test("Req 3 & Item 7 Step 2: searchable CatalogFilterCombobox for project/recrui
   assert.match(component, /searchOptionId=\{false\}/);
   assert.match(component, /collaborator_id:\s*value === "" \? "" : curr\.step2Form\.collaborator_id/);
 
-  // CTV combobox strictly gated on recruiter_id (HRP-first rule)
+  // CTV combobox strictly gated on recruiter_id (HRP-first rule) & 0-KPI loan lock
   assert.match(
     component,
-    /dataTestId="intake-step2-collaborator"[\s\S]*?disabled=\{step2Busy \|\| !draft\.step2Form\.recruiter_id\}/,
+    /dataTestId="intake-step2-collaborator"[\s\S]*?disabled=\{\s*step2Busy \|\|\s*isZeroKpiLoanRecruiterLocked \|\|\s*!draft\.step2Form\.recruiter_id\s*\}/,
   );
   assert.match(
     component,
@@ -1342,6 +1342,500 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       textOf(getDupNodes().find((n) => n.props?.["data-testid"] === "intake-step2-success")).includes(
         "Không tính công tuyển lặp trong 30 ngày",
       ),
+    );
+
+    // 2f. 0-KPI TEMPORARY_LOAN locks original home recruiter, injects synthetic fallback options,
+    //     unblocks loan radio from Vendor/CTV, syncs across 2 home projects & sessionStorage restore
+    const { applyLockedHomeRecruiterToStep2Form } = req(intakePath);
+    const baseStep2Form = {
+      project_id: PROJECT_B,
+      first_work_date: "2026-12-11",
+      provider_type: "",
+      recruiter_id: "",
+      collaborator_id: "",
+      labor_type: "TEMPORARY",
+      employment_status: "ON",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: "",
+      loan_counts_for_recruitment_kpi: false,
+      general_note: "",
+      bank_id: "",
+      bank_name: "",
+      account_number: "",
+      account_holder_name: "",
+    };
+    const mappedVendor = applyLockedHomeRecruiterToStep2Form(baseStep2Form, {
+      entry_id: HOME_ENTRY_ID,
+      project_id: "PRJ_ALPHA",
+      project_name: "Dự án Alpha",
+      first_work_date: "2026-12-01",
+      provider_type: "vendor",
+      recruiter_id: "98610000-0000-4000-8000-000000000099",
+      collaborator_id: null,
+    });
+    assert.equal(mappedVendor.provider_type, "vendor");
+    assert.equal(mappedVendor.recruiter_id, "98610000-0000-4000-8000-000000000099");
+    assert.equal(mappedVendor.collaborator_id, "");
+    assert.equal(
+      applyLockedHomeRecruiterToStep2Form(mappedVendor, {
+        entry_id: HOME_ENTRY_ID,
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+        first_work_date: "2026-12-01",
+        provider_type: "vendor",
+        recruiter_id: "98610000-0000-4000-8000-000000000099",
+        collaborator_id: null,
+      }),
+      mappedVendor,
+      "applyLockedHomeRecruiterToStep2Form must be idempotent",
+    );
+    const mappedCtv = applyLockedHomeRecruiterToStep2Form(baseStep2Form, {
+      entry_id: HOME_ENTRY_ID,
+      project_id: "PRJ_ALPHA",
+      project_name: "Dự án Alpha",
+      first_work_date: "2026-12-01",
+      provider_type: "hrp",
+      recruiter_id: REC_HRP_ID,
+      collaborator_id: "CTV_OUT",
+    });
+    assert.equal(mappedCtv.provider_type, "ctv");
+    assert.equal(mappedCtv.recruiter_id, REC_HRP_ID);
+    assert.equal(mappedCtv.collaborator_id, "CTV_OUT");
+    const mappedHrp = applyLockedHomeRecruiterToStep2Form(baseStep2Form, {
+      entry_id: HOME_ENTRY_ID,
+      project_id: "PRJ_ALPHA",
+      project_name: "Dự án Alpha",
+      first_work_date: "2026-12-01",
+      provider_type: "hrp",
+      recruiter_id: REC_HRP_ID,
+      collaborator_id: null,
+    });
+    assert.equal(mappedHrp.provider_type, "hrp");
+    assert.equal(mappedHrp.recruiter_id, REC_HRP_ID);
+    assert.equal(mappedHrp.collaborator_id, "");
+
+    const ZERO_LOCK_WORKER_ID = "66666666-7777-4888-8999-000000000001";
+    const HOME_1_ID = "77777777-1111-4111-8111-000000000001";
+    const HOME_2_ID = "77777777-2222-4222-8222-000000000002";
+    const REC_INACTIVE_HRP = "98610000-0000-4000-8000-000000000077";
+    const REC_VENDOR_OUT = "98610000-0000-4000-8000-000000000088";
+    const catalogWithGamma = {
+      ...fakeCatalog,
+      projects: [
+        ...fakeCatalog.projects,
+        { project_id: "PRJ_GAMMA", display_name: "Dự án Gamma" },
+      ],
+    };
+
+    const storageMap = new Map();
+    globalThis.window.sessionStorage = {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); },
+    };
+
+    let zeroLockCandidates = [
+      {
+        entry_id: HOME_1_ID,
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+        first_work_date: "2026-12-01",
+        recruiter_id: REC_INACTIVE_HRP,
+        recruiter_display_name: "Nguyễn Đã Nghỉ",
+        provider_type: "hrp",
+        team_id: null,
+        collaborator_id: null,
+        collaborator_display_name: null,
+        vendor_id: null,
+        vendor_display_name: null,
+      },
+    ];
+    const zeroLockAttachPayloads = [];
+    const prevFetchZeroLock = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === `/api/direct-entry/worker-profiles/${ZERO_LOCK_WORKER_ID}`) {
+        return Response.json({
+          ok: true,
+          profile: {
+            worker_id: ZERO_LOCK_WORKER_ID,
+            worker_code: "NLD-0004999",
+            identity_status: "VERIFIED",
+            display_name: "Trần Tăng Cường",
+            date_of_birth: "1994-05-01",
+            gender: "MALE",
+            phone: "09****9999",
+            phone_masked: true,
+            address: null,
+            national_id_kind: "CCCD_12",
+            national_id: null,
+            national_id_masked: "001******999",
+            cccd_ref: "ref-zero-lock",
+            national_id_issued_at: null,
+            national_id_issued_place: null,
+            version: 1,
+            cccd_locked: true,
+            created_at: "2026-12-01T00:00:00.000Z",
+            updated_at: "2026-12-01T00:00:00.000Z",
+            allowed_actions: {
+              can_intake_edit: false,
+              can_privileged_edit: false,
+              can_privileged_edit_cccd: false,
+              can_attach_project: true,
+            },
+            episode_count: zeroLockCandidates.length,
+            active_episodes: [],
+            loan_home_candidates: zeroLockCandidates,
+            requested_worker_id: ZERO_LOCK_WORKER_ID,
+            merged_from_worker_id: null,
+            episodes: [],
+            revisions: null,
+          },
+        }, { status: 200 });
+      }
+      if (
+        u === `/api/direct-entry/worker-profiles/${ZERO_LOCK_WORKER_ID}/projects` &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body));
+        zeroLockAttachPayloads.push(body);
+        return Response.json({
+          ok: true,
+          outcome: "CREATED",
+          created: true,
+          replayed: false,
+          worker_id: ZERO_LOCK_WORKER_ID,
+          worker_code: "NLD-0004999",
+          entry_id: "88888888-1111-4111-8111-000000000001",
+          employee_code: "hrp-0004999",
+          submission_id: "99999999-1111-4111-8111-000000000001",
+          submission_state: "SUBMITTED",
+          project_id: body.project_id,
+          first_work_date: body.first_work_date,
+          visible: true,
+          intake_confirmation_status: "PENDING",
+          assignment_kind: "TEMPORARY_LOAN",
+          loan_home_entry_id: body.loan_home_entry_id,
+          loan_counts_for_recruitment_kpi: body.loan_counts_for_recruitment_kpi ?? false,
+          counts_for_recruitment_kpi: false,
+        }, { status: 200 });
+      }
+      return prevFetchZeroLock(url, init);
+    };
+
+    // 2f-1: Unblock loan radio when provider was Vendor or CTV, toggle 0 công <-> +1 công, synthetic fallback
+    storageMap.clear();
+    const mount1 = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: catalogWithGamma,
+      capabilities: ["entry_create"],
+      initialWorkerId: ZERO_LOCK_WORKER_ID,
+      initialProjectId: PROJECT_B,
+    });
+    const getNodes1 = () => collectNodes(mount1.inst.tree);
+
+    // Choose Vendor + REC_VENDOR_ID first -> loan radio must remain enabled
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.onChange({
+      currentTarget: { value: "vendor" },
+    });
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props.onFocus();
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-option-value"] === REC_VENDOR_ID).props.onClick();
+    await mount1.flush();
+    const loanRadioFromVendor = getNodes1().find(
+      (n) => n.props?.["data-testid"] === "intake-step2-assignment-loan",
+    );
+    assert.equal(loanRadioFromVendor.props.disabled, false, "Loan radio must NOT be disabled by Vendor provider");
+    loanRadioFromVendor.props.onChange();
+    await mount1.flush();
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.value,
+      "hrp",
+    );
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props["data-selected-value"],
+      "",
+      "Selecting loan from Vendor clears non-HRP recruiter_id",
+    );
+
+    // Select CTV + REC_HRP_ID + CTV_01 on STANDARD, then select loan -> resets to hrp & keeps REC_HRP_ID
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-assignment-standard").props.onChange();
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.onChange({
+      currentTarget: { value: "ctv" },
+    });
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props.onFocus();
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-option-value"] === REC_HRP_ID).props.onClick();
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-collaborator").props.onFocus();
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-option-value"] === "CTV_01").props.onClick();
+    await mount1.flush();
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-assignment-loan").props.onChange();
+    await mount1.flush();
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.value,
+      "hrp",
+    );
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props["data-selected-value"],
+      REC_HRP_ID,
+      "Selecting loan from CTV keeps active HRP recruiter_id",
+    );
+
+    // Switch to 0 công -> locks to inactive HRP home recruiter + renders synthetic fallback display + hint
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-loan-kpi-no").props.onChange();
+    await mount1.flush();
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.disabled,
+      true,
+    );
+    const lockedRecInput = getNodes1().find(
+      (n) => n.props?.["data-testid"] === "intake-step2-recruiter",
+    );
+    assert.equal(lockedRecInput.props.disabled, true);
+    assert.equal(lockedRecInput.props["data-selected-value"], REC_INACTIVE_HRP);
+    assert.equal(
+      lockedRecInput.props.value,
+      "Nguyễn Đã Nghỉ",
+      "Inactive home recruiter display name must render via synthetic fallback option",
+    );
+    assert.equal(
+      getNodes1().find((n) => n.props?.["aria-label"] === "Xóa người tuyển"),
+      undefined,
+      "allowClear must be false when locked",
+    );
+    assert.ok(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-loan-locked-recruiter-hint"),
+    );
+
+    // Toggle back to +1 công -> unlocks and clears inactive HRP recruiter
+    getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-loan-kpi-yes").props.onChange();
+    await mount1.flush();
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.disabled,
+      false,
+    );
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props["data-selected-value"],
+      "",
+      "Switching back to +1 công must clear inactive home recruiter",
+    );
+    assert.equal(
+      getNodes1().find((n) => n.props?.["data-testid"] === "intake-step2-loan-locked-recruiter-hint"),
+      undefined,
+    );
+
+    // 2f-2: 2 home projects (Vendor out-of-catalog vs CTV out-of-catalog), home select switch & project change
+    storageMap.clear();
+    zeroLockCandidates = [
+      {
+        entry_id: HOME_1_ID,
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+        first_work_date: "2026-12-01",
+        recruiter_id: REC_VENDOR_OUT,
+        recruiter_display_name: "Vendor Ngoài Danh Mục",
+        provider_type: "vendor",
+        team_id: null,
+        collaborator_id: null,
+        collaborator_display_name: null,
+        vendor_id: "V_OUT",
+        vendor_display_name: "Vendor Ngoài Danh Mục",
+      },
+      {
+        entry_id: HOME_2_ID,
+        project_id: "PRJ_GAMMA",
+        project_name: "Dự án Gamma",
+        first_work_date: "2026-12-02",
+        recruiter_id: REC_HRP_ID,
+        recruiter_display_name: "Trần Vĩnh HRP",
+        provider_type: "hrp",
+        team_id: null,
+        collaborator_id: "CTV_OUT",
+        collaborator_display_name: "CTV Ngoài Danh Mục",
+        vendor_id: null,
+        vendor_display_name: null,
+      },
+    ];
+    const mount2 = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: catalogWithGamma,
+      capabilities: ["entry_create"],
+      initialWorkerId: ZERO_LOCK_WORKER_ID,
+      initialProjectId: PROJECT_B,
+    });
+    const getNodes2 = () => collectNodes(mount2.inst.tree);
+    getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-assignment-loan").props.onChange();
+    await mount2.flush();
+    getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-loan-kpi-no").props.onChange();
+    await mount2.flush();
+
+    // Submit with 0 công before picking one of 2 home projects -> asks for home project first
+    await getNodes2().find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+    await mount2.flush();
+    assert.ok(
+      textOf(mount2.inst.tree).includes("Vui lòng chọn dự án chính đang giữ biên chế cho đợt tăng cường."),
+    );
+    assert.equal(zeroLockAttachPayloads.length, 0);
+
+    // Pick Home 1 (Vendor) -> displays synthetic Vendor name & locks
+    getNodes2()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-loan-home-select")
+      .props.onChange({ currentTarget: { value: HOME_1_ID } });
+    await mount2.flush();
+    assert.equal(
+      getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.value,
+      "vendor",
+    );
+    assert.equal(
+      getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props.value,
+      "Vendor Ngoài Danh Mục",
+    );
+
+    // Switch to Home 2 (CTV) -> displays synthetic CTV name & locks all 3 controls
+    getNodes2()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-loan-home-select")
+      .props.onChange({ currentTarget: { value: HOME_2_ID } });
+    await mount2.flush();
+    assert.equal(
+      getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.value,
+      "ctv",
+    );
+    const ctvLockedNode = getNodes2().find(
+      (n) => n.props?.["data-testid"] === "intake-step2-collaborator",
+    );
+    assert.equal(ctvLockedNode.props.disabled, true);
+    assert.equal(ctvLockedNode.props.value, "CTV Ngoài Danh Mục (CTV_OUT)");
+    assert.equal(ctvLockedNode.props["data-selected-value"], "CTV_OUT");
+
+    // Change target project to PRJ_GAMMA -> only Home 1 (PRJ_ALPHA) remains -> auto-selects Home 1 & Vendor
+    const prjCombo2 = getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-project");
+    prjCombo2.props.onFocus();
+    await mount2.flush();
+    getNodes2().find((n) => n.props?.["data-option-value"] === "PRJ_GAMMA").props.onClick();
+    await mount2.flush();
+    assert.equal(
+      getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.value,
+      "vendor",
+    );
+    assert.equal(
+      getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props["data-selected-value"],
+      REC_VENDOR_OUT,
+    );
+
+    // Switch target project back to PRJ_BETA, select Home 2 (CTV), and submit -> sends CTV payload
+    getNodes2().find((n) => n.props?.["data-testid"] === "intake-step2-project").props.onFocus();
+    await mount2.flush();
+    getNodes2().find((n) => n.props?.["data-option-value"] === PROJECT_B).props.onClick();
+    await mount2.flush();
+    getNodes2()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-loan-home-select")
+      .props.onChange({ currentTarget: { value: HOME_2_ID } });
+    await mount2.flush();
+    await getNodes2().find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+    await mount2.flush();
+    assert.equal(zeroLockAttachPayloads.length, 1);
+    assert.equal(zeroLockAttachPayloads[0].provider_type, "ctv");
+    assert.equal(zeroLockAttachPayloads[0].recruiter_id, REC_HRP_ID);
+    assert.equal(zeroLockAttachPayloads[0].collaborator_id, "CTV_OUT");
+    assert.equal(zeroLockAttachPayloads[0].loan_home_entry_id, HOME_2_ID);
+    assert.equal(zeroLockAttachPayloads[0].loan_counts_for_recruitment_kpi, false);
+
+    // 2f-3: F5 sessionStorage restore syncs stale Step 2 fields to locked home candidate
+    storageMap.clear();
+    storageMap.set(
+      "hrp_direct_entry_worker_intake_draft_v1",
+      JSON.stringify({
+        schemaVersion: 1,
+        step: 2,
+        cccdInput: "001234567999",
+        createForm: {
+          display_name: "",
+          date_of_birth: "",
+          gender: "",
+          phone: "",
+          address: "",
+          national_id_issued_at: "",
+        },
+        step1IdempotencyKey: null,
+        step1PayloadDigest: null,
+        step1Indeterminate: false,
+        step1JustCreated: false,
+        selectedProfile: {
+          worker_id: ZERO_LOCK_WORKER_ID,
+          worker_code: "NLD-0004999",
+          identity_status: "VERIFIED",
+          display_name: "Trần Tăng Cường",
+          date_of_birth: "1994-05-01",
+          gender: "MALE",
+          phone: "09****9999",
+          phone_masked: true,
+          address: null,
+          national_id_kind: "CCCD_12",
+          national_id: null,
+          national_id_masked: "001******999",
+          cccd_ref: "ref-zero-lock",
+          national_id_issued_at: null,
+          national_id_issued_place: null,
+          version: 1,
+          cccd_locked: true,
+          created_at: "2026-12-01T00:00:00.000Z",
+          updated_at: "2026-12-01T00:00:00.000Z",
+          allowed_actions: {
+            can_intake_edit: false,
+            can_privileged_edit: false,
+            can_privileged_edit_cccd: false,
+            can_attach_project: true,
+          },
+          episode_count: 2,
+          active_episodes: [],
+          loan_home_candidates: zeroLockCandidates,
+        },
+        step2Form: {
+          ...baseStep2Form,
+          project_id: PROJECT_B,
+          provider_type: "hrp",
+          recruiter_id: "stale-recruiter-id",
+          collaborator_id: "",
+          assignment_kind: "TEMPORARY_LOAN",
+          loan_home_entry_id: HOME_2_ID,
+          loan_counts_for_recruitment_kpi: false,
+        },
+        step2IdempotencyKey: null,
+        step2PayloadDigest: null,
+        step2Indeterminate: false,
+        step2TargetSubmissionState: null,
+        updatedAt: "2026-12-11T00:00:00.000Z",
+      }),
+    );
+    const mountRestore = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: catalogWithGamma,
+      capabilities: ["entry_create"],
+    });
+    const getRestoreNodes = () => collectNodes(mountRestore.inst.tree);
+    assert.equal(
+      getRestoreNodes().find((n) => n.props?.["data-testid"] === "intake-step2-provider").props.value,
+      "ctv",
+    );
+    assert.equal(
+      getRestoreNodes().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter").props["data-selected-value"],
+      REC_HRP_ID,
+    );
+    assert.equal(
+      getRestoreNodes().find((n) => n.props?.["data-testid"] === "intake-step2-collaborator").props["data-selected-value"],
+      "CTV_OUT",
+    );
+    assert.equal(
+      getRestoreNodes().find((n) => n.props?.["data-testid"] === "intake-step2-collaborator").props.disabled,
+      true,
+    );
+    assert.ok(
+      getRestoreNodes().find((n) => n.props?.["data-testid"] === "intake-step2-loan-locked-recruiter-hint"),
     );
   } finally {
     for (const inst of mounts) {

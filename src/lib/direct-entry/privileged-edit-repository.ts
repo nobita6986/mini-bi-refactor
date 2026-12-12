@@ -68,6 +68,9 @@ export function classifyPrivilegedEditError(
     if (error.code === "22023" && error.message === "WORKER_EDIT_REASON_REQUIRED") {
       return { ok: false, kind: "invalid", code: "WORKER_EDIT_REASON_REQUIRED" };
     }
+    if (error.code === "22023" && error.message === "LOAN_ZERO_KPI_RECRUITER_LOCKED") {
+      return { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
+    }
     return { ok: false, kind: "invalid", code: "PRIVILEGED_EDIT_INVALID" };
   }
   if (error.code === "23P01") {

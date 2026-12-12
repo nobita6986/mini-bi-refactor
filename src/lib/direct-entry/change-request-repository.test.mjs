@@ -252,4 +252,18 @@ test("transport failures are sanitized and never leak raw detail", async () => {
     }),
     { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" },
   );
+
+  const zeroKpiErr = { code: "22023", message: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
+  assert.equal(classifyChangeRequestError(zeroKpiErr), "invalid");
+  const zeroKpiRepo = createChangeRequestRepository(async () => ({ data: null, error: zeroKpiErr }));
+  assert.deepEqual(
+    await zeroKpiRepo.approveChangeRequest({
+      ...actor,
+      request_id: requestId,
+      expected_version: 2,
+      reason: "Approve 0-KPI loan recruiter change",
+      idempotency_key: "k-zero-kpi-approve",
+    }),
+    { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" },
+  );
 });

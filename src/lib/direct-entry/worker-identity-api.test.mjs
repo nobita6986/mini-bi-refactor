@@ -1965,3 +1965,185 @@ test("14. PR #104 HF: global search PHONE/in_my_scope/phone_masked, loan_counts_
   );
   assert.equal(workerIdentityHttpStatusForError("INTAKE_PENDING_CANNOT_OFFBOARD"), 409);
 });
+
+test("15. 0-KPI loan lock: vendor/CTV home attribution allowed only for 0-KPI loans, loan_home_candidates attribution projection, LOAN_ZERO_KPI_RECRUITER_LOCKED -> 400", async () => {
+  const baseLoan = {
+    project_id: "proj_b",
+    first_work_date: "2026-12-11",
+    recruiter_id: RECRUITER_ID,
+    labor_type: "TEMPORARY",
+    employment_status: "ON",
+    submission_state: "SUBMITTED",
+    assignment_kind: "TEMPORARY_LOAN",
+    loan_home_entry_id: ENTRY_ID,
+  };
+
+  // 0-KPI loan copied from a vendor home entry is accepted.
+  const zeroKpiVendor = parseAttachProjectRequest({
+    ...baseLoan,
+    provider_type: "vendor",
+    loan_counts_for_recruitment_kpi: false,
+  });
+  assert.equal(zeroKpiVendor.ok, true);
+  assert.equal(zeroKpiVendor.value.provider_type, "vendor");
+  assert.equal(zeroKpiVendor.value.loan_counts_for_recruitment_kpi, false);
+
+  // 0-KPI loan copied from a CTV home entry is accepted.
+  const zeroKpiCtv = parseAttachProjectRequest({
+    ...baseLoan,
+    provider_type: "ctv",
+    collaborator_id: "CTV_01",
+    loan_counts_for_recruitment_kpi: false,
+  });
+  assert.equal(zeroKpiCtv.ok, true);
+  assert.equal(zeroKpiCtv.value.collaborator_id, "CTV_01");
+
+  // +1-KPI loans (explicit true or omitted) stay HRP-only.
+  for (const kpi of [true, undefined]) {
+    assert.deepEqual(
+      parseAttachProjectRequest({
+        ...baseLoan,
+        provider_type: "vendor",
+        ...(kpi === undefined ? {} : { loan_counts_for_recruitment_kpi: kpi }),
+      }),
+      { ok: false, code: "LOAN_INTERNAL_HRP_ONLY" },
+    );
+    assert.deepEqual(
+      parseAttachProjectRequest({
+        ...baseLoan,
+        provider_type: "ctv",
+        collaborator_id: "CTV_01",
+        ...(kpi === undefined ? {} : { loan_counts_for_recruitment_kpi: kpi }),
+      }),
+      { ok: false, code: "LOAN_INTERNAL_HRP_ONLY" },
+    );
+  }
+  // 0-KPI loan still requires ON.
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      ...baseLoan,
+      provider_type: "vendor",
+      employment_status: "UNCONFIRMED",
+      loan_counts_for_recruitment_kpi: false,
+    }),
+    { ok: false, code: "LOAN_REQUIRES_ACTIVE_STATUS" },
+  );
+
+  // loan_home_candidates preserves the 8 attribution fields and nulls them when absent.
+  const VENDOR_HOME_ENTRY = "b1000000-0000-4000-8000-000000000002";
+  const detailDeps = makeDeps(async () => ({
+    data: makeProfileDetail({
+      loan_home_candidates: [
+        {
+          entry_id: ENTRY_ID,
+          project_id: "proj_alpha",
+          project_name: "Dự Án Alpha",
+          first_work_date: "2026-12-01",
+          recruiter_id: RECRUITER_ID,
+          recruiter_display_name: "CTV Trần B",
+          provider_type: "hrp",
+          team_id: TEAM_ID,
+          collaborator_id: "CTV_01",
+          collaborator_display_name: "Trần B",
+          vendor_id: null,
+          vendor_display_name: null,
+        },
+        {
+          entry_id: VENDOR_HOME_ENTRY,
+          project_id: "proj_gamma",
+          project_name: "Dự Án Gamma",
+          first_work_date: "2026-11-01",
+        },
+      ],
+    }),
+    error: null,
+  }));
+  const detailRes = await getWorkerProfileDetail(
+    makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}`, { method: "GET" }),
+    WORKER_ID,
+    "true",
+    detailDeps,
+  );
+  assert.equal(detailRes.status, 200);
+  const detailBody = await detailRes.json();
+  assert.deepEqual(detailBody.profile.loan_home_candidates, [
+    {
+      entry_id: ENTRY_ID,
+      project_id: "proj_alpha",
+      project_name: "Dự Án Alpha",
+      first_work_date: "2026-12-01",
+      recruiter_id: RECRUITER_ID,
+      recruiter_display_name: "CTV Trần B",
+      provider_type: "hrp",
+      team_id: TEAM_ID,
+      collaborator_id: "CTV_01",
+      collaborator_display_name: "Trần B",
+      vendor_id: null,
+      vendor_display_name: null,
+    },
+    {
+      entry_id: VENDOR_HOME_ENTRY,
+      project_id: "proj_gamma",
+      project_name: "Dự Án Gamma",
+      first_work_date: "2026-11-01",
+      recruiter_id: null,
+      recruiter_display_name: null,
+      provider_type: null,
+      team_id: null,
+      collaborator_id: null,
+      collaborator_display_name: null,
+      vendor_id: null,
+      vendor_display_name: null,
+    },
+  ]);
+  // Never leaks phone/CCCD-like extras placed on a candidate.
+  const leakyDeps = makeDeps(async () => ({
+    data: makeProfileDetail({
+      loan_home_candidates: [
+        {
+          entry_id: ENTRY_ID,
+          project_id: "proj_alpha",
+          project_name: "Dự Án Alpha",
+          first_work_date: "2026-12-01",
+          provider_type: "ctv",
+          recruiter_phone: "0901234567",
+          national_id: LEADING_ZERO_CCCD,
+        },
+      ],
+    }),
+    error: null,
+  }));
+  const leakyRes = await getWorkerProfileDetail(
+    makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}`, { method: "GET" }),
+    WORKER_ID,
+    "true",
+    leakyDeps,
+  );
+  assert.equal(leakyRes.status, 200);
+  const leakyCandidate = (await leakyRes.json()).profile.loan_home_candidates[0];
+  assert.equal(leakyCandidate.provider_type, null);
+  assert.equal("recruiter_phone" in leakyCandidate, false);
+  assert.equal("national_id" in leakyCandidate, false);
+
+  // LOAN_ZERO_KPI_RECRUITER_LOCKED maps to 400 with its public code.
+  assert.deepEqual(
+    classifyWorkerIdentityRpcError({ code: "22023", message: "LOAN_ZERO_KPI_RECRUITER_LOCKED" }),
+    { status: 400, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" },
+  );
+  assert.equal(workerIdentityHttpStatusForError("LOAN_ZERO_KPI_RECRUITER_LOCKED"), 400);
+
+  const lockedRes = await postAttachWorkerProject(
+    makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}/projects`, {
+      body: { ...baseLoan, provider_type: "vendor", loan_counts_for_recruitment_kpi: false },
+      headers: { "idempotency-key": "zero-kpi-locked-1" },
+    }),
+    WORKER_ID,
+    "true",
+    makeDeps(async () => ({
+      data: null,
+      error: { code: "22023", message: "LOAN_ZERO_KPI_RECRUITER_LOCKED" },
+    })),
+  );
+  assert.equal(lockedRes.status, 400);
+  assert.deepEqual(await lockedRes.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
+});

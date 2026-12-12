@@ -93,6 +93,7 @@ import {
   intakeBatchesQuery,
   isPhoneLikeSearchQuery,
   isSensitiveWorkerSearchQuery,
+  LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE,
   mergeVietQrBankCatalog,
   parseIntakeBatchPageResponse,
   parseSessionWorkerPermissionsResponse,
@@ -3821,7 +3822,7 @@ async function fetchBaseline(entryId: string): Promise<EntryBaseline | null> {
   }
 }
 
-function ProposeDrawer({
+export function ProposeDrawer({
   row, mode, actor, canUploadDocuments = false, openerRef, catalogDenied, catalogFor, ensureCatalog,
   onOpenChange, onSyncSuccess, onDone, onConflict,
 }: {
@@ -3870,6 +3871,9 @@ function ProposeDrawer({
   // The row has already passed server-side worker view and scope; edits still require the existing action.
   const workerFieldMode = mode === "correction" || target === "WORKER";
   const cccdLocked = baseline?.cccdLocked === true || row?.cccd_locked === true;
+  const isZeroKpiLoanRecruiterLocked =
+    row?.assignment_kind === "TEMPORARY_LOAN" &&
+    row?.loan_counts_for_recruitment_kpi === false;
   const nameAvailability = workerNameAvailability({
     proposeChange: mode === "correction" ? true : row?.allowed_actions.propose_change === true,
     hasBaseline: entryForm !== null,
@@ -4108,7 +4112,10 @@ function ProposeDrawer({
                 return;
               }
               const errTitle = privilegedEditErrorMessage(response.status, errorCode);
-              if (errorCode === "INTAKE_PENDING_CANNOT_OFFBOARD") {
+              if (
+                errorCode === "INTAKE_PENDING_CANNOT_OFFBOARD" ||
+                errorCode === "LOAN_ZERO_KPI_RECRUITER_LOCKED"
+              ) {
                 setMessage(errTitle);
               }
               notify.error({
@@ -4315,6 +4322,14 @@ function ProposeDrawer({
           });
           return;
         }
+        if (errCode === "LOAN_ZERO_KPI_RECRUITER_LOCKED") {
+          setMessage(LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE);
+          notify.error({
+            title: LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE,
+            dedupeKey: "worker-propose-loan-recruiter-locked",
+          });
+          return;
+        }
         if (response.status === 409 && (errCode === undefined || errCode === "VERSION_CONFLICT")) {
           onConflict();
           return;
@@ -4510,7 +4525,7 @@ function ProposeDrawer({
                       Người tuyển
                     </label>
                     <select id="worker-recruiter" className={inputClass} value={entryForm.recruiter_id}
-                      disabled={loading || catalog === undefined}
+                      disabled={loading || catalog === undefined || isZeroKpiLoanRecruiterLocked}
                       onChange={(event) => {
                         const nextRecruiterId = event.target.value;
                         const nextRecruiter = catalog?.recruiters.find(
@@ -4550,7 +4565,12 @@ function ProposeDrawer({
                           id="worker-collaborator"
                           className={inputClass}
                           value={isVendor ? "" : (entryForm.collaborator_id ?? "")}
-                          disabled={loading || catalog === undefined || isVendor}
+                          disabled={
+                            loading ||
+                            catalog === undefined ||
+                            isVendor ||
+                            isZeroKpiLoanRecruiterLocked
+                          }
                           onChange={(event) => setEntryForm({
                             ...entryForm,
                             collaborator_id: event.target.value === "" ? null : event.target.value,
@@ -4569,6 +4589,14 @@ function ProposeDrawer({
                             </option>
                           ))}
                         </select>
+                        {isZeroKpiLoanRecruiterLocked ? (
+                          <p
+                            className="text-xs text-muted"
+                            data-testid="worker-edit-loan-locked-recruiter-hint"
+                          >
+                            {LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE}
+                          </p>
+                        ) : null}
                       </div>
                     );
                   })()}

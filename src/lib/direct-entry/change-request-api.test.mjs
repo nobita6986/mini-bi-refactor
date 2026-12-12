@@ -418,4 +418,34 @@ test("raw database errors, reasons and PII never reach the response or the log",
   );
   assert.equal(pendingOffApprove.status, 409);
   assert.deepEqual(await pendingOffApprove.json(), { ok: false, code: "INTAKE_PENDING_CANNOT_OFFBOARD" });
+
+  const zeroKpiLockedDeps = dependencies({
+    async createChangeRequest() {
+      return { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
+    },
+    async approveChangeRequest() {
+      return { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
+    },
+  });
+  const zeroKpiCreate = await createChangeRequest(request(createBody()), "true", zeroKpiLockedDeps);
+  assert.equal(zeroKpiCreate.status, 400);
+  assert.deepEqual(await zeroKpiCreate.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
+
+  const zeroKpiApprove = await decideChangeRequest(
+    request({ decision: "approve", expected_version: 1, reason: "x", idempotency_key: "k" }),
+    requestId,
+    "true",
+    zeroKpiLockedDeps,
+  );
+  assert.equal(zeroKpiApprove.status, 400);
+  assert.deepEqual(await zeroKpiApprove.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
+
+  // Unknown invalid detail codes stay generic.
+  const genericInvalid = await createChangeRequest(request(createBody()), "true", dependencies({
+    async createChangeRequest() {
+      return { ok: false, kind: "invalid", code: "RAW_DB_TEXT" };
+    },
+  }));
+  assert.equal(genericInvalid.status, 400);
+  assert.deepEqual(await genericInvalid.json(), { ok: false, code: "CHANGE_REQUEST_INVALID" });
 });

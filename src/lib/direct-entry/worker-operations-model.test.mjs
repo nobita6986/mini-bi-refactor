@@ -1862,6 +1862,10 @@ test("PR #104 Track A/B: canActorFlexibleStatusEdit & sanitized reopen/overlap m
     privilegedEditErrorMessage(409, "INTAKE_PENDING_CANNOT_OFFBOARD"),
     /Đợt làm việc đang chờ xác nhận.*Hủy đợt chờ/,
   );
+  assert.equal(
+    privilegedEditErrorMessage(400, "LOAN_ZERO_KPI_RECRUITER_LOCKED"),
+    "Đợt điều động tăng cường không tính công tuyển dụng (0 công) bắt buộc giữ nguyên người tuyển gốc từ dự án chính.",
+  );
 });
 
 test("PR104 Item 5.2: isPhoneLikeSearchQuery & isSensitiveWorkerSearchQuery prevent raw VN phones from leaking into GET URL", () => {

@@ -127,6 +127,7 @@ const SAFE_400_TOKENS = new Set<WorkerIdentityErrorCode>([
   "LOAN_REQUIRES_ACTIVE_STATUS",
   "LOAN_HOME_ENTRY_REQUIRED",
   "LOAN_HOME_ENTRY_NOT_ACTIVE",
+  "LOAN_ZERO_KPI_RECRUITER_LOCKED",
 ]);
 
 const HELPER_400_ALIASES: Readonly<Record<string, WorkerIdentityErrorCode>> = Object.freeze({
@@ -196,6 +197,7 @@ export type WorkerIdentityErrorCode =
   | "LOAN_REQUIRES_ACTIVE_STATUS"
   | "LOAN_HOME_ENTRY_REQUIRED"
   | "LOAN_HOME_ENTRY_NOT_ACTIVE"
+  | "LOAN_ZERO_KPI_RECRUITER_LOCKED"
   | "LOAN_HOME_ENTRY_AMBIGUOUS"
   | "LOAN_ALREADY_ACTIVE_AT_PROJECT"
   | "VERSION_CONFLICT"
@@ -230,6 +232,18 @@ export type WorkerLoanHomeCandidate = {
   project_id: string;
   project_name: string;
   first_work_date: string;
+  // Home STANDARD attribution, copied verbatim by 0-KPI loans
+  // (LOAN_ZERO_KPI_RECRUITER_LOCKED). Display names only — never phone/CCCD.
+  recruiter_id?: string | null;
+  recruiter_display_name?: string | null;
+  // Projector emits only "hrp" | "vendor" | null; typed as string to match
+  // WorkerIdentityEpisodeSummary.provider_type for client-side fallbacks.
+  provider_type?: string | null;
+  team_id?: string | null;
+  collaborator_id?: string | null;
+  collaborator_display_name?: string | null;
+  vendor_id?: string | null;
+  vendor_display_name?: string | null;
 };
 
 export type WorkerIdentityEpisodeSummary = {
@@ -1139,7 +1153,12 @@ export function parseAttachProjectRequest(
     return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
   }
   if (effectiveAssignmentKind === "TEMPORARY_LOAN") {
-    if (providerType === "vendor" || providerType === "ctv" || collaboratorId) {
+    // +1-KPI loans stay HRP-only. 0-KPI loans may copy a vendor/CTV home
+    // attribution; the DB enforces LOAN_ZERO_KPI_RECRUITER_LOCKED.
+    if (
+      loanCountsForRecruitmentKpi !== false &&
+      (providerType === "vendor" || providerType === "ctv" || collaboratorId)
+    ) {
       return { ok: false, code: "LOAN_INTERNAL_HRP_ONLY" };
     }
     if (employmentStatus !== "ON") {
@@ -1411,6 +1430,10 @@ function projectProfileBase(value: Record<string, unknown>) {
   };
 }
 
+function optionalNonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 function projectLoanHomeCandidates(value: unknown): WorkerLoanHomeCandidate[] | null | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) return null;
@@ -1431,6 +1454,15 @@ function projectLoanHomeCandidates(value: unknown): WorkerLoanHomeCandidate[] | 
       project_id: item.project_id,
       project_name: item.project_name,
       first_work_date: item.first_work_date,
+      recruiter_id: optionalNonEmptyString(item.recruiter_id),
+      recruiter_display_name: optionalNonEmptyString(item.recruiter_display_name),
+      provider_type:
+        item.provider_type === "hrp" || item.provider_type === "vendor" ? item.provider_type : null,
+      team_id: optionalNonEmptyString(item.team_id),
+      collaborator_id: optionalNonEmptyString(item.collaborator_id),
+      collaborator_display_name: optionalNonEmptyString(item.collaborator_display_name),
+      vendor_id: optionalNonEmptyString(item.vendor_id),
+      vendor_display_name: optionalNonEmptyString(item.vendor_display_name),
     });
   }
   return out;
