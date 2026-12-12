@@ -346,3 +346,49 @@ test("projectReportingOverviewData supports additive temporary_loan KPI counters
     null,
   );
 });
+
+test("projectReportingOverviewData accepts additive Ads breakdown fields on KPI and by_channel (without ads_other_count)", () => {
+  const withAds = {
+    ...fixture.data,
+    kpi: {
+      ...fixture.data.kpi,
+      hrp_direct_self_count: 10,
+      hrp_direct_ads_count: 4,
+      ads_zalo_oa_count: 1,
+      ads_facebook_count: 3,
+    },
+    breakdowns: {
+      ...fixture.data.breakdowns,
+      by_channel: fixture.data.breakdowns.by_channel.map((ch) =>
+        ch.key === "hrp_direct"
+          ? {
+              ...ch,
+              self_count: 10,
+              ads_count: 4,
+              ads_zalo_oa_count: 1,
+              ads_facebook_count: 3,
+            }
+          : ch,
+      ),
+    },
+  };
+  const projected = projectReportingOverviewData(withAds);
+  assert.ok(projected);
+  assert.equal(projected.kpi.hrp_direct_self_count, 10);
+  assert.equal(projected.kpi.hrp_direct_ads_count, 4);
+  assert.equal(projected.kpi.ads_zalo_oa_count, 1);
+  assert.equal(projected.kpi.ads_facebook_count, 3);
+  const directRow = projected.breakdowns.by_channel.find((c) => c.key === "hrp_direct");
+  assert.equal(directRow?.self_count, 10);
+  assert.equal(directRow?.ads_count, 4);
+  assert.equal(directRow?.ads_zalo_oa_count, 1);
+  assert.equal(directRow?.ads_facebook_count, 3);
+
+  assert.equal(
+    projectReportingOverviewData({
+      ...withAds,
+      kpi: { ...withAds.kpi, ads_other_count: 0 },
+    }),
+    null,
+  );
+});

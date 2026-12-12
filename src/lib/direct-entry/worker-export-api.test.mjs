@@ -263,3 +263,21 @@ test("exportWorkers forwards gender and login account status to buildWorkerExpor
     ["Đã có tài khoản", "Chưa có tài khoản", "Thiếu CCCD", undefined],
   );
 });
+
+test("exportWorkers forwards is_ads_lead and ads_source_channel to buildWorkerExportXlsx", async () => {
+  const seen = [];
+  const rows = [
+    { ...row, is_ads_lead: true, ads_source_channel: "ZALO_OA" },
+    { ...row, is_ads_lead: true, ads_source_channel: "FACEBOOK" },
+    { ...row, is_ads_lead: false, ads_source_channel: null },
+  ];
+  const response = await callApi(VALID_BODY, {
+    deps: {
+      ...dependencies({ async exportWorkers() { return { ok: true, envelope: { status: "ok", rows } }; } }),
+      async buildXlsx(forwarded) { seen.push(forwarded); return new Uint8Array([80, 75, 3, 4]); },
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(seen[0].map((r) => r.is_ads_lead), [true, true, false]);
+  assert.deepEqual(seen[0].map((r) => r.ads_source_channel), ["ZALO_OA", "FACEBOOK", null]);
+});

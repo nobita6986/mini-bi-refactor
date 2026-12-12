@@ -269,10 +269,14 @@ export type WorkerDirectoryRow = {
   loan_home_entry_id?: string | null;
   loan_home_project_name?: string | null;
   counts_for_recruitment_kpi?: boolean;
+  loan_counts_for_recruitment_kpi?: boolean;
   active_loan_out_project_name?: string | null;
   pending_loan_target_entry_id?: string | null;
   pending_loan_target_project_name?: string | null;
   can_self_withdraw?: boolean;
+  submission_id?: string | null;
+  can_cancel_pending_intake?: boolean;
+  sibling_pending_intake_count?: number;
   payment: WorkerDirectoryPayment | null;
   pending_request: WorkerDirectoryPendingRequest | null;
   last_decision: WorkerDirectoryLastDecision | null;
@@ -401,10 +405,14 @@ export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "loan_home_entry_id",
   "loan_home_project_name",
   "counts_for_recruitment_kpi",
+  "loan_counts_for_recruitment_kpi",
   "active_loan_out_project_name",
   "pending_loan_target_entry_id",
   "pending_loan_target_project_name",
   "can_self_withdraw",
+  "submission_id",
+  "can_cancel_pending_intake",
+  "sibling_pending_intake_count",
 ] as const;
 
 export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | null {
@@ -433,9 +441,21 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
     "can_reset_worker_password",
     "cccd_locked",
     "counts_for_recruitment_kpi",
+    "loan_counts_for_recruitment_kpi",
     "can_self_withdraw",
+    "can_cancel_pending_intake",
   ] as const) {
     if (Object.hasOwn(value, boolKey) && typeof value[boolKey] !== "boolean") return null;
+  }
+  if (Object.hasOwn(value, "submission_id") && value.submission_id !== null &&
+      (typeof value.submission_id !== "string" || !UUID.test(value.submission_id))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "sibling_pending_intake_count") &&
+      (typeof value.sibling_pending_intake_count !== "number" ||
+       !Number.isSafeInteger(value.sibling_pending_intake_count) ||
+       value.sibling_pending_intake_count < 0)) {
+    return null;
   }
   if (Object.hasOwn(value, "worker_id") && value.worker_id !== null &&
       (typeof value.worker_id !== "string" || !UUID.test(value.worker_id))) {
@@ -595,6 +615,9 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
     ...(Object.hasOwn(value, "counts_for_recruitment_kpi")
       ? { counts_for_recruitment_kpi: value.counts_for_recruitment_kpi as boolean }
       : {}),
+    ...(Object.hasOwn(value, "loan_counts_for_recruitment_kpi")
+      ? { loan_counts_for_recruitment_kpi: value.loan_counts_for_recruitment_kpi as boolean }
+      : {}),
     ...(Object.hasOwn(value, "active_loan_out_project_name")
       ? { active_loan_out_project_name: value.active_loan_out_project_name as string | null }
       : {}),
@@ -606,6 +629,15 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "can_self_withdraw")
       ? { can_self_withdraw: value.can_self_withdraw as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "submission_id")
+      ? { submission_id: value.submission_id as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "can_cancel_pending_intake")
+      ? { can_cancel_pending_intake: value.can_cancel_pending_intake as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "sibling_pending_intake_count")
+      ? { sibling_pending_intake_count: value.sibling_pending_intake_count as number }
       : {}),
     payment,
     pending_request: pending,

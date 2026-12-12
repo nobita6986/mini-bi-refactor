@@ -8,7 +8,7 @@ import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typea
 export type CatalogFilterOption = { id: string; label: string; keywords?: string };
 
 const inputClass =
-  "h-11 w-full rounded-lg border border-border bg-surface px-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30";
+  "h-11 w-full rounded-lg border border-border bg-surface px-2.5 text-sm font-normal text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-65";
 
 /** Searchable single-select; only the stable catalog id is committed as a filter. */
 export function CatalogFilterCombobox({
@@ -17,6 +17,7 @@ export function CatalogFilterCombobox({
   hideLabel = false,
   allowClear = false,
   clearLabel = "Xóa lựa chọn",
+  searchOptionId = true,
   dataTestId,
   containerClassName = "relative flex min-w-0 flex-col gap-1 text-sm",
   labelClassName = "font-medium text-muted",
@@ -34,6 +35,7 @@ export function CatalogFilterCombobox({
   hideLabel?: boolean;
   allowClear?: boolean;
   clearLabel?: string;
+  searchOptionId?: boolean;
   dataTestId?: string;
   containerClassName?: string;
   labelClassName?: string;
@@ -47,7 +49,24 @@ export function CatalogFilterCombobox({
     () => (includeAllOption ? [{ id: "", label: allLabel }, ...options] : [...options]),
     [allLabel, includeAllOption, options],
   );
-  const visible = useMemo(() => filterCatalogSearchOptions(entries, query), [entries, query]);
+  const searchableEntries = useMemo(
+    () =>
+      entries.map((entry) => ({
+        ...entry,
+        searchId: entry.id,
+        id: searchOptionId ? entry.id : "",
+      })),
+    [entries, searchOptionId],
+  );
+  const visible = useMemo<CatalogFilterOption[]>(
+    () =>
+      filterCatalogSearchOptions(searchableEntries, query).map((entry) => ({
+        id: entry.searchId,
+        label: entry.label,
+        keywords: entry.keywords,
+      })),
+    [query, searchableEntries],
+  );
   const activeId = activeIndex >= 0 && activeIndex < visible.length ? visible[activeIndex].id : undefined;
   const selectedLabel = value === "" ? ""
     : (options.find((option) => option.id === value)?.label ?? "");
@@ -61,6 +80,7 @@ export function CatalogFilterCombobox({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (disabled) return;
     const action = typeaheadKeyAction(event.key, event.nativeEvent.isComposing);
     if (action === null || action === "ignore") return;
     if (action === "up" || action === "down") {
@@ -92,6 +112,7 @@ export function CatalogFilterCombobox({
         <input
           id={id}
           data-testid={dataTestId}
+          data-selected-value={value}
           type="text"
           role="combobox"
           aria-autocomplete="list"
@@ -104,12 +125,24 @@ export function CatalogFilterCombobox({
           disabled={disabled}
           value={open ? query : selectedLabel}
           onChange={(event) => {
+            if (disabled) return;
             setQuery(event.target.value);
             setActiveIndex(-1);
             setOpen(true);
           }}
-          onFocus={() => { setQuery(""); setOpen(true); setActiveIndex(-1); }}
-          onClick={() => { if (!open && !disabled) { setQuery(""); setOpen(true); setActiveIndex(-1); } }}
+          onFocus={() => {
+            if (disabled) return;
+            setQuery("");
+            setOpen(true);
+            setActiveIndex(-1);
+          }}
+          onClick={() => {
+            if (!open && !disabled) {
+              setQuery("");
+              setOpen(true);
+              setActiveIndex(-1);
+            }
+          }}
           onKeyDown={onKeyDown}
           onBlur={() => { setOpen(false); setActiveIndex(-1); }}
         />
@@ -128,14 +161,16 @@ export function CatalogFilterCombobox({
       </div>
       {open ? (
         <ul id={listId} role="listbox" aria-label={label + " — gợi ý"}
+          data-bi-overlay=""
           data-testid={dataTestId ? `${dataTestId}-listbox` : undefined}
-          className="absolute top-full z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+          className="absolute top-full z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-surface py-1 font-normal shadow-lg">
           {visible.length === 0 ? (
             <li role="presentation" className="px-3 py-2 text-sm text-muted">Không có kết quả phù hợp</li>
           ) : visible.map((option) => (
             <li
               key={option.id === "" ? "__all__" : option.id}
               id={listId + "-" + encodeURIComponent(option.id)}
+              data-option-value={option.id}
               role="option"
               aria-selected={activeId === option.id}
               className="cursor-pointer px-3 py-2 text-sm hover:bg-surface-hover aria-selected:bg-surface-hover"

@@ -53,7 +53,7 @@ export function proposalErrorMessage(code: ProposalBuildError): string {
   if (code === "PAYMENT_UNCHANGED") return "Thông tin thanh toán chưa có thay đổi.";
   if (code === "STATUS_REASON_REQUIRED") return "Trạng thái đã nghỉ cần lý do (tối đa 4000 ký tự).";
   if (code === "STATUS_DATE_INVALID") {
-    return "Ngày hiệu lực phải trong khoảng từ ngày hiệu lực gần nhất đến hôm nay.";
+    return "Ngày hiệu lực không hợp lệ (phải nằm trong khoảng từ mốc hợp lệ đến hôm nay).";
   }
   if (code === "STATUS_TRANSITION_INVALID") return "Chuyển trạng thái làm việc không hợp lệ.";
   if (code === "STATUS_UNCHANGED") return "Trạng thái làm việc chưa có thay đổi.";
@@ -282,9 +282,17 @@ export function buildPaymentProposal(input: {
   };
 }
 
-/** Chuyen trang thai hop le theo trigger cua DB; episode OFF phai tao ho so moi de tai tuyen. */
-export function allowedWorkStatusTargets(current: WorkerStatus | null): WorkerStatus[] {
+/** Chuyen trang thai hop le theo trigger cua DB; cho phep mo lai / sua linh hoat khi co quyen QLDA hoac Admin/BoD. */
+export function allowedWorkStatusTargets(
+  current: WorkerStatus | null,
+  options?: { allowFlexibleReopen?: boolean },
+): WorkerStatus[] {
   if (current === null) return [];
+  if (options?.allowFlexibleReopen === true) {
+    if (current === "UNCONFIRMED") return ["ON", "OFF"];
+    if (current === "ON") return ["OFF", "ON", "UNCONFIRMED"];
+    return ["ON", "UNCONFIRMED", "OFF"];
+  }
   if (current === "UNCONFIRMED") return ["ON", "OFF"];
   if (current === "ON") return ["OFF"];
   return [];
@@ -292,25 +300,38 @@ export function allowedWorkStatusTargets(current: WorkerStatus | null): WorkerSt
 
 /** Proposal WORK_STATUS: OFF bat buoc co ly do; trang thai khac khong gui leave_reason. */
 export function buildWorkStatusProposal(input: {
-  baseline: { status: WorkerStatus; effective_date: string } | null;
+  baseline: { status: WorkerStatus; effective_date: string; leave_reason?: string | null } | null;
   status: WorkerStatus;
   effectiveDate: string;
   leaveReason: string;
   today: string;
+  firstWorkDate?: string;
+  allowFlexibleReopen?: boolean;
 }): ProposalBuildResult {
   const baseline = input.baseline;
   if (!baseline) return { ok: false, code: "STATUS_INVALID" };
   if (!WORK_STATUS_VALUES.some((status) => status === input.status)) {
     return { ok: false, code: "STATUS_INVALID" };
   }
+  const allowFlexible = input.allowFlexibleReopen === true;
   if (input.status === baseline.status && input.effectiveDate === baseline.effective_date) {
-    return { ok: false, code: "STATUS_UNCHANGED" };
+    if (
+      !(
+        allowFlexible &&
+        input.status === "OFF" &&
+        input.leaveReason.trim() !== (baseline.leave_reason ?? "").trim()
+      )
+    ) {
+      return { ok: false, code: "STATUS_UNCHANGED" };
+    }
   }
-  if (!allowedWorkStatusTargets(baseline.status).some((status) => status === input.status)) {
+  if (!allowedWorkStatusTargets(baseline.status, { allowFlexibleReopen: allowFlexible }).some((status) => status === input.status)) {
     return { ok: false, code: "STATUS_TRANSITION_INVALID" };
   }
   if (!isRealCalendarDate(input.effectiveDate)) return { ok: false, code: "STATUS_DATE_INVALID" };
-  if (input.effectiveDate < baseline.effective_date || input.effectiveDate > input.today) {
+  const minDate =
+    allowFlexible && input.firstWorkDate ? input.firstWorkDate : baseline.effective_date;
+  if (input.effectiveDate < minDate || input.effectiveDate > input.today) {
     return { ok: false, code: "STATUS_DATE_INVALID" };
   }
   if (input.status === "OFF") {

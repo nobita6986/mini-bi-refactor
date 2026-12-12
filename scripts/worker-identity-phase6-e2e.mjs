@@ -1286,6 +1286,83 @@ async function launchBrowser(tmpDir) {
       },
       async selectOption(selector, value) {
         await page.waitForSelector(selector);
+        const isCombobox = await evaluate(
+          ({ sel }) => document.querySelector(sel)?.getAttribute("role") === "combobox",
+          { sel: selector },
+        );
+        if (isCombobox) {
+          if (value === "") {
+            const cleared = await evaluate(
+              ({ sel }) => {
+                const el = document.querySelector(sel);
+                if (!el) return false;
+                const testId = el.getAttribute("data-testid");
+                const clearBtn = testId
+                  ? document.querySelector(`[data-testid="${testId}-clear"]`)
+                  : null;
+                if (clearBtn) {
+                  clearBtn.click();
+                  return true;
+                }
+                return (el.getAttribute("data-selected-value") ?? "") === "";
+              },
+              { sel: selector },
+            );
+            assert.equal(cleared, true, `Failed to clear combobox ${selector}`);
+            await waitFor(
+              ({ sel }) => (document.querySelector(sel)?.getAttribute("data-selected-value") ?? "") === "",
+              { sel: selector },
+              { label: `combobox "${selector}" cleared` },
+            );
+            return;
+          }
+          await page.mouseClick(selector);
+          const listId = await evaluate(
+            ({ sel }) => {
+              const el = document.querySelector(sel);
+              if (!el) return null;
+              el.focus();
+              return el.getAttribute("aria-controls") || (el.id ? `${el.id}-listbox` : null);
+            },
+            { sel: selector },
+          );
+          assert.ok(listId, `Combobox ${selector} missing aria-controls/listbox id`);
+          await waitFor(
+            ({ lid, val }) => {
+              const list = document.getElementById(lid);
+              if (!list) return false;
+              return [...list.querySelectorAll('[role="option"]')].some(
+                (opt) => opt.getAttribute("data-option-value") === val,
+              );
+            },
+            { lid: listId, val: value },
+            { label: `combobox option "${value}" in ${selector}` },
+          );
+          const clicked = await evaluate(
+            ({ lid, val }) => {
+              const list = document.getElementById(lid);
+              const opt = list
+                ? [...list.querySelectorAll('[role="option"]')].find(
+                    (o) => o.getAttribute("data-option-value") === val,
+                  )
+                : null;
+              if (!opt) return false;
+              opt.scrollIntoView({ block: "nearest", inline: "nearest" });
+              opt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+              opt.click();
+              return true;
+            },
+            { lid: listId, val: value },
+          );
+          assert.equal(clicked, true, `Failed to click option "${value}" in combobox ${selector}`);
+          await waitFor(
+            ({ sel, val }) =>
+              document.querySelector(sel)?.getAttribute("data-selected-value") === val,
+            { sel: selector, val: value },
+            { label: `combobox "${selector}" committed "${value}"` },
+          );
+          return;
+        }
         const ok = await evaluate(
           ({ sel, val }) => {
             const el = document.querySelector(sel);
@@ -2746,7 +2823,9 @@ async function main() {
       await adminPage.click('[data-testid="intake-use-existing-btn"]');
       await adminPage.waitForSelector('[data-testid="intake-step-2"]');
       const prefilledPrj = await adminPage.evaluate(
-        () => document.querySelector('[data-testid="intake-step2-project"]')?.value,
+        () =>
+          document.querySelector('[data-testid="intake-step2-project"]')?.getAttribute("data-selected-value") ??
+          document.querySelector('[data-testid="intake-step2-project"]')?.value,
       );
       assert.equal(prefilledPrj, PRJ_B, "?project_id=PRJ_B must prefill Step 2 project");
 
@@ -3090,7 +3169,7 @@ async function main() {
       // Login as PM_A -> lands on exact filtered 1 row/card entryA
       await pmADeepPage.loginViaUi(PM_A.email, PASSWORD, `entry_id=${epTransferA.entry_id}`);
       await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-worker-code"]');
       const rowCountBeforeF5 = await pmADeepPage.evaluate(() => document.querySelectorAll("tbody tr").length);
       assert.equal(rowCountBeforeF5, 1, `Expected exact 1 focused row, got ${rowCountBeforeF5}`);
 
@@ -3126,7 +3205,7 @@ async function main() {
       await sleep(150);
       await pmADeepPage.mouseClick(notifSel);
       await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-worker-code"]');
       assert.ok((await pmADeepPage.url()).includes(`entry_id=${epTransferA.entry_id}`), "Bell notification must navigate to source entry_id");
       assert.equal(
         await pmADeepPage.evaluate(() => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected")),
@@ -3142,14 +3221,14 @@ async function main() {
       // F5 reload preserves exact row & filter
       await pmADeepPage.reload();
       await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-worker-code"]');
       const rowCountAfterF5 = await pmADeepPage.evaluate(() => document.querySelectorAll("tbody tr").length);
       assert.equal(rowCountAfterF5, 1, "F5 reload must preserve exact 1 focused row");
       assert.ok((await pmADeepPage.url()).includes(`entry_id=${epTransferA.entry_id}`));
 
       // Browser Back from deep-link to unfiltered /direct-entry/workers?scope=managed clears filter cleanly (P1 #3!)
       await pmADeepPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=managed`);
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-worker-code"]');
       await pmADeepPage.evaluate((target) => {
         window.history.pushState({}, "", target);
         window.dispatchEvent(new PopStateEvent("popstate"));
@@ -3163,7 +3242,7 @@ async function main() {
       );
       // Re-open deep-link for S3-05
       await pmADeepPage.goto(`${nextServer.baseUrl}${deepLinkPath}`);
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-worker-code"]');
       return "login?next roundtrip=OK, rows=1, F5=preserved, Back=cleared, PM bell unread=OK";
     });
 
@@ -3246,14 +3325,15 @@ async function main() {
       return "PM_B=403, revoked PM_A=403, active PM_A_new=200";
     });
 
-    await recordCase("S3-05", "Direct Cho nghỉ button offboards A -> auto-confirms B -> +1 hire credited", async () => {
-      await pmADeepPage.click('[data-testid="worker-row-offboard-btn"]');
-      await pmADeepPage.waitForSelector('[data-testid="worker-direct-offboard-dialog"]');
-      await pmADeepPage.fill('[data-testid="direct-offboard-reason"]', "NLĐ đã sang Dự Án B");
-      await pmADeepPage.click('[data-testid="direct-offboard-confirm-btn"]');
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-already-off"]');
-      const offBtnText = (await pmADeepPage.textContent('[data-testid="worker-row-already-off"]')).trim();
-      assert.equal(offBtnText, "Đã nghỉ");
+    await recordCase("S3-05", "Quick-offboard A -> auto-confirms B -> +1 hire credited", async () => {
+      await pmADeepPage.click('[data-testid="worker-quick-offboarding-start"]');
+      await pmADeepPage.waitForSelector('tbody tr input[type="checkbox"]');
+      await pmADeepPage.click('tbody tr input[type="checkbox"]');
+      await pmADeepPage.click('[data-testid="worker-quick-offboarding-submit"]');
+      await pmADeepPage.waitForSelector("#worker-quick-offboarding-reason");
+      await pmADeepPage.fill("#worker-quick-offboarding-reason", "NLĐ đã sang Dự Án B");
+      await pmADeepPage.clickButtonByText("Xác nhận cho nghỉ", '[role="dialog"]');
+      await pmADeepPage.waitForText("Đã nghỉ", '[data-testid="worker-row-status-group"]');
 
       const stA = await readEntryState(epTransferA.entry_id);
       const stB = await readEntryState(epTransferBId);
@@ -3328,26 +3408,29 @@ async function main() {
       return `futureLeave=400, prevMonth=${prevAfter.json.data.kpi.hired_in_period_count} (+0), curMonth=${curAfter.json.data.kpi.hired_in_period_count} (+1)`;
     });
 
-    await recordCase("S3-08/09", "Stale deep-link shows disabled Đã nghỉ & 409 VERSION_CONFLICT handled cleanly", async () => {
-      // S3-08: Stale deep-link after offboarding shows disabled "Đã nghỉ"
+    await recordCase("S3-08/09", "Stale deep-link shows Đã nghỉ status & 409 VERSION_CONFLICT handled cleanly", async () => {
+      // S3-08: Stale deep-link after offboarding shows Đã nghỉ status (and no row offboard/already-off buttons)
       await pmADeepPage.reload();
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-already-off"]');
+      await pmADeepPage.waitForText("Đã nghỉ", '[data-testid="worker-row-status-group"]');
       const staleState = await pmADeepPage.evaluate(() => ({
-        alreadyOffDisabled: Boolean(document.querySelector('[data-testid="worker-row-already-off"]')?.disabled),
+        alreadyOffBtnCount: document.querySelectorAll('[data-testid="worker-row-already-off"]').length,
         hasActiveOffboardBtn: Boolean(document.querySelector('[data-testid="worker-row-offboard-btn"]')),
       }));
-      assert.equal(staleState.alreadyOffDisabled, true);
+      assert.equal(staleState.alreadyOffBtnCount, 0);
       assert.equal(staleState.hasActiveOffboardBtn, false);
 
-      // S3-09: 409 VERSION_CONFLICT in DirectOffboardDialog
+      // S3-09: 409 VERSION_CONFLICT in Sửa thông tin (ProposeDrawer)
       await pmADeepPage.goto(
         `${nextServer.baseUrl}/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${epConflictA.entry_id}`,
       );
-      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
-      await pmADeepPage.click('[data-testid="worker-row-offboard-btn"]');
-      await pmADeepPage.waitForSelector('[data-testid="worker-direct-offboard-dialog"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-worker-code"]');
+      await pmADeepPage.clickButtonByText("Sửa thông tin", "tbody tr");
+      await pmADeepPage.waitForSelector("#worker-target-status");
+      await pmADeepPage.selectOption("#worker-target-status", "OFF");
+      await pmADeepPage.waitForSelector("#worker-leave-reason");
+      await pmADeepPage.fill("#worker-leave-reason", "Cho nghỉ kiểm tra OCC");
 
-      // Concurrently bump version on epConflictA via Ops_Admin before PM_A confirms
+      // Concurrently bump version on epConflictA via Ops_Admin before PM_A submits
       const bump = await adminPage.browserFetchJson(
         `/api/direct-entry/entries/${epConflictA.entry_id}/privileged-edit`,
         {
@@ -3362,10 +3445,9 @@ async function main() {
       );
       assert.equal(bump.status, 200, `bump failed: ${bump.text}`);
 
-      await pmADeepPage.click('[data-testid="direct-offboard-confirm-btn"]');
-      await pmADeepPage.waitForSelector('[data-testid="direct-offboard-error"]');
-      await pmADeepPage.waitForSelector('[data-testid="direct-offboard-reload-btn"]');
-      return "stale-link=disabled Đã nghỉ, 409 VERSION_CONFLICT shows reload recovery";
+      await pmADeepPage.clickButtonByText("Lưu chỉnh sửa trực tiếp", '[role="dialog"]');
+      await pmADeepPage.waitForText("Dữ liệu đã thay đổi ở nơi khác", '[role="alert"]');
+      return "stale-link=Đã nghỉ, 409 VERSION_CONFLICT handled cleanly";
     });
 
     await recordCase("EXTRA-B-WORKED-OFF", "B worked then went OFF before A leaves -> +1 hire while staying OFF", async () => {
@@ -5804,7 +5886,11 @@ async function main() {
       await pmAPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_RPT_VND);
       await pmAPage.selectOption('[data-testid="intake-step2-provider"]', "ctv");
       assert.equal(
-        await pmAPage.evaluate(() => document.querySelector('[data-testid="intake-step2-recruiter"]')?.value),
+        await pmAPage.evaluate(
+          () =>
+            document.querySelector('[data-testid="intake-step2-recruiter"]')?.getAttribute("data-selected-value") ??
+            document.querySelector('[data-testid="intake-step2-recruiter"]')?.value,
+        ),
         "",
         "Step 2: Vendor -> CTV must clear recruiter",
       );
@@ -6714,12 +6800,13 @@ async function main() {
         await snap(mobilePage, "09-mobile-390x844-excel-dialog.png");
         await mobilePage.click('[data-testid="batch-close-footer"]');
 
-        // 3) /direct-entry/workers deep-link on 390x844 (Đang làm · Chờ xác nhận + Cho nghỉ)
+        // 3) /direct-entry/workers deep-link on 390x844 (2-pill status stack: Đang làm + Chờ xác nhận)
         await mobilePage.goto(
           `${nextServer.baseUrl}/direct-entry/workers?scope=all&project_id=${PRJ_B}&entry_id=${epMobB.entry_id}`,
         );
-        await mobilePage.waitForText("Đang làm · Chờ xác nhận", '[data-testid="worker-row-status-group"]');
-        await mobilePage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+        await mobilePage.waitForText("Đang làm", '[data-testid="worker-row-status-group"]');
+        await mobilePage.waitForText("Chờ xác nhận", '[data-testid="worker-row-status-group"]');
+        await mobilePage.waitForSelector('[data-testid="worker-row-worker-code"]');
         mobileLayouts.push(await mobilePage.measureOverflow("mobile:/direct-entry/workers-deeplink"));
         await mobilePage.evaluate(() => {
           document.querySelector('[data-testid="worker-row-status-group"]')?.scrollIntoView({ block: "center" });

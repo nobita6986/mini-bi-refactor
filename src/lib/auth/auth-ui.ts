@@ -165,9 +165,12 @@ export function parseWorkerOperationsDeepLink(
   source: URLSearchParams | Record<string, string | string[] | undefined>,
 ): WorkerOperationsDeepLinkParams {
   const out: WorkerOperationsDeepLinkParams = {};
-  const rawTab = firstParamValue(source, "tab")?.trim();
+  const rawTab = (firstParamValue(source, "tab") ?? firstParamValue(source, "page_tab"))?.trim();
+  const rawOnlyUnattached = firstParamValue(source, "only_unattached")?.trim();
   if (rawTab && WORKER_OPERATIONS_PAGE_TABS.has(rawTab)) {
     out.initialPageTab = rawTab as "profiles" | "review-holds" | "crm-handoff";
+  } else if (rawOnlyUnattached === "true") {
+    out.initialPageTab = "profiles";
   }
   const rawScope = firstParamValue(source, "scope")?.trim();
   if (rawScope && WORKER_DIRECTORY_SCOPES.has(rawScope)) {

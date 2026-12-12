@@ -417,6 +417,13 @@ const {
 const { WORKER_PORTAL_UI_FIXTURES } = Module.createRequire(
   path.join(repoRoot, "package.json"),
 )("./src/lib/worker-portal/fixtures.ts");
+const {
+  projectRootProfileForEdit,
+  rootProfileFormFromSnapshot,
+  buildRootProfilePatch,
+} = Module.createRequire(path.join(repoRoot, "package.json"))(
+  "./src/components/direct-entry/worker-detail-dialog.tsx",
+);
 
 let nextInstanceId = 1;
 const activeMounts = new Set();
@@ -573,7 +580,7 @@ test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và k
   const ready = mount(WorkerAccountQuickCreate, {
     ...props, row: { ...props.row, worker_account_state: "AVAILABLE" },
   });
-  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản đăng nhập");
+  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản");
   assert.equal(ready.tree.props.disabled, false);
   ready.tree.props.onClick();
   await ready.flush();
@@ -1480,4 +1487,59 @@ test("WorkerDetailDialog uses 'Mã đợt' labels in Dialog.Description (linked 
     /\)\s*:\s*\(\s*<>\s*Mã đợt: <strong>\{row\.employee_code\}<\/strong>\s*<\/>\s*\)/,
   );
   assert.match(dialog, /<dt>Mã đợt<\/dt>/);
+});
+
+test("PR104 Item 5.2: WorkerDetailDialog handles national_id=null + national_id_masked smoothly", () => {
+  assert.match(
+    dialog,
+    /rootProfile\?\.national_id \?\? detail\.worker\.national_id \?\? rootProfile\?\.national_id_masked \?\? null/,
+  );
+  assert.match(
+    dialog,
+    /rootProfile\.national_id \?\? rootProfile\.national_id_masked \?\? "Chưa khai báo"/,
+  );
+});
+
+test("PR104 Acceptance Fix: masked phone in root profile edit omits blank unchanged phone, rejects '*', and updates real phone", () => {
+  const snap = projectRootProfileForEdit({
+    ok: true,
+    profile: {
+      worker_id: "11111111-2222-4333-8444-555555555555",
+      worker_code: "NLD-0003999",
+      version: 2,
+      display_name: "Trần Văn Ngoài Phạm Vi",
+      gender: "MALE",
+      date_of_birth: "1995-05-05",
+      national_id: null,
+      national_id_masked: "001******789",
+      national_id_issued_at: null,
+      national_id_issued_place: null,
+      address: "Vĩnh Phúc",
+      phone: "09****3456",
+      phone_masked: true,
+      cccd_locked: false,
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: false,
+        can_privileged_edit_cccd: false,
+        can_attach_project: true,
+      },
+    },
+  });
+  assert.ok(snap);
+  assert.equal(snap.phone_masked, true);
+
+  const form = rootProfileFormFromSnapshot(snap);
+  assert.equal(form.phone, "", "Masked phone must not prefill asterisk placeholder into input");
+
+  const addrOnly = buildRootProfilePatch(snap, { ...form, address: "Bình Xuyên, Vĩnh Phúc" }, false);
+  assert.equal(addrOnly.ok, true);
+  assert.deepEqual(addrOnly.patch, { address: "Bình Xuyên, Vĩnh Phúc" });
+
+  const badMask = buildRootProfilePatch(snap, { ...form, phone: "09****9999" }, false);
+  assert.equal(badMask.ok, false);
+
+  const newPhone = buildRootProfilePatch(snap, { ...form, phone: "0988112233" }, false);
+  assert.equal(newPhone.ok, true);
+  assert.deepEqual(newPhone.patch, { phone: "0988112233" });
 });

@@ -98,6 +98,10 @@ export type ReportingOverviewData = {
     retention_7d: ReportingOverviewRetention7d;
     temporary_loan_active_count?: number;
     temporary_loan_hired_count?: number;
+    hrp_direct_self_count?: number;
+    hrp_direct_ads_count?: number;
+    ads_zalo_oa_count?: number;
+    ads_facebook_count?: number;
   };
   period_balance: ReportingOverviewPeriodBalance;
   hiring_pace: {
@@ -115,6 +119,10 @@ export type ReportingOverviewData = {
       display: string;
       count: number;
       share_pct: number | null;
+      self_count?: number;
+      ads_count?: number;
+      ads_zalo_oa_count?: number;
+      ads_facebook_count?: number;
     }>;
     by_project: Array<{
       project_id: string;
@@ -177,6 +185,10 @@ const KPI_KEYS = [
 const KPI_OPTIONAL_KEYS = new Set([
   "temporary_loan_active_count",
   "temporary_loan_hired_count",
+  "hrp_direct_self_count",
+  "hrp_direct_ads_count",
+  "ads_zalo_oa_count",
+  "ads_facebook_count",
 ]);
 const SCOPE_COUNT_KEYS = ["all", "team", "managed", "recruited"] as const;
 const RETENTION_KEYS = [
@@ -225,6 +237,12 @@ const HIRING_PACE_KEYS = [
 const DAILY_SERIES_KEYS = ["date", "count"] as const;
 const BREAKDOWNS_KEYS = ["by_channel", "by_project", "by_team", "by_recruiter", "by_employment"] as const;
 const CHANNEL_ROW_KEYS = ["key", "display", "count", "share_pct"] as const;
+const CHANNEL_ROW_OPTIONAL_KEYS = new Set([
+  "self_count",
+  "ads_count",
+  "ads_zalo_oa_count",
+  "ads_facebook_count",
+]);
 const PROJECT_ROW_KEYS = ["project_id", "key", "display", "count", "share_pct"] as const;
 const TEAM_ROW_KEYS = ["team_id", "key", "display", "active", "count", "share_pct"] as const;
 const RECRUITER_ROW_KEYS = ["recruiter_id", "key", "display", "count", "share_pct"] as const;
@@ -531,6 +549,14 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
     k.temporary_loan_hired_count === undefined
       ? undefined
       : readNonNegInt(k.temporary_loan_hired_count);
+  const hrp_direct_self_count =
+    k.hrp_direct_self_count === undefined ? undefined : readNonNegInt(k.hrp_direct_self_count);
+  const hrp_direct_ads_count =
+    k.hrp_direct_ads_count === undefined ? undefined : readNonNegInt(k.hrp_direct_ads_count);
+  const ads_zalo_oa_count =
+    k.ads_zalo_oa_count === undefined ? undefined : readNonNegInt(k.ads_zalo_oa_count);
+  const ads_facebook_count =
+    k.ads_facebook_count === undefined ? undefined : readNonNegInt(k.ads_facebook_count);
   const r = k.retention_7d;
   const cohort_episode_total = readNonNegInt(r.cohort_episode_total);
   const matured_count = readNonNegInt(r.matured_count);
@@ -553,6 +579,10 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
     working_rate_pct === undefined ||
     temporary_loan_active_count === null ||
     temporary_loan_hired_count === null ||
+    hrp_direct_self_count === null ||
+    hrp_direct_ads_count === null ||
+    ads_zalo_oa_count === null ||
+    ads_facebook_count === null ||
     r.checkpoint_days !== 7 ||
     cohort_episode_total === null ||
     matured_count === null ||
@@ -603,16 +633,43 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
 
   const b = raw.breakdowns;
   const by_channel = projectArray(b.by_channel, (item) => {
-    if (!isRecord(item) || !hasExactKeys(item, CHANNEL_ROW_KEYS)) return null;
+    if (!isRecord(item) || !hasRequiredAndOptionalKeys(item, CHANNEL_ROW_KEYS, CHANNEL_ROW_OPTIONAL_KEYS)) {
+      return null;
+    }
     const key = typeof item.key === "string" && CHANNEL_KEYS.has(item.key)
       ? (item.key as "hrp_direct" | "hrp_ctv" | "vendor")
       : null;
     const display = readNonEmptyString(item.display);
     const count = readNonNegInt(item.count);
     const share_pct = readNullableNumber(item.share_pct);
-    return key && display && count !== null && share_pct !== undefined
-      ? { key, display, count, share_pct }
-      : null;
+    const self_count = item.self_count === undefined ? undefined : readNonNegInt(item.self_count);
+    const ads_count = item.ads_count === undefined ? undefined : readNonNegInt(item.ads_count);
+    const ads_zalo_oa_count =
+      item.ads_zalo_oa_count === undefined ? undefined : readNonNegInt(item.ads_zalo_oa_count);
+    const ads_facebook_count =
+      item.ads_facebook_count === undefined ? undefined : readNonNegInt(item.ads_facebook_count);
+    if (
+      !key ||
+      !display ||
+      count === null ||
+      share_pct === undefined ||
+      self_count === null ||
+      ads_count === null ||
+      ads_zalo_oa_count === null ||
+      ads_facebook_count === null
+    ) {
+      return null;
+    }
+    return {
+      key,
+      display,
+      count,
+      share_pct,
+      ...(self_count !== undefined ? { self_count } : {}),
+      ...(ads_count !== undefined ? { ads_count } : {}),
+      ...(ads_zalo_oa_count !== undefined ? { ads_zalo_oa_count } : {}),
+      ...(ads_facebook_count !== undefined ? { ads_facebook_count } : {}),
+    };
   });
   const by_project = projectArray(b.by_project, (item) => {
     if (!isRecord(item) || !hasExactKeys(item, PROJECT_ROW_KEYS)) return null;
@@ -698,6 +755,10 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
       ...(temporary_loan_hired_count !== undefined
         ? { temporary_loan_hired_count }
         : {}),
+      ...(hrp_direct_self_count !== undefined ? { hrp_direct_self_count } : {}),
+      ...(hrp_direct_ads_count !== undefined ? { hrp_direct_ads_count } : {}),
+      ...(ads_zalo_oa_count !== undefined ? { ads_zalo_oa_count } : {}),
+      ...(ads_facebook_count !== undefined ? { ads_facebook_count } : {}),
     },
     period_balance,
     hiring_pace: {

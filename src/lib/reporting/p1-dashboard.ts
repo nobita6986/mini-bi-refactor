@@ -103,6 +103,13 @@ export const WORK_STATUS_OPTIONS = [
   { key: "UNCONFIRMED", display: "Đang chờ việc" },
 ] as const;
 
+export const ADS_SOURCE_OPTIONS = [
+  { key: "non_ads", display: "Tự tuyển (Ngoài Ads)" },
+  { key: "ads", display: "Từ Ads (Zalo / FB)" },
+  { key: "zalo_ads", display: "Ads · Zalo OA" },
+  { key: "fb_ads", display: "Ads · Fanpage Facebook" },
+] as const;
+
 /** Source option hiển thị bằng file_name (không dùng full drive_file_id làm nhãn). */
 export function buildSourceOptions(sources: { id: string; file_name: string }[]): SourceOption[] {
   return sources

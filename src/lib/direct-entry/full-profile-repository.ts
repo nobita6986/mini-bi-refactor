@@ -96,10 +96,14 @@ const SAFE_CONFLICT_CODES = new Set([
   "WORKER_IDENTITY_DUPLICATE_CCCD",
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
   "WORKER_DUPLICATE_EPISODE",
+  "WORKER_CLOSED_EPISODE_OVERLAP",
 ]);
 
 function classify(error: { code?: string; message?: string }): FullProfileRepositoryResult {
   if (error.code === "42501") return { ok: false, kind: "denied" };
+  if (error.code === "23P01") {
+    return { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" };
+  }
   if (error.code === "PT409") {
     return error.message && SAFE_CONFLICT_CODES.has(error.message)
       ? { ok: false, kind: "conflict", code: error.message }

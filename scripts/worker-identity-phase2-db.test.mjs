@@ -1028,18 +1028,42 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(byCode.items[0].worker_code, workerCode);
     assert.equal(byCode.items[0].matched_via, "CODE");
 
-    // Unrelated non-admin without scope cannot see OP_A's out-of-scope profile
+    // Unrelated intake actor without scope can discover profile globally (Item 5.1) with masked PII & 0 episodes; non-intake VIEWER still sees 0 / 42501
     const outsiderSearch = await serviceRpc(
       "worker_identity_search_profiles",
       [OUTSIDER.auth, OUTSIDER.app, "Nguyễn Thị Ánh", null, null, 20, 0],
       ["uuid", "uuid", "text", "text", "text", "integer", "integer"],
     );
-    assert.equal(outsiderSearch.total, 0);
-    assert.equal(outsiderSearch.items.length, 0);
+    assert.equal(outsiderSearch.total, 1);
+    assert.equal(outsiderSearch.items.length, 1);
+    assert.equal(outsiderSearch.items[0].worker_id, workerId);
+    assert.equal(outsiderSearch.items[0].in_my_scope, false);
+    assert.equal(outsiderSearch.items[0].national_id, null);
+    assert.equal(outsiderSearch.items[0].national_id_masked, "004******444");
+    assert.equal(outsiderSearch.items[0].phone, null);
+    assert.equal(outsiderSearch.items[0].phone_masked, false);
 
-    await expectRpcError(
+    const outsiderProfile = await serviceRpc(
       "worker_identity_get_profile",
       [OUTSIDER.auth, OUTSIDER.app, workerId, false],
+      ["uuid", "uuid", "uuid", "boolean"],
+    );
+    assert.equal(outsiderProfile.worker_id, workerId);
+    assert.equal(outsiderProfile.national_id, null);
+    assert.equal(outsiderProfile.national_id_masked, "004******444");
+    assert.equal(outsiderProfile.phone, null);
+    assert.equal(outsiderProfile.phone_masked, false);
+    assert.deepEqual(outsiderProfile.episodes, []);
+
+    const viewerSearch = await serviceRpc(
+      "worker_identity_search_profiles",
+      [VIEWER.auth, VIEWER.app, "Nguyễn Thị Ánh", null, null, 20, 0],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(viewerSearch.total, 0);
+    await expectRpcError(
+      "worker_identity_get_profile",
+      [VIEWER.auth, VIEWER.app, workerId, false],
       ["uuid", "uuid", "uuid", "boolean"],
       "42501",
       /WORKER_PROFILE_ACCESS_DENIED/,
@@ -2516,14 +2540,15 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ["uuid", "uuid", "uuid", "jsonb", "text"],
     );
 
-    // Draft-only profile: OP_B denied on get_profile, sees 0 episodes (draft hidden) & can_intake_edit=true on lookup_by_cccd
-    await expectRpcError(
+    // Draft-only profile: intake actor OP_B sees out-of-scope profile summary with 0 episodes (draft hidden) & null raw CCCD
+    const opBGetDraftProfile = await serviceRpc(
       "worker_identity_get_profile",
       [OP_B.auth, OP_B.app, draftPrivId, false],
       ["uuid", "uuid", "uuid", "boolean"],
-      "42501",
-      /WORKER_PROFILE_ACCESS_DENIED/,
     );
+    assert.equal(opBGetDraftProfile.worker_id, draftPrivId);
+    assert.equal(opBGetDraftProfile.national_id, null);
+    assert.equal(opBGetDraftProfile.episodes.length, 0);
     const opBLookupDraftOnly = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [OP_B.auth, OP_B.app, draftPrivCccd],
@@ -2873,14 +2898,42 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ["uuid", "uuid", "uuid", "jsonb", "text"],
     );
 
-    // OP_B has no view scope on PRJ_2 -> get_profile denied, but lookup_by_cccd allows pre-attach intake edit while hiding PRJ_2
-    await expectRpcError(
-      "worker_identity_get_profile",
-      [OP_B.auth, OP_B.app, w9aId, false],
-      ["uuid", "uuid", "uuid", "boolean"],
-      "42501",
-      /WORKER_PROFILE_ACCESS_DENIED/,
+    // OP_B (intake actor without view scope on PRJ_2): search_profiles_v2 supports exact normalized phone with masked PII & get_profile masks phone/CCCD/revisions and hides PRJ_2
+    const opBPhoneSearch = await serviceRpc(
+      "worker_identity_search_profiles_v2",
+      [OP_B.auth, OP_B.app, "+84 909 100 001", null, null, 20, 0, false, null],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
     );
+    assert.equal(opBPhoneSearch.total, 1);
+    assert.equal(opBPhoneSearch.items[0].worker_id, w9aId);
+    assert.equal(opBPhoneSearch.items[0].matched_via, "PHONE");
+    assert.equal(opBPhoneSearch.items[0].in_my_scope, false);
+    assert.equal(opBPhoneSearch.items[0].phone, "09****0001");
+    assert.equal(opBPhoneSearch.items[0].phone_masked, true);
+    assert.equal(opBPhoneSearch.items[0].national_id, null);
+    assert.equal(opBPhoneSearch.items[0].national_id_masked, "009******101");
+
+    const opBShortPhoneSearch = await serviceRpc(
+      "worker_identity_search_profiles_v2",
+      [OP_B.auth, OP_B.app, "0001", null, null, 20, 0, false, null],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
+    );
+    assert.equal(opBShortPhoneSearch.total, 0, "4-digit phone suffix must NOT match in global search");
+
+    const opB9aProfile = await serviceRpc(
+      "worker_identity_get_profile",
+      [OP_B.auth, OP_B.app, w9aId, true],
+      ["uuid", "uuid", "uuid", "boolean"],
+    );
+    assert.equal(opB9aProfile.worker_id, w9aId);
+    assert.equal(opB9aProfile.phone, "09****0001");
+    assert.equal(opB9aProfile.phone_masked, true);
+    assert.equal(opB9aProfile.national_id, null);
+    assert.equal(opB9aProfile.national_id_masked, "009******101");
+    assert.equal(opB9aProfile.episode_count, 1, "Out-of-scope get_profile preserves true episode_count without leaking episode details");
+    assert.equal(opB9aProfile.episodes.length, 0);
+    assert.equal(opB9aProfile.revisions[0].after_snapshot.phone, "09****0001");
+    assert.equal(opB9aProfile.revisions[0].after_snapshot.national_id_normalized, "009******101");
     const opB9aLookup = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [OP_B.auth, OP_B.app, cccd9a],

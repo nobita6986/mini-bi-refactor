@@ -367,6 +367,21 @@ function DashboardBody({
                   {" · "}
                   Vendor: <span className="font-mono font-medium">{insights.provider.vendorCount}</span> ({formatSharePct(insights.provider.vendorShareOfTotalPct)})
                 </p>
+                {data.adsSummary ? (
+                  <p className="text-muted">
+                    HRP trực tiếp:{" "}
+                    <span className="font-mono font-medium text-foreground">
+                      Tự tuyển {data.adsSummary.hrpDirectSelfCount}
+                    </span>
+                    {" · "}
+                    <span className="font-mono font-medium text-amber-700">
+                      Từ Ads {data.adsSummary.hrpDirectAdsCount}
+                    </span>
+                    {data.adsSummary.zaloOaCount > 0 || data.adsSummary.facebookCount > 0
+                      ? ` (Zalo OA ${data.adsSummary.zaloOaCount} · FB ${data.adsSummary.facebookCount})`
+                      : ""}
+                  </p>
+                ) : null}
                 {insights.provider.unclassifiedTotal > 0 ? (
                   <p className="text-muted">
                     Không xác định: <span className="font-mono">{insights.provider.unknownCount}</span>

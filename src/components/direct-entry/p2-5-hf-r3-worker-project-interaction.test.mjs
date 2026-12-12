@@ -80,9 +80,14 @@ test("HF-R3: nhan trang thai du an va nut khong doi nghia", () => {
 });
 
 test("HF-R3: o chon trang thai chi hien thi buoc chuyen hop le", () => {
-  assert.match(workers,
-    /\{allowedWorkStatusTargets\(baseline\?\.status \?\? null\)\.map\(\(status\) => \(/);
-  assert.match(workers, /<option key=\{status\} value=\{status\}>\{workerStatusLabel\(status\)\}<\/option>/);
+  assert.match(
+    workers,
+    /canActorFlexibleStatusEdit\(actor, row\)[\s\S]*?allowedWorkStatusTargets\(baseline\?\.status \?\? null, \{ allowFlexibleReopen: true \}\)[\s\S]*?: allowedWorkStatusTargets\(baseline\?\.status \?\? null\)[\s\S]*?\)\.map\(\(status\) => \(/,
+  );
+  assert.match(
+    workers,
+    /<option\s+key=\{status\}\s+value=\{status\}\s+disabled=\{status === "OFF" && row\?\.intake_confirmation_status === "PENDING"\}\s*>\s*\{workerStatusLabel\(status\)\}\s*<\/option>/,
+  );
   assert.deepEqual(allowedWorkStatusTargets("UNCONFIRMED"), ["ON", "OFF"]);
   assert.deepEqual(allowedWorkStatusTargets("ON"), ["OFF"]);
   assert.deepEqual(allowedWorkStatusTargets("OFF"), []);

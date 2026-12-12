@@ -543,6 +543,10 @@ export type HomeCardBod0Pii = {
       hired_30d: number;
       working_on: number;
     }>;
+    hrp_direct_self_30d?: number;
+    hrp_direct_ads_30d?: number;
+    ads_zalo_oa_30d?: number;
+    ads_facebook_30d?: number;
   } | null;
   crm_30d_and_omnichannel: {
     total_cycles_30d: number;

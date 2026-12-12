@@ -24,6 +24,12 @@ import {
   type SubmissionReadListPage,
 } from "./submission-read-contract.ts";
 import {
+  projectIntakeBatchListPage,
+  type IntakeBatchListItem,
+  type IntakeBatchListPage,
+  type IntakeBatchScope,
+} from "./intake-batches-contract.ts";
+import {
   projectChangeRequestListPage,
   type ChangeRequestListItem,
   type ChangeRequestListPage,
@@ -331,8 +337,12 @@ export function proposeCta(row: Pick<WorkerDirectoryRow, "allowed_actions">): Pr
 }
 
 export function canSelectQuickOffboardingWorker(
-  row: Pick<WorkerDirectoryRow, "employment_status" | "allowed_actions">,
+  row: Pick<
+    WorkerDirectoryRow,
+    "employment_status" | "allowed_actions" | "intake_confirmation_status"
+  >,
 ): boolean {
+  if (row.intake_confirmation_status === "PENDING") return false;
   return (row.employment_status === "ON" || row.employment_status === "UNCONFIRMED") &&
     row.allowed_actions.direct_edit === true;
 }
@@ -461,6 +471,21 @@ export function parseSubmissionPageResponse(
     slice[key] = body[key];
   }
   return projectSubmissionListPage(slice, expected);
+}
+
+export function parseIntakeBatchPageResponse(
+  payload: unknown,
+  expected: { page_size: number },
+): IntakeBatchListPage | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const body = payload as Record<string, unknown>;
+  if (body.ok !== true) return null;
+  const slice: Record<string, unknown> = {};
+  for (const key of ["items", "scope", "is_full_admin", "page_size", "has_more", "next_cursor"]) {
+    if (!(key in body)) return null;
+    slice[key] = body[key];
+  }
+  return projectIntakeBatchListPage(slice, expected);
 }
 
 /* ---------- conflict / reload ---------- */
@@ -727,6 +752,7 @@ export function failLoad<T>(
 }
 
 const CCCD_LIKE_SEARCH_RE = /^[0-9][0-9\s.-]*[0-9]$/;
+const PHONE_LIKE_SEARCH_RE = /^[+(]?[0-9][0-9\s.()-]*[0-9]$/;
 
 /**
  * Detects raw/spaced/dashed/dotted 9-12 digit CCCD/CMND inputs so GET /workers URLs
@@ -738,6 +764,28 @@ export function isCccdLikeSearchQuery(raw: string | undefined | null): boolean {
   if (!CCCD_LIKE_SEARCH_RE.test(trimmed)) return false;
   const digits = trimmed.replace(/[\s.-]+/g, "");
   return digits.length >= 9 && digits.length <= 12;
+}
+
+/**
+ * Detects 10-11 digit VN phone numbers (0..., 84..., +84...) so GET /workers URLs
+ * and browser query strings never carry raw phone numbers.
+ */
+export function isPhoneLikeSearchQuery(raw: string | undefined | null): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!PHONE_LIKE_SEARCH_RE.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D+/g, "");
+  if (trimmed.startsWith("+")) {
+    return digits.length >= 11 && digits.length <= 12 && digits.startsWith("84");
+  }
+  if (digits.startsWith("84")) {
+    return digits.length >= 11 && digits.length <= 12;
+  }
+  return digits.startsWith("0") && (digits.length === 10 || digits.length === 11);
+}
+
+export function isSensitiveWorkerSearchQuery(raw: string | undefined | null): boolean {
+  return isCccdLikeSearchQuery(raw) || isPhoneLikeSearchQuery(raw);
 }
 
 export function workersQuery(input: {
@@ -757,7 +805,7 @@ export function workersQuery(input: {
   let query = "?scope=" + input.scope + "&page_size=" + String(WORKER_PAGE_SIZE);
   if (input.status !== "") query += "&employment_status=" + encodeURIComponent(input.status);
   const trimmedSearch = input.search?.trim() ?? "";
-  if (trimmedSearch !== "" && !isCccdLikeSearchQuery(trimmedSearch)) {
+  if (trimmedSearch !== "" && !isSensitiveWorkerSearchQuery(trimmedSearch)) {
     query += "&search=" + encodeURIComponent(trimmedSearch);
   }
   if (input.projectId) query += "&project_id=" + encodeURIComponent(input.projectId);
@@ -787,6 +835,27 @@ export function workersQuery(input: {
 export function submissionsQuery(cursor: string | null): string {
   let query = "?page_size=" + String(WORKER_PAGE_SIZE);
   if (cursor !== null) query += "&cursor=" + encodeURIComponent(cursor);
+  return query;
+}
+
+export function intakeBatchesQuery(input: {
+  scope: IntakeBatchScope;
+  onlyPending?: boolean;
+  search?: string;
+  cursor: string | null;
+}): string {
+  let query =
+    "?scope=" + encodeURIComponent(input.scope) + "&page_size=" + String(WORKER_PAGE_SIZE);
+  if (input.onlyPending) {
+    query += "&only_pending=true";
+  }
+  const trimmedSearch = input.search?.trim() ?? "";
+  if (trimmedSearch !== "") {
+    query += "&search=" + encodeURIComponent(trimmedSearch);
+  }
+  if (input.cursor !== null) {
+    query += "&cursor=" + encodeURIComponent(input.cursor);
+  }
   return query;
 }
 
@@ -879,7 +948,7 @@ export function requestsQuery(
 export function workerRowKey(row: WorkerDirectoryRow): string {
   return row.entry_id;
 }
-export function submissionRowKey(item: SubmissionReadItem): string {
+export function submissionRowKey(item: { submission_id: string }): string {
   return item.submission_id;
 }
 export function requestRowKey(item: ChangeRequestListItem): string {
@@ -914,11 +983,44 @@ export function workerListErrorMessage(status: number): string {
   return WORKER_LOAD_FAILED_MESSAGE;
 }
 
+export function canActorFlexibleStatusEdit(
+  actor: WorkerOperationsActor | null | undefined,
+  row: Pick<WorkerDirectoryRow, "is_project_manager" | "allowed_actions"> | null,
+): boolean {
+  if (row === null || row.allowed_actions.direct_edit !== true) return false;
+  if (row.is_project_manager === true) return true;
+  if (!actor) return false;
+  if (Array.isArray(actor.effective_grants) && actor.effective_grants.length > 0) {
+    return actor.effective_grants.some(
+      (grant) =>
+        (grant.capability === "entry_admin" || grant.capability === "entry_privileged_edit") &&
+        grant.scope_kind === "ALL" &&
+        (grant.scope_id === undefined || grant.scope_id === null || grant.scope_id === ""),
+    );
+  }
+  const hasAdminOrPrivCap =
+    actor.capabilities.includes("entry_admin") ||
+    actor.capabilities.includes("entry_privileged_edit");
+  const hasAllScope = actor.scopes.some(
+    (scope) => scope.kind.toLowerCase() === "all",
+  );
+  return hasAdminOrPrivCap && hasAllScope;
+}
+
 /**
  * Ánh xạ mã lỗi sanitized từ POST /api/direct-entry/entries/[entryId]/privileged-edit
  * sang thông báo tiếng Việt rõ ràng mà không bao giờ lộ raw PostgreSQL message.
  */
 export function privilegedEditErrorMessage(status: number, code?: string | null): string {
+  if (code === "INTAKE_PENDING_CANNOT_OFFBOARD") {
+    return "Đợt làm việc đang chờ xác nhận — nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.";
+  }
+  if (code === "WORKER_CLOSED_EPISODE_OVERLAP") {
+    return "Khoảng thời gian làm việc bị trùng với một đợt đã nghỉ việc trước đó của người lao động.";
+  }
+  if (code === "WORKER_EDIT_REASON_REQUIRED") {
+    return "Vui lòng nhập lý do khi khôi phục hoặc chỉnh sửa trạng thái nghỉ việc.";
+  }
   if (code === "WORKER_ACTIVE_EPISODE_EXISTS") {
     return "Người lao động đang có một đợt làm việc hiệu lực khác (trùng CCCD đang làm).";
   }
@@ -1979,6 +2081,8 @@ export function buildDirectEditPaymentPatch(input: {
 
 export type {
   ChangeRequestListItem,
+  IntakeBatchListItem,
+  IntakeBatchScope,
   SubmissionReadItem,
   WorkerDirectoryPage,
   WorkerDirectoryRow,

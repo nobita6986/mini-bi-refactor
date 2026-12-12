@@ -32,7 +32,8 @@ import {
   parseDetailedMatrixCatalogPayload,
 } from "./detailed-recruitment-matrix-server.ts";
 import { buildTrendByResolution } from "./p1-dashboard-period.ts";
-import { computeReporting } from "./p1-reporting.ts";
+import { parseReportingFilters } from "./p1-filter.ts";
+import { computeReporting, matchesReportingFilters } from "./p1-reporting.ts";
 import { P2_W04A_DIRECT_ENTRY_SOURCE_ID } from "./p2-w04a-cutover.ts";
 
 const MIGRATION_DIR = path.resolve("supabase/migrations");
@@ -980,7 +981,338 @@ test("Detailed Matrix (6): Single-pass CTV subset counts, channel/collaborator f
     "utf8",
   );
   assert.ok(filtersSrc.includes("collaborator: parseAsString"));
+  assert.ok(filtersSrc.includes("ads_source: parseAsString"));
   assert.ok(filtersSrc.includes("f-collaborator"));
+  assert.ok(filtersSrc.includes("f-ads-source"));
   assert.ok(filtersSrc.includes("Cộng tác viên"));
   assert.ok(filtersSrc.includes("options.dimensions.collaborators"));
+  assert.ok(panelSrc.includes("Nguồn Ads"));
+  assert.ok(panelSrc.includes("Tự tuyển"));
+  assert.ok(panelSrc.includes("Từ Ads (Zalo / FB)"));
+});
+
+test("Detailed Matrix (7): 4-bucket credit invariant (self + ctv + ads === total), Vendor selfTotal === 0, and 100% parity with computeReporting().adsSummary", () => {
+  const catalog = {
+    teams: [{ teamId: "t1", teamCode: "T1", displayName: "Team 1" }],
+    recruiters: [
+      {
+        recruiterId: "r1",
+        recruiterKey: "nguyễn văn a",
+        displayName: "Nguyễn Văn A",
+        personnelCode: "NV01",
+        active: true,
+        isActiveHrp: true,
+        currentTeamIds: ["t1"],
+        workStartDate: "2025-01-01",
+      },
+      {
+        recruiterId: "r2",
+        recruiterKey: "trần thị b",
+        displayName: "Trần Thị B",
+        personnelCode: "NV02",
+        active: true,
+        isActiveHrp: true,
+        currentTeamIds: ["t1"],
+        workStartDate: "2025-01-01",
+      },
+    ],
+  };
+
+  const facts = [
+    // NV A: 3 hrp_direct self + 2 hrp_direct Zalo Ads + 1 hrp_direct FB Ads + 4 hrp_ctv = 10 total
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nguyễn văn a",
+      recruiter_display: "Nguyễn Văn A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "hrp_direct",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 3,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-02",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nguyễn văn a",
+      recruiter_display: "Nguyễn Văn A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "hrp_direct",
+      is_ads_lead: true,
+      ads_source_channel: "ZALO_OA",
+      recruited_count: 2,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-03",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nguyễn văn a",
+      recruiter_display: "Nguyễn Văn A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "hrp_direct",
+      is_ads_lead: true,
+      ads_source_channel: "FACEBOOK",
+      recruited_count: 1,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-03",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nguyễn văn a",
+      recruiter_display: "Nguyễn Văn A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: "ctv-1",
+      collaborator_display: "CTV 1",
+      recruitment_channel: "hrp_ctv",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 4,
+    },
+    // NV B: 5 hrp_ctv only (0 self, 0 ads)
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "trần thị b",
+      recruiter_display: "Trần Thị B",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: "ctv-2",
+      collaborator_display: "CTV 2",
+      recruitment_channel: "hrp_ctv",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 5,
+    },
+    // Vendor: 7 vendor (must NEVER appear as selfTotal)
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-02",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "vendor sao mai",
+      recruiter_display: "Vendor Sao Mai",
+      provider_type_key: "vendor",
+      provider_type_display: "Vendor",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "vendor",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 7,
+    },
+  ];
+
+  // Default recruiter-total mode (`provider: "hrp"`)
+  const hrpMatrix = buildDetailedRecruitmentMatrix({
+    facts,
+    catalog,
+    filters: { from: "2026-10-01", to: "2026-10-03", provider: "hrp" },
+    resolution: "day",
+    teamId: ALL_RECRUITERS_TEAM_FILTER,
+  });
+  assert.equal(hrpMatrix.grandTotal, 15);
+  assert.equal(hrpMatrix.grandSelfTotal, 3);
+  assert.equal(hrpMatrix.grandCtvTotal, 9);
+  assert.equal(hrpMatrix.grandAdsTotal, 3);
+  assert.equal(hrpMatrix.grandZaloAdsTotal, 2);
+  assert.equal(hrpMatrix.grandFbAdsTotal, 1);
+
+  for (const row of hrpMatrix.rows) {
+    assert.equal(
+      row.selfTotal + row.ctvTotal + row.adsTotal,
+      row.total,
+      `4-bucket invariant failed for ${row.displayName}`,
+    );
+  }
+  const rowA = hrpMatrix.rows.find((r) => r.recruiterId === "r1");
+  const rowB = hrpMatrix.rows.find((r) => r.recruiterId === "r2");
+  assert.equal(rowA?.selfTotal, 3);
+  assert.equal(rowA?.ctvTotal, 4);
+  assert.equal(rowA?.adsTotal, 3);
+  assert.equal(rowB?.selfTotal, 0);
+  assert.equal(rowB?.ctvTotal, 5);
+  assert.equal(rowB?.adsTotal, 0);
+
+  // Vendor mode: Vendor rows strictly have selfTotal === 0
+  const vendorMatrix = buildDetailedRecruitmentMatrix({
+    facts,
+    catalog,
+    filters: { from: "2026-10-01", to: "2026-10-03", provider: "vendor" },
+    resolution: "day",
+    teamId: ALL_RECRUITERS_TEAM_FILTER,
+  });
+  assert.equal(vendorMatrix.grandTotal, 7);
+  assert.equal(vendorMatrix.grandSelfTotal, 0);
+  assert.equal(vendorMatrix.grandAdsTotal, 0);
+  assert.equal(vendorMatrix.rows.find((r) => r.recruiterKey === "vendor sao mai")?.selfTotal, 0);
+
+  // Parity with computeReporting().adsSummary
+  const reportingData = computeReporting(
+    [
+      {
+        id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+        drive_file_id: "DIRECT_ENTRY",
+        file_name: "Direct Entry",
+        active: true,
+        is_test: false,
+        latest_run_status: "succeeded",
+        last_successful_sync_at: "2026-10-03T00:00:00Z",
+        last_seen_at: "2026-10-03T00:00:00Z",
+      },
+    ],
+    facts,
+    { from: "2026-10-01", to: "2026-10-03" },
+  );
+  assert.equal(reportingData.adsSummary?.hrpDirectSelfCount, hrpMatrix.grandSelfTotal);
+  assert.equal(reportingData.adsSummary?.hrpDirectAdsCount, hrpMatrix.grandAdsTotal);
+  assert.equal(reportingData.adsSummary?.zaloOaCount, hrpMatrix.grandZaloAdsTotal);
+  assert.equal(reportingData.adsSummary?.facebookCount, hrpMatrix.grandFbAdsTotal);
+  assert.equal(reportingData.adsSummary?.ctvCount, hrpMatrix.grandCtvTotal);
+  assert.equal(reportingData.adsSummary?.vendorCount, vendorMatrix.grandTotal);
+});
+
+test("Detailed Matrix (8): ads_source filter strictly isolates hrp_direct (Count(non_ads) + Count(ads) === Count(hrp_direct))", () => {
+  const mixedFacts = [
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nv a",
+      recruiter_display: "NV A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "hrp_direct",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 5,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nv a",
+      recruiter_display: "NV A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "hrp_direct",
+      is_ads_lead: true,
+      ads_source_channel: "ZALO_OA",
+      recruited_count: 2,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nv a",
+      recruiter_display: "NV A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "hrp_direct",
+      is_ads_lead: true,
+      ads_source_channel: "FACEBOOK",
+      recruited_count: 3,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "nv a",
+      recruiter_display: "NV A",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: "ctv-1",
+      recruitment_channel: "hrp_ctv",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 4,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-10-01",
+      project_key: "p1",
+      project_display: "Dự án 1",
+      recruiter_key: "vendor 1",
+      recruiter_display: "Vendor 1",
+      provider_type_key: "vendor",
+      provider_type_display: "Vendor",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      collaborator_id: null,
+      recruitment_channel: "vendor",
+      is_ads_lead: false,
+      ads_source_channel: null,
+      recruited_count: 6,
+    },
+  ];
+
+  // Filter parser check
+  assert.equal(parseReportingFilters({ ads_source: "all" }).ok, true);
+  assert.equal(parseReportingFilters({ ads_source: "all" }).filters?.ads_source, undefined);
+  for (const valid of ["non_ads", "ads", "zalo_ads", "fb_ads"]) {
+    const parsed = parseReportingFilters({ ads_source: valid });
+    assert.equal(parsed.ok, true, valid);
+    if (parsed.ok) assert.equal(parsed.filters.ads_source, valid);
+  }
+  assert.equal(parseReportingFilters({ ads_source: "zalo_oa" }).ok, false);
+  assert.equal(parseReportingFilters({ ads_source: "other" }).ok, false);
+
+  const sumFor = (filters) =>
+    mixedFacts
+      .filter((f) => matchesReportingFilters(f, filters))
+      .reduce((acc, f) => acc + f.recruited_count, 0);
+
+  const countNonAds = sumFor({ ads_source: "non_ads" });
+  const countAds = sumFor({ ads_source: "ads" });
+  const countZalo = sumFor({ ads_source: "zalo_ads" });
+  const countFb = sumFor({ ads_source: "fb_ads" });
+  const countHrpDirect = sumFor({ provider: "hrp_direct" });
+
+  assert.equal(countNonAds, 5);
+  assert.equal(countAds, 5);
+  assert.equal(countZalo, 2);
+  assert.equal(countFb, 3);
+  assert.equal(countHrpDirect, 10);
+  assert.equal(countNonAds + countAds, countHrpDirect);
+  assert.equal(countZalo + countFb, countAds);
 });

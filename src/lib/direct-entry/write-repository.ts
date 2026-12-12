@@ -506,6 +506,7 @@ const SAFE_IDENTITY_CONFLICT_CODES = new Set([
   "WORKER_IDENTITY_DUPLICATE_CCCD",
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
   "WORKER_DUPLICATE_EPISODE",
+  "WORKER_CLOSED_EPISODE_OVERLAP",
 ]);
 const SAFE_IDENTITY_DENIED_CODES = new Set([
   "WORKER_CCCD_IMMUTABLE_IN_INTAKE",
@@ -516,7 +517,7 @@ function classify(
   operation: "create" | "read" | "catalog" | "list" | "update" | "delete" | "payment" | "document" | "status",
 ) {
   if (operation === "create") {
-    if (error.code === "PT409" || error.code === "23505") return "conflict";
+    if (error.code === "PT409" || error.code === "23505" || error.code === "23P01") return "conflict";
     if (error.code === "42501") return "denied";
     if (error.code === "22023") {
       return error.message === "idempotency key reused with different input"
@@ -528,7 +529,7 @@ function classify(
     if (error.code === "42501") return "denied";
     if (operation === "list" && error.code === "54000") return "too-large";
   } else {
-    if (error.code === "PT409" || error.code === "40001" || error.code === "23505") return "conflict";
+    if (error.code === "PT409" || error.code === "40001" || error.code === "23505" || error.code === "23P01") return "conflict";
     if (error.code === "42501") return "denied";
     if (error.code === "P0002") return "not-found";
     if (operation === "delete" && error.code === "23514") return "final-row";
@@ -549,6 +550,9 @@ function classifyFailure(
   operation: "create" | "update",
 ): Exclude<OperationResult<never>, { ok: true }> {
   const kind = classify(error, operation);
+  if (kind === "conflict" && error.message === "worker_closed_episode_overlap") {
+    return { ok: false, kind, code: "WORKER_CLOSED_EPISODE_OVERLAP" };
+  }
   if (kind === "conflict" && error.message && SAFE_IDENTITY_CONFLICT_CODES.has(error.message)) {
     return { ok: false, kind, code: error.message };
   }

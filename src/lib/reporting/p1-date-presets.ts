@@ -113,11 +113,13 @@ export interface FilterCriteriaInput {
   collaborator?: string | null;
   employment?: string | null;
   status?: string | null;
+  ads_source?: string | null;
   source?: string | null;
 }
 
 /** Đếm tiêu chí đang áp dụng: date range (from/to) tính là MỘT tiêu chí. */
 export function countActiveFilterCriteria(f: FilterCriteriaInput): number {
+  const activeAdsSource = f.ads_source && f.ads_source !== "all" ? f.ads_source : null;
   const dimensions = [
     f.project,
     f.recruiter,
@@ -125,6 +127,7 @@ export function countActiveFilterCriteria(f: FilterCriteriaInput): number {
     f.collaborator,
     f.employment,
     f.status,
+    activeAdsSource,
     f.source,
   ].filter(Boolean).length;
   return (f.from || f.to ? 1 : 0) + dimensions;

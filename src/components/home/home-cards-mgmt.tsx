@@ -1000,14 +1000,29 @@ export function Bod0PiiCard({
             {wf.channels.map((ch) => (
               <div
                 key={ch.channel_key}
-                className="flex items-center justify-between rounded-xl border border-border bg-surface px-3 py-2 text-xs"
+                className="flex flex-col gap-1 rounded-xl border border-border bg-surface px-3 py-2 text-xs"
               >
-                <span className="font-medium text-muted">
-                  {CHANNEL_KEY_LABELS[ch.channel_key] ?? "Kênh khác"}
-                </span>
-                <span className="font-semibold text-[var(--navy)] tabular-nums">
-                  {ch.hired_30d} tuyển · {ch.working_on} làm
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-muted">
+                    {CHANNEL_KEY_LABELS[ch.channel_key] ?? "Kênh khác"}
+                  </span>
+                  <span className="font-semibold text-[var(--navy)] tabular-nums">
+                    {ch.hired_30d} tuyển · {ch.working_on} làm
+                  </span>
+                </div>
+                {ch.channel_key === "hrp_direct" &&
+                wf.hrp_direct_self_30d !== undefined &&
+                wf.hrp_direct_ads_30d !== undefined ? (
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted tabular-nums">
+                    <span>Tự tuyển: {wf.hrp_direct_self_30d}</span>
+                    <span className="font-medium text-amber-700">
+                      Từ Ads: {wf.hrp_direct_ads_30d}
+                      {(wf.ads_zalo_oa_30d ?? 0) > 0 || (wf.ads_facebook_30d ?? 0) > 0
+                        ? ` (Zalo ${wf.ads_zalo_oa_30d ?? 0} · FB ${wf.ads_facebook_30d ?? 0})`
+                        : ""}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>

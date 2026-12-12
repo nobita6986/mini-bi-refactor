@@ -164,13 +164,13 @@ test("the envelope accepts exactly ok/rows or too_many_rows/limit", () => {
   }
 });
 
-test("the XLSX column contract has 24 ordered text columns with Mã NLĐ, Mã nhân viên and Giới tính", () => {
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+test("the XLSX column contract has 26 ordered text columns with Mã NLĐ, Mã nhân viên, Giới tính, Nguồn Ads and Kênh Ads", () => {
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 26);
   assert.deepEqual(WORKER_EXPORT_COLUMNS.map((c) => c.header), [
     "Mã NLĐ", "Mã nhân viên", "Họ và tên", "Ngày sinh", "CCCD", "Ngày cấp CCCD", "Số điện thoại", "Địa chỉ", "Dự án",
     "Ngày bắt đầu", "Loại hình lao động", "Người tuyển", "Nhà cung cấp", "CTV", "Tài khoản đăng nhập",
     "Trạng thái làm việc", "Ngày nghỉ", "Lý do nghỉ", "Số tài khoản", "Ngân hàng",
-    "Chủ tài khoản", "Ghi chú thanh toán", "Ghi chú", "Giới tính",
+    "Chủ tài khoản", "Ghi chú thanh toán", "Ghi chú", "Giới tính", "Nguồn Ads", "Kênh Ads",
   ]);
   assert.ok(WORKER_EXPORT_COLUMNS.every((column) => column.text));
   assert.equal(projectWorkerExportRow(validRow({ worker_code: "NLD-0000001" }))?.worker_code, "NLD-0000001");
@@ -191,4 +191,11 @@ test("the XLSX column contract has 24 ordered text columns with Mã NLĐ, Mã nh
   for (const badGender of ["INVALID", "", "Nam", 123]) {
     assert.equal(projectWorkerExportRow(validRow({ gender: badGender })), null);
   }
+
+  assert.equal(projectWorkerExportRow(validRow({ is_ads_lead: true, ads_source_channel: "ZALO_OA" }))?.is_ads_lead, true);
+  assert.equal(projectWorkerExportRow(validRow({ is_ads_lead: true, ads_source_channel: "FACEBOOK" }))?.ads_source_channel, "FACEBOOK");
+  assert.equal(projectWorkerExportRow(validRow({ is_ads_lead: false, ads_source_channel: null }))?.ads_source_channel, null);
+  assert.equal(projectWorkerExportRow(validRow({ is_ads_lead: "yes" })), null);
+  assert.equal(projectWorkerExportRow(validRow({ ads_source_channel: "OTHER" })), null);
+  assert.equal(projectWorkerExportRow(validRow({ ads_source_channel: "TIKTOK" })), null);
 });

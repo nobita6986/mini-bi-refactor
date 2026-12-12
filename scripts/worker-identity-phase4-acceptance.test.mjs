@@ -1830,23 +1830,28 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     });
     assert.equal(partnerSumCur.total_workers, 1);
 
-    // Edge case 1: B worked-then-OFF before A leaves -> +0 while A ON -> A OFF => +1 while B stays OFF
+    // Edge case 1: offboarding PENDING B is blocked (409 INTAKE_PENDING_CANNOT_OFFBOARD); once A leaves, B auto-confirms (+1) and can then be marked OFF
     const wOffFirst = await httpCreateProfile({ actor: ADMIN, displayName: "B Nghỉ Trước A" });
     const aOff = await httpAttachProject({ workerId: wOffFirst.workerId, projectId: PRJ_RPT_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_RPT_A });
     const bOff = await httpAttachProject({ workerId: wOffFirst.workerId, projectId: PRJ_RPT_B, firstWorkDate: TODAY_VN, recruiterId: REC_RPT_VND });
-    assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: bOff.entry_id, leaveReason: "Nghỉ sớm ở B" })).status, 200);
+    const pendingOffRes = await httpOffboardEntry({ actor: ADMIN, entryId: bOff.entry_id, leaveReason: "Nghỉ sớm ở B" });
+    assert.equal(pendingOffRes.status, 409);
+    assert.equal(pendingOffRes.body.code, "INTAKE_PENDING_CANNOT_OFFBOARD");
 
     const curMid = await readJsonResponse(await callOverview(ADMIN, `?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`));
     assertAndroidOverviewInvariants(curMid.body.data, "cur_mid_vendor");
-    assert.equal(curMid.body.data.kpi.hired_in_period_count, 1, "OFF + PENDING B must remain +0 before A leaves");
+    assert.equal(curMid.body.data.kpi.hired_in_period_count, 1, "PENDING B must remain +0 before A leaves");
 
     assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: aOff.entry_id })).status, 200);
+    const stBConfirmed = await readEntryState(bOff.entry_id);
+    assert.equal(stBConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: bOff.entry_id, leaveReason: "Nghỉ ở B sau xác nhận" })).status, 200);
     const stBOffFinal = await readEntryState(bOff.entry_id);
     assert.equal(stBOffFinal.intake_confirmation_status, "CONFIRMED");
-    assert.equal(stBOffFinal.latest_status, "OFF", "Confirmed worked-then-OFF B must stay OFF");
+    assert.equal(stBOffFinal.latest_status, "OFF", "Confirmed B must remain OFF after subsequent offboard");
     const curOffDone = await readJsonResponse(await callOverview(ADMIN, `?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`));
     assertAndroidOverviewInvariants(curOffDone.body.data, "cur_off_done_vendor");
-    assert.equal(curOffDone.body.data.kpi.hired_in_period_count, 2, "Worked-then-OFF B credits +1 once A leaves");
+    assert.equal(curOffDone.body.data.kpi.hired_in_period_count, 2, "Confirmed then OFF B retains +1");
 
     // Edge case 2: B voided before A leaves -> stays +0 after A leaves
     const wVoid = await httpCreateProfile({ actor: ADMIN, displayName: "B Bị Hủy Trước A" });
@@ -2049,7 +2054,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(stCConfirmed.intake_confirmation_status, "CONFIRMED");
     assert.ok(stCConfirmed.intake_confirmed_at);
 
-    // Worked-then-OFF hold target C2: blocked while A2/B2 are ON; succeeds once BOTH A2 and B2 are OFF, keeping latest_status = OFF
+    // Hold target C2: offboarding while PENDING is blocked (409 INTAKE_PENDING_CANNOT_OFFBOARD); resolve blocked while A2/B2 are ON; succeeds once BOTH A2 and B2 are OFF, then PM_C offboards C2 cleanly
     const wOff = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Song Song Nghỉ Trước Đối Chiếu" });
     const epA2 = await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
     const epB2 = await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
@@ -2058,8 +2063,9 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.ok(epC2.reconciliation_hold_id);
 
     const offC2 = await httpOffboardEntry({ actor: PM_C, entryId: epC2.entry_id, leaveReason: "Nghỉ trước khi đối chiếu hold" });
-    assert.equal(offC2.status, 200);
-    assert.equal((await readEntryState(epC2.entry_id)).latest_status, "OFF");
+    assert.equal(offC2.status, 409);
+    assert.equal(offC2.body.code, "INTAKE_PENDING_CANNOT_OFFBOARD");
+    assert.equal((await readEntryState(epC2.entry_id)).latest_status, "ON");
 
     // Still blocked while A2 & B2 are ON
     const blockedOffC2 = await readJsonResponse(
@@ -2105,10 +2111,11 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(resolvedOff.body.target_intake_confirmation_status, "CONFIRMED");
     assert.ok(resolvedOff.body.target_intake_confirmed_at);
 
+    assert.equal((await httpOffboardEntry({ actor: PM_C, entryId: epC2.entry_id, leaveReason: "NLĐ nghỉ ở C sau khi hold được đối chiếu" })).status, 200);
     const stC2Final = await readEntryState(epC2.entry_id);
     assert.equal(stC2Final.intake_confirmation_status, "CONFIRMED");
     assert.ok(stC2Final.intake_confirmed_at);
-    assert.equal(stC2Final.latest_status, "OFF", "Resolving worked-then-OFF hold target must keep latest_status = OFF");
+    assert.equal(stC2Final.latest_status, "OFF", "Confirmed hold target transitions cleanly to OFF");
 
     // PR #87 Fix #1 HTTP acceptance: voiding source A opens SOURCE_ENTRY_VOIDED hold (NEVER auto-confirms B)
     const wSv = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Nguồn Bị Hủy HTTP" });

@@ -68,7 +68,7 @@ export function classifySubmissionTransitionError(
   error: { code?: string; message?: string },
 ): "conflict" | "denied" | "invalid" | "not-found" | "unavailable" {
   if (error.code === "PT409" || error.code === "40001") return "conflict";
-  if (error.code === "23505") return "conflict";
+  if (error.code === "23505" || error.code === "23P01") return "conflict";
   if (error.code === "42501") return "denied";
   if (error.code === "P0002") return "not-found";
   if (error.code === "23514") return "invalid";
@@ -81,6 +81,7 @@ export function classifySubmissionTransitionError(
 const SAFE_SUBMISSION_PT409_CODES = new Set([
   "WORKER_IDENTITY_REVIEW_REQUIRED",
   "WORKER_DUPLICATE_EPISODE",
+  "WORKER_CLOSED_EPISODE_OVERLAP",
 ]);
 
 export function createSubmissionTransitionRepository(
@@ -121,6 +122,9 @@ export function createSubmissionTransitionRepository(
           if (error.code === "22023" &&
               error.message === "duplicate cccd acknowledgement required") {
             return { ok: false, kind: "duplicate-confirmation" };
+          }
+          if (error.code === "23P01") {
+            return { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" };
           }
           if (error.code === "PT409" &&
               error.message && SAFE_SUBMISSION_PT409_CODES.has(error.message)) {

@@ -962,6 +962,52 @@ export const WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME =
 export const WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES = Object.freeze([
   "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
 ]);
+export const WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_MIGRATION_NAME =
+  "20261212090000_worker_status_reopen_and_closed_overlap_guard.sql";
+export const WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_UPDATED_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_privileged_edit(uuid, uuid, uuid, integer, jsonb, text, text)",
+  "public.worker_identity_attach_project(uuid, uuid, uuid, jsonb, text)",
+  "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
+  "public.worker_identity_batch_commit(uuid, text, text, jsonb)",
+  "public.direct_entry_create_full_profile_batch(uuid, uuid, text, jsonb, text)",
+]);
+export const CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME =
+  "20261212100000_crm_oa_fb_ads_attribution_and_credit_audit_fixes.sql";
+export const CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_CRM_RPC_SIGNATURES = Object.freeze([
+  "public.crm_ingest_webhook_event_v1(text, text, text, text, text, text, text, jsonb, text, text, text, text, text, timestamp with time zone)",
+  "public.crm_attach_phone_to_social_contact_v1(uuid, uuid, uuid, text, boolean, text)",
+  "public.crm_assign_or_claim_conversation_v1(uuid, uuid, text, uuid, uuid, text, text)",
+]);
+export const CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_OTHER_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_resolve_review_hold(uuid, uuid, text, text, boolean)",
+  "public.bi_home_get_summary_v1(uuid, uuid)",
+  "public.direct_entry_reporting_scoped_facts(uuid, uuid, jsonb)",
+  "public.direct_entry_reporting_team_drill_down(uuid, uuid, text, jsonb, text, integer)",
+  "public.direct_entry_reporting_overview(uuid, uuid, date, date, text)",
+  "public.direct_entry_export_workers(uuid, uuid, text, text, uuid, text, text, text, date, date, text, text)",
+]);
+export const PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME =
+  "20261212150000_pending_intake_cancel_and_batch_entries_view.sql";
+export const PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_list_intake_batches(uuid, uuid, text, boolean, text, integer, text)",
+  "public.direct_entry_get_intake_batch_entries(uuid, uuid, uuid)",
+  "public.direct_entry_cancel_pending_intake(uuid, uuid, uuid, uuid, text, text)",
+]);
+export const PR104_HF_UNIFY_MIGRATION_NAME =
+  "20261212180000_pr104_hf_unify_worker_directory_loan_kpi_and_step2_ux.sql";
+export const PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_attach_project(uuid, uuid, uuid, jsonb, text)",
+  "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
+  "public.worker_identity_resolve_review_hold(uuid, uuid, text, text, boolean)",
+  "public.direct_entry_privileged_edit(uuid, uuid, uuid, integer, jsonb, text, text)",
+  "public.direct_entry_create_change_request(uuid, uuid, jsonb, text, text)",
+  "public.worker_identity_list_workers_filtered(uuid, text, uuid, text, text, text, integer, date, uuid, text, text, date, date, text, text, boolean)",
+  "public.worker_identity_get_worker_directory_by_entry(uuid, text, uuid, text, date)",
+  "public.worker_identity_list_transfer_notifications(uuid, boolean, integer)",
+  "public.worker_identity_search_profiles_v2(uuid, uuid, text, text, text, integer, integer, boolean, date)",
+  "public.worker_identity_search_profiles(uuid, uuid, text, text, text, integer, integer)",
+  "public.worker_identity_get_profile(uuid, uuid, uuid, boolean)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1377,6 +1423,13 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmQldaHandoffApplied: has(CRM_QLDA_HANDOFF_MIGRATION_NAME),
     crmPendingIntakeMismatchApplied: has(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
     crmDisputeQldaAndResolverApplied: has(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
+    workerStatusReopenAndClosedOverlapApplied: has(
+      WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_MIGRATION_NAME,
+    ),
+    crmOaFbAdsAttributionApplied: has(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME),
+    pendingIntakeCancelAndBatchViewApplied: has(
+      PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1489,6 +1542,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmQldaHandoffApplied = false,
     crmPendingIntakeMismatchApplied = false,
     crmDisputeQldaAndResolverApplied = false,
+    pendingIntakeCancelAndBatchViewApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1706,6 +1760,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
     ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
     ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
+    ...(pendingIntakeCancelAndBatchViewApplied
+      ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

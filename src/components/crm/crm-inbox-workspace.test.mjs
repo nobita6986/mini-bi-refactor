@@ -152,7 +152,7 @@ const makeIcon = (name) => function Icon(props) { return createElement("svg", { 
 const names = [
   "AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bot","Calendar","Check","CheckCircle2",
   "ChevronDown","ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Lock","Megaphone","MessageSquare",
-  "MessageSquarePlus","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
+  "MessageSquarePlus","PenLine","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
   "ShieldAlert","Sparkles","Tag","User","UserCheck","X","XCircle"
 ];
 const map = Object.fromEntries(names.map((n) => [n, makeIcon(n)]));
@@ -174,6 +174,7 @@ export const Lock = map.Lock;
 export const Megaphone = map.Megaphone;
 export const MessageSquare = map.MessageSquare;
 export const MessageSquarePlus = map.MessageSquarePlus;
+export const PenLine = map.PenLine;
 export const Phone = map.Phone;
 export const Plug = map.Plug;
 export const Plus = map.Plus;

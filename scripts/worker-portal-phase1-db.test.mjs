@@ -1841,9 +1841,11 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     const wb = new excel.Workbook();
     await wb.xlsx.load(Buffer.from(xlsxBytes));
     const sheet = wb.getWorksheet("Người lao động");
-    assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+    assert.equal(WORKER_EXPORT_COLUMNS.length, 26);
     assert.equal(sheet.getRow(1).getCell(15).value, "Tài khoản đăng nhập");
     assert.equal(sheet.getRow(1).getCell(24).value, "Giới tính");
+    assert.equal(sheet.getRow(1).getCell(25).value, "Nguồn Ads");
+    assert.equal(sheet.getRow(1).getCell(26).value, "Kênh Ads");
     const xlsxByName = new Map();
     for (let r = 2; r <= sheet.actualRowCount; r += 1) {
       const row = sheet.getRow(r);

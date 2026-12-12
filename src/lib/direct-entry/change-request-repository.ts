@@ -46,11 +46,16 @@ const SAFE_CHANGE_REQUEST_PT409_CODES = new Set([
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
   "WORKER_IDENTITY_REVIEW_REQUIRED",
   "WORKER_DUPLICATE_EPISODE",
+  "WORKER_CLOSED_EPISODE_OVERLAP",
+  "INTAKE_PENDING_CANNOT_OFFBOARD",
 ]);
 
 function classifyChangeRequestFailure(
   error: { code?: string; message?: string },
 ): Exclude<ChangeRequestOutcome<never>, { ok: true }> {
+  if (error.code === "23P01") {
+    return { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" };
+  }
   if (error.code === "PT409" && error.message && SAFE_CHANGE_REQUEST_PT409_CODES.has(error.message)) {
     return { ok: false, kind: "conflict", code: error.message };
   }

@@ -224,6 +224,15 @@ import {
   VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
   WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME,
   WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES,
+  WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_MIGRATION_NAME,
+  WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_UPDATED_RPC_SIGNATURES,
+  CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME,
+  CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_CRM_RPC_SIGNATURES,
+  CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_OTHER_RPC_SIGNATURES,
+  PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME,
+  PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES,
+  PR104_HF_UNIFY_MIGRATION_NAME,
+  PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1343,6 +1352,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
           ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
           : []),
+        ...(names.includes(PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME)
+          ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1524,6 +1536,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
             ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
+            : []),
+          ...(names.includes(PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME)
+            ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2927,6 +2942,49 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
       }
+      if (names.includes(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME)) {
+        const crmAdsMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmAdsNormalized = crmAdsMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_CRM_RPC_SIGNATURES,
+          ...CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_OTHER_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmAdsNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM OA/FB Ads Attribution RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmAdsNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM OA/FB Ads Attribution RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_resolve_cycle_acquisition_channel(text, text, uuid, text, timestamp with time zone, timestamp with time zone)",
+          "public.crm__internal_trg_conversion_ads_sync()",
+          "public.crm__internal_sync_entry_recruiter_on_approval(uuid, uuid, uuid, uuid, text)",
+          "public.direct_entry_entry_version_guard()",
+          "public.direct_entry_reporting__internal_scoped_facts_entries(jsonb, date, date, text, text)",
+        ]) {
+          assert.ok(
+            crmAdsNormalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM OA/FB Ads Attribution internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -4006,6 +4064,183 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
 
+        if (names.includes(WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_MIGRATION_NAME)) {
+          for (const sig of WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_UPDATED_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of [
+            "public.worker_identity__internal_assert_no_closed_episode_overlap(uuid, text, date, date, uuid, uuid, uuid[], text)",
+            "public.worker_identity__internal_assert_no_reopen_active_conflict(public.direct_entries)",
+            "public.worker_identity__internal_close_offboarding_crm_cycle(uuid)",
+            "public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid, text)",
+            "public.worker_identity__trg_assert_no_closed_overlap_on_link()",
+            "public.direct_entry_guard_episode_status_event()",
+            "public.direct_entry_validate_status_event()",
+            "public.direct_entry_apply_change_item(uuid, uuid, uuid, public.direct_entries, text, jsonb, uuid)",
+          ]) {
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            const expectedSecdef = internalSig !== "public.direct_entry_validate_status_event()";
+            assert.deepEqual(
+              internalRow,
+              {
+                secdef: expectedSecdef,
+                search_path_ok: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: false,
+              },
+              `${internalSig} must remain strictly internal (0 grants incl. service_role)`,
+            );
+          }
+        }
+
+        if (names.includes(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME)) {
+          for (const sig of CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_OTHER_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of [
+            "public.direct_entry_entry_version_guard()",
+            "public.direct_entry_reporting__internal_scoped_facts_entries(jsonb, date, date, text, text)",
+          ]) {
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            if (internalRow.secdef) {
+              assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+            }
+          }
+        }
+
+        if (names.includes(PR104_HF_UNIFY_MIGRATION_NAME)) {
+          for (const sig of PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of [
+            "public.worker_identity__internal_mask_revision_snapshot(jsonb, boolean, boolean)",
+            "public.direct_entry_entry_version_guard()",
+            "public.worker_identity__internal_reconcile_source_off(uuid, text, boolean)",
+            "public.direct_entry_decide_change_request(uuid, uuid, uuid, integer, text, text, text)",
+            "public.direct_entry_list_workers_search(text, uuid, uuid, text, text, uuid, text, text, integer, date, date, text, text)",
+          ]) {
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            if (internalRow.secdef) {
+              assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+            }
+          }
+        }
+
         if (names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)) {
           const autoPeriodMigration = await readFile(
             path.join(MIGRATION_DIR, VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME),
@@ -4226,6 +4461,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmQldaHandoffApplied = names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME);
           const crmPendingIntakeMismatchApplied = names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME);
           const crmDisputeQldaAndResolverApplied = names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME);
+          const crmOaFbAdsAttributionApplied = names.includes(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -4560,17 +4796,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 and p.proname like 'crm\\_\\_internal\\_%' escape '\\'
               order by 1`,
           );
-          const minInternalCount = crmQldaHandoffApplied
-            ? 26
-            : crmHotfix2Applied
-              ? 23
-              : crmPhase4Applied
-                ? 20
-                : crmPhase3Applied
-                  ? 15
-                  : crmPhase2Applied
-                    ? 12
-                    : 10;
+          const minInternalCount = crmOaFbAdsAttributionApplied
+            ? 28
+            : crmQldaHandoffApplied
+              ? 26
+              : crmHotfix2Applied
+                ? 23
+                : crmPhase4Applied
+                  ? 20
+                  : crmPhase3Applied
+                    ? 15
+                    : crmPhase2Applied
+                      ? 12
+                      : 10;
           assert.ok(crmInternals.length >= minInternalCount, `expected >= ${minInternalCount} crm__internal_* functions, found ${crmInternals.length}`);
           const internalSet = new Set(crmInternals.map((r) => r.sig.replace(/^public\./, "").replace(/,\s*/g, ",")));
           if (crmPhase3Applied) {
@@ -4655,6 +4893,17 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               },
               "worker_identity__internal_can_view_profile must keep SECURITY DEFINER, locked search_path, BYPASSRLS owner, and 0 EXECUTE grants",
             );
+          }
+          if (crmOaFbAdsAttributionApplied) {
+            for (const expectedInternal of [
+              "crm__internal_resolve_cycle_acquisition_channel(text,text,uuid,text,timestamp with time zone,timestamp with time zone)",
+              "crm__internal_trg_conversion_ads_sync()",
+            ]) {
+              assert.ok(
+                internalSet.has(expectedInternal),
+                `CRM OA/FB Ads Attribution internal helper public.${expectedInternal} must exist with 0 execute grants`,
+              );
+            }
           }
           for (const row of crmInternals) {
             assert.equal(row.pub_exec, false, `${row.sig} denies PUBLIC EXECUTE`);
@@ -4781,6 +5030,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 ]) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse qlda handoff RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmOaFbAdsAttributionApplied) {
+                for (const sig of CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_CRM_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse oa/fb ads attribution RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

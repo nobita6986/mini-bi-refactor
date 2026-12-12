@@ -80,6 +80,7 @@ export type RootProfileEditSnapshot = {
   national_id_issued_place: string | null;
   address: string | null;
   phone: string | null;
+  phone_masked?: boolean;
   cccd_locked: boolean;
   allowed_actions: {
     can_intake_edit: boolean;
@@ -138,6 +139,7 @@ export function projectRootProfileForEdit(payload: unknown): RootProfileEditSnap
     national_id_issued_place: nullableString(p.national_id_issued_place),
     address: nullableString(p.address),
     phone: nullableString(p.phone),
+    phone_masked: p.phone_masked === true,
     cccd_locked: p.cccd_locked === true,
     allowed_actions: {
       can_intake_edit: actions.can_intake_edit === true,
@@ -159,7 +161,7 @@ export function rootProfileFormFromSnapshot(
     national_id_issued_at: snapshot.national_id_issued_at ?? "",
     national_id_issued_place: snapshot.national_id_issued_place ?? "",
     address: snapshot.address ?? "",
-    phone: snapshot.phone ?? "",
+    phone: snapshot.phone_masked ? "" : (snapshot.phone ?? ""),
   };
 }
 
@@ -190,13 +192,30 @@ export function buildRootProfilePatch(
     ["national_id_issued_at", baseline.national_id_issued_at],
     ["national_id_issued_place", baseline.national_id_issued_place],
     ["address", baseline.address],
-    ["phone", baseline.phone],
   ];
   for (const [key, baseVal] of optionalPairs) {
     const trimmed = form[key].trim();
     const nextVal = trimmed === "" ? null : trimmed;
     if (nextVal !== (baseVal ?? null)) {
       patch[key] = nextVal;
+    }
+  }
+
+  const trimmedPhone = form.phone.trim();
+  if (baseline.phone_masked) {
+    if (trimmedPhone !== "") {
+      if (trimmedPhone.includes("*")) {
+        return {
+          ok: false,
+          message: "Vui lòng nhập đầy đủ số điện thoại mới (không chứa ký tự *).",
+        };
+      }
+      patch.phone = trimmedPhone;
+    }
+  } else {
+    const nextPhone = trimmedPhone === "" ? null : trimmedPhone;
+    if (nextPhone !== (baseline.phone ?? null)) {
+      patch.phone = nextPhone;
     }
   }
 
@@ -850,6 +869,11 @@ function WorkerDetailBody({
                   id="root-edit-phone"
                   data-testid="root-edit-phone"
                   inputMode="numeric"
+                  placeholder={
+                    rootProfile.phone_masked && rootProfile.phone
+                      ? `Đang ẩn (${rootProfile.phone}) — để trống nếu giữ nguyên`
+                      : undefined
+                  }
                   value={editForm.phone}
                   disabled={editBusy}
                   onChange={(event) => {

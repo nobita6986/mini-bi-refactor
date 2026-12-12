@@ -1685,7 +1685,15 @@ export function CrmLeadsWorkspace({
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-2">
+                    <div
+                      data-testid={`crm-kanban-column-body-${stage}`}
+                      className={styles.kanbanColumnBody}
+                    >
+                      {colItems.length === 0 ? (
+                        <div className={styles.kanbanColumnEmpty}>
+                          Chưa có hồ sơ ở giai đoạn này
+                        </div>
+                      ) : null}
                       {colItems.map((item) => {
                         const overdue =
                           item.queue_state === "ASSIGNED" &&

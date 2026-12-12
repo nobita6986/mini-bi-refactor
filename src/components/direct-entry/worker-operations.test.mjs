@@ -54,10 +54,10 @@ test("W06: CTA de xuat chi render khi server propose_change; khong disable", () 
 
 test("W06-R2: uploader/submission vs recruited|managed|all/directory dung projector that", () => {
   assert.match(source, /tabScope\(tab\)/);
-  assert.match(source, /parseSubmissionPageResponse/);
+  assert.match(source, /parseIntakeBatchPageResponse/);
   assert.match(source, /parseWorkerPageResponse/);
   assert.match(source, /workersQuery\(\{[\s\S]{0,80}scope, \.\.\.workerFilters, cursor/);
-  assert.match(source, /submissionsQuery\(cursor\)/);
+  assert.match(source, /intakeBatchesQuery\(\{/);
 });
 
 test("R1.1: Team tab uses the server-authorized team scope and direct edit uses the row signal", () => {
@@ -314,12 +314,12 @@ test("W06 hotfix: modal opaque, correctly layered, scroll body only, theme token
 });
 
 test("W06 hotfix: status choices use loaded baseline and a bounded VnDateField input", () => {
-  assert.match(source, /allowedWorkStatusTargets\(baseline\?\.status \?\? null\)/);
+  assert.match(source, /allowedWorkStatusTargets\([\s\S]{0,80}baseline\?\.status \?\? null/);
   assert.match(source, /projectWorkerDetailsForProposal\(row\.worker_details\)/);
   assert.match(source, /expectedVersion: baseline\.version/);
   assert.match(source, /<VnDateField id="worker-effective-date"/);
   assert.doesNotMatch(source, /type="date"/);
-  assert.match(source, /min=\{baseline\?\.effectiveDate/);
+  assert.match(source, /baseline\?\.effectiveDate/);
   assert.match(source, /max=\{today\}/);
   assert.match(source, /setEffectiveDate\(hcmTodayDate\(\)\)/);
 });
@@ -369,7 +369,7 @@ test("W06-R2: Direct Entry approve/reject refreshes authoritative workflow state
 });
 
 test("W06-R2: selecting the active tab does not reset it without triggering a fetch", () => {
-  assert.match(source, /function selectTab\([\s\S]*?if \(next === tab\) \{[\s\S]*?return;[\s\S]*?\}/);
+  assert.match(source, /function selectTab\([\s\S]*?if \(next === tab && !onlyUnattached\) \{[\s\S]*?return;[\s\S]*?\}/);
 });
 
 test("W06-R1: proposal drawer reuses ENTRY_FIELD, PAYMENT and WORK_STATUS builders", () => {
@@ -610,11 +610,12 @@ test("T1A UI Polish Task 4: WorkerTable status cell removes bank account summary
   assert.doesNotMatch(tableSource, /const bank\s*=/);
   assert.doesNotMatch(source, /\bbankAccountSummary\b/);
 
-  // Status badge remains intact in WorkerTable inside a flex-wrap container
+  // Status badge renders a clean 2-pill vertical stack inside .statusBadgeGroup (Item 3)
   assert.match(
     tableSource,
-    /<td className=\{DATA_TABLE_TD_CLASS\} data-label="Trạng thái">\s*<div className=\{styles\.statusBadgeGroup\} data-testid="worker-row-status-group">[\s\S]*?workerEpisodeWorkStatusLabel\(row\.employment_status, row\.intake_confirmation_status\)[\s\S]*?workerStatusLabel\(row\.employment_status\)/,
+    /<td className=\{DATA_TABLE_TD_CLASS\} data-label="Trạng thái">\s*<div className=\{styles\.statusBadgeGroup\} data-testid="worker-row-status-group">[\s\S]*?<StatusBadge tone=\{statusTone\} dot className="whitespace-nowrap w-fit">\s*\{workerStatusLabel\(row\.employment_status\)\}\s*<\/StatusBadge>[\s\S]*?intakeConfirmationStatusUiLabel\("CONFIRMED"\)[\s\S]*?intakeConfirmationStatusUiLabel\("PENDING"\)/,
   );
+  assert.doesNotMatch(tableSource, /isActivePendingConfirmation|workerEpisodeWorkStatusLabel|!whitespace-normal !h-auto/);
 
   // Bank section in drawer (#worker-bank-fields) and worker detail dialog remain intact
   assert.match(source, /id="worker-bank-fields"[^>]*>\{BANK_ACCOUNT_SECTION_LABEL\}<\/h3>/);
@@ -639,21 +640,22 @@ test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap conf
   assert.match(source, /Bỏ lọc đợt cụ thể/);
   assert.match(source, /data-focused-entry=\{isFocused \? "true" : undefined\}/);
 
-  // Flex-wrap status container + worker_code alongside employee_code ("Mã đợt")
-  assert.match(cssSource, /\.statusBadgeGroup\s*\{[\s\S]*flex-wrap:\s*wrap;/);
+  // Vertical 1-column status badge stack + worker_code alongside employee_code ("Mã đợt")
+  assert.match(cssSource, /\.statusBadgeGroup\s*\{[\s\S]*display:\s*inline-flex;[\s\S]*flex-direction:\s*column;[\s\S]*align-items:\s*flex-start;[\s\S]*gap:\s*0\.25rem;/);
   assert.match(source, /data-testid="worker-row-worker-code"/);
   assert.match(source, /Mã đợt:/);
   assert.doesNotMatch(source, /Mã đợt cũ/);
   assert.match(source, /data-label=\{row\.worker_code \? "Mã NLĐ" : "Mã đợt"\}/);
   assert.match(source, /title="Mã đợt"/);
-  assert.match(source, /Tìm theo tên, mã NLĐ \(NLD-\), mã đợt \(hrp-\) hoặc CCCD\.\.\./);
+  assert.match(source, /Tìm theo tên, mã NLĐ \(NLD-\), mã đợt \(hrp-\), SĐT hoặc CCCD\.\.\./);
 
-  // Direct Cho nghỉ + disabled Đã nghỉ + Thêm vào dự án (Rút trùng UI removed)
-  assert.match(source, /data-testid="worker-row-offboard-btn"/);
-  assert.match(source, /data-testid="worker-row-already-off"/);
-  assert.match(source, /data-testid="worker-direct-offboard-dialog"/);
-  assert.match(source, /data-testid="direct-offboard-leave-date"/);
-  assert.match(source, /data-testid="direct-offboard-reload-btn"/);
+  // Compact THAO TÁC (Item 2 removed offboard/reopen/already-off row buttons & dead dialogs; keeps cancel-pending + attach)
+  assert.doesNotMatch(source, /data-testid="worker-row-offboard-btn"/);
+  assert.doesNotMatch(source, /data-testid="worker-row-reopen-btn"/);
+  assert.doesNotMatch(source, /data-testid="worker-row-already-off"/);
+  assert.doesNotMatch(source, /function DirectOffboardDialog/);
+  assert.doesNotMatch(source, /function DirectReopenDialog/);
+  assert.match(source, /data-testid="worker-row-cancel-pending-btn"/);
   assert.doesNotMatch(source, /worker-row-self-withdraw-btn/);
   assert.doesNotMatch(source, /duplicate-cccd-report\/self-withdraw/);
   assert.match(source, /data-testid="worker-row-attach-project-link"/);
@@ -1306,11 +1308,8 @@ test("Phase 5.3 regressions: popstate clears deep-link filters, self-withdraw UI
     );
     assert.equal(selfWithdrawBtnsAfterEntry3.length, 0);
 
-    // P2b: DirectOffboardDialog caps reason at 1,000 chars matching /privileged-edit API limit
-    assert.match(source, /const DIRECT_OFFBOARD_REASON_MAX = 1000;/);
-    assert.match(source, /trimmedReason\.length > DIRECT_OFFBOARD_REASON_MAX/);
-    assert.match(source, /Lý do nghỉ không được vượt quá 1\.000 ký tự\./);
-    assert.match(source, /data-testid="direct-offboard-reason"\s+maxLength=\{DIRECT_OFFBOARD_REASON_MAX\}/);
+    // Item 2: dead DirectOffboardDialog & DirectReopenDialog are removed
+    assert.doesNotMatch(source, /DirectOffboardDialog|DirectReopenDialog/);
   } finally {
     if (mountedInst) {
       mountedInst.unmounted = true;
@@ -1342,6 +1341,12 @@ test("PR87 Fix #3: main workers search resolves CCCD strictly via POST JSON body
   const reactShim = {
     __esModule: true,
     Fragment: "Fragment",
+    createContext(defaultValue) {
+      return { Provider: ({ children }) => children, _currentValue: defaultValue };
+    },
+    useContext(ctx) {
+      return ctx?._currentValue;
+    },
     useState(initial) {
       const inst = activeInst;
       const i = inst.cursor++;
@@ -1747,18 +1752,28 @@ test("PR87 Fix #3: main workers search resolves CCCD strictly via POST JSON body
     assert.equal(requests.filter((r) => r.method === "GET").length, 0);
     assert.ok(collectNodes(inst.tree).find((n) => n.props?.["data-testid"] === "worker-cccd-search-forbidden"));
 
-    // 5. Non-CCCD search (name & NLD code) still uses GET ?search=...
+    // 5. NLD code search uses GET ?search=... AND global profile search POST (for intake actors), never leaking CCCD/phone
     requests.length = 0;
     findMainSearchInput().props.onChange({ target: { value: "NLD-0000101" } });
     await flush();
-    assert.equal(requests.filter((r) => r.method === "POST").length, 0);
     const getName = requests.filter((r) => r.method === "GET" && r.url.startsWith("/api/direct-entry/workers?"));
     assert.equal(getName.length, 1);
     assert.equal(new URL(`https://app.example${getName[0].url}`).searchParams.get("search"), "NLD-0000101");
+    const postCode = requests.find((r) => r.method === "POST" && r.url === "/api/direct-entry/worker-profiles/search");
+    assert.ok(postCode);
+    assert.deepEqual(postCode.body, { code: "NLD-0000101", page_size: 25, offset: 0 });
 
-    // Hard guarantee: NO replaceState call ever contained any CCCD digits
+    // 6. 10-digit VN phone search goes strictly via POST JSON body and NEVER into GET or history URLs
+    requests.length = 0;
+    findMainSearchInput().props.onChange({ target: { value: "0912345678" } });
+    await flush();
+    const postPhone = requests.find((r) => r.method === "POST" && r.url === "/api/direct-entry/worker-profiles/search");
+    assert.ok(postPhone);
+    assert.deepEqual(postPhone.body, { query: "0912345678", page_size: 25, offset: 0 });
+
+    // Hard guarantee: NO replaceState call or GET /workers URL ever contained CCCD or raw phone digits
     for (const url of replaceStateCalls) {
-      assert.doesNotMatch(url, /0012345678/);
+      assert.doesNotMatch(url, /0012345678|0912345678/);
     }
   } finally {
     if (mountedInst) {
@@ -1924,9 +1939,12 @@ test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-si
   assert.match(source, /formatVnDate\(row\.first_work_date\)/);
   assert.match(source, /formatVnDateTime\(item\.updated_at\)/);
 
-  // R3 root-profile account provisioning & multi-episode shared worker_id sync
+  // R3 + Item 4: "Tạo tài khoản" label and compact w-fit pill right-aligned in WorkerTable
   assert.match(source, /data-testid=\{`root-profile-provision-\$\{item\.worker_code\}`\}/);
-  assert.match(source, /Tạo tài khoản đăng nhập/);
+  assert.match(source, /"Tạo tài khoản"/);
+  assert.doesNotMatch(source, /Tạo tài khoản đăng nhập/);
+  assert.match(source, /<WorkerAccountQuickCreate[\s\S]{0,120}className=\{rowPrimaryBtn\}/);
+  assert.doesNotMatch(source, /className=\{rowPrimaryBtn \+ " w-full"\}/);
   assert.match(source, /Cần xác minh CCCD \/ hồ sơ/);
   assert.match(source, /submitWorkerProfileAccountProvision/);
   assert.match(source, /const sameWorker = Boolean\(resolvedWorkerId && row\.worker_id === resolvedWorkerId\)/);
@@ -1949,6 +1967,12 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
   const reactShim = {
     __esModule: true,
     Fragment: "Fragment",
+    createContext(defaultValue) {
+      return { Provider: ({ children }) => children, _currentValue: defaultValue };
+    },
+    useContext(ctx) {
+      return ctx?._currentValue;
+    },
     useState(initial) {
       const inst = activeInst;
       const i = inst.cursor++;
@@ -2296,9 +2320,8 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
     const pmTabWorkers = collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-workers");
     const pmTabProfiles = collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-profiles");
     assert.ok(pmTabWorkers);
-    assert.ok(pmTabProfiles);
+    assert.equal(pmTabProfiles, undefined, "Item 5.2 removed standalone Hồ sơ NLĐ top tab");
     assert.equal(textOf(pmTabWorkers), "Đợt làm việc");
-    assert.equal(textOf(pmTabProfiles), "Hồ sơ NLĐ");
     assert.equal(collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-review-holds"), undefined);
     assert.ok(collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-workers"));
 
@@ -2360,27 +2383,28 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
     assert.equal(searchInput().props.value, "");
     assert.equal(statusSelect().props.value, "");
 
-    // Click Hồ sơ NLĐ -> pushState preserves scope=managed, hides Xuất Excel, updates PageHeader badge, mounts RootProfileSearchPanel
-    pushStateCalls.length = 0;
-    collectNodes(adminMount.inst.tree)
-      .find((n) => n.props?.["data-testid"] === "workers-page-tab-profiles")
-      .props.onClick();
+    // Toggle Chưa vào dự án (hồ sơ gốc) -> hides Xuất Excel, updates URL ?only_unattached=true, mounts RootProfileSearchPanel
+    replaceStateCalls.length = 0;
+    const unattachedToggle = collectNodes(adminMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "worker-filter-only-unattached",
+    );
+    assert.ok(unattachedToggle);
+    unattachedToggle.props.onChange({ target: { checked: true } });
     await adminMount.flush();
-    assert.equal(pushStateCalls.length, 1);
-    assert.equal(pushStateCalls[0], "/direct-entry/workers?scope=managed&tab=profiles");
     assert.equal(
       collectNodes(adminMount.inst.tree).find((n) => n.type === "button" && textOf(n) === "Xuất Excel"),
       undefined,
     );
     const profilesHeader = collectNodes(adminMount.inst.tree).find((n) => n.type === "header");
     assert.ok(profilesHeader);
-    assert.ok(textOf(profilesHeader).includes("Hồ sơ NLĐ"));
+    assert.ok(textOf(profilesHeader).includes("Chưa vào dự án"));
     const rootPanel = collectNodes(adminMount.inst.tree).find(
       (n) => typeof n.type === "function" && n.type.name === "RootProfileSearchPanel",
     );
     assert.ok(rootPanel);
+    assert.equal(rootPanel.props.embeddedUnattachedMode, true);
 
-    // Clicking "Xem đợt làm việc" (onFilterByWorkerId) pushes history & switches back to Đợt làm việc with worker_id
+    // Clicking "Xem đợt làm việc" (onFilterByWorkerId) pushes history & resets to Đợt làm việc with worker_id
     pushStateCalls.length = 0;
     rootPanel.props.onFilterByWorkerId(WORKER_1);
     await adminMount.flush();
@@ -2413,13 +2437,14 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       "15",
     );
 
-    // Browser Back popstate to profiles preserves scope & worker_id without calling replaceState
+    // Browser Back popstate to legacy ?tab=profiles preserves scope & worker_id, enables Chưa vào dự án in unified view without calling replaceState
     replaceStateCalls.length = 0;
     fakeWindow.location.search = `?scope=managed&worker_id=${WORKER_1}&tab=profiles`;
     fakeWindow.dispatchEvent({ type: "popstate" });
     await adminMount.flush();
     assert.equal(replaceStateCalls.length, 0);
-    assert.ok(collectNodes(adminMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-profiles"));
+    assert.ok(collectNodes(adminMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-workers"));
+    assert.ok(collectNodes(adminMount.inst.tree).find((n) => typeof n.type === "function" && n.type.name === "RootProfileSearchPanel"));
 
     // Fail-closed: if /review-holds returns 403 on mount, hide the tab cleanly
     reviewHoldFetchStatus = 403;
@@ -2439,7 +2464,7 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       collectNodes(deniedMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-workers"),
     );
 
-    // Direct deep-link ?tab=profiles mounts Tab 2 without fetching /api/direct-entry/workers
+    // Direct deep-link ?tab=profiles mounts unified view with Chưa vào dự án active and without fetching /api/direct-entry/workers
     fetchedUrls.length = 0;
     reviewHoldFetchStatus = 200;
     fakeWindow.location.search = "?scope=managed&tab=profiles";
@@ -2451,7 +2476,12 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       initialScope: "managed",
     });
     assert.ok(
-      collectNodes(profilesDeepLinkMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-profiles"),
+      collectNodes(profilesDeepLinkMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-workers"),
+    );
+    assert.ok(
+      collectNodes(profilesDeepLinkMount.inst.tree).find(
+        (n) => typeof n.type === "function" && n.type.name === "RootProfileSearchPanel",
+      ),
     );
     assert.equal(fetchedUrls.some((u) => u.startsWith("/api/direct-entry/workers?")), false);
 
@@ -2493,8 +2523,8 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       ),
     );
 
-    // Regression (S3-02/03 router.push from ?tab=profiles): clicking a transfer notification while on
-    // ?scope=managed&tab=profiles must NOT snap window.location.search back via history.replaceState.
+    // Regression (S3-02/03 router.push from ?only_unattached=true): clicking a transfer notification while on
+    // ?scope=managed&only_unattached=true must NOT snap window.location.search back via history.replaceState.
     fetchedUrls.length = 0;
     replaceStateCalls.length = 0;
     fakeWindow.location.search = "?scope=managed";
@@ -2505,10 +2535,10 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       initialScope: "managed",
     });
     collectNodes(bellNavMount.inst.tree)
-      .find((n) => n.props?.["data-testid"] === "workers-page-tab-profiles")
-      .props.onClick();
+      .find((n) => n.props?.["data-testid"] === "worker-filter-only-unattached")
+      .props.onChange({ target: { checked: true } });
     await bellNavMount.flush();
-    assert.equal(fakeWindow.location.search, "?scope=managed&tab=profiles");
+    assert.equal(fakeWindow.location.search, "?scope=managed&only_unattached=true");
     replaceStateCalls.length = 0;
     fetchedUrls.length = 0;
     // Simulate Next.js AppRouter history.pushState updating location before new RSC props commit
@@ -2556,13 +2586,11 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
   }
 });
 
-test("Temporary Loan UI guards: badges, Kết thúc tăng cường label, and Home PM / Full Admin gating on pending loan actions", () => {
+test("Temporary Loan UI guards: badges and Home PM / Full Admin gating on pending loan actions", () => {
   assert.match(source, /data-testid="worker-row-temporary-loan-badge"/);
   assert.match(source, /data-testid="worker-row-loan-home-project"/);
   assert.match(source, /data-testid="worker-row-active-loan-out-badge"/);
   assert.match(source, /data-testid="worker-row-kpi-suppressed"/);
-  assert.match(source, /Kết thúc tăng cường/);
-  assert.match(source, /Kết thúc tăng cường, trả về dự án chính/);
   // Must gate inline Approve/Reject strictly on is_project_manager OR Full Admin (never generic canDirectEdit / Team Leader)
   assert.match(
     source,
@@ -2615,6 +2643,12 @@ test("Item 1 (Hồ sơ NLĐ): Xem chi tiết opens WorkerDetailDialog in-place w
   const reactShim = {
     __esModule: true,
     Fragment: "Fragment",
+    createContext(defaultValue) {
+      return { Provider: ({ children }) => children, _currentValue: defaultValue };
+    },
+    useContext(ctx) {
+      return ctx?._currentValue;
+    },
     useState(initial) {
       const inst = activeInst;
       const i = inst.cursor++;
@@ -3067,7 +3101,7 @@ test("Item 1 (Hồ sơ NLĐ): Xem chi tiết opens WorkerDetailDialog in-place w
     assert.equal(getRootDialogNode().props.item, null);
     assert.ok(
       collectNodes(opsMount.inst.tree).find(
-        (n) => n.props?.["data-testid"] === "workers-page-panel-profiles",
+        (n) => n.props?.["data-testid"] === "workers-page-panel-workers",
       ),
     );
     assert.equal(pushStateCalls.length, 0);
@@ -3097,7 +3131,7 @@ test("Item 1 (Hồ sơ NLĐ): Xem chi tiết opens WorkerDetailDialog in-place w
     assert.equal(getRootDialogNode().props.item?.worker_code, "NLD-0000102");
     assert.ok(
       collectNodes(opsMount.inst.tree).find(
-        (n) => n.props?.["data-testid"] === "workers-page-panel-profiles",
+        (n) => n.props?.["data-testid"] === "workers-page-panel-workers",
       ),
     );
     assert.equal(pushStateCalls.length, 0);
@@ -3447,6 +3481,12 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
   const reactShim = {
     __esModule: true,
     Fragment: "Fragment",
+    createContext(defaultValue) {
+      return { Provider: ({ children }) => children, _currentValue: defaultValue };
+    },
+    useContext(ctx) {
+      return ctx?._currentValue;
+    },
     useState(initial) {
       const inst = activeInst;
       const i = inst.cursor++;
@@ -4232,4 +4272,394 @@ test("PR #101 HF1: narrow-filter 403 on project_id/entry_id preserves managed & 
   assert.match(source, /if\s*\(!isNarrowFiltered\)\s*\{[\s\S]{0,160}setRevokedTabs/);
   assert.match(source, /data-testid="worker-clear-narrow-filters"/);
   assert.match(source, /Xem tất cả dự án tôi quản lý/);
+});
+
+test("PR #104 Track A & Hotfix Items 1.2/1.3/2/3/4/5.2: ProposeDrawer reopen + PENDING offboard guard + compact THAO TÁC + 2-pill stack + unified global search", () => {
+  const batchDialogsSource = readFileSync(
+    new URL("./intake-batch-dialogs.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // Item 1.2: WorkerTable cancel-pending opens single-entry mode only (allowScopeChoice: false), while IntakeBatchDetailDialog keeps single & batch
+  assert.match(
+    source,
+    /const canCancelPendingRow =\s*row\.intake_confirmation_status === "PENDING"\s*&&\s*row\.can_cancel_pending_intake === true[\s\S]*?canCancelPendingRow[\s\S]*?worker-row-cancel-pending-btn/,
+  );
+  assert.match(source, /allowScopeChoice:\s*false/);
+  assert.match(batchDialogsSource, /allowScopeChoice\?: boolean;/);
+  assert.match(batchDialogsSource, /target\.allowScopeChoice !== false/);
+  assert.match(batchDialogsSource, /data-testid="batch-detail-cancel-all-pending-btn"/);
+
+  // Item 1.3: ProposeDrawer disables OFF when PENDING with Vietnamese note and handles INTAKE_PENDING_CANNOT_OFFBOARD
+  assert.match(source, /disabled=\{status === "OFF" && row\?\.intake_confirmation_status === "PENDING"\}/);
+  assert.match(source, /data-testid="propose-drawer-pending-offboard-note"/);
+  assert.match(source, /Đợt làm việc đang chờ xác nhận — nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ\./);
+  assert.match(source, /INTAKE_PENDING_CANNOT_OFFBOARD/);
+
+  // Item 2: ProposeDrawer keeps OFF -> ON reopen for QLDA/Admin while row buttons & dead dialogs are removed
+  assert.match(source, /canActorFlexibleStatusEdit/);
+  assert.doesNotMatch(source, /data-testid="worker-row-reopen-btn"/);
+  assert.doesNotMatch(source, /data-testid="worker-row-offboard-btn"/);
+  assert.doesNotMatch(source, /data-testid="worker-row-already-off"/);
+  assert.doesNotMatch(source, /data-testid="worker-direct-reopen-dialog"/);
+  assert.doesNotMatch(source, /data-testid="worker-direct-offboard-dialog"/);
+  assert.match(source, /allowFlexibleReopen:\s*true/);
+  assert.match(source, /Vui lòng nhập lý do khi khôi phục hoặc chỉnh sửa trạng thái nghỉ việc\./);
+
+  // Item 3: IntakeBatchDetailDialog & WorkerTable use 2-pill vertical stack inside .statusBadgeGroup (no merged orange pill)
+  assert.doesNotMatch(batchDialogsSource, /isActivePending|workerEpisodeWorkStatusLabel|!whitespace-normal/);
+  assert.match(
+    batchDialogsSource,
+    /<StatusBadge tone=\{statusTone\} dot className="whitespace-nowrap w-fit">[\s\S]{0,300}className="whitespace-nowrap w-fit"/,
+  );
+
+  // Item 4: Tạo tài khoản rename + balanced 2-column .actionGrid pill layout
+  const opsModuleCss = readFileSync(
+    new URL("./worker-operations.module.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /<RowActionCluster className=\{styles\.actionGrid\}>/);
+  assert.match(opsModuleCss, /\.actionGrid\s*\{[\s\S]*?repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(
+    opsModuleCss,
+    /\.actionGrid\s*>\s*:last-child:nth-child\(odd\):not\(:only-child\)\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1/,
+  );
+  assert.doesNotMatch(source, /Tạo tài khoản đăng nhập/);
+
+  // Item 5.2: unified global search block & in_my_scope gating on Tạo tài khoản
+  assert.match(source, /data-testid="worker-system-profiles-outside-list"/);
+  assert.match(source, /Hồ sơ NLĐ trên hệ thống \(ngoài danh sách hiện tại\)/);
+  assert.match(source, /Ngoài phạm vi quản lý/);
+  assert.match(source, /item\.in_my_scope !== false/);
+  assert.match(source, /profile\.in_my_scope !== false/);
+});
+
+test("PR104 Item 1.2 & 5.2 runtime: CancelPendingIntakeDialog hides batch option when allowScopeChoice=false and global masked search renders out-of-scope profile without Tạo tài khoản", async () => {
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  let activeInst = null;
+  const equalDeps = (a, b) =>
+    Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    createContext(defaultValue) {
+      return { Provider: ({ children }) => children, _currentValue: defaultValue };
+    },
+    useContext(ctx) {
+      return ctx?._currentValue;
+    },
+    useState(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { value: typeof initial === "function" ? initial() : initial };
+      const slot = inst.slots[i];
+      return [
+        slot.value,
+        (next) => {
+          if (inst.unmounted) return;
+          const v = typeof next === "function" ? next(slot.value) : next;
+          if (!Object.is(v, slot.value)) {
+            slot.value = v;
+            inst.dirty = true;
+          }
+        },
+      ];
+    },
+    useRef(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { current: initial };
+      return inst.slots[i];
+    },
+    useId() {
+      const inst = activeInst;
+      return `id-${inst.cursor++}`;
+    },
+    useMemo(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (slot && equalDeps(slot.deps, deps)) return slot.value;
+      const value = fn();
+      inst.slots[i] = { value, deps };
+      return value;
+    },
+    useCallback(fn, deps) {
+      return reactShim.useMemo(() => fn, deps);
+    },
+    useEffect(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (!slot || !equalDeps(slot.deps, deps)) {
+        inst.slots[i] = { deps, cleanup: slot?.cleanup ?? null };
+        inst.pendingEffects.push(() => {
+          if (inst.unmounted) return;
+          if (typeof inst.slots[i].cleanup === "function") inst.slots[i].cleanup();
+          inst.slots[i].cleanup = fn() || null;
+          if (typeof inst.slots[i].cleanup === "function") inst.cleanups.add(inst.slots[i].cleanup);
+        });
+      }
+    },
+  };
+
+  function collectNodes(node, out = []) {
+    if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectNodes(item, out);
+      return out;
+    }
+    out.push(node);
+    if (typeof node.type === "function") {
+      try {
+        collectNodes(node.type(node.props ?? {}), out);
+      } catch {
+        // ignore nested hooks
+      }
+    } else if (node.props?.children !== undefined) {
+      collectNodes(node.props.children, out);
+    }
+    return out;
+  }
+
+  function textOf(node) {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join("");
+    return textOf(node.props?.children);
+  }
+
+  const req = Module.createRequire(path.join(repoRoot, "package.json"));
+  const workerOpsPath = path.join(repoRoot, "src/components/direct-entry/worker-operations.tsx");
+  const batchDialogsPath = path.join(repoRoot, "src/components/direct-entry/intake-batch-dialogs.tsx");
+  let mountedInst = null;
+
+  try {
+    globalThis.window = {
+      location: { pathname: "/direct-entry/workers", search: "?scope=managed" },
+      history: { state: null, replaceState: () => {}, pushState: () => {} },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    };
+    const WORKER_OUT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith("/api/direct-entry/workers?")) {
+        return Response.json({
+          ok: true,
+          items: [],
+          scope: "managed",
+          page_size: 25,
+          has_more: false,
+          next_cursor: null,
+          authorization_date: "2026-12-12",
+          summary: { total_workers: 0, project_count: 0, recruiter_count: 0 },
+        });
+      }
+      if (u === "/api/direct-entry/worker-profiles/search" && init?.method === "POST") {
+        return Response.json({
+          ok: true,
+          items: [
+            {
+              worker_id: WORKER_OUT,
+              worker_code: "NLD-0000777",
+              display_name: "Phạm Ngoài Phạm Vi",
+              date_of_birth: "1995-03-10",
+              gender: "MALE",
+              phone: "09****3456",
+              phone_masked: true,
+              in_my_scope: false,
+              national_id: null,
+              national_id_masked: "001******789",
+              worker_account_state: "AVAILABLE",
+              episode_count: 1,
+              matched_via: "NAME",
+            },
+          ],
+          total: 1,
+          page_size: 25,
+          offset: 0,
+        });
+      }
+      return Response.json({ ok: false }, { status: 404 });
+    };
+
+    const makeStub = (name) => function Stub(props) { return { type: name, props, key: null }; };
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return { ...reactShim, default: reactShim };
+      if (request === "react/jsx-runtime") {
+        return {
+          __esModule: true,
+          Fragment: "Fragment",
+          jsx(type, props, key) { return { type, props, key: key ?? null }; },
+          jsxs(type, props, key) { return { type, props, key: key ?? null }; },
+        };
+      }
+      if (request === "next/link") {
+        return { __esModule: true, default: function Link({ href, children, ...rest }) { return { type: "a", props: { href, ...rest, children }, key: null }; } };
+      }
+      if (request === "next/navigation") {
+        return {
+          __esModule: true,
+          useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+          usePathname: () => "/direct-entry/workers",
+          useSearchParams: () => new URLSearchParams(),
+        };
+      }
+      if (request === "lucide-react") {
+        return new Proxy({}, { get: (_, prop) => (prop === "__esModule" ? true : makeStub(String(prop))) });
+      }
+      if (request === "radix-ui") {
+        const Wrap = (name) => function RadixWrap(props) { return { type: name, props, key: null }; };
+        return {
+          __esModule: true,
+          Dialog: { Root: Wrap("DialogRoot"), Portal: Wrap("DialogPortal"), Overlay: Wrap("DialogOverlay"), Content: Wrap("DialogContent"), Title: Wrap("DialogTitle"), Description: Wrap("DialogDescription"), Close: Wrap("DialogClose") },
+        };
+      }
+      if (request.endsWith(".css")) return new Proxy({}, { get: (_, k) => String(k) });
+      if (request === "@/components/ui/notify-provider") {
+        return { __esModule: true, useNotify: () => ({ success: () => {}, warning: () => {}, error: () => {} }) };
+      }
+      if (request === "@/components/ui/badge") {
+        return {
+          __esModule: true,
+          StatusBadge: function StatusBadge(props) { return { type: "span", props: { "data-testid": props.dataTestId, children: props.children }, key: null }; },
+          submissionStateBadgeProps: () => ({ label: "Đã gửi", tone: "success" }),
+        };
+      }
+      if (request === "@/components/ui/button") {
+        return { __esModule: true, buttonClasses: () => "btn" };
+      }
+      if (request.startsWith("@/components/direct-entry/") && !request.endsWith("intake-batch-dialogs")) {
+        return new Proxy({}, { get: (_, prop) => (prop === "__esModule" ? true : makeStub(String(prop))) });
+      }
+      if (request.startsWith("@/components/ui/")) {
+        return new Proxy({}, { get: (_, prop) => (prop === "__esModule" ? true : makeStub(String(prop))) });
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true, allowImportingTsExtensions: true },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    // 1. CancelPendingIntakeDialog with allowScopeChoice=false hides cancel-pending-scope-batch
+    delete req.cache[batchDialogsPath];
+    const { CancelPendingIntakeDialog } = req(batchDialogsPath);
+    const dialogInst = { cursor: 0, slots: [], dirty: false, unmounted: false, pendingEffects: [], cleanups: new Set(), tree: null };
+    activeInst = dialogInst;
+    dialogInst.tree = CancelPendingIntakeDialog({
+      target: {
+        submissionId: "11111111-1111-4111-8111-111111111111",
+        entryId: "22222222-2222-4222-8222-222222222222",
+        workerName: "Nguyễn A",
+        pendingCountInBatch: 3,
+        siblingPendingCount: 2,
+        defaultMode: "single",
+        allowScopeChoice: false,
+      },
+      onClose: () => {},
+      onCancelled: () => {},
+    });
+    while (typeof dialogInst.tree?.type === "function") {
+      dialogInst.tree = dialogInst.tree.type(dialogInst.tree.props ?? {});
+    }
+    activeInst = null;
+    const dialogNodes = collectNodes(dialogInst.tree);
+    assert.ok(
+      dialogNodes.find((n) => n.props?.["data-testid"] === "cancel-pending-intake-dialog"),
+      "Expected CancelPendingIntakeDialog body to render",
+    );
+    assert.equal(
+      dialogNodes.find((n) => n.props?.["data-testid"] === "cancel-pending-scope-batch"),
+      undefined,
+      "WorkerTable single-entry cancel must NOT render whole-batch option",
+    );
+
+    // 2. Unified global search renders out-of-scope profile with masked CCCD/phone & hides Tạo tài khoản
+    delete req.cache[workerOpsPath];
+    const { WorkerOperations } = req(workerOpsPath);
+    const inst = { cursor: 0, slots: [], dirty: false, unmounted: false, pendingEffects: [], cleanups: new Set(), tree: null };
+    mountedInst = inst;
+    const render = () => {
+      inst.cursor = 0;
+      inst.dirty = false;
+      activeInst = inst;
+      try {
+        inst.tree = WorkerOperations({
+          allowedTabs: ["managed"],
+          canReadCatalog: false,
+          workerPortalEnabled: true,
+          initialScope: "managed",
+        });
+      } finally {
+        activeInst = null;
+      }
+    };
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        while (!inst.unmounted) {
+          if (inst.dirty) render();
+          const effects = inst.pendingEffects.splice(0);
+          if (effects.length === 0) break;
+          for (const eff of effects) eff();
+        }
+        if (inst.dirty && !inst.unmounted) render();
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    render();
+    await flush();
+    const searchInput = collectNodes(inst.tree).find((n) => n.type === "input" && n.props?.type === "search");
+    searchInput.props.onChange({ target: { value: "Phạm" } });
+    await flush();
+
+    const outsideBlock = collectNodes(inst.tree).find((n) => n.props?.["data-testid"] === "worker-system-profiles-outside-list");
+    assert.ok(outsideBlock, "Expected global system profile block outside current list");
+    const blockText = textOf(outsideBlock);
+    assert.match(blockText, /Phạm Ngoài Phạm Vi/);
+    assert.match(blockText, /NLD-0000777/);
+    assert.match(blockText, /Năm sinh: 1995/);
+    assert.match(blockText, /001\*\*\*\*\*\*789/);
+    assert.match(blockText, /09\*\*\*\*3456/);
+    assert.match(blockText, /Ngoài phạm vi quản lý/);
+    assert.ok(collectNodes(outsideBlock).find((n) => n.props?.["data-testid"] === "system-profile-detail-NLD-0000777"));
+    const attachCta = collectNodes(outsideBlock).find((n) => n.props?.["data-testid"] === "system-profile-attach-NLD-0000777");
+    assert.equal(attachCta?.props?.href, `/direct-entry?worker_id=${WORKER_OUT}`);
+    assert.equal(
+      collectNodes(outsideBlock).find((n) => n.props?.["data-testid"] === "system-profile-provision-NLD-0000777"),
+      undefined,
+      "Must hide Tạo tài khoản when in_my_scope === false",
+    );
+  } finally {
+    if (mountedInst) {
+      mountedInst.unmounted = true;
+      for (const cleanup of [...mountedInst.cleanups]) cleanup();
+    }
+    delete req.cache[workerOpsPath];
+    delete req.cache[batchDialogsPath];
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  }
 });

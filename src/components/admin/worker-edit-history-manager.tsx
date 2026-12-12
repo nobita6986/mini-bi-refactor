@@ -97,6 +97,8 @@ const PROFILE_EDIT_CHANNEL_LABELS: Readonly<Record<string, string>> = Object.fre
   MERGE: "Hợp nhất hồ sơ",
   RECONCILE_MERGE: "Hợp nhất đối chiếu hồ sơ",
   MAPPING_CORRECTION: "Điều chỉnh liên kết hồ sơ",
+  BATCH_VOID_REVERT: "Hoàn tác thông tin do hủy đợt nhập chờ",
+  BATCH_VOID_ARCHIVE: "Ẩn hồ sơ gốc tạo mới do hủy đợt nhập chờ",
 });
 
 export function formatProfileEditChannelLabel(channel: string): string {

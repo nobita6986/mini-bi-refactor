@@ -148,7 +148,7 @@ const makeIcon = (name) => function Icon(props) { return createElement("svg", { 
 const names = [
   "AlertCircle","AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bookmark","Bot","Calendar","CalendarCheck","CalendarClock","Check","CheckCircle2",
   "CheckSquare","ChevronDown","ChevronLeft","ChevronRight","ChevronUp","Clock","Copy","ExternalLink","Filter","Inbox","LayoutGrid","ListFilter","Lock","Megaphone","MessageSquare",
-  "MessageSquarePlus","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
+  "MessageSquarePlus","PenLine","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
   "ShieldAlert","ShieldCheck","Sparkles","Table2","Tag","Trash2","User","UserCheck","UserPlus","Users","X","XCircle"
 ];
 const map = Object.fromEntries(names.map((n) => [n, makeIcon(n)]));
@@ -180,6 +180,7 @@ export const Lock = map.Lock;
 export const Megaphone = map.Megaphone;
 export const MessageSquare = map.MessageSquare;
 export const MessageSquarePlus = map.MessageSquarePlus;
+export const PenLine = map.PenLine;
 export const Phone = map.Phone;
 export const Plug = map.Plug;
 export const Plus = map.Plus;
@@ -2529,7 +2530,11 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       sharedCss,
       /@media\s*\(max-width:\s*767\.98px\)\s*\{[\s\S]*?\.kanbanBoard\s*\{[\s\S]*?minmax\(0,\s*1fr\)/,
     );
-    assert.match(sharedCss, /\.kanbanColumn\s*\{[\s\S]*?min-width:\s*0/);
+    assert.match(sharedCss, /\.kanbanColumn\s*\{[\s\S]*?min-width:\s*0[\s\S]*?overflow:\s*hidden/);
+    assert.match(
+      sharedCss,
+      /\.kanbanColumnBody\s*\{[\s\S]*?min-height:\s*0[\s\S]*?overflow-y:\s*auto/,
+    );
     assert.match(sharedCss, /\.kanbanCard\s*\{[\s\S]*?min-width:\s*0/);
     assert.match(sharedCss, /\.kanbanStageSelect\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*0[\s\S]*?max-width:\s*100%/);
     assert.match(sharedCss, /\.kanbanCardActions\s*\{[\s\S]*?flex-wrap:\s*nowrap/);
@@ -4060,6 +4065,7 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       assert.ok(cardIdx !== -1);
       assert.equal(html.slice(cardIdx).includes("Chưa đặt lịch"), false);
       assert.match(html, />Ghi nhanh</);
+      assert.match(html, /<svg[^>]*>[\s\S]*?<span>Ghi nhanh<\/span>/);
       assert.doesNotMatch(html, /\+ Ghi nhanh/);
 
       // Drawer TIER2_HANDOFF_PHONE protection banner vs TIER1_WORKER_ID handoff banner + localized legacy note

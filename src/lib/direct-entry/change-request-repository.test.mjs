@@ -204,4 +204,52 @@ test("transport failures are sanitized and never leak raw detail", async () => {
     }),
     { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" },
   );
+
+  for (const error of [
+    { code: "23P01", message: "worker_closed_episode_overlap" },
+    { code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  ]) {
+    assert.equal(classifyChangeRequestError(error), "conflict");
+    const closedOverlapRepo = createChangeRequestRepository(async () => ({ data: null, error }));
+    assert.deepEqual(
+      await closedOverlapRepo.approveChangeRequest({
+        ...actor,
+        request_id: requestId,
+        expected_version: 2,
+        reason: "Approve closed overlap",
+        idempotency_key: `k-ov-${error.code}`,
+      }),
+      { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
+    );
+  }
+
+  const pendingOffErr = { code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" };
+  assert.equal(classifyChangeRequestError(pendingOffErr), "conflict");
+  const pendingOffRepo = createChangeRequestRepository(async () => ({ data: null, error: pendingOffErr }));
+  assert.deepEqual(
+    await pendingOffRepo.createChangeRequest({
+      ...actor,
+      items: [
+        {
+          entry_id: entryA,
+          target_kind: "WORK_STATUS",
+          expected_version: 1,
+          proposal: { status: "OFF", effective_date: "2026-12-12", leave_reason: "Nghỉ việc" },
+        },
+      ],
+      reason: "Offboard pending entry",
+      idempotency_key: "k-pending-off-create",
+    }),
+    { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  );
+  assert.deepEqual(
+    await pendingOffRepo.approveChangeRequest({
+      ...actor,
+      request_id: requestId,
+      expected_version: 2,
+      reason: "Approve pending offboard",
+      idempotency_key: "k-pending-off-approve",
+    }),
+    { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  );
 });

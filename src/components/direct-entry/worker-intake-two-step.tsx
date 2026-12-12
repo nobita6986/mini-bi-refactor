@@ -33,6 +33,10 @@ import {
 } from "@/components/direct-entry/crm-pending-handoffs-panel";
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import { FormDocumentUploadSlot } from "@/components/direct-entry/direct-entry-multi-entry-form";
+import {
+  CatalogFilterCombobox,
+  type CatalogFilterOption,
+} from "@/components/ui/catalog-filter-combobox";
 import { useNotify } from "@/components/ui/notify-provider";
 import { buildCompanyDisplayNames } from "@/lib/display/company-display-name";
 import { formatVnDate } from "@/lib/vn-date-format";
@@ -108,7 +112,12 @@ type CollisionState = {
 
 type Step2OutcomeState =
   | { kind: "none" }
-  | { kind: "attached"; result: WorkerAttachProjectResult; projectName: string }
+  | {
+      kind: "attached";
+      result: WorkerAttachProjectResult;
+      projectName: string;
+      loanCountsForRecruitmentKpi: boolean;
+    }
   | { kind: "existing_episode"; result: WorkerAttachProjectResult; projectName: string };
 
 export type WorkerIntakeTwoStepProps = {
@@ -340,6 +349,7 @@ export function WorkerIntakeTwoStep({
   const [step2Error, setStep2Error] = useState<WorkerIntakeError | null>(null);
   const [step2Outcome, setStep2Outcome] = useState<Step2OutcomeState>({ kind: "none" });
   const [step2ValidationMessage, setStep2ValidationMessage] = useState<string | null>(null);
+  const loanCountsForRecruitmentKpi = draft.step2Form.loan_counts_for_recruitment_kpi !== false;
 
   const [lookupController] = useState<CccdLookupController>(() => createCccdLookupController());
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -374,6 +384,39 @@ export function WorkerIntakeTwoStep({
   const activeCollaborators = useMemo(
     () => (catalog?.collaborators ?? []).filter((c) => c.active),
     [catalog],
+  );
+
+  const projectComboboxOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      projectOptions.map((project) => ({
+        id: project.id,
+        label: project.label,
+        keywords: `${project.fullName} ${project.id}`,
+      })),
+    [projectOptions],
+  );
+
+  const recruiterComboboxOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      filteredRecruiters.map((recruiter) => ({
+        id: recruiter.recruiter_id,
+        label: recruiter.label,
+        keywords:
+          recruiter.provider_type === "vendor"
+            ? `${recruiter.display_name} ${recruiter.vendor_id ?? ""}`.trim()
+            : `${recruiter.display_name} ${recruiter.personnel_code ?? ""} ${recruiter.team_display_name ?? ""}`.trim(),
+      })),
+    [filteredRecruiters],
+  );
+
+  const collaboratorComboboxOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      activeCollaborators.map((collab) => ({
+        id: collab.collaborator_id,
+        label: `${collab.display_name} (${collab.collaborator_id})`,
+        keywords: `${collab.display_name} ${collab.collaborator_id}`,
+      })),
+    [activeCollaborators],
   );
 
   const canUploadDocuments = capabilities.includes("document_upload");
@@ -1323,6 +1366,7 @@ export function WorkerIntakeTwoStep({
           labor_type: current.step2Form.labor_type || defaultLaborType,
           assignment_kind: "STANDARD",
           loan_home_entry_id: "",
+          loan_counts_for_recruitment_kpi: true,
         },
       }));
     },
@@ -1433,6 +1477,7 @@ export function WorkerIntakeTwoStep({
           ? {
               assignment_kind: "TEMPORARY_LOAN" as const,
               loan_home_entry_id: resolvedLoanHomeEntryId,
+              loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi,
             }
           : {}),
         ...(f2.general_note.trim() !== "" ? { general_note: f2.general_note.trim() } : {}),
@@ -1552,7 +1597,12 @@ export function WorkerIntakeTwoStep({
           step2TargetSubmissionState: null,
         }));
         clearWorkerIntakeDraft();
-        setStep2Outcome({ kind: "attached", result: res.data, projectName });
+        setStep2Outcome({
+          kind: "attached",
+          result: res.data,
+          projectName,
+          loanCountsForRecruitmentKpi: isTemporaryLoan ? loanCountsForRecruitmentKpi : true,
+        });
         if (res.data.submission_state === "SUBMITTED") {
           setCrmHandoffRefreshTick((tick) => tick + 1);
           if (typeof window !== "undefined") {
@@ -1581,6 +1631,7 @@ export function WorkerIntakeTwoStep({
       draft.step2Form,
       draft.step2IdempotencyKey,
       draft.step2PayloadDigest,
+      loanCountsForRecruitmentKpi,
       notify,
       onSaved,
       projectOptions,
@@ -2710,6 +2761,15 @@ export function WorkerIntakeTwoStep({
                     draft.selectedProfile.national_id_masked ??
                     "—"}
                 </span>
+                {draft.selectedProfile.phone && (
+                  <span
+                    className={`${styles.badge} ${styles.inputMono}`}
+                    data-testid="intake-step2-worker-phone"
+                  >
+                    SĐT: {draft.selectedProfile.phone}
+                    {draft.selectedProfile.phone_masked === true ? " (đã che)" : ""}
+                  </span>
+                )}
               </div>
             </div>
             <button
@@ -2790,6 +2850,7 @@ export function WorkerIntakeTwoStep({
                             ...curr.step2Form,
                             assignment_kind: "STANDARD",
                             loan_home_entry_id: "",
+                            loan_counts_for_recruitment_kpi: true,
                           },
                         }));
                       }}
@@ -2832,6 +2893,7 @@ export function WorkerIntakeTwoStep({
                             ...curr.step2Form,
                             assignment_kind: "TEMPORARY_LOAN",
                             loan_home_entry_id: defaultHomeId,
+                            loan_counts_for_recruitment_kpi: true,
                             employment_status: "ON",
                             provider_type:
                               curr.step2Form.provider_type === ""
@@ -2856,6 +2918,51 @@ export function WorkerIntakeTwoStep({
                       ) : null}
                     </span>
                   </label>
+
+                  {isTemporaryLoanSelected && (
+                    <div
+                      role="radiogroup"
+                      aria-label="Chế độ tính công tuyển dụng"
+                      data-testid="intake-step2-loan-kpi-group"
+                      className={styles.loanKpiGroup}
+                    >
+                      <span className={styles.loanKpiGroupTitle}>
+                        Chế độ tính công tuyển dụng
+                      </span>
+                      <label className={styles.loanKpiOption}>
+                        <input
+                          type="radio"
+                          name="intake-step2-loan-kpi"
+                          data-testid="intake-step2-loan-kpi-yes"
+                          checked={loanCountsForRecruitmentKpi === true}
+                          disabled={step2Busy}
+                          onChange={() => {
+                            updateStep2Field("loan_counts_for_recruitment_kpi", true);
+                          }}
+                        />
+                        <span>
+                          <strong>Tính +1 công tuyển dụng</strong> — Cộng 1 công tuyển sau khi QLDA
+                          dự án chính xác nhận (tối đa 1 lần / 30 ngày cho mỗi cặp NLĐ + dự án).
+                        </span>
+                      </label>
+                      <label className={styles.loanKpiOption}>
+                        <input
+                          type="radio"
+                          name="intake-step2-loan-kpi"
+                          data-testid="intake-step2-loan-kpi-no"
+                          checked={loanCountsForRecruitmentKpi === false}
+                          disabled={step2Busy}
+                          onChange={() => {
+                            updateStep2Field("loan_counts_for_recruitment_kpi", false);
+                          }}
+                        />
+                        <span>
+                          <strong>Không tính công tuyển dụng (0 công)</strong> — Chỉ ghi nhận điều
+                          động tăng cường &amp; chấm công, không cộng lượt tuyển.
+                        </span>
+                      </label>
+                    </div>
+                  )}
 
                   {isTemporaryLoanSelected && activeOtherHomeEpisodes.length > 1 && (
                     <label className={styles.field} style={{ marginTop: 4 }}>
@@ -2941,14 +3048,17 @@ export function WorkerIntakeTwoStep({
                 </span>
               )}
 
-              {step2Outcome.result.assignment_kind === "TEMPORARY_LOAN" &&
-                step2Outcome.result.intake_confirmation_status === "CONFIRMED" &&
-                step2Outcome.result.counts_for_recruitment_kpi === false && (
-                  <span className={styles.fieldHint}>
-                    Đợt tăng cường đã được ghi nhận; không tính công tuyển lặp trong 30 ngày cho
-                    cùng dự án.
-                  </span>
-                )}
+              {step2Outcome.result.assignment_kind === "TEMPORARY_LOAN" && (
+                <span className={styles.fieldHint} data-testid="intake-step2-loan-kpi-status">
+                  {(step2Outcome.result.loan_counts_for_recruitment_kpi ??
+                    step2Outcome.loanCountsForRecruitmentKpi) === false
+                    ? "Chế độ tính công tuyển dụng: Không tính công tuyển (0 công) — chỉ ghi nhận điều động tăng cường & chấm công."
+                    : step2Outcome.result.intake_confirmation_status === "CONFIRMED" &&
+                        step2Outcome.result.counts_for_recruitment_kpi === false
+                      ? "Đợt tăng cường đã được ghi nhận; Không tính công tuyển lặp trong 30 ngày cho cùng dự án."
+                      : "Chế độ tính công tuyển dụng: Có tính công tuyển (+1 sau khi xác nhận)."}
+                </span>
+              )}
 
               {step2Outcome.result.replayed && (
                 <span className={styles.fieldHint}>
@@ -3093,33 +3203,41 @@ export function WorkerIntakeTwoStep({
               }}
             >
               <div className={styles.formGrid}>
-                <label className={styles.field}>
-                  <span>
+                <div className={styles.field}>
+                  <label htmlFor="intake-step2-project">
                     Dự án <span className={styles.requiredMark}>*</span>
-                  </span>
-                  <select
-                    data-testid="intake-step2-project"
-                    className={styles.select}
+                  </label>
+                  <CatalogFilterCombobox
+                    id="intake-step2-project"
+                    dataTestId="intake-step2-project"
+                    label="Dự án"
+                    allLabel="Chọn dự án"
+                    placeholder="Gõ tên hoặc mã dự án..."
+                    options={projectComboboxOptions}
                     value={draft.step2Form.project_id}
                     disabled={step2Busy || catalog === null}
-                    onChange={(event) => {
-                      const nextProjectId = event.currentTarget.value;
+                    includeAllOption={false}
+                    hideLabel={true}
+                    allowClear={true}
+                    clearLabel="Xóa dự án"
+                    inputClassName={styles.comboboxInput}
+                    onChange={(nextProjectId) => {
                       setStep2ValidationMessage(null);
                       setStep2Error(null);
                       setStep2Outcome({ kind: "none" });
                       setDraft((curr) => {
-                        const candidates = resolveLoanHomeCandidates(
+                        const nextCandidates = resolveLoanHomeCandidates(
                           curr.selectedProfile,
                           nextProjectId,
                         );
                         const stillHasLoan =
                           curr.step2Form.assignment_kind === "TEMPORARY_LOAN" &&
-                          candidates.length > 0;
+                          nextCandidates.length > 0;
                         const nextLoanHomeId = !stillHasLoan
                           ? ""
-                          : candidates.length === 1
-                            ? candidates[0].entry_id
-                            : candidates.some(
+                          : nextCandidates.length === 1
+                            ? nextCandidates[0].entry_id
+                            : nextCandidates.some(
                                   (ep) => ep.entry_id === curr.step2Form.loan_home_entry_id,
                                 )
                               ? curr.step2Form.loan_home_entry_id
@@ -3132,19 +3250,15 @@ export function WorkerIntakeTwoStep({
                             project_id: nextProjectId,
                             assignment_kind: stillHasLoan ? "TEMPORARY_LOAN" : "STANDARD",
                             loan_home_entry_id: nextLoanHomeId,
+                            loan_counts_for_recruitment_kpi: stillHasLoan
+                              ? curr.step2Form.loan_counts_for_recruitment_kpi !== false
+                              : true,
                           },
                         };
                       });
                     }}
-                  >
-                    <option value="">Chọn dự án</option>
-                    {projectOptions.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                </div>
 
                 <label className={styles.field}>
                   <span>
@@ -3203,6 +3317,9 @@ export function WorkerIntakeTwoStep({
                             collaborator_id: nextCollaboratorId,
                             assignment_kind: keepLoan ? "TEMPORARY_LOAN" : "STANDARD",
                             loan_home_entry_id: keepLoan ? curr.step2Form.loan_home_entry_id : "",
+                            loan_counts_for_recruitment_kpi: keepLoan
+                              ? curr.step2Form.loan_counts_for_recruitment_kpi !== false
+                              : true,
                           },
                         };
                       });
@@ -3215,17 +3332,34 @@ export function WorkerIntakeTwoStep({
                   </select>
                 </label>
 
-                <label className={styles.field}>
-                  <span>
+                <div className={styles.field}>
+                  <label htmlFor="intake-step2-recruiter">
                     Người tuyển / Vendor <span className={styles.requiredMark}>*</span>
-                  </span>
-                  <select
-                    data-testid="intake-step2-recruiter"
-                    className={styles.select}
+                  </label>
+                  <CatalogFilterCombobox
+                    id="intake-step2-recruiter"
+                    dataTestId="intake-step2-recruiter"
+                    label="Người tuyển / Vendor"
+                    allLabel="Chọn người tuyển"
+                    placeholder={
+                      draft.step2Form.provider_type === "hrp"
+                        ? "Gõ tên, mã hoặc login nhân viên HRP..."
+                        : draft.step2Form.provider_type === "vendor"
+                          ? "Gõ tìm tên hoặc mã Vendor..."
+                          : draft.step2Form.provider_type === "ctv"
+                            ? "Gõ tìm nhân viên HRP phụ trách..."
+                            : "Chọn nguồn tuyển trước"
+                    }
+                    options={recruiterComboboxOptions}
                     value={draft.step2Form.recruiter_id}
                     disabled={step2Busy || draft.step2Form.provider_type === ""}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
+                    includeAllOption={false}
+                    hideLabel={true}
+                    allowClear={true}
+                    clearLabel="Xóa người tuyển"
+                    searchOptionId={false}
+                    inputClassName={styles.comboboxInput}
+                    onChange={(value) => {
                       setStep2ValidationMessage(null);
                       setStep2Error(null);
                       setStep2Outcome({ kind: "none" });
@@ -3239,50 +3373,35 @@ export function WorkerIntakeTwoStep({
                         },
                       }));
                     }}
-                  >
-                    <option value="">
-                      {draft.step2Form.provider_type === "hrp"
-                        ? "Chọn nhân viên HRP"
-                        : draft.step2Form.provider_type === "vendor"
-                          ? "Chọn Vendor"
-                          : draft.step2Form.provider_type === "ctv"
-                            ? "Chọn nhân viên HRP phụ trách"
-                            : "Chọn nguồn tuyển trước"}
-                    </option>
-                    {filteredRecruiters.map((recruiter) => (
-                      <option key={recruiter.recruiter_id} value={recruiter.recruiter_id}>
-                        {recruiter.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                </div>
 
                 {draft.step2Form.provider_type === "ctv" && (
-                  <label className={styles.field}>
-                    <span>
+                  <div className={styles.field}>
+                    <label htmlFor="intake-step2-collaborator">
                       Cộng tác viên (CTV) <span className={styles.requiredMark}>*</span>
-                    </span>
-                    <select
-                      data-testid="intake-step2-collaborator"
-                      className={styles.select}
+                    </label>
+                    <CatalogFilterCombobox
+                      id="intake-step2-collaborator"
+                      dataTestId="intake-step2-collaborator"
+                      label="Cộng tác viên (CTV)"
+                      allLabel="Chọn CTV"
+                      placeholder={
+                        !draft.step2Form.recruiter_id
+                          ? "Chọn nhân viên HRP phụ trách trước"
+                          : "Gõ tên hoặc mã CTV..."
+                      }
+                      options={collaboratorComboboxOptions}
                       value={draft.step2Form.collaborator_id}
                       disabled={step2Busy || !draft.step2Form.recruiter_id}
-                      onChange={(event) =>
-                        updateStep2Field("collaborator_id", event.currentTarget.value)
-                      }
-                    >
-                      <option value="">
-                        {!draft.step2Form.recruiter_id
-                          ? "Chọn nhân viên HRP phụ trách trước"
-                          : "Chọn CTV"}
-                      </option>
-                      {activeCollaborators.map((collab) => (
-                        <option key={collab.collaborator_id} value={collab.collaborator_id}>
-                          {collab.display_name} ({collab.collaborator_id})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      includeAllOption={false}
+                      hideLabel={true}
+                      allowClear={true}
+                      clearLabel="Xóa CTV"
+                      inputClassName={styles.comboboxInput}
+                      onChange={(value) => updateStep2Field("collaborator_id", value)}
+                    />
+                  </div>
                 )}
 
                 <label className={styles.field}>

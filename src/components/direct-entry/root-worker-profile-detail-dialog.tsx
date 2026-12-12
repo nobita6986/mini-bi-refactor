@@ -52,6 +52,7 @@ export type RootWorkerProfileDetailTarget = {
   national_id: string | null;
   national_id_masked: string | null;
   episode_count: number;
+  in_my_scope?: boolean;
 };
 
 type RootProfilePortraitState = {
@@ -656,6 +657,11 @@ export function RootWorkerProfileDetailBody({
                   id="root-detail-edit-phone"
                   data-testid="root-detail-edit-phone"
                   inputMode="numeric"
+                  placeholder={
+                    rootProfile.phone_masked && rootProfile.phone
+                      ? `Đang ẩn (${rootProfile.phone}) — để trống nếu giữ nguyên`
+                      : undefined
+                  }
                   value={editForm.phone}
                   disabled={editBusy}
                   onChange={(event) => {
@@ -797,7 +803,7 @@ export function RootWorkerProfileDetailBody({
       </div>
 
       <div className={styles.workerDetailMain}>
-        {workerPortalEnabled ? (
+        {workerPortalEnabled && item.in_my_scope !== false ? (
           <WorkerAccountProvisionControl
             workerId={rootProfile.worker_id}
             profileVersion={rootProfile.version}

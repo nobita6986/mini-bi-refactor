@@ -7,7 +7,7 @@ import { CatalogFilterCombobox } from "@/components/ui/catalog-filter-combobox";
 import { useNotify } from "@/components/ui/notify-provider";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import { buildCompanyDisplayNames } from "@/lib/display/company-display-name";
-import { EMPLOYMENT_OPTIONS, PROVIDER_OPTIONS, WORK_STATUS_OPTIONS } from "@/lib/reporting/p1-dashboard";
+import { ADS_SOURCE_OPTIONS, EMPLOYMENT_OPTIONS, PROVIDER_OPTIONS, WORK_STATUS_OPTIONS } from "@/lib/reporting/p1-dashboard";
 import type { ReportingOptionsCatalog } from "@/lib/reporting/p1-dashboard";
 import {
   computeDatePresets,
@@ -29,6 +29,7 @@ const parsers = {
   collaborator: parseAsString,
   employment: parseAsString,
   status: parseAsString,
+  ads_source: parseAsString,
   source: parseAsString,
 };
 
@@ -229,6 +230,12 @@ export function DashboardFilters({
             <select id="f-status" className={inputClass} value={filters.status ?? ""} onChange={(e) => applyFilters({ status: e.target.value || null })}>
               <option value="">Tất cả trạng thái</option>
               {WORK_STATUS_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.display}</option>)}
+            </select>
+          </Field>
+          <Field id="f-ads-source" label="Nguồn Ads">
+            <select id="f-ads-source" className={inputClass} value={filters.ads_source ?? ""} onChange={(e) => applyFilters({ ads_source: e.target.value || null })}>
+              <option value="">Tất cả nguồn</option>
+              {ADS_SOURCE_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.display}</option>)}
             </select>
           </Field>
         </div>

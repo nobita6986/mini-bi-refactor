@@ -311,11 +311,34 @@
   gap: 0.75rem;
   width: 100%;
   min-width: 0;
+  align-items: stretch;
+}
+
+.kanbanColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  min-width: 0;
+  height: clamp(26rem, calc(100dvh - 13.5rem), 46rem);
+  max-height: calc(100dvh - 13.5rem);
+  overflow: hidden;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 @media (max-width: 1279.98px) {
   .kanbanBoard {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kanbanColumn {
+    height: clamp(22rem, 58dvh, 34rem);
+    max-height: 58dvh;
   }
 }
 
@@ -323,21 +346,12 @@
   .kanbanBoard {
     grid-template-columns: minmax(0, 1fr);
   }
-}
 
-.kanbanColumn {
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  padding: 0.75rem;
-  border-radius: 1rem;
-  border: 1px solid var(--border);
-  background: var(--surface-muted);
-  min-width: 0;
-  min-height: 18rem;
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
+  .kanbanColumn {
+    height: auto;
+    min-height: 9rem;
+    max-height: min(68dvh, 34rem);
+  }
 }
 
 :global(html[data-theme="hrpartner-glass"]) .kanbanColumn {
@@ -352,13 +366,60 @@
 
 .kanbanColumnHeader {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   min-width: 0;
-  padding-bottom: 0.375rem;
+  padding-bottom: 0.4375rem;
   border-bottom: 1px solid var(--border);
+}
+
+.kanbanColumnBody {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 0.1875rem;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
+}
+
+.kanbanColumnBody::-webkit-scrollbar {
+  width: 6px;
+}
+
+.kanbanColumnBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.kanbanColumnBody::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+
+.kanbanColumnBody::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 58%, transparent);
+}
+
+.kanbanColumnEmpty {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 5.5rem;
+  border-radius: 0.75rem;
+  border: 1px dashed color-mix(in srgb, var(--border) 85%, transparent);
+  padding: 0.75rem;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 .kanbanCard {
@@ -421,7 +482,7 @@
 .kanbanActionBtn {
   min-height: 1.75rem !important;
   height: 1.75rem;
-  padding-inline: 0.4375rem !important;
+  padding-inline: 0.375rem !important;
   padding-block: 0.25rem !important;
   font-size: 0.6875rem !important;
   gap: 0.25rem !important;

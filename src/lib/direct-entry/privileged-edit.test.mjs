@@ -187,6 +187,18 @@ test("R3: repository classification and API mapping never forward the raw DB mes
     code: "42501", message: "privileged edit requires a draft or submitted entry",
   });
   assert.deepEqual(stateLock, { ok: false, kind: "denied", code: "PRIVILEGED_EDIT_STATE_LOCKED" });
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "23P01", message: "worker_closed_episode_overlap" }),
+    { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  );
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "PT409", message: "WORKER_CLOSED_EPISODE_OVERLAP" }),
+    { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
+  );
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "22023", message: "WORKER_EDIT_REASON_REQUIRED" }),
+    { ok: false, kind: "invalid", code: "WORKER_EDIT_REASON_REQUIRED" },
+  );
 });
 
 test("R3: the repository sends only server actor refs and validates the result shape", async () => {
@@ -468,4 +480,60 @@ test("HF-Worker-Profile: privileged edit accepts and validates banking payment p
     }),
     null,
   );
+});
+
+test("PR #104 HF: offboarding a PENDING intake entry maps PT409 INTAKE_PENDING_CANNOT_OFFBOARD to 409 conflict", async () => {
+  assert.deepEqual(classifyPrivilegedEditError({ code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" }), {
+    ok: false,
+    kind: "conflict",
+    code: "INTAKE_PENDING_CANNOT_OFFBOARD",
+  });
+
+  const repo = createPrivilegedEditRepository(async () => ({
+    data: null,
+    error: { code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  }));
+  const repoResult = await repo.edit({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    entry_id: entryId,
+    expected_version: 3,
+    patch: {
+      employment_status: {
+        status: "OFF",
+        effective_date: "2026-12-12",
+        leave_reason: "Nghỉ việc",
+      },
+    },
+    reason: null,
+    idempotency_key: "00000000-0000-4000-8000-000000000901",
+  });
+  assert.deepEqual(repoResult, {
+    ok: false,
+    kind: "conflict",
+    code: "INTAKE_PENDING_CANNOT_OFFBOARD",
+  });
+
+  const deps = dependencies({
+    async edit() {
+      return repoResult;
+    },
+  });
+  const res = await privilegedEditEntry(
+    request({
+      expected_entry_version: 3,
+      patch: {
+        employment_status: {
+          status: "OFF",
+          effective_date: "2026-12-12",
+          leave_reason: "Nghỉ việc",
+        },
+      },
+    }),
+    entryId,
+    "true",
+    deps,
+  );
+  assert.equal(res.status, 409);
+  assert.deepEqual(await res.json(), { ok: false, code: "INTAKE_PENDING_CANNOT_OFFBOARD" });
 });

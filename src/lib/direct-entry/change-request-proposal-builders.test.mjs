@@ -244,3 +244,53 @@ test("item di qua validator cua create contract, khong tu viet lai", () => {
   }), null);
   assert.match(hcmTodayDate(), /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
 });
+
+test("PR #104 Track A: allowedWorkStatusTargets & buildWorkStatusProposal support flexible OFF -> ON reopen", () => {
+  assert.deepEqual(
+    allowedWorkStatusTargets("OFF", { allowFlexibleReopen: true }),
+    ["ON", "UNCONFIRMED", "OFF"],
+  );
+  assert.deepEqual(
+    allowedWorkStatusTargets("ON", { allowFlexibleReopen: true }),
+    ["OFF", "ON", "UNCONFIRMED"],
+  );
+
+  const reopened = buildWorkStatusProposal({
+    baseline: { status: "OFF", effective_date: "2026-10-15" },
+    status: "ON",
+    effectiveDate: "2026-10-01",
+    leaveReason: "",
+    today: TODAY,
+    firstWorkDate: "2026-10-01",
+    allowFlexibleReopen: true,
+  });
+  assert.deepEqual(reopened, {
+    ok: true,
+    proposal: { status: "ON", effective_date: "2026-10-01" },
+  });
+
+  const backdatedLeave = buildWorkStatusProposal({
+    baseline: { status: "OFF", effective_date: "2026-10-15", leave_reason: "Nghỉ cũ" },
+    status: "OFF",
+    effectiveDate: "2026-10-10",
+    leaveReason: "Sửa ngày nghỉ",
+    today: TODAY,
+    firstWorkDate: "2026-10-01",
+    allowFlexibleReopen: true,
+  });
+  assert.deepEqual(backdatedLeave, {
+    ok: true,
+    proposal: { status: "OFF", effective_date: "2026-10-10", leave_reason: "Sửa ngày nghỉ" },
+  });
+
+  const beforeFirstWorkDate = buildWorkStatusProposal({
+    baseline: { status: "OFF", effective_date: "2026-10-15" },
+    status: "ON",
+    effectiveDate: "2026-09-30",
+    leaveReason: "",
+    today: TODAY,
+    firstWorkDate: "2026-10-01",
+    allowFlexibleReopen: true,
+  });
+  assert.deepEqual(beforeFirstWorkDate, { ok: false, code: "STATUS_DATE_INVALID" });
+});

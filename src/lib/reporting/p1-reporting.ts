@@ -36,6 +36,17 @@ export interface ReportingFact {
   collaborator_id?: string | null;
   collaborator_display?: string | null;
   recruitment_channel?: RecruitmentChannel | string | null;
+  is_ads_lead?: boolean | null;
+  ads_source_channel?: "ZALO_OA" | "FACEBOOK" | string | null;
+}
+
+export interface ReportingAdsSummary {
+  hrpDirectSelfCount: number;
+  hrpDirectAdsCount: number;
+  zaloOaCount: number;
+  facebookCount: number;
+  ctvCount: number;
+  vendorCount: number;
 }
 
 export type ReportingSourceStatus =
@@ -108,6 +119,7 @@ export interface ReportingData {
   byCollaborator: Record<string, ReportingBucket>;
   byEmployment: Record<string, ReportingBucket>;
   byTeam: Record<string, ReportingBucket>;
+  adsSummary?: ReportingAdsSummary;
   /** Breakdown chéo project × provider, tính từ CHÍNH tập facts đã filter. */
   projectProviderMix: ProjectProviderMix[];
   coverage: ReportingCoverage;
@@ -128,6 +140,7 @@ export interface ReportingFactQuery {
   provider?: string;
   collaborator?: string;
   employment?: string;
+  ads_source?: string;
 }
 
 export const REPORTING_QUERY_FAILED_CODE = "REPORTING_QUERY_FAILED";
@@ -165,6 +178,7 @@ export function buildReportingFactQuery(
       provider: filters.provider,
       collaborator: filters.collaborator,
       employment: filters.employment,
+      ads_source: filters.ads_source,
     },
   };
 }
@@ -207,7 +221,59 @@ export function matchesReportingFilters(
     if (collabId !== filters.collaborator) return false;
   }
   if (filters.employment && fact.employment_type_key !== filters.employment) return false;
+  if (filters.ads_source) {
+    const isHrpDirect = resolveFactRecruitmentChannel(fact) === "hrp_direct";
+    if (filters.ads_source === "non_ads") {
+      if (!isHrpDirect || fact.is_ads_lead === true) return false;
+    } else if (filters.ads_source === "ads") {
+      if (!isHrpDirect || fact.is_ads_lead !== true) return false;
+    } else if (filters.ads_source === "zalo_ads") {
+      if (!isHrpDirect || fact.is_ads_lead !== true || fact.ads_source_channel !== "ZALO_OA") {
+        return false;
+      }
+    } else if (filters.ads_source === "fb_ads") {
+      if (!isHrpDirect || fact.is_ads_lead !== true || fact.ads_source_channel !== "FACEBOOK") {
+        return false;
+      }
+    }
+  }
   return true;
+}
+
+export function buildAdsSummary(rows: ReportingFact[]): ReportingAdsSummary {
+  let hrpDirectSelfCount = 0;
+  let hrpDirectAdsCount = 0;
+  let zaloOaCount = 0;
+  let facebookCount = 0;
+  let ctvCount = 0;
+  let vendorCount = 0;
+
+  for (const row of rows) {
+    const cnt = row.recruited_count;
+    const channel = resolveFactRecruitmentChannel(row);
+    if (channel === "hrp_direct") {
+      if (row.is_ads_lead === true) {
+        hrpDirectAdsCount += cnt;
+        if (row.ads_source_channel === "ZALO_OA") zaloOaCount += cnt;
+        else if (row.ads_source_channel === "FACEBOOK") facebookCount += cnt;
+      } else {
+        hrpDirectSelfCount += cnt;
+      }
+    } else if (channel === "hrp_ctv") {
+      ctvCount += cnt;
+    } else if (channel === "vendor") {
+      vendorCount += cnt;
+    }
+  }
+
+  return {
+    hrpDirectSelfCount,
+    hrpDirectAdsCount,
+    zaloOaCount,
+    facebookCount,
+    ctvCount,
+    vendorCount,
+  };
 }
 
 function sumBy(rows: ReportingFact[], key: keyof ReportingFact): Record<string, number> {
@@ -516,6 +582,7 @@ export function computeReporting(
     byCollaborator: groupByCollaborator(rows),
     byEmployment: groupByDimension(rows, "employment_type_key", "employment_type_display"),
     byTeam: groupByTeam(rows),
+    adsSummary: buildAdsSummary(rows),
     projectProviderMix: buildProjectProviderMix(rows),
     coverage: { expected: visible.length, succeeded, partial, failed, neverSucceeded, coverageRatio },
     sources: sourceRows,
