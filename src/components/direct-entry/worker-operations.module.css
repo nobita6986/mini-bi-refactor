@@ -50,6 +50,71 @@
   width: 100%;
 }
 
+.actionCellStack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3125rem;
+  width: 100%;
+}
+
+.actionLoanRow,
+.actionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.3125rem;
+  width: 100%;
+}
+
+.actionLoanRow > *,
+.actionGrid > * {
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.actionGrid > :only-child {
+  grid-column: 1 / -1;
+}
+
+.actionGrid > :last-child:nth-child(odd):not(:only-child) {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 768px) and (max-width: 1179.98px) {
+  .actionCellStack {
+    align-items: flex-end;
+  }
+
+  .actionLoanRow,
+  .actionGrid {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 8.75rem;
+    margin-left: auto;
+  }
+
+  .actionGrid > :only-child,
+  .actionGrid > :last-child:nth-child(odd):not(:only-child) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1180px) {
+  .actionCellStack {
+    align-items: flex-end;
+  }
+
+  .actionLoanRow,
+  .actionGrid {
+    max-width: 15.25rem;
+    margin-left: auto;
+  }
+
+  .actionGrid > :only-child {
+    grid-column: 2 / 3;
+  }
+}
+
 @media (min-width: 768px) {
   .workerDirectoryTable th,
   .workerDirectoryTable td {

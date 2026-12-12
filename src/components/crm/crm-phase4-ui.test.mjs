@@ -2530,7 +2530,11 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       sharedCss,
       /@media\s*\(max-width:\s*767\.98px\)\s*\{[\s\S]*?\.kanbanBoard\s*\{[\s\S]*?minmax\(0,\s*1fr\)/,
     );
-    assert.match(sharedCss, /\.kanbanColumn\s*\{[\s\S]*?min-width:\s*0/);
+    assert.match(sharedCss, /\.kanbanColumn\s*\{[\s\S]*?min-width:\s*0[\s\S]*?overflow:\s*hidden/);
+    assert.match(
+      sharedCss,
+      /\.kanbanColumnBody\s*\{[\s\S]*?min-height:\s*0[\s\S]*?overflow-y:\s*auto/,
+    );
     assert.match(sharedCss, /\.kanbanCard\s*\{[\s\S]*?min-width:\s*0/);
     assert.match(sharedCss, /\.kanbanStageSelect\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*0[\s\S]*?max-width:\s*100%/);
     assert.match(sharedCss, /\.kanbanCardActions\s*\{[\s\S]*?flex-wrap:\s*nowrap/);

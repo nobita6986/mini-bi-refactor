@@ -3453,12 +3453,13 @@ function WorkerTable({
   ) => Promise<void>;
   onCancelPendingIntake?: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
 }) {
-  const compactActionClass = " md:!h-7 md:!min-h-7 md:!px-2 md:!py-0.5 md:!text-[11px] justify-center";
+  const compactActionClass =
+    " w-full md:!h-7 md:!min-h-7 md:!px-2 md:!py-0.5 md:!text-[11px] justify-center whitespace-nowrap";
   const rowSecondaryBtn = buttonClasses({ variant: "secondary", size: "sm" }) + compactActionClass;
   const rowPrimaryBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
   const rowSoftBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
   const rowOffboardBtn =
-    "inline-flex min-h-9 items-center justify-center rounded-lg border border-red-500/40 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:enabled:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-red-950/40 dark:text-red-300" +
+    "inline-flex min-h-9 items-center justify-center rounded-full border border-red-500/40 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:enabled:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-red-950/40 dark:text-red-300" +
     compactActionClass;
   return (
     <DataTableContainer scrollClassName="overflow-x-auto">
@@ -3467,10 +3468,10 @@ function WorkerTable({
         <thead className={DATA_TABLE_HEAD_CLASS}>
           <tr>
             <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[21%]"}>Người lao động</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[27%]"}>Dự án & Đợt làm việc</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[25%]"}>Dự án & Đợt làm việc</th>
             <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[15%]"}>Người tuyển</th>
             <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[14%]"}>Trạng thái</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[23%] text-right"}>Thao tác</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[25%] text-right"}>Thao tác</th>
           </tr>
         </thead>
         <tbody>
@@ -3607,12 +3608,12 @@ function WorkerTable({
                   </div>
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " md:!px-2.5 md:!py-2.5 align-top text-right"} data-card-actions="true">
-                  <div className="!flex md:!inline-flex w-full md:w-full !flex-col items-stretch gap-1">
+                  <div className={styles.actionCellStack}>
                     {row.pending_loan_target_entry_id &&
                     (row.is_project_manager === true || canDecideTemporaryLoanAsAdmin) &&
                     onTemporaryLoanDecision ? (
                       <div
-                        className="flex flex-wrap justify-end gap-1"
+                        className={styles.actionLoanRow}
                         data-testid="worker-row-pending-loan-actions"
                         title={
                           row.pending_loan_target_project_name
@@ -3623,7 +3624,7 @@ function WorkerTable({
                         <button
                           type="button"
                           data-testid="worker-row-loan-approve-btn"
-                          className={rowPrimaryBtn + " flex-1 min-w-0"}
+                          className={rowPrimaryBtn}
                           disabled={loanDecisionBusyEntryId !== null}
                           onClick={() =>
                             void onTemporaryLoanDecision(
@@ -3654,7 +3655,7 @@ function WorkerTable({
                         </button>
                       </div>
                     ) : null}
-                    <RowActionCluster className="flex w-full flex-wrap md:!justify-end items-center gap-1">
+                    <RowActionCluster className={styles.actionGrid}>
                       <button type="button" className={rowSecondaryBtn}
                         onClick={(event) => onViewDetail(row, event.currentTarget)}>
                         Xem chi tiết
@@ -3671,40 +3672,34 @@ function WorkerTable({
                           Sửa thông tin
                         </button>
                       ) : null}
-                    </RowActionCluster>
-                    {canCancelPendingRow || row.worker_id ? (
-                      <div className="flex flex-wrap md:justify-end items-center gap-1">
-                        {canCancelPendingRow && onCancelPendingIntake ? (
-                          <button
-                            type="button"
-                            data-testid="worker-row-cancel-pending-btn"
-                            className={rowOffboardBtn}
-                            onClick={(event) => onCancelPendingIntake(row, event.currentTarget)}
-                          >
-                            Hủy đợt chờ
-                          </button>
-                        ) : null}
-                        {row.worker_id ? (
-                          <Link
-                            href={`/direct-entry?worker_id=${encodeURIComponent(row.worker_id)}`}
-                            data-testid="worker-row-attach-project-link"
-                            className={rowSecondaryBtn}
-                          >
-                            Thêm vào dự án
-                          </Link>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    {workerPortalEnabled ? (
-                      <div className="flex flex-wrap md:justify-end items-center gap-1 empty:hidden">
+                      {row.worker_id ? (
+                        <Link
+                          href={`/direct-entry?worker_id=${encodeURIComponent(row.worker_id)}`}
+                          data-testid="worker-row-attach-project-link"
+                          className={rowSecondaryBtn}
+                        >
+                          Thêm vào dự án
+                        </Link>
+                      ) : null}
+                      {workerPortalEnabled ? (
                         <WorkerAccountQuickCreate
                           row={row}
-                          className={rowPrimaryBtn + " w-fit"}
+                          className={rowPrimaryBtn}
                           onCreated={onAccountProvisioned}
                           onResetPassword={onResetPassword}
                         />
-                      </div>
-                    ) : null}
+                      ) : null}
+                      {canCancelPendingRow && onCancelPendingIntake ? (
+                        <button
+                          type="button"
+                          data-testid="worker-row-cancel-pending-btn"
+                          className={rowOffboardBtn}
+                          onClick={(event) => onCancelPendingIntake(row, event.currentTarget)}
+                        >
+                          Hủy đợt chờ
+                        </button>
+                      ) : null}
+                    </RowActionCluster>
                   </div>
                 </td>
               </tr>

@@ -1943,7 +1943,7 @@ test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-si
   assert.match(source, /data-testid=\{`root-profile-provision-\$\{item\.worker_code\}`\}/);
   assert.match(source, /"Tạo tài khoản"/);
   assert.doesNotMatch(source, /Tạo tài khoản đăng nhập/);
-  assert.match(source, /className=\{rowPrimaryBtn \+ " w-fit"\}/);
+  assert.match(source, /<WorkerAccountQuickCreate[\s\S]{0,120}className=\{rowPrimaryBtn\}/);
   assert.doesNotMatch(source, /className=\{rowPrimaryBtn \+ " w-full"\}/);
   assert.match(source, /Cần xác minh CCCD \/ hồ sơ/);
   assert.match(source, /submitWorkerProfileAccountProvision/);
@@ -4313,8 +4313,17 @@ test("PR #104 Track A & Hotfix Items 1.2/1.3/2/3/4/5.2: ProposeDrawer reopen + P
     /<StatusBadge tone=\{statusTone\} dot className="whitespace-nowrap w-fit">[\s\S]{0,300}className="whitespace-nowrap w-fit"/,
   );
 
-  // Item 4: Tạo tài khoản rename + w-fit compact pill
-  assert.match(source, /className=\{rowPrimaryBtn \+ " w-fit"\}/);
+  // Item 4: Tạo tài khoản rename + balanced 2-column .actionGrid pill layout
+  const opsModuleCss = readFileSync(
+    new URL("./worker-operations.module.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /<RowActionCluster className=\{styles\.actionGrid\}>/);
+  assert.match(opsModuleCss, /\.actionGrid\s*\{[\s\S]*?repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(
+    opsModuleCss,
+    /\.actionGrid\s*>\s*:last-child:nth-child\(odd\):not\(:only-child\)\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1/,
+  );
   assert.doesNotMatch(source, /Tạo tài khoản đăng nhập/);
 
   // Item 5.2: unified global search block & in_my_scope gating on Tạo tài khoản
