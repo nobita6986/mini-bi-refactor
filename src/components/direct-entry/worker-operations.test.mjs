@@ -54,10 +54,10 @@ test("W06: CTA de xuat chi render khi server propose_change; khong disable", () 
 
 test("W06-R2: uploader/submission vs recruited|managed|all/directory dung projector that", () => {
   assert.match(source, /tabScope\(tab\)/);
-  assert.match(source, /parseSubmissionPageResponse/);
+  assert.match(source, /parseIntakeBatchPageResponse/);
   assert.match(source, /parseWorkerPageResponse/);
   assert.match(source, /workersQuery\(\{[\s\S]{0,80}scope, \.\.\.workerFilters, cursor/);
-  assert.match(source, /submissionsQuery\(cursor\)/);
+  assert.match(source, /intakeBatchesQuery\(\{/);
 });
 
 test("R1.1: Team tab uses the server-authorized team scope and direct edit uses the row signal", () => {
@@ -639,8 +639,8 @@ test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap conf
   assert.match(source, /Bỏ lọc đợt cụ thể/);
   assert.match(source, /data-focused-entry=\{isFocused \? "true" : undefined\}/);
 
-  // Flex-wrap status container + worker_code alongside employee_code ("Mã đợt")
-  assert.match(cssSource, /\.statusBadgeGroup\s*\{[\s\S]*flex-wrap:\s*wrap;/);
+  // Vertical 1-column status badge stack (unifying Đã nghỉ and Đang làm) + worker_code alongside employee_code ("Mã đợt")
+  assert.match(cssSource, /\.statusBadgeGroup\s*\{[\s\S]*flex-direction:\s*column;/);
   assert.match(source, /data-testid="worker-row-worker-code"/);
   assert.match(source, /Mã đợt:/);
   assert.doesNotMatch(source, /Mã đợt cũ/);

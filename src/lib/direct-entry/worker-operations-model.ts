@@ -24,6 +24,12 @@ import {
   type SubmissionReadListPage,
 } from "./submission-read-contract.ts";
 import {
+  projectIntakeBatchListPage,
+  type IntakeBatchListItem,
+  type IntakeBatchListPage,
+  type IntakeBatchScope,
+} from "./intake-batches-contract.ts";
+import {
   projectChangeRequestListPage,
   type ChangeRequestListItem,
   type ChangeRequestListPage,
@@ -463,6 +469,21 @@ export function parseSubmissionPageResponse(
   return projectSubmissionListPage(slice, expected);
 }
 
+export function parseIntakeBatchPageResponse(
+  payload: unknown,
+  expected: { page_size: number },
+): IntakeBatchListPage | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const body = payload as Record<string, unknown>;
+  if (body.ok !== true) return null;
+  const slice: Record<string, unknown> = {};
+  for (const key of ["items", "scope", "is_full_admin", "page_size", "has_more", "next_cursor"]) {
+    if (!(key in body)) return null;
+    slice[key] = body[key];
+  }
+  return projectIntakeBatchListPage(slice, expected);
+}
+
 /* ---------- conflict / reload ---------- */
 
 export const WORKER_CONFLICT_MESSAGE =
@@ -790,6 +811,27 @@ export function submissionsQuery(cursor: string | null): string {
   return query;
 }
 
+export function intakeBatchesQuery(input: {
+  scope: IntakeBatchScope;
+  onlyPending?: boolean;
+  search?: string;
+  cursor: string | null;
+}): string {
+  let query =
+    "?scope=" + encodeURIComponent(input.scope) + "&page_size=" + String(WORKER_PAGE_SIZE);
+  if (input.onlyPending) {
+    query += "&only_pending=true";
+  }
+  const trimmedSearch = input.search?.trim() ?? "";
+  if (trimmedSearch !== "") {
+    query += "&search=" + encodeURIComponent(trimmedSearch);
+  }
+  if (input.cursor !== null) {
+    query += "&cursor=" + encodeURIComponent(input.cursor);
+  }
+  return query;
+}
+
 export type ChangeRequestWorkspaceMode = "proposer" | "reviewer";
 
 export const CHANGE_REQUEST_PROPOSER_TABS = [
@@ -879,7 +921,7 @@ export function requestsQuery(
 export function workerRowKey(row: WorkerDirectoryRow): string {
   return row.entry_id;
 }
-export function submissionRowKey(item: SubmissionReadItem): string {
+export function submissionRowKey(item: { submission_id: string }): string {
   return item.submission_id;
 }
 export function requestRowKey(item: ChangeRequestListItem): string {
@@ -2009,6 +2051,8 @@ export function buildDirectEditPaymentPatch(input: {
 
 export type {
   ChangeRequestListItem,
+  IntakeBatchListItem,
+  IntakeBatchScope,
   SubmissionReadItem,
   WorkerDirectoryPage,
   WorkerDirectoryRow,

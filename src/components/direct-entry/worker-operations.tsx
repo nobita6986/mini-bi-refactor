@@ -90,10 +90,11 @@ import {
   hasActiveWorkerDirectoryFilters,
   initialDirectEditBankQueryText,
   initialWorkerTab,
+  intakeBatchesQuery,
   isCccdLikeSearchQuery,
   mergeVietQrBankCatalog,
+  parseIntakeBatchPageResponse,
   parseSessionWorkerPermissionsResponse,
-  parseSubmissionPageResponse,
   parseWorkerPageResponse,
   privilegedEditErrorMessage,
   proposeCta,
@@ -102,7 +103,6 @@ import {
   resolveBankCatalogOption,
   resolveInitialWorkerTab,
   submissionRowKey,
-  submissionsQuery,
   tabScope,
   updateWorkerDirectoryFilter,
   uploadDirectEditDocument,
@@ -138,7 +138,16 @@ import {
   WORKER_EXPORT_REASON_MAX,
   type WorkerExportScope,
 } from "@/lib/direct-entry/worker-export-ui-model";
-import type { SubmissionReadItem, WorkerDirectoryRow } from "@/lib/direct-entry/worker-operations-model";
+import type {
+  IntakeBatchListItem,
+  IntakeBatchScope,
+  WorkerDirectoryRow,
+} from "@/lib/direct-entry/worker-operations-model";
+import {
+  CancelPendingIntakeDialog,
+  IntakeBatchDetailDialog,
+  type CancelPendingIntakeTarget,
+} from "./intake-batch-dialogs";
 import {
   WORKER_EMPLOYMENT_STATUSES,
   WORKER_INTAKE_CONFIRMATION_STATUSES,
@@ -212,6 +221,7 @@ type Incoming<T> = {
   next_cursor: string | null;
   has_more: boolean;
   summary?: WorkerDirectorySummary;
+  is_full_admin?: boolean;
 };
 type DirectoryCccdSearchState =
   | { status: "idle" }
@@ -443,7 +453,18 @@ export function WorkerOperations({
     () => ({ recruited: emptyTabPage(), managed: emptyTabPage(), team: emptyTabPage(), all: emptyTabPage() }));
   const [workerSummary, setWorkerSummary] = useState<WorkerDirectorySummary | null>(null);
   const [submissionPage, setSubmissionPage] =
-    useState<TabPage<SubmissionReadItem>>(emptyTabPage);
+    useState<TabPage<IntakeBatchListItem>>(emptyTabPage);
+  const [batchScope, setBatchScope] = useState<IntakeBatchScope>("own");
+  const [batchOnlyPending, setBatchOnlyPending] = useState(false);
+  const [batchSearch, setBatchSearch] = useState("");
+  const [canViewAllBatches, setCanViewAllBatches] = useState(false);
+  const [selectedBatchSubmissionId, setSelectedBatchSubmissionId] = useState<string | null>(null);
+  const [batchDetailRefreshSeq, setBatchDetailRefreshSeq] = useState(0);
+  const [cancelPendingTarget, setCancelPendingTarget] = useState<CancelPendingIntakeTarget | null>(null);
+  const batchDetailOpenerRef = useRef<HTMLElement | null>(null);
+  const cancelPendingOpenerRef = useRef<HTMLElement | null>(null);
+  const submissionQueryGeneration = useRef(0);
+  const batchSearchInputId = useId();
 
   useEffect(() => {
     if (appliedPropDeepLinkRef.current === propDeepLinkSignature) return;
@@ -714,16 +735,32 @@ export function WorkerOperations({
 
   const fetchSubmissions = useCallback(async (
     cursor: string | null,
-  ): Promise<FetchOutcome<SubmissionReadItem>> => {
-    const response = await fetch(API + "/submissions" + submissionsQuery(cursor),
-      { headers: { accept: "application/json" } });
+  ): Promise<FetchOutcome<IntakeBatchListItem>> => {
+    const response = await fetch(
+      API +
+        "/intake-batches" +
+        intakeBatchesQuery({
+          scope: batchScope,
+          onlyPending: batchOnlyPending,
+          search: batchSearch,
+          cursor,
+        }),
+      { headers: { accept: "application/json" } },
+    );
     const payload = await readJson(response);
     if (response.status !== 200) return httpFailure(response.status);
-    const parsed = parseSubmissionPageResponse(payload, { page_size: WORKER_PAGE_SIZE });
+    const parsed = parseIntakeBatchPageResponse(payload, { page_size: WORKER_PAGE_SIZE });
     if (parsed === null) return { ok: false, state: "error", message: workerListErrorMessage(200) };
-    return { ok: true, page: { items: parsed.items, next_cursor: parsed.next_cursor,
-      has_more: parsed.has_more } };
-  }, []);
+    return {
+      ok: true,
+      page: {
+        items: parsed.items,
+        next_cursor: parsed.next_cursor,
+        has_more: parsed.has_more,
+        is_full_admin: parsed.is_full_admin,
+      },
+    };
+  }, [batchScope, batchOnlyPending, batchSearch]);
 
   /* ---------- appliers ---------- */
 
@@ -827,8 +864,11 @@ export function WorkerOperations({
   }, [syncSessionPermissions]);
 
   const applySubmissionPage = useCallback((
-    outcome: FetchOutcome<SubmissionReadItem>, append: boolean,
+    outcome: FetchOutcome<IntakeBatchListItem>, append: boolean,
   ) => {
+    if (outcome.ok && typeof outcome.page.is_full_admin === "boolean") {
+      setCanViewAllBatches(outcome.page.is_full_admin);
+    }
     if (!outcome.ok && outcome.state === "denied") {
       setRevokedTabs((current) => (current.includes("uploader") ? current : [...current, "uploader"]));
       void syncSessionPermissions("uploader", outcome.message);
@@ -1065,9 +1105,10 @@ export function WorkerOperations({
     if (activePageTab !== "workers" || tab === null || !tabs.includes(tab)) return;
     let active = true;
     if (tab === "uploader") {
+      const generation = submissionQueryGeneration.current;
       fetchSubmissions(null).then(
-        (outcome) => { if (active) applySubmissionPage(outcome, false); },
-        () => { if (active) setSubmissionPage((page) => failLoad(page, "unavailable", WORKER_LOAD_FAILED_MESSAGE)); },
+        (outcome) => { if (active && submissionQueryGeneration.current === generation) applySubmissionPage(outcome, false); },
+        () => { if (active && submissionQueryGeneration.current === generation) setSubmissionPage((page) => failLoad(page, "unavailable", WORKER_LOAD_FAILED_MESSAGE)); },
       );
     } else {
       if (cccdSearchBlocksDirectory) {
@@ -1118,7 +1159,10 @@ export function WorkerOperations({
     setIntakeConfirmationStatus("");
     setDateFilterResetSeq((seq) => seq + 1);
     setDateFilterValidity({ from: true, to: true });
-    if (next === "uploader") setSubmissionPage(resetTabPage());
+    if (next === "uploader") {
+      submissionQueryGeneration.current += 1;
+      setSubmissionPage(resetTabPage());
+    }
     else setWorkerPages((pages) => ({ ...pages, [next as WorkerScopeTab]: resetTabPage() }));
     setTab(next);
     if (focus) tabRefs.current[tabs.indexOf(next)]?.focus();
@@ -1176,15 +1220,19 @@ export function WorkerOperations({
   }
 
   const workerPageGeneration = workerQueryGeneration.current;
+  const submissionPageGeneration = submissionQueryGeneration.current;
 
   async function reload(): Promise<void> {
     if (quickOffboardingBusy || tab === null || !tabs.includes(tab)) return;
     setConflict(null);
     cancelQuickOffboarding();
     if (tab === "uploader") {
+      submissionQueryGeneration.current += 1;
+      const generation = submissionQueryGeneration.current;
       setSubmissionPage(resetTabPage());
-      applySubmissionPage(await fetchSubmissions(null).catch(
-        () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE })), false);
+      const outcome = await fetchSubmissions(null).catch(
+        () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE }));
+      if (generation === submissionQueryGeneration.current) applySubmissionPage(outcome, false);
     } else {
       const scope = tab as WorkerScopeTab;
       if (cccdSearchBlocksDirectory) {
@@ -1278,6 +1326,82 @@ export function WorkerOperations({
     if (next < 0) return;
     event.preventDefault();
     selectPageTab(pageTabs[next]);
+  }
+
+  function handleOpenEntryFromBatch(entryId: string): void {
+    if (quickOffboardingBusy || directoryTargetTab === null) return;
+    const targetScope = tabScope(directoryTargetTab) as WorkerScopeTab;
+    workerQueryGeneration.current += 1;
+    cancelQuickOffboarding();
+    setWorkerSummary(null);
+    setCccdSearch({ status: "idle" });
+    const nextFilters: WorkerDirectoryFilters = {
+      ...EMPTY_WORKER_DIRECTORY_FILTERS,
+      entryId,
+    };
+    const nextSearch = buildWorkerDirectoryUrlSearch({
+      pageTab: "workers",
+      tab: directoryTargetTab,
+      projectId: "",
+      entryId,
+      workerId: "",
+      intakeConfirmationStatus: "",
+    });
+    pushHistorySearch(nextSearch);
+    if (directoryTargetTab !== tab) {
+      setTab(directoryTargetTab);
+    }
+    setIntakeConfirmationStatus("");
+    setFilters(nextFilters);
+    setWorkerPages((pages) => ({ ...pages, [targetScope]: resetTabPage() }));
+    setPageTab("workers");
+  }
+
+  function handlePendingIntakeCancelled(): void {
+    setCancelPendingTarget(null);
+    setBatchDetailRefreshSeq((seq) => seq + 1);
+    setWorkerSummary(null);
+    setWorkerPages({
+      recruited: emptyTabPage(),
+      managed: emptyTabPage(),
+      team: emptyTabPage(),
+      all: emptyTabPage(),
+    });
+    submissionQueryGeneration.current += 1;
+    setSubmissionPage(resetTabPage());
+    if (tab === "uploader") {
+      const generation = submissionQueryGeneration.current;
+      void fetchSubmissions(null).then(
+        (outcome) => {
+          if (submissionQueryGeneration.current === generation) applySubmissionPage(outcome, false);
+        },
+        () => {
+          if (submissionQueryGeneration.current === generation) {
+            setSubmissionPage((page) => ({ ...page, state: "unavailable", message: WORKER_LOAD_FAILED_MESSAGE }));
+          }
+        },
+      );
+    } else if (tab !== null && tabScope(tab) !== null && !cccdSearchBlocksDirectory) {
+      const currentScope = tab as WorkerScopeTab;
+      workerQueryGeneration.current += 1;
+      const generation = workerQueryGeneration.current;
+      void fetchWorkers(currentScope, effectiveDirectoryFilters, null, intakeConfirmationStatus).then(
+        (outcome) => {
+          if (workerQueryGeneration.current === generation) {
+            applyWorkerPage(currentScope, outcome, false);
+          }
+        },
+        () => {
+          if (workerQueryGeneration.current === generation) {
+            applyWorkerPage(
+              currentScope,
+              { ok: false, state: "unavailable", message: WORKER_LOAD_FAILED_MESSAGE },
+              false,
+            );
+          }
+        },
+      );
+    }
   }
 
   function handleFilterByRootWorkerId(workerId: string): void {
@@ -1847,7 +1971,132 @@ export function WorkerOperations({
       >
         <p className="sr-only">{WORKER_OPERATIONS_TAB_HINTS[tab]}</p>
 
-        {tab === "uploader" ? null : (
+        {tab === "uploader" ? (
+          <FilterToolbar
+            summary={
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canViewAllBatches ? (
+                    <div
+                      role="group"
+                      aria-label="Phạm vi đợt nhập liệu"
+                      className="inline-flex rounded-xl border border-border bg-surface-muted p-0.5"
+                    >
+                      <button
+                        type="button"
+                        data-testid="intake-batch-scope-own"
+                        className={
+                          "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors " +
+                          (batchScope === "own"
+                            ? "bg-primary text-white shadow-sm"
+                            : "text-muted hover:text-foreground")
+                        }
+                        onClick={() => {
+                          if (batchScope === "own") return;
+                          submissionQueryGeneration.current += 1;
+                          setSubmissionPage(resetTabPage());
+                          setBatchScope("own");
+                        }}
+                      >
+                        Đợt tôi đã nhập
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="intake-batch-scope-all"
+                        className={
+                          "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors " +
+                          (batchScope === "all"
+                            ? "bg-primary text-white shadow-sm"
+                            : "text-muted hover:text-foreground")
+                        }
+                        onClick={() => {
+                          if (batchScope === "all") return;
+                          submissionQueryGeneration.current += 1;
+                          setSubmissionPage(resetTabPage());
+                          setBatchScope("all");
+                        }}
+                      >
+                        Toàn bộ đợt nhập (mọi QLDA)
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-sm font-semibold text-navy">
+                      Danh sách đợt nhập liệu (bấm vào từng đợt để xem các hồ sơ đã nhập)
+                    </span>
+                  )}
+                </div>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {batchSearch.trim() !== "" || batchOnlyPending ? (
+                    <button
+                      type="button"
+                      data-testid="intake-batch-clear-filters"
+                      className={buttonClass + " whitespace-nowrap shrink-0"}
+                      onClick={() => {
+                        submissionQueryGeneration.current += 1;
+                        setSubmissionPage(resetTabPage());
+                        setBatchSearch("");
+                        setBatchOnlyPending(false);
+                      }}
+                    >
+                      Xóa bộ lọc đợt
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            }
+          >
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="flex min-w-[240px] flex-1 flex-col gap-1">
+                <label htmlFor={batchSearchInputId} className="text-xs font-medium text-muted">
+                  Tìm kiếm đợt nhập
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id={batchSearchInputId}
+                    type="search"
+                    data-testid="intake-batch-search-input"
+                    className={inputClass + " min-w-0 flex-1"}
+                    placeholder="Tìm theo mã đợt (#...), tên NLĐ, mã NLĐ (NLD-), dự án hoặc người nhập..."
+                    maxLength={100}
+                    value={batchSearch}
+                    onChange={(event) => {
+                      submissionQueryGeneration.current += 1;
+                      setSubmissionPage(resetTabPage());
+                      setBatchSearch(event.target.value);
+                    }}
+                  />
+                  {batchSearch !== "" ? (
+                    <button
+                      type="button"
+                      className={buttonClass + " whitespace-nowrap shrink-0"}
+                      onClick={() => {
+                        submissionQueryGeneration.current += 1;
+                        setSubmissionPage(resetTabPage());
+                        setBatchSearch("");
+                      }}
+                    >
+                      Xóa
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  data-testid="intake-batch-only-pending"
+                  className="size-4 accent-primary"
+                  checked={batchOnlyPending}
+                  onChange={(event) => {
+                    submissionQueryGeneration.current += 1;
+                    setSubmissionPage(resetTabPage());
+                    setBatchOnlyPending(event.target.checked);
+                  }}
+                />
+                <span>Chỉ đợt có hồ sơ Chờ xác nhận</span>
+              </label>
+            </div>
+          </FilterToolbar>
+        ) : (
           <>
             {(filters.entryId ?? "").trim() !== "" ? (
               <div role="status" data-testid="worker-entry-focus-banner" className={styles.focusBanner}>
@@ -2271,11 +2520,13 @@ export function WorkerOperations({
         ) : null}
         {!cccdSearchBlocksDirectory && activePage.state === "empty" ? (
           <p role="status" className={infoClass}>
-            {isCccdMainSearch && selectedCccdProfile !== null
-              ? "Hồ sơ này chưa có đợt làm việc trong phạm vi tab hiện tại."
-              : filters.search.trim() === ""
-                ? "0 người lao động trong quan hệ này."
-                : "Không tìm thấy người lao động phù hợp với từ khóa và bộ lọc hiện tại."}
+            {tab === "uploader"
+              ? "Không có đợt nhập liệu nào phù hợp với bộ lọc hiện tại."
+              : isCccdMainSearch && selectedCccdProfile !== null
+                ? "Hồ sơ này chưa có đợt làm việc trong phạm vi tab hiện tại."
+                : filters.search.trim() === ""
+                  ? "0 người lao động trong quan hệ này."
+                  : "Không tìm thấy người lao động phù hợp với từ khóa và bộ lọc hiện tại."}
           </p>
         ) : null}
         {!cccdSearchBlocksDirectory && (activePage.state === "error" || activePage.state === "denied" ||
@@ -2313,10 +2564,32 @@ export function WorkerOperations({
 
         {tab === "uploader" && submissionPage.state === "ready" ? (
           <>
-            <SubmissionTable submissions={submissionPage.items} />
+            <SubmissionTable
+              submissions={submissionPage.items}
+              showCreatorName={batchScope === "all" || canViewAllBatches}
+              onOpenBatch={(batchId, opener) => {
+                batchDetailOpenerRef.current = opener;
+                setSelectedBatchSubmissionId(batchId);
+              }}
+              onCancelBatchPending={(item, opener) => {
+                cancelPendingOpenerRef.current = opener;
+                setCancelPendingTarget({
+                  submissionId: item.submission_id,
+                  entryId: null,
+                  pendingCountInBatch: item.pending_confirmation_count,
+                  siblingPendingCount: Math.max(0, item.pending_confirmation_count - 1),
+                  defaultMode: "batch",
+                });
+              }}
+            />
             <LoadMore state={submissionPage.state} hasMore={submissionPage.hasMore}
               busy={busyRequestId === "more"}
-              onLoadMore={() => void loadMore(submissionPage, fetchSubmissions, applySubmissionPage)} />
+              onLoadMore={() => void loadMore(
+                submissionPage,
+                fetchSubmissions,
+                applySubmissionPage,
+                () => tab === "uploader" && submissionQueryGeneration.current === submissionPageGeneration,
+              )} />
           </>
         ) : null}
         {!cccdSearchBlocksDirectory && workerPage !== null && workerPage.state === "ready" ? (
@@ -2348,6 +2621,21 @@ export function WorkerOperations({
                   canSeeAllWorkers === true)
               }
               onTemporaryLoanDecision={handleTemporaryLoanDecision}
+              onCancelPendingIntake={(row, opener) => {
+                if (!row.submission_id) return;
+                cancelPendingOpenerRef.current = opener;
+                const siblingPending = row.sibling_pending_intake_count ?? 0;
+                setCancelPendingTarget({
+                  submissionId: row.submission_id,
+                  entryId: row.entry_id,
+                  workerName: row.display_name,
+                  employeeCode: row.employee_code,
+                  projectDisplay: row.project_display,
+                  pendingCountInBatch: siblingPending + 1,
+                  siblingPendingCount: siblingPending,
+                  defaultMode: "single",
+                });
+              }}
               onViewDetail={(row, opener) => {
                 detailOpenerRef.current = opener;
                 setDetailRow(row);
@@ -2619,6 +2907,27 @@ export function WorkerOperations({
         </Dialog.Portal>
       </Dialog.Root>
 
+      <IntakeBatchDetailDialog
+        submissionId={selectedBatchSubmissionId}
+        refreshSeq={batchDetailRefreshSeq}
+        openerRef={batchDetailOpenerRef}
+        onClose={() => setSelectedBatchSubmissionId(null)}
+        onOpenEntryInDirectory={
+          directoryTargetTab !== null ? handleOpenEntryFromBatch : undefined
+        }
+        onRequestCancelPending={(target, opener) => {
+          cancelPendingOpenerRef.current = opener;
+          setCancelPendingTarget(target);
+        }}
+      />
+
+      <CancelPendingIntakeDialog
+        target={cancelPendingTarget}
+        openerRef={cancelPendingOpenerRef}
+        onClose={() => setCancelPendingTarget(null)}
+        onCancelled={() => handlePendingIntakeCancelled()}
+      />
+
     </main>
   );
 }
@@ -2638,38 +2947,130 @@ function LoadMore({
   );
 }
 
-function SubmissionTable({ submissions }: { submissions: readonly SubmissionReadItem[] }) {
+function SubmissionTable({
+  submissions,
+  showCreatorName = false,
+  onOpenBatch,
+  onCancelBatchPending,
+}: {
+  submissions: readonly IntakeBatchListItem[];
+  showCreatorName?: boolean;
+  onOpenBatch: (submissionId: string, opener: HTMLElement | null) => void;
+  onCancelBatchPending: (item: IntakeBatchListItem, opener: HTMLElement | null) => void;
+}) {
+  const compactActionClass = " md:!h-7 md:!min-h-7 md:!px-2.5 md:!py-0.5 md:!text-[11px] justify-center";
+  const rowSecondaryBtn = buttonClasses({ variant: "secondary", size: "sm" }) + compactActionClass;
+  const rowDangerBtn =
+    "inline-flex min-h-9 items-center justify-center rounded-lg border border-red-500/40 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:enabled:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-red-950/40 dark:text-red-300" +
+    compactActionClass;
   return (
     <DataTableContainer scrollClassName="overflow-x-auto">
-      <table className={DATA_TABLE_CLASS + " min-w-[640px]"}>
-        <caption className="sr-only">Hồ sơ bạn đã nhập (chỉ tra cứu)</caption>
+      <table className={DATA_TABLE_CLASS + " min-w-[760px]"}>
+        <caption className="sr-only">Danh sách đợt nhập liệu (bấm vào từng đợt để xem hồ sơ)</caption>
         <thead className={DATA_TABLE_HEAD_CLASS}>
           <tr>
             <th scope="col" className={DATA_TABLE_TH_CLASS}>Trạng thái</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS}>
+              {showCreatorName ? "Người nhập & Dự án" : "Dự án"}
+            </th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS}>Hồ sơ trong đợt</th>
             <th scope="col" className={DATA_TABLE_TH_CLASS}>Số dòng</th>
             <th scope="col" className={DATA_TABLE_TH_CLASS}>Cập nhật</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " text-right"}>Thao tác</th>
           </tr>
         </thead>
         <tbody>
           {submissions.map((item) => {
             const badge = submissionStateBadgeProps(item.state);
             const refCode = shortRef(item.submission_id);
-            const formattedUpdatedAt = formatVnDateTime(item.updated_at);
+            const formattedUpdatedAt = item.submitted_at
+              ? formatVnDateTime(item.submitted_at)
+              : formatVnDateTime(item.updated_at);
+            const extraWorkers = Math.max(0, item.total_entry_count - item.sample_worker_names.length);
             return (
-              <tr key={item.submission_id} className={DATA_TABLE_ROW_CLASS}>
+              <tr
+                key={item.submission_id}
+                data-testid={`intake-batch-row-${refCode}`}
+                className={DATA_TABLE_ROW_CLASS + " cursor-pointer"}
+                onClick={(event) => {
+                  const targetEl = event.target as HTMLElement | null;
+                  if (targetEl?.closest("button, a")) return;
+                  const focusableOpener =
+                    event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget;
+                  onOpenBatch(item.submission_id, focusableOpener);
+                }}
+              >
                 <td className={DATA_TABLE_TD_CLASS} data-card-header="true">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge tone={badge.tone} dot>{badge.label}</StatusBadge>
-                    <span className="font-mono text-xs text-muted" title="Mã đợt rút gọn">
+                    <button
+                      type="button"
+                      className="font-mono text-xs font-semibold text-navy underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      title="Xem danh sách hồ sơ trong đợt nhập này"
+                      onClick={(event) => onOpenBatch(item.submission_id, event.currentTarget)}
+                    >
                       #{refCode}
-                    </span>
+                    </button>
                   </div>
                 </td>
-                <td className={DATA_TABLE_TD_CLASS + " font-mono text-xs tabular-nums whitespace-nowrap"} data-label="Số dòng">
-                  {item.entry_count} dòng
+                <td className={DATA_TABLE_TD_CLASS} data-label={showCreatorName ? "Người nhập & Dự án" : "Dự án"}>
+                  <div>
+                    {showCreatorName || item.project_scoped ? (
+                      <div className="text-xs font-semibold text-navy">{item.creator_display_name}</div>
+                    ) : null}
+                    <div className="max-w-[240px] truncate text-xs text-muted" title={item.project_names.join(", ")}>
+                      {item.project_names.length > 0 ? item.project_names.join(", ") : "—"}
+                    </div>
+                  </div>
+                </td>
+                <td className={DATA_TABLE_TD_CLASS} data-label="Hồ sơ trong đợt">
+                  <div className="max-w-[260px] truncate text-xs font-medium text-foreground" title={item.sample_worker_names.join(", ")}>
+                    {item.sample_worker_names.length > 0
+                      ? item.sample_worker_names.join(", ") + (extraWorkers > 0 ? ` (+${extraWorkers})` : "")
+                      : "—"}
+                  </div>
+                </td>
+                <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"} data-label="Số dòng">
+                  <div className={styles.statusBadgeGroup}>
+                    <span className="font-mono text-xs font-medium tabular-nums">
+                      {item.active_entry_count} dòng
+                    </span>
+                    {item.pending_confirmation_count > 0 ? (
+                      <StatusBadge tone="warning">
+                        {item.pending_confirmation_count} chờ xác nhận
+                      </StatusBadge>
+                    ) : null}
+                    {item.voided_entry_count > 0 ? (
+                      <StatusBadge tone="neutral">
+                        {item.voided_entry_count} đã hủy
+                      </StatusBadge>
+                    ) : null}
+                  </div>
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " font-mono text-xs tabular-nums text-muted whitespace-nowrap"} data-label="Cập nhật">
                   {formattedUpdatedAt}
+                </td>
+                <td className={DATA_TABLE_TD_CLASS + " text-right"} data-card-actions="true">
+                  <RowActionCluster className="justify-end">
+                    <button
+                      type="button"
+                      data-testid="intake-batch-view-btn"
+                      className={rowSecondaryBtn}
+                      onClick={(event) => onOpenBatch(item.submission_id, event.currentTarget)}
+                    >
+                      Xem hồ sơ
+                    </button>
+                    {item.can_cancel_pending ? (
+                      <button
+                        type="button"
+                        data-testid="intake-batch-cancel-pending-btn"
+                        className={rowDangerBtn}
+                        onClick={(event) => onCancelBatchPending(item, event.currentTarget)}
+                      >
+                        Hủy đợt chờ
+                      </button>
+                    ) : null}
+                  </RowActionCluster>
                 </td>
               </tr>
             );
@@ -2683,7 +3084,7 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 function WorkerTable({
   rows, actor, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
   onDirectOffboard, onDirectReopen, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
-  loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision,
+  loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision, onCancelPendingIntake,
 }: {
   rows: readonly WorkerDirectoryDisplayRow[];
   actor?: WorkerOperationsActor | null;
@@ -2711,6 +3112,7 @@ function WorkerTable({
     workerName: string,
     decision: "APPROVE" | "REJECT",
   ) => Promise<void>;
+  onCancelPendingIntake?: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
 }) {
   const compactActionClass = " md:!h-7 md:!min-h-7 md:!px-2 md:!py-0.5 md:!text-[11px] justify-center";
   const rowSecondaryBtn = buttonClasses({ variant: "secondary", size: "sm" }) + compactActionClass;
@@ -2937,8 +3339,18 @@ function WorkerTable({
                         </button>
                       ) : null}
                     </RowActionCluster>
-                    {canDirectOffboard || isAlreadyOff || row.worker_id ? (
+                    {canDirectOffboard || isAlreadyOff || row.worker_id || (row.can_cancel_pending_intake === true && Boolean(row.submission_id) && Boolean(onCancelPendingIntake)) ? (
                       <div className="flex flex-wrap md:justify-end items-center gap-1">
+                        {row.can_cancel_pending_intake === true && row.submission_id && onCancelPendingIntake ? (
+                          <button
+                            type="button"
+                            data-testid="worker-row-cancel-pending-btn"
+                            className={rowOffboardBtn}
+                            onClick={(event) => onCancelPendingIntake(row, event.currentTarget)}
+                          >
+                            Hủy đợt chờ
+                          </button>
+                        ) : null}
                         {canDirectOffboard ? (
                           <button
                             type="button"

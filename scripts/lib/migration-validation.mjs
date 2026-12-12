@@ -986,6 +986,13 @@ export const CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_OTHER_RPC_SIGNATURES = Object.fre
   "public.direct_entry_reporting_overview(uuid, uuid, date, date, text)",
   "public.direct_entry_export_workers(uuid, uuid, text, text, uuid, text, text, text, date, date, text, text)",
 ]);
+export const PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME =
+  "20261212150000_pending_intake_cancel_and_batch_entries_view.sql";
+export const PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_list_intake_batches(uuid, uuid, text, boolean, text, integer, text)",
+  "public.direct_entry_get_intake_batch_entries(uuid, uuid, uuid)",
+  "public.direct_entry_cancel_pending_intake(uuid, uuid, uuid, uuid, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1405,6 +1412,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
       WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_MIGRATION_NAME,
     ),
     crmOaFbAdsAttributionApplied: has(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME),
+    pendingIntakeCancelAndBatchViewApplied: has(
+      PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1517,6 +1527,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmQldaHandoffApplied = false,
     crmPendingIntakeMismatchApplied = false,
     crmDisputeQldaAndResolverApplied = false,
+    pendingIntakeCancelAndBatchViewApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1734,6 +1745,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
     ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
     ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
+    ...(pendingIntakeCancelAndBatchViewApplied
+      ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

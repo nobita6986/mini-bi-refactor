@@ -229,6 +229,8 @@ import {
   CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME,
   CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_CRM_RPC_SIGNATURES,
   CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_OTHER_RPC_SIGNATURES,
+  PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME,
+  PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1348,6 +1350,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
           ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
           : []),
+        ...(names.includes(PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME)
+          ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1529,6 +1534,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
             ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
+            : []),
+          ...(names.includes(PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME)
+            ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
