@@ -15,6 +15,7 @@ import {
   Scale,
   Search,
   Settings2,
+  Upload,
   Wallet,
   X,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { FinanceAccountingPeriodManagerDialog } from "@/components/vendor-finance/finance-accounting-periods-controls";
+import { VendorFinanceBulkImportDialog } from "@/components/vendor-finance/vendor-finance-bulk-import-dialog";
 import { filterCatalogSearchOptions } from "@/lib/direct-entry/catalog-search";
 import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typeahead";
 import type {
@@ -184,6 +186,7 @@ export function VendorFinanceListView({
   const [page, setPage] = useState(1);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [periodManagerOpen, setPeriodManagerOpen] = useState(false);
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
 
   const [editingTaxTarget, setEditingTaxTarget] = useState<{
     partnerId: string;
@@ -650,6 +653,17 @@ export function VendorFinanceListView({
               >
                 <CalendarClock className="h-4 w-4" aria-hidden />
                 Quản lý kỳ công nợ
+              </Button>
+            ) : null}
+            {canRecord ? (
+              <Button
+                variant="secondary"
+                data-testid="vfin-bulk-import-open-btn"
+                disabled={loading}
+                onClick={() => setBulkImportOpen(true)}
+              >
+                <Upload className="h-4 w-4" aria-hidden />
+                Nhập Excel hàng loạt
               </Button>
             ) : null}
             <Button
@@ -1749,6 +1763,13 @@ export function VendorFinanceListView({
         onOpenChange={setPeriodManagerOpen}
         defaultToday={data?.authorization_date ?? contextData?.authorization_date ?? "2026-12-01"}
         onPeriodsChanged={() => setReloadNonce((n) => n + 1)}
+      />
+
+      <VendorFinanceBulkImportDialog
+        open={bulkImportOpen}
+        onOpenChange={setBulkImportOpen}
+        contextData={contextData}
+        onImported={() => setReloadNonce((n) => n + 1)}
       />
 
       <FormDialog

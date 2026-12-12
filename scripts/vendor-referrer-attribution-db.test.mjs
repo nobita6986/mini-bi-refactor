@@ -77,6 +77,10 @@ import {
   CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES,
   CRM_V1_HOTFIX2_RPC_SIGNATURES,
   CRM_V1_UNIFIED_POOL_RPC_SIGNATURES,
+  VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES,
+  VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES,
+  VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES,
+  VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
   CRM_QLDA_HANDOFF_RPC_SIGNATURES,
   CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
   CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
@@ -1741,6 +1745,16 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmV1UnifiedPoolApplied
         ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.vendorFinanceEntriesBatchApplied
+        ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.vendorFinanceExplicitPeriodApplied
+        ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES.length -
+          VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.vendorFinanceAutoPeriodEditDeleteApplied
+        ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES.length
         : 0) +
       (postAppliedFlags.crmQldaHandoffApplied
         ? CRM_QLDA_HANDOFF_RPC_SIGNATURES.length

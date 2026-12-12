@@ -1590,7 +1590,7 @@ export function VendorFinanceDetailView({
                     Chứng từ / Sổ dự án
                   </th>
                   <th scope="col" className={`${DATA_TABLE_TH_CLASS} !px-2.5 !py-2.5 whitespace-nowrap`}>
-                    Ngày hạch toán
+                    Ngày thực hiện giao dịch
                   </th>
                   <th scope="col" className={`${DATA_TABLE_TH_CLASS} !px-2.5 !py-2.5 !whitespace-normal`}>
                     Loại bút toán & Lý do
@@ -1662,11 +1662,16 @@ export function VendorFinanceDetailView({
                         </div>
                       </td>
 
-                      <td data-label="Ngày hạch toán" className={`${DATA_TABLE_TD_CLASS} !px-2.5 !py-2.5`}>
+                      <td data-label="Ngày thực hiện giao dịch" className={`${DATA_TABLE_TD_CLASS} !px-2.5 !py-2.5`}>
                         <div className="space-y-0.5 text-xs">
                           <p className="font-mono font-medium text-foreground">
                             {formatVietnamDateLabel(entry.effective_date)}
                           </p>
+                          {entry.period_label || entry.period_code ? (
+                            <p className="text-[11px] font-medium text-primary">
+                              Kỳ: {entry.period_label ?? entry.period_code}
+                            </p>
+                          ) : null}
                           <p className="text-muted">{formatTimestampVi(entry.created_at)}</p>
                         </div>
                       </td>
@@ -2213,7 +2218,7 @@ export function VendorFinanceDetailView({
                       Chứng từ sổ ứng
                     </th>
                     <th scope="col" className={DATA_TABLE_TH_CLASS}>
-                      Ngày hạch toán
+                      Ngày thực hiện giao dịch
                     </th>
                     <th scope="col" className={DATA_TABLE_TH_CLASS}>
                       Loại giao dịch & Lý do
@@ -2253,7 +2258,7 @@ export function VendorFinanceDetailView({
                           </div>
                         </td>
 
-                        <td data-label="Ngày hạch toán" className={DATA_TABLE_TD_CLASS}>
+                        <td data-label="Ngày thực hiện giao dịch" className={DATA_TABLE_TD_CLASS}>
                           <div className="space-y-0.5 text-xs">
                             <p className="font-mono font-medium text-foreground">
                               {formatVietnamDateLabel(movement.effective_date)}
@@ -2393,6 +2398,7 @@ export function VendorFinanceDetailView({
           vendorDisplayName={vendor.display_name}
           vendorActive={vendor.active}
           recordableProjects={recordableProjectsForVendor}
+          accountingPeriods={contextData?.periods ?? []}
           subLedgers={subLedgers}
           currentSharedAdvanceMinor={sharedAdvanceBalanceMinor}
           canApplyVendorAdvance={allowedActions?.can_apply_vendor_advance === true}

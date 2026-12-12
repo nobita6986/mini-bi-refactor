@@ -11,12 +11,14 @@ import {
   computeClassifySubLedgerFingerprint,
   computeCloseAccountingPeriodFingerprint,
   computeCreateAccountingPeriodFingerprint,
+  computeDeleteAccountingPeriodFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntryFingerprint,
   computeRecordPaymentWithOffsetFingerprint,
   computeRecordVendorRefundFingerprint,
   computeReopenAccountingPeriodFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
+  computeUpdateAccountingPeriodFingerprint,
   computeUpdatePartnerTaxTypeFingerprint,
   decodeSharedAdvanceMovementsCursor,
   decodeVendorEntriesCursor,
@@ -29,6 +31,7 @@ import {
   parseCloseAccountingPeriodBody,
   parseCreateAccountingPeriodBody,
   parseCreateVendorReconciliationBody,
+  parseDeleteAccountingPeriodBody,
   parseEndGlobalRoleBody,
   parseEndProjectAccountantBody,
   parseExportVendorFinanceVendorsBody,
@@ -50,7 +53,10 @@ import {
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
   parseSignedMinorAmount,
+  parseUpdateAccountingPeriodBody,
   parseUpdatePartnerTaxTypeBody,
+  projectAccountingPeriod,
+  projectAccountingPeriodDeleteMutation,
   projectActorContextOptions,
   projectApplySharedAdvanceOffsetMutation,
   projectClassifySubLedgerMutation,
@@ -73,6 +79,7 @@ const ENTRY_ID = "22222222-2222-4222-8222-222222222222";
 const BATCH_ID = "33333333-3333-4333-8333-333333333333";
 const REC_ID = "44444444-4444-4444-8444-444444444444";
 const ACC_A = "55555555-5555-4555-8555-555555555555";
+const PERIOD_ID = "66666666-6666-4666-8666-666666666666";
 const SHA_OK = "a".repeat(64);
 
 function makeCanonicalEntry(overrides = {}) {
@@ -190,10 +197,11 @@ test("checkForbiddenVendorFinanceClientFields rejects client authority & server-
   }
 });
 
-test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEASONAL|OFFICIAL), normal entry enum, positive integer strings, real date, reason & idempotency match", () => {
+test("parseRecordVendorFinanceEntryBody enforces project_id, period_id, contract_type (SEASONAL|OFFICIAL), normal entry enum, positive integer strings, real date, reason & idempotency match", () => {
   const ok = parseRecordVendorFinanceEntryBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "PAYMENT_RECORDED",
       amount_minor: "25000000",
@@ -205,13 +213,30 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
   );
   assert.equal(ok.ok, true);
   assert.equal(ok.value.project_id, "PRJ_NORTH");
+  assert.equal(ok.value.period_id, PERIOD_ID);
   assert.equal(ok.value.contract_type, "SEASONAL");
   assert.equal(ok.value.reason, "Thanh toán đợt 1");
   assert.equal(ok.value.idempotency_key, IDEM_1);
 
+  // Missing period_id -> rejected with FINANCE_PERIOD_REQUIRED
+  const missingPeriod = parseRecordVendorFinanceEntryBody(
+    {
+      project_id: "PRJ_NORTH",
+      contract_type: "OFFICIAL",
+      entry_type: "PAYMENT_RECORDED",
+      amount_minor: "25000000",
+      effective_date: "2026-10-24",
+      reason: "Thiếu kỳ công nợ",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.deepEqual(missingPeriod, { ok: false, code: "FINANCE_PERIOD_REQUIRED" });
+
   // Missing project_id -> rejected
   const missingProject = parseRecordVendorFinanceEntryBody(
     {
+      period_id: PERIOD_ID,
       contract_type: "OFFICIAL",
       entry_type: "PAYMENT_RECORDED",
       amount_minor: "25000000",
@@ -227,6 +252,7 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
   const unclass = parseRecordVendorFinanceEntryBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "UNCLASSIFIED",
       entry_type: "PAYMENT_RECORDED",
       amount_minor: "25000000",
@@ -243,6 +269,7 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
     const res = parseRecordVendorFinanceEntryBody(
       {
         project_id: "PRJ_NORTH",
+        period_id: PERIOD_ID,
         contract_type: "OFFICIAL",
         entry_type: forbiddenType,
         amount_minor: "1000",
@@ -259,6 +286,7 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
   const badDate = parseRecordVendorFinanceEntryBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "DEBT_RECORDED",
       amount_minor: "1000",
@@ -274,6 +302,7 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
   const mismatch = parseRecordVendorFinanceEntryBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "OFFICIAL",
       entry_type: "DEBT_RECORDED",
       amount_minor: "1000",
@@ -1134,6 +1163,7 @@ test("VFIN-04 shared advance & export parsers, cursors, fingerprints, and projec
   const settleOk = parseRecordPaymentWithOffsetBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "OFFICIAL",
       payment_amount_minor: "6000000",
       offset_amount_minor: "4000000",
@@ -1144,13 +1174,29 @@ test("VFIN-04 shared advance & export parsers, cursors, fingerprints, and projec
     IDEM_1,
   );
   assert.equal(settleOk.ok, true);
+  assert.equal(settleOk.value.period_id, PERIOD_ID);
   assert.equal(settleOk.value.payment_amount_minor, "6000000");
   assert.equal(settleOk.value.offset_amount_minor, "4000000");
   assert.equal(settleOk.value.reason, "Thanh toán 6tr + khấu trừ 4tr");
 
+  const settleMissingPeriod = parseRecordPaymentWithOffsetBody(
+    {
+      project_id: "PRJ_NORTH",
+      contract_type: "OFFICIAL",
+      payment_amount_minor: "6000000",
+      offset_amount_minor: "4000000",
+      effective_date: "2026-10-24",
+      reason: "Thiếu kỳ công nợ",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.deepEqual(settleMissingPeriod, { ok: false, code: "FINANCE_PERIOD_REQUIRED" });
+
   const settleZeroPay = parseRecordPaymentWithOffsetBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "OFFICIAL",
       payment_amount_minor: "0",
       offset_amount_minor: "4000000",
@@ -1165,6 +1211,7 @@ test("VFIN-04 shared advance & export parsers, cursors, fingerprints, and projec
   const settleOverflowSum = parseRecordPaymentWithOffsetBody(
     {
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "OFFICIAL",
       payment_amount_minor: PG_BIGINT_MAX.toString(),
       offset_amount_minor: "1",
@@ -1234,6 +1281,8 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     "FINANCE_PERIOD_VERSION_CONFLICT",
     "FINANCE_PERIOD_ALREADY_CLOSED",
     "FINANCE_PERIOD_ALREADY_OPEN",
+    "FINANCE_PERIOD_NOT_EMPTY",
+    "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES",
   ]) {
     assert.equal(vendorFinanceHttpStatusForError(conflictCode), 409);
   }
@@ -1253,6 +1302,18 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     { ok: false, code: "FINANCE_PERIOD_QUERY_INVALID" },
   );
 
+  const periodWithoutCode = parseCreateAccountingPeriodBody(
+    {
+      label: "Tháng 12/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(periodWithoutCode.ok, true);
+  assert.equal(periodWithoutCode.value.period_code, null);
+
   const periodOk = parseCreateAccountingPeriodBody(
     {
       period_code: "2026-12",
@@ -1264,7 +1325,120 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     IDEM_1,
   );
   assert.equal(periodOk.ok, true);
+  assert.equal(periodOk.value.period_code, null);
+  assert.equal(
+    computeCreateAccountingPeriodFingerprint(periodWithoutCode.value),
+    computeCreateAccountingPeriodFingerprint(periodOk.value),
+  );
   assert.match(computeCreateAccountingPeriodFingerprint(periodOk.value), /^[0-9a-f]{64}$/);
+
+  const updateOk = parseUpdateAccountingPeriodBody(
+    {
+      expected_version: 2,
+      label: "Kỳ nửa đầu T12",
+      start_date: "2026-12-01",
+      end_date: "2026-12-15",
+      reason: "  Chia kỳ  ",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(updateOk.ok, true);
+  assert.equal(updateOk.value.reason, "Chia kỳ");
+  assert.match(
+    computeUpdateAccountingPeriodFingerprint({
+      period_id: ENTRY_ID,
+      expected_version: 2,
+      label: updateOk.value.label,
+      start_date: updateOk.value.start_date,
+      end_date: updateOk.value.end_date,
+      reason: updateOk.value.reason,
+    }),
+    /^[0-9a-f]{64}$/,
+  );
+  assert.deepEqual(
+    parseUpdateAccountingPeriodBody(
+      {
+        expected_version: 0,
+        label: "Bad version",
+        start_date: "2026-12-01",
+        end_date: "2026-12-15",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "FINANCE_PERIOD_INVALID" },
+  );
+  assert.deepEqual(
+    parseUpdateAccountingPeriodBody(
+      {
+        expected_version: 1,
+        label: "Bad dates",
+        start_date: "2026-12-15",
+        end_date: "2026-12-01",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+
+  const deleteOk = parseDeleteAccountingPeriodBody(
+    { expected_version: 3, idempotency_key: IDEM_1 },
+    IDEM_1,
+  );
+  assert.deepEqual(deleteOk, {
+    ok: true,
+    value: { expected_version: 3, reason: null, idempotency_key: IDEM_1 },
+  });
+  assert.match(
+    computeDeleteAccountingPeriodFingerprint({ period_id: ENTRY_ID, expected_version: 3, reason: null }),
+    /^[0-9a-f]{64}$/,
+  );
+  assert.deepEqual(
+    parseDeleteAccountingPeriodBody({ expected_version: 0, idempotency_key: IDEM_1 }, IDEM_1),
+    { ok: false, code: "FINANCE_PERIOD_INVALID" },
+  );
+
+  const baseProjectedPeriod = {
+    period_id: PERIOD_ID,
+    period_code: "2026-12",
+    label: "Kỳ 12/2026",
+    start_date: "2026-12-01",
+    end_date: "2026-12-31",
+    status: "OPEN",
+    closed_at: null,
+    closed_by_display_name: null,
+    close_reason: null,
+    reopened_at: null,
+    reopened_by_display_name: null,
+    reopen_reason: null,
+    version: 1,
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  };
+  const projWithoutCount = projectAccountingPeriod(baseProjectedPeriod);
+  assert.ok(projWithoutCount);
+  assert.equal("entry_count" in projWithoutCount, false);
+  const projWithCount = projectAccountingPeriod({ ...baseProjectedPeriod, entry_count: 3 });
+  assert.equal(projWithCount?.entry_count, 3);
+  assert.equal(projectAccountingPeriod({ ...baseProjectedPeriod, entry_count: -1 }), null);
+
+  assert.deepEqual(
+    projectAccountingPeriodDeleteMutation({
+      deleted_period_id: PERIOD_ID,
+      deleted_period_code: "2026-12",
+      deleted_label: "Kỳ 12/2026",
+      replayed: false,
+    }),
+    {
+      deleted_period_id: PERIOD_ID,
+      deleted_period_code: "2026-12",
+      deleted_label: "Kỳ 12/2026",
+      replayed: false,
+    },
+  );
+  assert.equal(projectAccountingPeriodDeleteMutation({ deleted_period_id: PERIOD_ID }), null);
 
   assert.deepEqual(
     parseCreateAccountingPeriodBody(
@@ -1310,6 +1484,7 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     {
       partner_kind: "COLLABORATOR",
       project_id: "PRJ_NORTH",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "DEBT_RECORDED",
       amount_minor: "500000",
@@ -1323,6 +1498,7 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
   );
   assert.equal(debtWithDue.ok, true);
   assert.equal(debtWithDue.value.partner_kind, "COLLABORATOR");
+  assert.equal(debtWithDue.value.period_id, PERIOD_ID);
   assert.equal(debtWithDue.value.due_date, "2026-11-25");
   assert.equal(debtWithDue.value.reference_document_no, "HD-CTV-01");
 
@@ -1330,6 +1506,7 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     parseRecordVendorFinanceEntryBody(
       {
         project_id: "PRJ_NORTH",
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: "PAYMENT_RECORDED",
         amount_minor: "500000",
@@ -1347,6 +1524,7 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     parseRecordVendorFinanceEntryBody(
       {
         project_id: "PRJ_NORTH",
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: "DEBT_RECORDED",
         amount_minor: "500000",

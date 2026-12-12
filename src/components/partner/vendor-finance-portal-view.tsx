@@ -1270,7 +1270,7 @@ export function VendorFinancePortalView({
                     <thead className="sticky top-0 z-10 border-b border-border bg-surface-muted text-xs uppercase text-muted">
                       <tr>
                         <th scope="col" className="px-3 py-3">
-                          Ngày hạch toán
+                          Ngày thực hiện giao dịch
                         </th>
                         <th scope="col" className="px-3 py-3">
                           Số phiếu
@@ -1310,7 +1310,7 @@ export function VendorFinancePortalView({
                             className="border-b border-border/70 last:border-0 hover:bg-surface-hover"
                           >
                             <td
-                              data-label="Ngày hạch toán"
+                              data-label="Ngày thực hiện giao dịch"
                               className="px-3 py-3 font-mono text-xs"
                             >
                               {formatPartnerDateVi(item.effective_date)}

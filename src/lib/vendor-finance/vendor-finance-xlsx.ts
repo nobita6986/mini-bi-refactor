@@ -36,7 +36,7 @@ export const VENDOR_FINANCE_EXPORT_COLUMNS = [
   { key: "overdue_alert_label", header: "Cảnh báo quá hạn", width: 18 },
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
-  { key: "last_effective_date", header: "Ngày hạch toán gần nhất", width: 24 },
+  { key: "last_effective_date", header: "Ngày thực hiện giao dịch gần nhất", width: 28 },
 ] as const;
 
 export const VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS = [
@@ -52,7 +52,7 @@ export const VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS = [
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "entry_count", header: "Số bút toán", width: 14 },
-  { key: "last_effective_date", header: "Ngày hạch toán gần nhất", width: 24 },
+  { key: "last_effective_date", header: "Ngày thực hiện giao dịch gần nhất", width: 28 },
 ] as const;
 
 export const VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS = [

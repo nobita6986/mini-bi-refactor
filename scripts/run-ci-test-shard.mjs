@@ -279,6 +279,8 @@ const PGLITE_TEST_WEIGHTS = {
   "test:crm-v1-phase4-unit": 2,
   "test:crm-v1-hotfix2-unit": 1,
   "test:bi-home-unit": 1,
+  "test:vfin-bulk-import": 2,
+  "test:vfin-bulk-import-db": 20,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 158.5,

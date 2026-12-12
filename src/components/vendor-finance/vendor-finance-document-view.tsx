@@ -226,9 +226,15 @@ export function VendorFinanceDocumentView({
               <dd className="font-mono font-bold text-foreground">{entry.document_no}</dd>
               <dt className="text-muted">Thứ tự sổ chi tiết:</dt>
               <dd className="font-mono text-foreground">#{entry.vendor_sequence}</dd>
-              <dt className="text-muted">Ngày hạch toán:</dt>
+              <dt className="text-muted">Ngày thực hiện giao dịch:</dt>
               <dd className="font-mono font-medium text-foreground">
                 {formatVietnamDateLabel(entry.effective_date)}
+              </dd>
+              <dt className="text-muted">Kỳ công nợ:</dt>
+              <dd className="font-medium text-foreground">
+                {entry.period_label
+                  ? `${entry.period_label}${entry.period_code ? ` (${entry.period_code})` : ""}`
+                  : entry.period_code ?? "Không gắn kỳ cố định"}
               </dd>
               {entry.due_date ? (
                 <>

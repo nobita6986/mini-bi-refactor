@@ -13,6 +13,8 @@ const inputClass =
 /** Searchable single-select; only the stable catalog id is committed as a filter. */
 export function CatalogFilterCombobox({
   id, label, allLabel, placeholder, options, value, disabled = false, onChange,
+  includeAllOption = true,
+  hideLabel = false,
   allowClear = false,
   clearLabel = "Xóa lựa chọn",
   dataTestId,
@@ -28,6 +30,8 @@ export function CatalogFilterCombobox({
   value: string;
   disabled?: boolean;
   onChange: (nextValue: string) => void;
+  includeAllOption?: boolean;
+  hideLabel?: boolean;
   allowClear?: boolean;
   clearLabel?: string;
   dataTestId?: string;
@@ -40,8 +44,8 @@ export function CatalogFilterCombobox({
   const [activeIndex, setActiveIndex] = useState(-1);
   const listId = id + "-listbox";
   const entries = useMemo<CatalogFilterOption[]>(
-    () => [{ id: "", label: allLabel }, ...options],
-    [allLabel, options],
+    () => (includeAllOption ? [{ id: "", label: allLabel }, ...options] : [...options]),
+    [allLabel, includeAllOption, options],
   );
   const visible = useMemo(() => filterCatalogSearchOptions(entries, query), [entries, query]);
   const activeId = activeIndex >= 0 && activeIndex < visible.length ? visible[activeIndex].id : undefined;
@@ -68,7 +72,14 @@ export function CatalogFilterCombobox({
         event.preventDefault();
         choose(activeId);
       }
-    } else if (action === "close" || action === "tab") {
+    } else if (action === "close") {
+      if (open) {
+        event.preventDefault();
+        event.stopPropagation?.();
+      }
+      setOpen(false);
+      setActiveIndex(-1);
+    } else if (action === "tab") {
       setOpen(false);
       setActiveIndex(-1);
     }
@@ -76,7 +87,7 @@ export function CatalogFilterCombobox({
 
   return (
     <div className={containerClassName}>
-      <label htmlFor={id} className={labelClassName}>{label}</label>
+      {hideLabel ? null : <label htmlFor={id} className={labelClassName}>{label}</label>}
       <div className="relative flex min-w-0 items-center">
         <input
           id={id}
@@ -118,7 +129,7 @@ export function CatalogFilterCombobox({
       {open ? (
         <ul id={listId} role="listbox" aria-label={label + " — gợi ý"}
           data-testid={dataTestId ? `${dataTestId}-listbox` : undefined}
-          className="absolute top-full z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+          className="absolute top-full z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
           {visible.length === 0 ? (
             <li role="presentation" className="px-3 py-2 text-sm text-muted">Không có kết quả phù hợp</li>
           ) : visible.map((option) => (

@@ -33,6 +33,7 @@ import {
   handleGetVendorFinanceAccountingPeriods,
   handleGetVendorFinanceContext,
   handleGetVendorFinanceEntries,
+  handleGetVendorFinanceEntriesBatchTemplate,
   handleGetVendorFinanceMonthlyReport,
   handleGetVendorFinanceSingleEntry,
   handleGetVendorFinanceVendorDetail,
@@ -44,15 +45,19 @@ import {
   handlePostClassifyVendorSubLedger,
   handlePostCloseAccountingPeriod,
   handlePostCreateAccountingPeriod,
+  handlePostDeleteAccountingPeriod,
   handlePostEndProjectAccountantAdmin,
   handlePostFinalizeVendorFinanceEvidence,
   handlePostFundVendorSharedAdvance,
+  handlePostPreviewVendorFinanceEntriesBatch,
   handlePostRecordVendorPaymentWithOffset,
   handlePostRecordVendorRefund,
+  handlePostRecordVendorFinanceEntriesBatch,
   handlePostReopenAccountingPeriod,
   handlePostReserveVendorFinanceEvidence,
   handlePostReverseVendorFinanceEntry,
   handlePostReverseVendorSharedAdvanceMovement,
+  handlePostUpdateAccountingPeriod,
   handlePostUpdatePartnerTaxType,
   handlePostVendorFinanceEntry,
   handlePostVendorReconciliation,
@@ -81,6 +86,7 @@ const IDEM_1 = "70000000-0000-4000-8000-000000000001";
 const IDEM_2 = "70000000-0000-4000-8000-000000000002";
 const IDEM_3 = "70000000-0000-4000-8000-000000000003";
 const ASGN_ID = "80000000-0000-4000-8000-000000000001";
+const PERIOD_ID = "90000000-0000-4000-8000-000000000001";
 const PROJECT_ID = "PRJ_NORTH";
 
 const VALID_PNG = new Uint8Array([
@@ -141,6 +147,15 @@ const EXPECTED_ROUTE_METHODS = Object.freeze({
   "src/app/api/vendor-finance/entries/[entryId]/reverse/route.ts": {
     POST: "handlePostReverseVendorFinanceEntry",
   },
+  "src/app/api/vendor-finance/entries/batch/route.ts": {
+    POST: "handlePostRecordVendorFinanceEntriesBatch",
+  },
+  "src/app/api/vendor-finance/entries/batch/preview/route.ts": {
+    POST: "handlePostPreviewVendorFinanceEntriesBatch",
+  },
+  "src/app/api/vendor-finance/entries/batch/template/route.ts": {
+    GET: "handleGetVendorFinanceEntriesBatchTemplate",
+  },
   "src/app/api/vendor-finance/periods/route.ts": {
     GET: "handleGetVendorFinanceAccountingPeriods",
     POST: "handlePostCreateAccountingPeriod",
@@ -150,6 +165,12 @@ const EXPECTED_ROUTE_METHODS = Object.freeze({
   },
   "src/app/api/vendor-finance/periods/[periodId]/reopen/route.ts": {
     POST: "handlePostReopenAccountingPeriod",
+  },
+  "src/app/api/vendor-finance/periods/[periodId]/update/route.ts": {
+    POST: "handlePostUpdateAccountingPeriod",
+  },
+  "src/app/api/vendor-finance/periods/[periodId]/delete/route.ts": {
+    POST: "handlePostDeleteAccountingPeriod",
   },
   "src/app/api/vendor-finance/reports/monthly/route.ts": {
     GET: "handleGetVendorFinanceMonthlyReport",
@@ -602,16 +623,63 @@ function makeMockRepository({
           data: {
             period: {
               period_id: BATCH_ID,
-              period_code: input.period_code,
+              period_code: input.start_date.slice(0, 7),
               label: input.label,
               start_date: input.start_date,
               end_date: input.end_date,
               status: "OPEN",
+              entry_count: 0,
               version: 1,
               closed_at: null,
+              closed_by_display_name: null,
+              close_reason: null,
               reopened_at: null,
+              reopened_by_display_name: null,
+              reopen_reason: null,
               last_action_reason: null,
+              created_at: "2026-10-01T00:00:00.000Z",
+              updated_at: "2026-10-01T00:00:00.000Z",
             },
+            replayed: false,
+          },
+        };
+      },
+      async updateAccountingPeriod(input) {
+        calls.push(["updateAccountingPeriod", input]);
+        return {
+          ok: true,
+          data: {
+            period: {
+              period_id: input.period_id,
+              period_code: input.start_date.slice(0, 7),
+              label: input.label,
+              start_date: input.start_date,
+              end_date: input.end_date,
+              status: "OPEN",
+              entry_count: 0,
+              version: input.expected_version + 1,
+              closed_at: null,
+              closed_by_display_name: null,
+              close_reason: null,
+              reopened_at: null,
+              reopened_by_display_name: null,
+              reopen_reason: null,
+              last_action_reason: input.reason,
+              created_at: "2026-10-01T00:00:00.000Z",
+              updated_at: "2026-10-02T00:00:00.000Z",
+            },
+            replayed: false,
+          },
+        };
+      },
+      async deleteAccountingPeriod(input) {
+        calls.push(["deleteAccountingPeriod", input]);
+        return {
+          ok: true,
+          data: {
+            deleted_period_id: input.period_id,
+            deleted_period_code: "2026-10",
+            deleted_label: "Tháng 10/2026",
             replayed: false,
           },
         };
@@ -1458,6 +1526,8 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handlePostCreateAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
       handlePostCloseAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/close`, { method: "POST", body: untouchedBody(), duplex: "half" }), BATCH_ID, disabledFlag, bombDeps),
       handlePostReopenAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/reopen`, { method: "POST", body: untouchedBody(), duplex: "half" }), BATCH_ID, disabledFlag, bombDeps),
+      handlePostUpdateAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/update`, { method: "POST", body: untouchedBody(), duplex: "half" }), BATCH_ID, disabledFlag, bombDeps),
+      handlePostDeleteAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/delete`, { method: "POST", body: untouchedBody(), duplex: "half" }), BATCH_ID, disabledFlag, bombDeps),
       handleGetVendorFinanceMonthlyReport(new Request(`${ORIGIN}/api/vendor-finance/reports/monthly?month=2026-10`), disabledFlag, bombDeps),
       handleGetExportVendorFinanceMonthlyReport(new Request(`${ORIGIN}/api/vendor-finance/reports/monthly/export?month=2026-10`), disabledFlag, bombDeps),
       handleGetProjectAccountantsAdmin(new Request(`${ORIGIN}/api/vendor-finance/admin/project-accountants`), disabledFlag, bombDeps),
@@ -1466,9 +1536,12 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handlePostReserveVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/reserve`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
       handlePostFinalizeVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/${EV_ID_1}/finalize`, { method: "POST", body: untouchedBody(), duplex: "half" }), EV_ID_1, disabledFlag, bombDeps),
       handleGetDownloadVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/${EV_ID_1}/download`), EV_ID_1, disabledFlag, bombDeps),
+      handlePostPreviewVendorFinanceEntriesBatch(new Request(`${ORIGIN}/api/vendor-finance/entries/batch/preview`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
+      handlePostRecordVendorFinanceEntriesBatch(new Request(`${ORIGIN}/api/vendor-finance/entries/batch`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
+      handleGetVendorFinanceEntriesBatchTemplate(new Request(`${ORIGIN}/api/vendor-finance/entries/batch/template`), disabledFlag, bombDeps),
     ]);
 
-    assert.equal(responses.length, 30);
+    assert.equal(responses.length, 35);
     for (const res of responses) {
       assert.equal(res.status, 404);
       assert.equal(res.headers.get("cache-control"), "private, no-store");
@@ -1608,6 +1681,7 @@ test("HTTP VFIN-02 4-role authorization matrix: Full Admin, Project Accountant, 
       headers: SAME_ORIGIN_POST_HEADERS,
       body: JSON.stringify({
         project_id: PROJECT_ID,
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: "DEBT_RECORDED",
         amount_minor: "15000000",
@@ -2109,6 +2183,7 @@ test("evidence lifecycle: invalid upload does NOT roll back money entry, cleans 
         headers: SAME_ORIGIN_POST_HEADERS,
         body: JSON.stringify({
           project_id: PROJECT_ID,
+          period_id: PERIOD_ID,
           contract_type: "SEASONAL",
           entry_type: "PAYMENT_RECORDED",
           amount_minor: "5000000",
@@ -2436,6 +2511,7 @@ test("createVendorFinanceRepository maps known VFIN-01 & VFIN-02 SQL tokens & fa
     auth_subject: AUTH_ID,
     app_user_id: APP_ID,
     project_id: PROJECT_ID,
+    period_id: PERIOD_ID,
     contract_type: "SEASONAL",
     vendor_id: "VND_INACTIVE",
     entry_type: "DEBT_RECORDED",
@@ -2841,7 +2917,7 @@ test("VFIN-04 XLSX export builder & route: 8 canonical columns, exact BigInt tex
     "Cảnh báo quá hạn",
     "Nợ quá hạn (VND)",
     "Số khoản quá hạn",
-    "Ngày hạch toán gần nhất",
+    "Ngày thực hiện giao dịch gần nhất",
   ]);
 
   // Row 2: Formula neutralized & BigInt preserved as exact string without precision loss
@@ -2920,6 +2996,7 @@ test("VFIN-05 handlePostRecordVendorPaymentWithOffset: atomic combined payment +
 
   const validBody = {
     project_id: PROJECT_ID,
+    period_id: PERIOD_ID,
     contract_type: "SEASONAL",
     payment_amount_minor: "6000000",
     offset_amount_minor: "4000000",
@@ -3860,6 +3937,105 @@ test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 co
   assert.equal(createDeniedRes.status, 403);
   assert.deepEqual(await createDeniedRes.json(), { ok: false, code: "VENDOR_FINANCE_ADMIN_DENIED" });
 
+  // Project-scoped accountant cannot update or delete periods -> 403 VENDOR_FINANCE_ADMIN_DENIED
+  const updateDeniedRes = await handlePostUpdateAccountingPeriod(
+    new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/update`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        expected_version: 1,
+        label: "Đổi tên",
+        start_date: "2026-12-01",
+        end_date: "2026-12-31",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    BATCH_ID,
+    "true",
+    scopedDeps,
+  );
+  assert.equal(updateDeniedRes.status, 403);
+  assert.deepEqual(await updateDeniedRes.json(), { ok: false, code: "VENDOR_FINANCE_ADMIN_DENIED" });
+
+  const deleteDeniedRes = await handlePostDeleteAccountingPeriod(
+    new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/delete`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        expected_version: 1,
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    BATCH_ID,
+    "true",
+    scopedDeps,
+  );
+  assert.equal(deleteDeniedRes.status, 403);
+  assert.deepEqual(await deleteDeniedRes.json(), { ok: false, code: "VENDOR_FINANCE_ADMIN_DENIED" });
+
+  // Full Admin succeeds creating (without period_code), updating, and deleting empty periods
+  const okPeriodRepo = makeMockRepository();
+  const okPeriodDeps = {
+    resolveSession: async () => makeSession(),
+    repository: okPeriodRepo.repository,
+  };
+  const createOkRes = await handlePostCreateAccountingPeriod(
+    new Request(`${ORIGIN}/api/vendor-finance/periods`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        label: "Tháng 12/2026",
+        start_date: "2026-12-01",
+        end_date: "2026-12-31",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    "true",
+    okPeriodDeps,
+  );
+  assert.equal(createOkRes.status, 201);
+  const createOkJson = await createOkRes.json();
+  assert.equal(createOkJson.data.period.period_code, "2026-12");
+
+  const updateOkRes = await handlePostUpdateAccountingPeriod(
+    new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/update`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        expected_version: 1,
+        label: "Nửa đầu T12/2026",
+        start_date: "2026-12-01",
+        end_date: "2026-12-15",
+        reason: "Chia kỳ",
+        idempotency_key: IDEM_2,
+      }),
+    }),
+    BATCH_ID,
+    "true",
+    okPeriodDeps,
+  );
+  assert.equal(updateOkRes.status, 200);
+  const updateOkJson = await updateOkRes.json();
+  assert.equal(updateOkJson.data.period.label, "Nửa đầu T12/2026");
+
+  const deleteOkRes = await handlePostDeleteAccountingPeriod(
+    new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/delete`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        expected_version: 2,
+        reason: "Xóa kỳ rỗng",
+        idempotency_key: IDEM_3,
+      }),
+    }),
+    BATCH_ID,
+    "true",
+    okPeriodDeps,
+  );
+  assert.equal(deleteOkRes.status, 200);
+  const deleteOkJson = await deleteOkRes.json();
+  assert.equal(deleteOkJson.data.deleted_period_id, BATCH_ID);
+
   // ALL-scoped accounting manager / Full Admin succeeds and maps 409 conflicts cleanly
   const conflictRepo = makeMockRepository();
   const conflictDeps = {
@@ -3868,6 +4044,12 @@ test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 co
       ...conflictRepo.repository,
       async createAccountingPeriod() {
         return { ok: false, code: "FINANCE_PERIOD_OVERLAP" };
+      },
+      async updateAccountingPeriod() {
+        return { ok: false, code: "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES" };
+      },
+      async deleteAccountingPeriod() {
+        return { ok: false, code: "FINANCE_PERIOD_NOT_EMPTY" };
       },
       async closeAccountingPeriod() {
         return { ok: false, code: "FINANCE_PERIOD_VERSION_CONFLICT" };
@@ -3894,6 +4076,38 @@ test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 co
           idempotency_key: IDEM_1,
         }),
       }),
+      "true",
+      conflictDeps,
+    )).status,
+    409,
+  );
+  assert.equal(
+    (await handlePostUpdateAccountingPeriod(
+      new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/update`, {
+        method: "POST",
+        headers: SAME_ORIGIN_POST_HEADERS,
+        body: JSON.stringify({
+          expected_version: 1,
+          label: "Đổi khoảng ngày",
+          start_date: "2026-12-01",
+          end_date: "2026-12-15",
+          idempotency_key: IDEM_1,
+        }),
+      }),
+      BATCH_ID,
+      "true",
+      conflictDeps,
+    )).status,
+    409,
+  );
+  assert.equal(
+    (await handlePostDeleteAccountingPeriod(
+      new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/delete`, {
+        method: "POST",
+        headers: SAME_ORIGIN_POST_HEADERS,
+        body: JSON.stringify({ expected_version: 1, idempotency_key: IDEM_1 }),
+      }),
+      BATCH_ID,
       "true",
       conflictDeps,
     )).status,
@@ -3936,6 +4150,7 @@ test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 co
       body: JSON.stringify({
         partner_kind: "COLLABORATOR",
         project_id: PROJECT_ID,
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: "DEBT_RECORDED",
         amount_minor: "1000000",

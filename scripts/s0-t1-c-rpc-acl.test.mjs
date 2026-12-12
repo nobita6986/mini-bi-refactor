@@ -215,6 +215,13 @@ import {
   OFFBOARDING_REPORT_RPC_SIGNATURES,
   BI_UNIVERSAL_HOME_MIGRATION_NAME,
   BI_UNIVERSAL_HOME_RPC_SIGNATURES,
+  VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME,
+  VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES,
+  VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME,
+  VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES,
+  VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES,
+  VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME,
+  VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
   WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME,
   WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES,
   migrationChecksum,
@@ -1318,6 +1325,15 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)
           ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES
           : []),
+        ...(names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)
+          ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES
+          : []),
+        ...(names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME)
+          ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES
+          : []),
+        ...(names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)
+          ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES
+          : []),
         ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
           ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
           : []),
@@ -1333,6 +1349,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       const financeV2UatFixApplied = names.includes(FINANCE_V2_UAT_FIX_MIGRATION_NAME);
       const eliminateDuplicateCccdApplied = names.includes(ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME);
       const crmPhase4DispatchApplied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
+      const vendorFinanceExplicitPeriodApplied = names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
           PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
@@ -1347,7 +1364,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (eliminateDuplicateCccdApplied &&
             ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (crmPhase4DispatchApplied &&
-            CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (vendorFinanceExplicitPeriodApplied &&
+            VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1488,6 +1507,15 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)
             ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES
             : []),
+          ...(names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)
+            ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES
+            : []),
+          ...(vendorFinanceExplicitPeriodApplied
+            ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES
+            : []),
+          ...(names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)
+            ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES
+            : []),
           ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
             ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
             : []),
@@ -1525,6 +1553,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !crmPhase4DispatchApplied ||
               !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !vendorFinanceExplicitPeriodApplied ||
+              !VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -2376,6 +2409,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "HRP tech fixes session verify RPC grants EXECUTE only to service_role",
         );
       }
+      if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
+        const batchMigration = await readFile(
+          path.join(MIGRATION_DIR, VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
+          "utf8",
+        );
+        const batchNormalized = batchMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES) {
+          assert.ok(
+            batchNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Vendor Finance Batch RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            batchNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Vendor Finance Batch RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+
       if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
         const crmMigration = await readFile(
           path.join(MIGRATION_DIR, CRM_V1_FOUNDATION_MIGRATION_NAME),
@@ -3945,6 +4004,212 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             },
             "worker_identity__internal_loan_kpi_eligible must remain strictly internal (0 grants incl. service_role)",
           );
+        }
+
+        if (names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)) {
+          const autoPeriodMigration = await readFile(
+            path.join(MIGRATION_DIR, VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME),
+            "utf8",
+          );
+          const autoPeriodNormalized = autoPeriodMigration
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          assert.ok(
+            autoPeriodNormalized.includes(
+              "revoke all on function public.vendor_finance__internal_next_period_code(date, uuid) from public, anon, authenticated, service_role;",
+            ),
+            "Internal next period code helper revokes all grants",
+          );
+          for (const sig of [
+            "public.finance_create_accounting_period(uuid, uuid, text, text, date, date, uuid, text)",
+            ...VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
+          ]) {
+            assert.ok(
+              autoPeriodNormalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Auto-period RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              autoPeriodNormalized.includes(
+                `grant execute on function ${sig.toLowerCase()} to service_role;`,
+              ),
+              `Auto-period RPC ${sig} grants EXECUTE only to service_role`,
+            );
+          }
+          for (const fnName of [
+            "finance_create_accounting_period",
+            "finance_update_accounting_period",
+            "finance_delete_accounting_period",
+          ]) {
+            const { rows: overloadRows } = await client.query(
+              `select p.proname
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public'
+                  and p.proname = $1`,
+              [fnName],
+            );
+            assert.equal(
+              overloadRows.length,
+              1,
+              `zero PGRST203 overloads allowed on public.${fnName}`,
+            );
+          }
+        }
+
+        if (names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME)) {
+          const explicitPeriodMigration = await readFile(
+            path.join(MIGRATION_DIR, VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME),
+            "utf8",
+          );
+          const explicitPeriodNormalized = explicitPeriodMigration
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          assert.ok(
+            explicitPeriodNormalized.includes(
+              "revoke all on function public.vendor_finance__internal_assert_target_period_open(uuid, date) from public, anon, authenticated, service_role;",
+            ),
+            "Explicit period internal helper revokes all grants",
+          );
+          for (const sig of VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES) {
+            assert.ok(
+              explicitPeriodNormalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Explicit period RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              explicitPeriodNormalized.includes(
+                `grant execute on function ${sig.toLowerCase()} to service_role;`,
+              ),
+              `Explicit period RPC ${sig} grants EXECUTE only to service_role`,
+            );
+          }
+          for (const fnName of [
+            "vendor_finance_record_entry",
+            "vendor_finance_record_payment_with_offset",
+            "vendor_finance_apply_shared_advance_offset",
+            "vendor_finance_reverse_entry",
+            "vendor_finance_list_vendor_entries",
+            "vendor_finance_get_monthly_report",
+            "vendor_finance_preview_entries_batch",
+            "vendor_finance_record_entries_batch",
+          ]) {
+            const { rows: overloadRows } = await client.query(
+              `select p.proname
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public'
+                  and p.proname = $1`,
+              [fnName],
+            );
+            assert.equal(
+              overloadRows.length,
+              1,
+              `zero PGRST203 overloads allowed on public.${fnName}`,
+            );
+          }
+        }
+
+        if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
+          for (const spec of [
+            {
+              sig: "public.vendor_finance_preview_entries_batch(uuid, uuid, jsonb)",
+              vol: "s",
+            },
+            {
+              sig: "public.vendor_finance_record_entries_batch(uuid, uuid, jsonb, text, uuid, text)",
+              vol: "v",
+            },
+          ]) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      p.provolatile::text as vol,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                      exists (
+                        select 1
+                          from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                         where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+                      ) as public_acl_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [spec.sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                vol: spec.vol,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+                public_acl_exec: false,
+              },
+              `${spec.sig} must enforce SECURITY DEFINER, search_path, BYPASSRLS owner, volatility=${spec.vol}, and service_role-only EXECUTE`,
+            );
+          }
+
+          for (const fnName of [
+            "vendor_finance_preview_entries_batch",
+            "vendor_finance_record_entries_batch",
+          ]) {
+            const { rows: overloadRows } = await client.query(
+              `select p.proname
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public'
+                  and p.proname = $1`,
+              [fnName],
+            );
+            assert.equal(
+              overloadRows.length,
+              1,
+              `zero PGRST203 overloads allowed on public.${fnName}`,
+            );
+          }
+
+          for (const role of ["anon", "authenticated"]) {
+            await client.query(`set role ${role}`);
+            try {
+              await assert.rejects(
+                client.query(
+                  "select public.vendor_finance_preview_entries_batch($1::uuid, $2::uuid, '[]'::jsonb)",
+                  ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+                ),
+                (error) => error?.code === "42501",
+                `${role} must be denied EXECUTE on vendor_finance_preview_entries_batch`,
+              );
+              await assert.rejects(
+                client.query(
+                  "select public.vendor_finance_record_entries_batch($1::uuid, $2::uuid, '[]'::jsonb, 'test', $3::uuid, $4)",
+                  [
+                    "00000000-0000-4000-8000-000000000001",
+                    "00000000-0000-4000-8000-000000000002",
+                    "00000000-0000-4000-8000-000000000003",
+                    "0".repeat(64),
+                  ],
+                ),
+                (error) => error?.code === "42501",
+                `${role} must be denied EXECUTE on vendor_finance_record_entries_batch`,
+              );
+            } finally {
+              await client.query("reset role");
+            }
+          }
         }
 
         // CRM V1 Foundation, Phase 2, Phase 3 & Phase 4 strict security boundary: FORCE-RLS 0-grant tables,

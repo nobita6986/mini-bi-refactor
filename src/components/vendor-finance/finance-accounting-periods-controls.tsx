@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { Calendar, Lock, LockOpen, Plus } from "lucide-react";
+import { Calendar, Lock, LockOpen, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
@@ -19,11 +19,16 @@ import {
   buildCloseAccountingPeriodUrl,
   buildCreateAccountingPeriodRequest,
   buildCreateAccountingPeriodUrl,
+  buildDeleteAccountingPeriodRequest,
+  buildDeleteAccountingPeriodUrl,
   buildReopenAccountingPeriodRequest,
   buildReopenAccountingPeriodUrl,
+  buildUpdateAccountingPeriodRequest,
+  buildUpdateAccountingPeriodUrl,
   classifyVendorFinanceError,
   createClientIdempotencyKey,
   formatVietnamDateLabel,
+  parseAccountingPeriodDeleteEnvelope,
   parseAccountingPeriodMutationEnvelope,
   parseAccountingPeriodsEnvelope,
 } from "@/lib/vendor-finance/ui-model";
@@ -127,7 +132,7 @@ export function FinancePeriodFilterControls({
           {allowMonthOption ? <option value="month">Theo tháng</option> : null}
           {periods.map((p) => (
             <option key={p.period_id} value={`period:${p.period_id}`}>
-              {p.label} ({p.period_code}) · {p.status === "CLOSED" ? "Đã khóa" : "Đang mở"}
+              {p.label} ({formatVietnamDateLabel(p.start_date)} – {formatVietnamDateLabel(p.end_date)}) · {p.status === "CLOSED" ? "Đã khóa" : "Đang mở"}
             </option>
           ))}
           <option value="custom">Tùy chọn khoảng ngày</option>
@@ -239,8 +244,8 @@ export function FinanceAccountingPeriodManagerDialog({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [periodCode, setPeriodCode] = useState(currentMonth.month);
   const [label, setLabel] = useState(`Kỳ ${currentMonth.month.slice(5, 7)}/${currentMonth.month.slice(0, 4)}`);
+  const [labelManuallyEdited, setLabelManuallyEdited] = useState(false);
   const [startDate, setStartDate] = useState(currentMonth.start_date);
   const [endDate, setEndDate] = useState(currentMonth.end_date);
   const [createKey, setCreateKey] = useState(() => createClientIdempotencyKey());
@@ -248,8 +253,16 @@ export function FinanceAccountingPeriodManagerDialog({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [pendingAction, setPendingAction] = useState<{
-    mode: "close" | "reopen";
+    mode: "close" | "reopen" | "delete";
     period: FinanceAccountingPeriod;
+    reason: string;
+    idempotencyKey: string;
+  } | null>(null);
+  const [editingPeriod, setEditingPeriod] = useState<{
+    period: FinanceAccountingPeriod;
+    label: string;
+    startDate: string;
+    endDate: string;
     reason: string;
     idempotencyKey: string;
   } | null>(null);
@@ -310,7 +323,6 @@ export function FinanceAccountingPeriodManagerDialog({
     event.preventDefault();
     setActionError(null);
     const built = buildCreateAccountingPeriodRequest({
-      period_code: periodCode,
       label,
       start_date: startDate,
       end_date: endDate,
@@ -364,6 +376,56 @@ export function FinanceAccountingPeriodManagerDialog({
     setActionError(null);
 
     const { mode, period, reason, idempotencyKey } = pendingAction;
+    if (mode === "delete") {
+      const built = buildDeleteAccountingPeriodRequest({
+        expected_version: period.version,
+        reason,
+        idempotency_key: idempotencyKey,
+      });
+      if (!built.ok) {
+        setActionError(built.message);
+        return;
+      }
+      setMutatingPeriodId(period.period_id);
+      try {
+        const res = await fetch(buildDeleteAccountingPeriodUrl(period.period_id), {
+          method: "POST",
+          headers: built.request.headers,
+          body: JSON.stringify(built.request.body),
+        });
+        const json: unknown = await res.json().catch(() => null);
+        if (!res.ok) {
+          const classified = classifyVendorFinanceError(json, res.status);
+          if (classified.shouldRotateIdempotencyKey) {
+            setPendingAction((cur) =>
+              cur ? { ...cur, idempotencyKey: createClientIdempotencyKey() } : null,
+            );
+          }
+          setActionError(classified.message);
+          setMutatingPeriodId(null);
+          return;
+        }
+        const parsed = parseAccountingPeriodDeleteEnvelope(json);
+        if (!parsed) {
+          setActionError("Phản hồi xóa kỳ công nợ không hợp lệ.");
+          setMutatingPeriodId(null);
+          return;
+        }
+        setMutatingPeriodId(null);
+        setPendingAction(null);
+        notify.success({
+          title: `Đã xóa kỳ rỗng ${parsed.deleted_label}`,
+          description: `Mã kỳ hệ thống đã thu hồi: ${parsed.deleted_period_code}`,
+        });
+        setReloadNonce((n) => n + 1);
+        onPeriodsChanged();
+      } catch {
+        setActionError("Mất kết nối mạng khi xóa kỳ công nợ.");
+        setMutatingPeriodId(null);
+      }
+      return;
+    }
+
     const built =
       mode === "close"
         ? buildCloseAccountingPeriodRequest({
@@ -426,6 +488,65 @@ export function FinanceAccountingPeriodManagerDialog({
     }
   };
 
+  const handleConfirmPeriodEdit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editingPeriod) return;
+    setActionError(null);
+
+    const { period, label: editLabel, startDate: editStart, endDate: editEnd, reason, idempotencyKey } =
+      editingPeriod;
+    const built = buildUpdateAccountingPeriodRequest({
+      expected_version: period.version,
+      label: editLabel,
+      start_date: editStart,
+      end_date: editEnd,
+      reason,
+      idempotency_key: idempotencyKey,
+    });
+    if (!built.ok) {
+      setActionError(built.message);
+      return;
+    }
+
+    setMutatingPeriodId(period.period_id);
+    try {
+      const res = await fetch(buildUpdateAccountingPeriodUrl(period.period_id), {
+        method: "POST",
+        headers: built.request.headers,
+        body: JSON.stringify(built.request.body),
+      });
+      const json: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const classified = classifyVendorFinanceError(json, res.status);
+        if (classified.shouldRotateIdempotencyKey) {
+          setEditingPeriod((cur) =>
+            cur ? { ...cur, idempotencyKey: createClientIdempotencyKey() } : null,
+          );
+        }
+        setActionError(classified.message);
+        setMutatingPeriodId(null);
+        return;
+      }
+      const parsed = parseAccountingPeriodMutationEnvelope(json);
+      if (!parsed) {
+        setActionError("Phản hồi cập nhật kỳ công nợ không hợp lệ.");
+        setMutatingPeriodId(null);
+        return;
+      }
+      setMutatingPeriodId(null);
+      setEditingPeriod(null);
+      notify.success({
+        title: `Đã cập nhật kỳ ${parsed.period.label}`,
+        description: `${parsed.period.period_code} (${formatVietnamDateLabel(parsed.period.start_date)} – ${formatVietnamDateLabel(parsed.period.end_date)})`,
+      });
+      setReloadNonce((n) => n + 1);
+      onPeriodsChanged();
+    } catch {
+      setActionError("Mất kết nối mạng khi cập nhật kỳ công nợ.");
+      setMutatingPeriodId(null);
+    }
+  };
+
   return (
     <FormDialog
       open={open}
@@ -433,13 +554,14 @@ export function FinanceAccountingPeriodManagerDialog({
         if (creating || mutatingPeriodId) return;
         if (!next) {
           setPendingAction(null);
+          setEditingPeriod(null);
           setActionError(null);
         }
         onOpenChange(next);
       }}
       closeDisabled={creating || mutatingPeriodId !== null}
       title="Quản lý kỳ công nợ toàn hệ thống"
-      description="Chỉ Quản trị viên toàn quyền (Full Admin) mới được tạo kỳ công nợ mới, khóa sổ hoặc mở lại kỳ đã khóa (bắt buộc nêu lý do khi mở lại). Khi một kỳ đã khóa, mọi bút toán mới hoặc hoàn tác có Ngày hạch toán nằm trong kỳ sẽ bị chặn."
+      description="Chỉ Quản trị viên toàn quyền (Full Admin) mới được tạo, chỉnh sửa, xóa kỳ rỗng, khóa sổ hoặc mở lại kỳ công nợ. Mỗi khoảng ngày chỉ thuộc 1 kỳ duy nhất (có thể chia 1 tháng thành nhiều kỳ nối tiếp không chồng lấn)."
       descriptionId={descriptionId}
       dataTestId="vfin-period-manager-dialog"
     >
@@ -456,23 +578,7 @@ export function FinanceAccountingPeriodManagerDialog({
           noValidate
         >
           <p className="text-sm font-semibold text-foreground">Tạo kỳ công nợ mới</p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-muted">Mã kỳ *</label>
-              <input
-                type="text"
-                data-testid="vfin-period-create-code"
-                value={periodCode}
-                disabled={creating}
-                onChange={(e) => {
-                  setPeriodCode(e.target.value);
-                  setActionError(null);
-                  setCreateKey(createClientIdempotencyKey());
-                }}
-                placeholder="2026-12"
-                className="min-h-10 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-sm text-foreground"
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1">
               <label className="block text-xs font-medium text-muted">Tên hiển thị *</label>
               <input
@@ -482,6 +588,7 @@ export function FinanceAccountingPeriodManagerDialog({
                 disabled={creating}
                 onChange={(e) => {
                   setLabel(e.target.value);
+                  setLabelManuallyEdited(true);
                   setActionError(null);
                   setCreateKey(createClientIdempotencyKey());
                 }}
@@ -498,6 +605,9 @@ export function FinanceAccountingPeriodManagerDialog({
                 disabled={creating}
                 onChange={(iso) => {
                   setStartDate(iso);
+                  if (!labelManuallyEdited && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+                    setLabel(`Kỳ ${iso.slice(5, 7)}/${iso.slice(0, 4)}`);
+                  }
                   setActionError(null);
                   setCreateKey(createClientIdempotencyKey());
                 }}
@@ -520,6 +630,11 @@ export function FinanceAccountingPeriodManagerDialog({
               />
             </div>
           </div>
+          <p className="text-[11px] text-muted">
+            Mã kỳ được hệ thống tự động sinh thống nhất theo tháng của Từ ngày (ví dụ{" "}
+            <span className="font-mono">2026-12</span> hoặc{" "}
+            <span className="font-mono">2026-12-2</span> nếu chia tháng thành nhiều kỳ không trùng ngày).
+          </p>
           <div className="flex justify-end">
             <Button
               type="submit"
@@ -535,22 +650,172 @@ export function FinanceAccountingPeriodManagerDialog({
           </div>
         </form>
 
+        {editingPeriod ? (
+          <form
+            onSubmit={(e) => void handleConfirmPeriodEdit(e)}
+            className="space-y-3 rounded-xl border border-primary/40 bg-primary/5 p-3.5"
+            data-testid="vfin-period-edit-form"
+            noValidate
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-foreground">
+                Sửa kỳ công nợ ({editingPeriod.period.label})
+              </p>
+              <span className="font-mono text-xs text-muted">
+                Mã hệ thống: {editingPeriod.period.period_code} ·{" "}
+                {editingPeriod.period.entry_count ?? 0} bút toán
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-muted">Tên hiển thị *</label>
+                <input
+                  type="text"
+                  data-testid="vfin-period-edit-label"
+                  value={editingPeriod.label}
+                  disabled={mutatingPeriodId !== null}
+                  onChange={(e) =>
+                    setEditingPeriod((cur) =>
+                      cur
+                        ? {
+                            ...cur,
+                            label: e.target.value,
+                            idempotencyKey: createClientIdempotencyKey(),
+                          }
+                        : null,
+                    )
+                  }
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-muted">Từ ngày *</label>
+                <VnDateField
+                  data-testid="vfin-period-edit-start"
+                  value={editingPeriod.startDate}
+                  required
+                  disabled={
+                    mutatingPeriodId !== null || (editingPeriod.period.entry_count ?? 0) > 0
+                  }
+                  onChange={(iso) =>
+                    setEditingPeriod((cur) =>
+                      cur
+                        ? {
+                            ...cur,
+                            startDate: iso,
+                            idempotencyKey: createClientIdempotencyKey(),
+                          }
+                        : null,
+                    )
+                  }
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-sm text-foreground"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-muted">Đến ngày *</label>
+                <VnDateField
+                  data-testid="vfin-period-edit-end"
+                  value={editingPeriod.endDate}
+                  required
+                  disabled={
+                    mutatingPeriodId !== null || (editingPeriod.period.entry_count ?? 0) > 0
+                  }
+                  onChange={(iso) =>
+                    setEditingPeriod((cur) =>
+                      cur
+                        ? {
+                            ...cur,
+                            endDate: iso,
+                            idempotencyKey: createClientIdempotencyKey(),
+                          }
+                        : null,
+                    )
+                  }
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-sm text-foreground"
+                />
+              </div>
+            </div>
+            {(editingPeriod.period.entry_count ?? 0) > 0 ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                Kỳ đã có {editingPeriod.period.entry_count} bút toán gắn vào nên khóa đổi Từ ngày / Đến ngày; vẫn sửa được Tên hiển thị.
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted">
+                Mã kỳ do hệ thống giữ cố định thống nhất (không sửa tay). Nếu đổi Từ ngày sang tháng khác khi kỳ chưa có bút toán, hệ thống tự cập nhật Mã kỳ tương ứng.
+              </p>
+            )}
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-muted">
+                Lý do chỉnh sửa (không bắt buộc)
+              </label>
+              <input
+                type="text"
+                data-testid="vfin-period-edit-reason"
+                value={editingPeriod.reason}
+                disabled={mutatingPeriodId !== null}
+                onChange={(e) =>
+                  setEditingPeriod((cur) =>
+                    cur
+                      ? {
+                          ...cur,
+                          reason: e.target.value,
+                          idempotencyKey: createClientIdempotencyKey(),
+                        }
+                      : null,
+                  )
+                }
+                placeholder="Ví dụ: Điều chỉnh tên kỳ hoặc tách nửa đầu tháng…"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={mutatingPeriodId !== null}
+                onClick={() => setEditingPeriod(null)}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={mutatingPeriodId !== null}
+                disabled={mutatingPeriodId !== null}
+                data-testid="vfin-period-edit-submit-btn"
+              >
+                Lưu thay đổi
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
         {pendingAction ? (
           <form
             onSubmit={(e) => void handleConfirmPeriodStateChange(e)}
             className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/60 p-3.5 dark:border-amber-800/60 dark:bg-amber-950/30"
-            data-testid="vfin-period-state-confirm-form"
+            data-testid={
+              pendingAction.mode === "delete"
+                ? "vfin-period-delete-confirm-form"
+                : "vfin-period-state-confirm-form"
+            }
           >
             <p className="text-sm font-semibold text-foreground">
               {pendingAction.mode === "close"
-                ? `Xác nhận khóa sổ kỳ ${pendingAction.period.label} (${pendingAction.period.period_code})`
-                : `Xác nhận mở lại kỳ ${pendingAction.period.label} (${pendingAction.period.period_code})`}
+                ? `Xác nhận khóa sổ kỳ ${pendingAction.period.label}`
+                : pendingAction.mode === "delete"
+                  ? `Xác nhận xóa kỳ rỗng ${pendingAction.period.label} (chưa có bút toán)`
+                  : `Xác nhận mở lại kỳ ${pendingAction.period.label}`}
             </p>
             <div className="space-y-1">
               <label className="block text-xs font-medium text-foreground">
                 {pendingAction.mode === "close"
                   ? "Lý do khóa kỳ (không bắt buộc)"
-                  : "Lý do mở lại kỳ (bắt buộc) *"}
+                  : pendingAction.mode === "delete"
+                    ? "Lý do xóa kỳ (không bắt buộc)"
+                    : "Lý do mở lại kỳ (bắt buộc) *"}
               </label>
               <input
                 type="text"
@@ -565,7 +830,9 @@ export function FinanceAccountingPeriodManagerDialog({
                 placeholder={
                   pendingAction.mode === "close"
                     ? "Ví dụ: Chốt công nợ cuối tháng"
-                    : "Ghi rõ lý do mở lại kỳ để hạch toán bổ sung…"
+                    : pendingAction.mode === "delete"
+                      ? "Ví dụ: Tạo nhầm khoảng ngày trước khi hạch toán"
+                      : "Ghi rõ lý do mở lại kỳ để hạch toán bổ sung…"
                 }
                 className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground"
               />
@@ -582,13 +849,21 @@ export function FinanceAccountingPeriodManagerDialog({
               </Button>
               <Button
                 type="submit"
-                variant={pendingAction.mode === "close" ? "danger" : "primary"}
+                variant={
+                  pendingAction.mode === "close" || pendingAction.mode === "delete"
+                    ? "danger"
+                    : "primary"
+                }
                 size="sm"
                 loading={mutatingPeriodId !== null}
                 disabled={mutatingPeriodId !== null}
                 data-testid="vfin-period-state-submit-btn"
               >
-                {pendingAction.mode === "close" ? "Xác nhận khóa kỳ" : "Xác nhận mở lại kỳ"}
+                {pendingAction.mode === "close"
+                  ? "Xác nhận khóa kỳ"
+                  : pendingAction.mode === "delete"
+                    ? "Xác nhận xóa kỳ"
+                    : "Xác nhận mở lại kỳ"}
               </Button>
             </div>
           </form>
@@ -609,81 +884,134 @@ export function FinanceAccountingPeriodManagerDialog({
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 border-b border-border bg-surface-muted text-muted">
                 <tr>
-                  <th className="px-3 py-2 font-semibold">Mã / Tên kỳ</th>
+                  <th className="px-3 py-2 font-semibold">Tên kỳ & thông tin</th>
                   <th className="px-3 py-2 font-semibold">Khoảng ngày</th>
                   <th className="px-3 py-2 font-semibold">Trạng thái</th>
                   <th className="px-3 py-2 font-semibold text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border bg-surface">
-                {periods.map((p) => (
-                  <tr key={p.period_id}>
-                    <td className="px-3 py-2">
-                      <div className="font-semibold text-foreground">{p.label}</div>
-                      <div className="font-mono text-muted">{p.period_code}</div>
-                      {p.status === "CLOSED" && p.close_reason ? (
-                        <div className="mt-0.5 text-[11px] text-muted">
-                          Lý do khóa: {p.close_reason}
+                {periods.map((p) => {
+                  const entryCount = p.entry_count ?? 0;
+                  return (
+                    <tr key={p.period_id}>
+                      <td className="px-3 py-2">
+                        <div className="font-semibold text-foreground">{p.label}</div>
+                        <div className="text-[11px] text-muted">
+                          <span className="font-mono">Mã: {p.period_code}</span> · {entryCount} bút toán
                         </div>
-                      ) : p.status === "OPEN" && p.reopen_reason ? (
-                        <div className="mt-0.5 text-[11px] text-muted">
-                          Lý do mở lại: {p.reopen_reason}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-foreground">
-                      {formatVietnamDateLabel(p.start_date)} – {formatVietnamDateLabel(p.end_date)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <StatusBadge tone={p.status === "CLOSED" ? "warning" : "success"}>
-                        {p.status === "CLOSED" ? "Đã khóa" : "Đang mở"}
-                      </StatusBadge>
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      {p.status === "OPEN" ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={mutatingPeriodId !== null}
-                          data-testid={`vfin-period-close-${p.period_code}`}
-                          onClick={() => {
-                            setActionError(null);
-                            setPendingAction({
-                              mode: "close",
-                              period: p,
-                              reason: "",
-                              idempotencyKey: createClientIdempotencyKey(),
-                            });
-                          }}
-                        >
-                          <Lock className="h-3.5 w-3.5" aria-hidden />
-                          Khóa kỳ
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={mutatingPeriodId !== null}
-                          data-testid={`vfin-period-reopen-${p.period_code}`}
-                          onClick={() => {
-                            setActionError(null);
-                            setPendingAction({
-                              mode: "reopen",
-                              period: p,
-                              reason: "",
-                              idempotencyKey: createClientIdempotencyKey(),
-                            });
-                          }}
-                        >
-                          <LockOpen className="h-3.5 w-3.5" aria-hidden />
-                          Mở lại kỳ
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                        {p.status === "CLOSED" && p.close_reason ? (
+                          <div className="mt-0.5 text-[11px] text-muted">
+                            Lý do khóa: {p.close_reason}
+                          </div>
+                        ) : p.status === "OPEN" && p.reopen_reason ? (
+                          <div className="mt-0.5 text-[11px] text-muted">
+                            Lý do mở lại: {p.reopen_reason}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-foreground">
+                        {formatVietnamDateLabel(p.start_date)} – {formatVietnamDateLabel(p.end_date)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <StatusBadge tone={p.status === "CLOSED" ? "warning" : "success"}>
+                          {p.status === "CLOSED" ? "Đã khóa" : "Đang mở"}
+                        </StatusBadge>
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {p.status === "OPEN" ? (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={mutatingPeriodId !== null}
+                              data-testid={`vfin-period-edit-${p.period_code}`}
+                              onClick={() => {
+                                setActionError(null);
+                                setPendingAction(null);
+                                setEditingPeriod({
+                                  period: p,
+                                  label: p.label,
+                                  startDate: p.start_date,
+                                  endDate: p.end_date,
+                                  reason: "",
+                                  idempotencyKey: createClientIdempotencyKey(),
+                                });
+                              }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden />
+                              Sửa
+                            </Button>
+                            {entryCount === 0 ? (
+                              <Button
+                                type="button"
+                                variant="danger"
+                                size="sm"
+                                disabled={mutatingPeriodId !== null}
+                                data-testid={`vfin-period-delete-${p.period_code}`}
+                                onClick={() => {
+                                  setActionError(null);
+                                  setEditingPeriod(null);
+                                  setPendingAction({
+                                    mode: "delete",
+                                    period: p,
+                                    reason: "",
+                                    idempotencyKey: createClientIdempotencyKey(),
+                                  });
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                Xóa
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={mutatingPeriodId !== null}
+                              data-testid={`vfin-period-close-${p.period_code}`}
+                              onClick={() => {
+                                setActionError(null);
+                                setEditingPeriod(null);
+                                setPendingAction({
+                                  mode: "close",
+                                  period: p,
+                                  reason: "",
+                                  idempotencyKey: createClientIdempotencyKey(),
+                                });
+                              }}
+                            >
+                              <Lock className="h-3.5 w-3.5" aria-hidden />
+                              Khóa kỳ
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={mutatingPeriodId !== null}
+                            data-testid={`vfin-period-reopen-${p.period_code}`}
+                            onClick={() => {
+                              setActionError(null);
+                              setEditingPeriod(null);
+                              setPendingAction({
+                                mode: "reopen",
+                                period: p,
+                                reason: "",
+                                idempotencyKey: createClientIdempotencyKey(),
+                              });
+                            }}
+                          >
+                            <LockOpen className="h-3.5 w-3.5" aria-hidden />
+                            Mở lại kỳ
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
