@@ -3673,6 +3673,11 @@ begin
               and wa.worker_account_id is not null
               and wa.worker_id = t.worker_id
               and wa.account_state in ('ACTIVE', 'LOCKED')
+              and not exists (
+                select 1
+                  from public.worker_account_entry_links el
+                 where el.worker_account_id = wa.worker_account_id
+              )
             )
           ) as is_linked
         ) l
