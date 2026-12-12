@@ -1564,7 +1564,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
     assert.equal(pmBProfileView.worker_code, f1Handoff.worker_code);
     assert.deepEqual(pmBProfileView.episodes, []);
 
-    for (const deniedActor of [actors.pmA, actors.bod, actors.plainInternal, actors.externalWorker]) {
+    for (const deniedActor of [actors.bod, actors.plainInternal, actors.externalWorker]) {
       await expectRpcError(
         db,
         "worker_identity_get_profile",
@@ -1574,21 +1574,39 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       );
     }
 
-    // Reject handoff -> PM B access to worker profile ends immediately
+    // Pure PM A (intake actor without PROJ_QH_B scope) sees masked out-of-scope identity only with 0 episodes leaked
+    const pmAOutScopeView = await rpcOn(
+      db,
+      "worker_identity_get_profile",
+      [actors.pmA.auth, actors.pmA.app, f1Handoff.worker_id, false],
+      CASTS.getWorkerProfile,
+    );
+    assert.equal(pmAOutScopeView.worker_id, f1Handoff.worker_id);
+    assert.equal(pmAOutScopeView.phone, "09****1101");
+    assert.equal(pmAOutScopeView.phone_masked, true);
+    assert.equal(pmAOutScopeView.national_id, null);
+    assert.equal(pmAOutScopeView.national_id_masked, "079******501");
+    assert.deepEqual(pmAOutScopeView.episodes, []);
+
+    // Reject handoff -> PM B in-scope access to worker profile ends immediately (falls back to masked intake summary with 0 episodes)
     await rpcOn(
       db,
       "crm_reject_pm_handoff_v1",
       [actors.pmBPure.auth, actors.pmBPure.app, f1Handoff.conversion.conversion_id, "Không đạt yêu cầu phỏng vấn", nextIdem("f1_rej")],
       CASTS.rejectHandoff,
     );
-    await expectRpcError(
+    const pmBAfterRejectView = await rpcOn(
       db,
       "worker_identity_get_profile",
       [actors.pmBPure.auth, actors.pmBPure.app, f1Handoff.worker_id, false],
       CASTS.getWorkerProfile,
-      "42501",
-      /WORKER_PROFILE_ACCESS_DENIED/,
     );
+    assert.equal(pmBAfterRejectView.worker_id, f1Handoff.worker_id);
+    assert.equal(pmBAfterRejectView.phone, "09****1101");
+    assert.equal(pmBAfterRejectView.phone_masked, true);
+    assert.equal(pmBAfterRejectView.national_id, null);
+    assert.equal(pmBAfterRejectView.national_id_masked, "079******501");
+    assert.deepEqual(pmBAfterRejectView.episodes, []);
 
     // --- Finding #1B: Offboarded Project A worker handed off to Project B -> PM B views profile with 0 Project A episodes leaked ---
     const f1bPhone = "0985551102";
@@ -1720,14 +1738,18 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       "PT409",
       /HANDOFF_NOT_PENDING/,
     );
-    await expectRpcError(
+    const pmBInterviewOutScope = await rpcOn(
       db,
       "worker_identity_get_profile",
       [actors.pmBPure.auth, actors.pmBPure.app, wInterviewOnly.workerId, false],
       CASTS.getWorkerProfile,
-      "42501",
-      /WORKER_PROFILE_ACCESS_DENIED/,
     );
+    assert.equal(pmBInterviewOutScope.worker_id, wInterviewOnly.workerId);
+    assert.equal(pmBInterviewOutScope.phone, "09****2201");
+    assert.equal(pmBInterviewOutScope.phone_masked, true);
+    assert.equal(pmBInterviewOutScope.national_id, null);
+    assert.equal(pmBInterviewOutScope.national_id_masked, "079******521");
+    assert.deepEqual(pmBInterviewOutScope.episodes, []);
 
     // --- Finding #2b: PENDING transfer intake (candidate_entry_id IS NOT NULL) exits pending handoff queue & blocks duplicate reject ---
     const f2bPhone = "0985552202";

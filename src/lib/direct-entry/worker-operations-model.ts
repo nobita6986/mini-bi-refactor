@@ -337,8 +337,12 @@ export function proposeCta(row: Pick<WorkerDirectoryRow, "allowed_actions">): Pr
 }
 
 export function canSelectQuickOffboardingWorker(
-  row: Pick<WorkerDirectoryRow, "employment_status" | "allowed_actions">,
+  row: Pick<
+    WorkerDirectoryRow,
+    "employment_status" | "allowed_actions" | "intake_confirmation_status"
+  >,
 ): boolean {
+  if (row.intake_confirmation_status === "PENDING") return false;
   return (row.employment_status === "ON" || row.employment_status === "UNCONFIRMED") &&
     row.allowed_actions.direct_edit === true;
 }
@@ -748,6 +752,7 @@ export function failLoad<T>(
 }
 
 const CCCD_LIKE_SEARCH_RE = /^[0-9][0-9\s.-]*[0-9]$/;
+const PHONE_LIKE_SEARCH_RE = /^[+(]?[0-9][0-9\s.()-]*[0-9]$/;
 
 /**
  * Detects raw/spaced/dashed/dotted 9-12 digit CCCD/CMND inputs so GET /workers URLs
@@ -759,6 +764,28 @@ export function isCccdLikeSearchQuery(raw: string | undefined | null): boolean {
   if (!CCCD_LIKE_SEARCH_RE.test(trimmed)) return false;
   const digits = trimmed.replace(/[\s.-]+/g, "");
   return digits.length >= 9 && digits.length <= 12;
+}
+
+/**
+ * Detects 10-11 digit VN phone numbers (0..., 84..., +84...) so GET /workers URLs
+ * and browser query strings never carry raw phone numbers.
+ */
+export function isPhoneLikeSearchQuery(raw: string | undefined | null): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!PHONE_LIKE_SEARCH_RE.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D+/g, "");
+  if (trimmed.startsWith("+")) {
+    return digits.length >= 11 && digits.length <= 12 && digits.startsWith("84");
+  }
+  if (digits.startsWith("84")) {
+    return digits.length >= 11 && digits.length <= 12;
+  }
+  return digits.startsWith("0") && (digits.length === 10 || digits.length === 11);
+}
+
+export function isSensitiveWorkerSearchQuery(raw: string | undefined | null): boolean {
+  return isCccdLikeSearchQuery(raw) || isPhoneLikeSearchQuery(raw);
 }
 
 export function workersQuery(input: {
@@ -778,7 +805,7 @@ export function workersQuery(input: {
   let query = "?scope=" + input.scope + "&page_size=" + String(WORKER_PAGE_SIZE);
   if (input.status !== "") query += "&employment_status=" + encodeURIComponent(input.status);
   const trimmedSearch = input.search?.trim() ?? "";
-  if (trimmedSearch !== "" && !isCccdLikeSearchQuery(trimmedSearch)) {
+  if (trimmedSearch !== "" && !isSensitiveWorkerSearchQuery(trimmedSearch)) {
     query += "&search=" + encodeURIComponent(trimmedSearch);
   }
   if (input.projectId) query += "&project_id=" + encodeURIComponent(input.projectId);
@@ -985,6 +1012,9 @@ export function canActorFlexibleStatusEdit(
  * sang thông báo tiếng Việt rõ ràng mà không bao giờ lộ raw PostgreSQL message.
  */
 export function privilegedEditErrorMessage(status: number, code?: string | null): string {
+  if (code === "INTAKE_PENDING_CANNOT_OFFBOARD") {
+    return "Đợt làm việc đang chờ xác nhận — nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.";
+  }
   if (code === "WORKER_CLOSED_EPISODE_OVERLAP") {
     return "Khoảng thời gian làm việc bị trùng với một đợt đã nghỉ việc trước đó của người lao động.";
   }

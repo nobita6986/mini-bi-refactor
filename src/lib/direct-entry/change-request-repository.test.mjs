@@ -222,4 +222,34 @@ test("transport failures are sanitized and never leak raw detail", async () => {
       { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" },
     );
   }
+
+  const pendingOffErr = { code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" };
+  assert.equal(classifyChangeRequestError(pendingOffErr), "conflict");
+  const pendingOffRepo = createChangeRequestRepository(async () => ({ data: null, error: pendingOffErr }));
+  assert.deepEqual(
+    await pendingOffRepo.createChangeRequest({
+      ...actor,
+      items: [
+        {
+          entry_id: entryA,
+          target_kind: "WORK_STATUS",
+          expected_version: 1,
+          proposal: { status: "OFF", effective_date: "2026-12-12", leave_reason: "Nghỉ việc" },
+        },
+      ],
+      reason: "Offboard pending entry",
+      idempotency_key: "k-pending-off-create",
+    }),
+    { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  );
+  assert.deepEqual(
+    await pendingOffRepo.approveChangeRequest({
+      ...actor,
+      request_id: requestId,
+      expected_version: 2,
+      reason: "Approve pending offboard",
+      idempotency_key: "k-pending-off-approve",
+    }),
+    { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  );
 });

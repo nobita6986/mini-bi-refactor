@@ -113,6 +113,7 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  overflow: visible;
   padding: 18px;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -248,7 +249,8 @@
 
 .input,
 .select,
-.textarea {
+.textarea,
+.comboboxInput {
   box-sizing: border-box;
   width: 100%;
   min-height: 44px;
@@ -260,6 +262,10 @@
   font: inherit;
   font-size: 14px;
   font-weight: 400;
+}
+
+.comboboxInput {
+  height: 44px;
 }
 
 .textarea {
@@ -276,6 +282,7 @@
 .input:focus-visible,
 .select:focus-visible,
 .textarea:focus-visible,
+.comboboxInput:focus-visible,
 .primaryBtn:focus-visible,
 .secondaryBtn:focus-visible,
 .linkBtn:focus-visible {
@@ -285,7 +292,8 @@
 
 .input:disabled,
 .select:disabled,
-.textarea:disabled {
+.textarea:disabled,
+.comboboxInput:disabled {
   opacity: 0.65;
   cursor: not-allowed;
 }
@@ -453,6 +461,39 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 14px;
+  overflow: visible;
+}
+
+.loanKpiGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  margin-left: 22px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--foreground) 3%, var(--surface));
+  font-size: 13px;
+}
+
+.loanKpiGroupTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.loanKpiOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+@media (max-width: 767px) {
+  .loanKpiGroup {
+    margin-left: 0;
+  }
 }
 
 .fieldFull {

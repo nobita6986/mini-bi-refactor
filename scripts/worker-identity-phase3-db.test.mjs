@@ -2004,21 +2004,45 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     });
     assert.equal(bOffFirst.intake_confirmation_status, "PENDING");
 
-    // B transitions to OFF while A is still ON -> B is OFF + PENDING (+0)
-    await markEntryOff({ entryId: bOffFirst.entry_id, leaveReason: "Nghỉ sớm tại B", reason: "B off before A" });
+    // Offboarding B while PENDING is strictly blocked (PT409 INTAKE_PENDING_CANNOT_OFFBOARD); once A leaves, B auto-confirms and can then be marked OFF (+1)
+    await expectRpcError(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        bOffFirst.entry_id,
+        1,
+        JSON.stringify({
+          employment_status: {
+            status: "OFF",
+            effective_date: TODAY_VN,
+            leave_reason: "Nghỉ sớm tại B",
+          },
+        }),
+        "B off before A blocked",
+        nextKey("b_pend_off_blk"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+      "PT409",
+      /INTAKE_PENDING_CANNOT_OFFBOARD/,
+    );
     const stBMid = await readEntryState(bOffFirst.entry_id);
-    assert.equal(stBMid.latest_status, "OFF");
+    assert.equal(stBMid.latest_status, "ON");
     assert.equal(stBMid.intake_confirmation_status, "PENDING");
     assert.equal(stBMid.intake_confirmed_at, null);
-    assert.equal(await isCountedInFacts(bOffFirst.entry_id), false, "OFF + PENDING B must remain +0 while A is still ON");
+    assert.equal(await isCountedInFacts(bOffFirst.entry_id), false, "PENDING B must remain +0 while A is still ON");
 
-    // Now A transitions to OFF -> B becomes CONFIRMED (intake_confirmed_at != null) while keeping latest_status = OFF (+1)
+    // Now A transitions to OFF -> B becomes CONFIRMED (+1), and B can subsequently be marked OFF
     await markEntryOff({ entryId: aOffFirst.entry_id, leaveReason: "PM A xác nhận nghỉ", reason: "A off after B" });
+    const stBConfirmed = await readEntryState(bOffFirst.entry_id);
+    assert.equal(stBConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stBConfirmed.intake_confirmed_at);
+    assert.equal(stBConfirmed.latest_status, "ON");
+    await markEntryOff({ entryId: bOffFirst.entry_id, leaveReason: "Nghỉ tại B sau khi xác nhận", reason: "B off after confirm" });
     const stBFinal = await readEntryState(bOffFirst.entry_id);
     assert.equal(stBFinal.intake_confirmation_status, "CONFIRMED");
-    assert.ok(stBFinal.intake_confirmed_at);
-    assert.equal(stBFinal.latest_status, "OFF", "Auto-confirming B must NEVER overwrite B's latest employment_status = OFF");
-    assert.equal(await isCountedInFacts(bOffFirst.entry_id), true, "Worked-then-OFF B must credit +1 once A goes OFF");
+    assert.equal(stBFinal.latest_status, "OFF");
+    assert.equal(await isCountedInFacts(bOffFirst.entry_id), true, "Confirmed B must keep +1 after transitioning to OFF");
   });
 
   it("9. 3.4 ACL & Security isolation on all 6 new worker_identity_* RPCs, notifications table & internal/trigger helpers", async () => {

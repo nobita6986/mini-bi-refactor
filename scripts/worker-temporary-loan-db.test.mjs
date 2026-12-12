@@ -371,6 +371,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     employmentStatus = "ON",
     assignmentKind = undefined,
     loanHomeEntryId = undefined,
+    loanCountsForRecruitmentKpi = undefined,
     client = setup,
   }) {
     const payload = {
@@ -384,6 +385,9 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       employment_status: employmentStatus,
       ...(assignmentKind ? { assignment_kind: assignmentKind } : {}),
       ...(loanHomeEntryId ? { loan_home_entry_id: loanHomeEntryId } : {}),
+      ...(loanCountsForRecruitmentKpi !== undefined
+        ? { loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi }
+        : {}),
     };
     return serviceRpc(
       "worker_identity_attach_project",
@@ -1453,7 +1457,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     );
     assert.equal(futNotif.resolution_reason, "LOAN_REJECTED", "Future-dated REJECT must label notification LOAN_REJECTED, not TARGET_VOIDED");
 
-    // 4c. 1-day shift edge case: PM_B ends loan (B -> OFF) BEFORE PM_A opens bell -> PM_A still approves next morning!
+    // 4c. 1-day shift edge case: offboarding while PENDING is blocked (PT409 INTAKE_PENDING_CANNOT_OFFBOARD); after PM_A approves, PM_B ends loan (B -> OFF on YESTERDAY_VN) while keeping home A ON!
     const w1Day = await createWorkerProfile({ displayName: "Tăng Cường Một Ngày" });
     const home1Day = await attachProject({
       actor: PM_A,
@@ -1474,8 +1478,28 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       assignmentKind: "TEMPORARY_LOAN",
       loanHomeEntryId: home1Day.entry_id,
     });
-    // PM_B marks 1-day loan OFF at end of shift BEFORE PM_A decides
-    await markEntryOff({ actor: PM_B, entryId: loan1Day.entry_id, effectiveDate: YESTERDAY_VN });
+    // Attempting to mark a PENDING 1-day loan OFF before PM_A decides MUST fail closed with PT409 INTAKE_PENDING_CANNOT_OFFBOARD
+    await expectRpcError(
+      "direct_entry_privileged_edit",
+      [
+        PM_B.auth,
+        PM_B.app,
+        loan1Day.entry_id,
+        1,
+        JSON.stringify({
+          employment_status: {
+            status: "OFF",
+            effective_date: YESTERDAY_VN,
+            leave_reason: "Thử báo nghỉ khi tăng cường còn PENDING",
+          },
+        }),
+        "Block offboard pending loan",
+        nextKey("loan_pend_off"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+      "PT409",
+      /INTAKE_PENDING_CANNOT_OFFBOARD/,
+    );
     const notifBefore = await serviceRpc(
       "worker_identity_list_transfer_notifications",
       [PM_A.app, false, 30],
@@ -1484,10 +1508,11 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     const n1Day = notifBefore.items.find((n) => n.target_entry_id === loan1Day.entry_id);
     assert.ok(n1Day && n1Day.resolved_at === null, "1-day loan notification must remain open until PM A decides");
 
-    // PM_A approves next morning -> B becomes CONFIRMED + KPI=true while staying OFF, A stays ON!
+    // PM_A approves -> B becomes CONFIRMED + KPI=true; then PM_B marks 1-day loan OFF on YESTERDAY_VN while keeping A ON!
     const dec1Day = await decideLoan({ actor: PM_A, entryId: loan1Day.entry_id, decision: "APPROVE" });
     assert.equal(dec1Day.intake_confirmation_status, "CONFIRMED");
     assert.equal(dec1Day.counts_for_recruitment_kpi, true);
+    await markEntryOff({ actor: PM_B, entryId: loan1Day.entry_id, effectiveDate: YESTERDAY_VN });
     const st1DayB = await readEntryState(loan1Day.entry_id);
     const st1DayA = await readEntryState(home1Day.entry_id);
     assert.equal(st1DayB.latest_status, "OFF");
@@ -2006,5 +2031,233 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     assert.equal(transferItem.project_id, PRJ_A, "TRANSFER_NOTIFICATION must point to source_project_id (PRJ_A)");
     assert.equal(transferItem.target_project_id, PRJ_B);
     assert.equal(transferItem.notification_kind, "PERMANENT_TRANSFER");
+  });
+
+  it("8. PR #104 HF: Temporary loan loan_counts_for_recruitment_kpi=false across attach, confirm, reconcile_source_off, resolve_review_hold, and 30d eligibility", async () => {
+    const wNoKpi = await createWorkerProfile({ actor: PM_A, displayName: "Phạm Văn Tăng Cường Không KPI" });
+    const home1 = await attachProject({
+      actor: PM_A,
+      workerId: wNoKpi.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_PM_A,
+      employmentStatus: "ON",
+    });
+
+    // Validation: loan_counts_for_recruitment_kpi=false rejected on STANDARD and non-boolean rejected
+    await expectRpcError(
+      "worker_identity_attach_project",
+      [
+        PM_B.auth,
+        PM_B.app,
+        wNoKpi.workerId,
+        JSON.stringify({
+          project_id: PRJ_B,
+          first_work_date: TODAY_VN,
+          recruiter_id: REC_PM_B,
+          provider_type: "hrp",
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+          employment_status: "ON",
+          assignment_kind: "STANDARD",
+          loan_counts_for_recruitment_kpi: false,
+        }),
+        nextKey("hf_std_false"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+      "22023",
+      /ATTACH_PAYLOAD_INVALID/,
+    );
+    await expectRpcError(
+      "worker_identity_attach_project",
+      [
+        PM_B.auth,
+        PM_B.app,
+        wNoKpi.workerId,
+        JSON.stringify({
+          project_id: PRJ_B,
+          first_work_date: TODAY_VN,
+          recruiter_id: REC_PM_B,
+          provider_type: "hrp",
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+          employment_status: "ON",
+          assignment_kind: "TEMPORARY_LOAN",
+          loan_home_entry_id: home1.entry_id,
+          loan_counts_for_recruitment_kpi: "false",
+        }),
+        nextKey("hf_nonbool"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+      "22023",
+      /ATTACH_PAYLOAD_INVALID/,
+    );
+
+    const ovBefore = await serviceRpc(
+      "direct_entry_reporting_overview",
+      [ADMIN.auth, ADMIN.app, DAYS_AGO_10, TODAY_VN, "all"],
+      ["uuid", "uuid", "date", "date", "text"],
+    );
+
+    // Path 1: TEMPORARY_LOAN attach with loan_counts_for_recruitment_kpi = false -> confirm_temporary_loan APPROVE -> +0 KPI
+    const loanNoKpi1 = await attachProject({
+      actor: PM_B,
+      workerId: wNoKpi.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: DAYS_AGO_4,
+      recruiterId: REC_PM_B,
+      provider_type: "hrp",
+      employmentStatus: "ON",
+      assignmentKind: "TEMPORARY_LOAN",
+      loanHomeEntryId: home1.entry_id,
+      loanCountsForRecruitmentKpi: false,
+    });
+    assert.equal(loanNoKpi1.intake_confirmation_status, "PENDING");
+    assert.equal(loanNoKpi1.loan_counts_for_recruitment_kpi, false);
+
+    // Transfer notifications + directory expose loan_counts_for_recruitment_kpi = false
+    const notifsPmA = await serviceRpc(
+      "worker_identity_list_transfer_notifications",
+      [PM_A.app, false, 25],
+      ["uuid", "boolean", "integer"],
+    );
+    const loanNotif = notifsPmA.items.find((n) => n.target_entry_id === loanNoKpi1.entry_id);
+    assert.ok(loanNotif, "PM_A must receive loan notification");
+    assert.equal(loanNotif.loan_counts_for_recruitment_kpi, false);
+
+    const dirB = await serviceRpc(
+      "worker_identity_list_workers_filtered",
+      [PM_B.app, "managed", null, null, PRJ_B, null, 25, null, null, null, null, null, null, null, null, false],
+      ["uuid", "text", "uuid", "text", "text", "text", "integer", "date", "uuid", "text", "text", "date", "date", "text", "text", "boolean"],
+    );
+    const dirLoanRow = dirB.items.find((r) => r.entry_id === loanNoKpi1.entry_id);
+    assert.equal(dirLoanRow.loan_counts_for_recruitment_kpi, false);
+
+    const decNoKpi = await decideLoan({ actor: PM_A, entryId: loanNoKpi1.entry_id, decision: "APPROVE" });
+    assert.equal(decNoKpi.intake_confirmation_status, "CONFIRMED");
+    assert.equal(decNoKpi.counts_for_recruitment_kpi, false);
+    assert.equal(decNoKpi.duplicate_kpi_suppressed, false);
+    assert.equal(decNoKpi.loan_counts_for_recruitment_kpi, false);
+
+    const ovAfterConfirm0 = await serviceRpc(
+      "direct_entry_reporting_overview",
+      [ADMIN.auth, ADMIN.app, DAYS_AGO_10, TODAY_VN, "all"],
+      ["uuid", "uuid", "date", "date", "text"],
+    );
+    assert.equal(ovAfterConfirm0.kpi.hired_in_period_count, ovBefore.kpi.hired_in_period_count);
+    assert.equal(ovAfterConfirm0.kpi.temporary_loan_hired_count, ovBefore.kpi.temporary_loan_hired_count);
+
+    // Subsequent loan for the SAME worker to PRJ_B within 30d with loan_counts_for_recruitment_kpi = true STILL earns +1 KPI
+    await markEntryOff({ actor: PM_B, entryId: loanNoKpi1.entry_id, effectiveDate: DAYS_AGO_4 });
+    const loanWithKpi = await attachProject({
+      actor: PM_B,
+      workerId: wNoKpi.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_B,
+      provider_type: "hrp",
+      employmentStatus: "ON",
+      assignmentKind: "TEMPORARY_LOAN",
+      loanHomeEntryId: home1.entry_id,
+      loanCountsForRecruitmentKpi: true,
+    });
+    assert.equal(loanWithKpi.outcome, "CREATED");
+    const decWithKpi = await decideLoan({ actor: PM_A, entryId: loanWithKpi.entry_id, decision: "APPROVE" });
+    assert.equal(decWithKpi.counts_for_recruitment_kpi, true);
+    assert.equal(decWithKpi.duplicate_kpi_suppressed, false);
+    assert.equal(decWithKpi.loan_counts_for_recruitment_kpi, true);
+
+    const ovAfterConfirm1 = await serviceRpc(
+      "direct_entry_reporting_overview",
+      [ADMIN.auth, ADMIN.app, DAYS_AGO_10, TODAY_VN, "all"],
+      ["uuid", "uuid", "date", "date", "text"],
+    );
+    assert.equal(ovAfterConfirm1.kpi.hired_in_period_count, ovBefore.kpi.hired_in_period_count + 1);
+    assert.equal(ovAfterConfirm1.kpi.temporary_loan_hired_count, ovBefore.kpi.temporary_loan_hired_count + 1);
+
+    // Path 2: worker_identity__internal_reconcile_source_off (when home marks OFF while loan is PENDING) keeps KPI false
+    const wReconcile = await createWorkerProfile({ actor: PM_A, displayName: "Bùi Thị Tăng Cường Hết Nguồn" });
+    const home2 = await attachProject({
+      actor: PM_A,
+      workerId: wReconcile.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_PM_A,
+      employmentStatus: "ON",
+    });
+    const loanReconcile = await attachProject({
+      actor: PM_C,
+      workerId: wReconcile.workerId,
+      projectId: PRJ_C,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_C,
+      provider_type: "hrp",
+      employmentStatus: "ON",
+      assignmentKind: "TEMPORARY_LOAN",
+      loanHomeEntryId: home2.entry_id,
+      loanCountsForRecruitmentKpi: false,
+    });
+    assert.equal(loanReconcile.intake_confirmation_status, "PENDING");
+    await markEntryOff({ actor: PM_A, entryId: home2.entry_id, effectiveDate: TODAY_VN });
+    const { rows: [reconciledLoanRow] } = await setup.query(
+      `select intake_confirmation_status, counts_for_recruitment_kpi, loan_counts_for_recruitment_kpi
+         from public.direct_entries where entry_id = $1::uuid`,
+      [loanReconcile.entry_id],
+    );
+    assert.equal(reconciledLoanRow.intake_confirmation_status, "CONFIRMED");
+    assert.equal(reconciledLoanRow.counts_for_recruitment_kpi, false);
+    assert.equal(reconciledLoanRow.loan_counts_for_recruitment_kpi, false);
+
+    // Path 3: worker_identity_resolve_review_hold CONFIRMED_TARGET on TEMPORARY_LOAN keeps KPI false when loan_counts_for_recruitment_kpi=false
+    const wHold = await createWorkerProfile({ actor: PM_A, displayName: "Hoàng Văn Tăng Cường Review Hold" });
+    const home3 = await attachProject({
+      actor: PM_A,
+      workerId: wHold.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_PM_A,
+      employmentStatus: "ON",
+    });
+    const loanHold = await attachProject({
+      actor: PM_C,
+      workerId: wHold.workerId,
+      projectId: PRJ_C,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_C,
+      provider_type: "hrp",
+      employmentStatus: "ON",
+      assignmentKind: "TEMPORARY_LOAN",
+      loanHomeEntryId: home3.entry_id,
+      loanCountsForRecruitmentKpi: false,
+    });
+    await setup.query("begin; select pg_catalog.set_config('app.worker_identity_transfer_sync', 'true', true);");
+    await setup.query(
+      "update public.direct_entries set deleted_at = now(), version = version + 1 where entry_id = $1::uuid",
+      [home3.entry_id],
+    );
+    await setup.query("commit;");
+    const { rows: [insertedHold] } = await setup.query(
+      `select hold_id::text
+         from public.worker_identity_review_holds
+        where target_entry_id = $1::uuid
+          and hold_status = 'OPEN'`,
+      [loanHold.entry_id],
+    );
+    assert.ok(insertedHold?.hold_id, "Voiding home3 must auto-open a review hold for loanHold");
+    const holdRes = await serviceRpc(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, insertedHold.hold_id, "CONFIRMED_TARGET", "Xác nhận tăng cường 0 KPI qua hold", true],
+      ["uuid", "uuid", "text", "text", "boolean"],
+    );
+    assert.equal(holdRes.hold_status, "RESOLVED");
+    assert.equal(holdRes.target_entry_confirmed, true);
+    const { rows: [holdLoanRow] } = await setup.query(
+      `select intake_confirmation_status, counts_for_recruitment_kpi, loan_counts_for_recruitment_kpi
+         from public.direct_entries where entry_id = $1::uuid`,
+      [loanHold.entry_id],
+    );
+    assert.equal(holdLoanRow.intake_confirmation_status, "CONFIRMED");
+    assert.equal(holdLoanRow.counts_for_recruitment_kpi, false);
+    assert.equal(holdLoanRow.loan_counts_for_recruitment_kpi, false);
   });
 });

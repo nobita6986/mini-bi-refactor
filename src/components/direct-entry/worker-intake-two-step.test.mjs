@@ -124,28 +124,33 @@ test("Req 4 Step 1: aligned search row (1440px & 390px single row, <340px wrap),
   );
 });
 
-test("Req 3 Step 2: separate Người tuyển / Vendor and CTV selects with HRP-first gating, source-switch clearing, and exact payload", () => {
+test("Req 3 & Item 7 Step 2: searchable CatalogFilterCombobox for project/recruiter/CTV with HRP-first gating, source-switch clearing, no-UUID keywords, and exact payload", () => {
   assert.doesNotMatch(component, /selfRecruiterSuggestion/);
   assert.doesNotMatch(component, /selfHrpRecruiterId/);
+  assert.match(component, /from "@\/components\/ui\/catalog-filter-combobox"/);
   assert.match(component, /data-testid="intake-step2-provider"/);
-  assert.match(component, /data-testid="intake-step2-recruiter"/);
-  assert.match(component, /data-testid="intake-step2-collaborator"/);
+  assert.match(component, /dataTestId="intake-step2-project"/);
+  assert.match(component, /dataTestId="intake-step2-recruiter"/);
+  assert.match(component, /dataTestId="intake-step2-collaborator"/);
 
-  // Recruiter placeholder for each provider_type & clearing collaborator_id when recruiter_id is cleared
+  // Combobox configuration & placeholders for each provider_type
+  assert.match(component, /Gõ tên hoặc mã dự án\.\.\./);
   assert.match(component, /Chọn nguồn tuyển trước/);
-  assert.match(component, /Chọn nhân viên HRP/);
-  assert.match(component, /Chọn Vendor/);
-  assert.match(component, /Chọn nhân viên HRP phụ trách/);
+  assert.match(component, /Gõ tên, mã hoặc login nhân viên HRP\.\.\./);
+  assert.match(component, /Gõ tìm tên hoặc mã Vendor\.\.\./);
+  assert.match(component, /Gõ tìm nhân viên HRP phụ trách\.\.\./);
+  assert.match(component, /Gõ tên hoặc mã CTV\.\.\./);
+  assert.match(component, /searchOptionId=\{false\}/);
   assert.match(component, /collaborator_id:\s*value === "" \? "" : curr\.step2Form\.collaborator_id/);
 
-  // CTV select strictly gated on recruiter_id (HRP-first rule)
+  // CTV combobox strictly gated on recruiter_id (HRP-first rule)
   assert.match(
     component,
-    /data-testid="intake-step2-collaborator"[\s\S]*?disabled=\{step2Busy \|\| !draft\.step2Form\.recruiter_id\}/,
+    /dataTestId="intake-step2-collaborator"[\s\S]*?disabled=\{step2Busy \|\| !draft\.step2Form\.recruiter_id\}/,
   );
   assert.match(
     component,
-    /!draft\.step2Form\.recruiter_id\s*\?\s*"Chọn nhân viên HRP phụ trách trước"\s*:\s*"Chọn CTV"/,
+    /!draft\.step2Form\.recruiter_id\s*\?\s*"Chọn nhân viên HRP phụ trách trước"\s*:\s*"Gõ tên hoặc mã CTV\.\.\."/,
   );
 
   // Source-switch clearing rules
@@ -423,10 +428,16 @@ test("React 19 AT-02 regression: never read event.currentTarget inside setInline
   }
 });
 
-test("Temporary Loan Step 2 UI exposes 2-option assignment selector, HRP-only guard, and home project selector", () => {
+test("Temporary Loan Step 2 UI exposes 2-option assignment selector, KPI yes/no toggle, HRP-only guard, and home project selector", () => {
   assert.match(component, /data-testid="intake-step2-assignment-kind-group"/);
   assert.match(component, /data-testid="intake-step2-assignment-standard"/);
   assert.match(component, /data-testid="intake-step2-assignment-loan"/);
+  assert.match(component, /data-testid="intake-step2-loan-kpi-group"/);
+  assert.match(component, /data-testid="intake-step2-loan-kpi-yes"/);
+  assert.match(component, /data-testid="intake-step2-loan-kpi-no"/);
+  assert.match(component, /Tính \+1 công tuyển dụng/);
+  assert.match(component, /Không tính công tuyển dụng \(0 công\)/);
+  assert.match(component, /loan_counts_for_recruitment_kpi/);
   assert.match(component, /data-testid="intake-step2-loan-home-select"/);
   assert.match(component, /Điều động tăng cường \/ Lương ngày \(giữ biên chế dự án cũ\)/);
   assert.match(component, /loan_home_candidates/);
@@ -571,25 +582,87 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
 
   const WORKER_ID = "11111111-2222-4333-8444-555555555555";
   const PROJECT_B = "PRJ_BETA";
+  const REC_HRP_ID = "98610000-0000-4000-8000-000000000001";
+  const REC_VENDOR_ID = "98610000-0000-4000-8000-000000000002";
   const fakeCatalog = {
     effective_date: "2026-12-11",
     projects: [
       { project_id: "PRJ_ALPHA", display_name: "Dự án Alpha" },
       { project_id: PROJECT_B, display_name: "Dự án Beta" },
     ],
-    recruiters: [],
+    recruiters: [
+      {
+        recruiter_id: REC_HRP_ID,
+        display_name: "Trần Vĩnh HRP",
+        personnel_code: "vinht.td",
+        provider_type: "hrp",
+        vendor_id: null,
+        team_id: "98600000-0000-4000-8000-000000000011",
+        team_display_name: "Đội Tuyển Bắc",
+        label: "Trần Vĩnh HRP · vinht.td · Đội Tuyển Bắc",
+      },
+      {
+        recruiter_id: REC_VENDOR_ID,
+        display_name: "Công ty Đối Tác Beta",
+        personnel_code: null,
+        provider_type: "vendor",
+        vendor_id: "V_BETA",
+        team_id: null,
+        team_display_name: null,
+        label: "Công ty Đối Tác Beta",
+      },
+    ],
     labor_types: [
       { labor_type_key: "TEMPORARY", display_name: "Thời vụ", active: true, sort_order: 1 },
     ],
-    collaborators: [],
+    collaborators: [
+      { collaborator_id: "CTV_01", display_name: "Nguyễn Thị CTV", active: true },
+    ],
   };
 
   const req = Module.createRequire(path.join(repoRoot, "package.json"));
   const intakePath = path.join(repoRoot, "src/components/direct-entry/worker-intake-two-step.tsx");
   const mounts = [];
+  const resolveSubComponents = (node, inst, pathPrefix = "root") => {
+    if (node == null || typeof node !== "object") return node;
+    if (Array.isArray(node)) {
+      return node.map((item, idx) => resolveSubComponents(item, inst, `${pathPrefix}.${idx}`));
+    }
+    if ("type" in node && typeof node.type === "function" && !node.type.__isStub && node.type.name === "CatalogFilterCombobox") {
+      const subKey = `${pathPrefix}:${node.props?.id ?? "combo"}`;
+      if (!inst.subInstances.has(subKey)) {
+        inst.subInstances.set(subKey, { slots: [], cursor: 0 });
+      }
+      const sub = inst.subInstances.get(subKey);
+      const prevInst = activeInst;
+      sub.cursor = 0;
+      activeInst = {
+        slots: sub.slots,
+        get cursor() { return sub.cursor; },
+        set cursor(v) { sub.cursor = v; },
+        get dirty() { return inst.dirty; },
+        set dirty(v) { inst.dirty = v; },
+        get unmounted() { return inst.unmounted; },
+        pendingEffects: inst.pendingEffects,
+        cleanups: inst.cleanups,
+      };
+      const out = node.type(node.props);
+      activeInst = prevInst;
+      return resolveSubComponents(out, inst, subKey);
+    }
+    if ("type" in node && node.props) {
+      const nextProps = { ...node.props };
+      if (nextProps.children !== undefined) {
+        nextProps.children = resolveSubComponents(nextProps.children, inst, pathPrefix);
+      }
+      return { ...node, props: nextProps };
+    }
+    return node;
+  };
   const mountComponent = async (Component, props) => {
     const inst = {
       slots: [],
+      subInstances: new Map(),
       cursor: 0,
       dirty: false,
       unmounted: false,
@@ -602,8 +675,9 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       inst.cursor = 0;
       inst.dirty = false;
       activeInst = inst;
-      inst.tree = Component(props);
+      const rawTree = Component(props);
       activeInst = null;
+      inst.tree = resolveSubComponents(rawTree, inst);
       const effects = inst.pendingEffects.splice(0);
       for (const fn of effects) fn();
     };
@@ -715,6 +789,14 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
               : { total_count: 0, items: [] },
         };
       }
+      if (request === "@/components/ui/catalog-filter-combobox") {
+        return origLoad.call(
+          this,
+          path.join(repoRoot, "src/components/ui/catalog-filter-combobox.tsx"),
+          parent,
+          isMain,
+        );
+      }
       if (request.startsWith("@/components/")) {
         return new Proxy({}, { get: (_, p) => (p === "__esModule" ? true : makeStub(String(p))) });
       }
@@ -807,7 +889,76 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       (n) => n.props?.["data-testid"] === "intake-step2-project",
     );
     assert.ok(projectSelect);
-    assert.equal(projectSelect.props.value, PROJECT_B);
+    assert.equal(projectSelect.props["data-selected-value"], PROJECT_B);
+    assert.equal(projectSelect.props.value, "Dự án Beta");
+
+    // 2c-bis. Item 7 comboboxes: keywords search, NO UUID match on recruiter, clear, CTV gating
+    const getStep2Nodes = () => collectNodes(step2PrefillMount.inst.tree);
+    const prjCombo = () => getStep2Nodes().find((n) => n.props?.["data-testid"] === "intake-step2-project");
+    prjCombo().props.onFocus();
+    await step2PrefillMount.flush();
+    prjCombo().props.onChange({ target: { value: "PRJ_ALPHA" } });
+    await step2PrefillMount.flush();
+    const prjAlphaOpt = getStep2Nodes().find((n) => n.props?.["data-option-value"] === "PRJ_ALPHA");
+    assert.ok(prjAlphaOpt, "Project combobox must match by project code keyword");
+    prjAlphaOpt.props.onClick();
+    await step2PrefillMount.flush();
+    assert.equal(prjCombo().props["data-selected-value"], "PRJ_ALPHA");
+
+    // Switch provider -> hrp & verify recruiter search matches login/name but NEVER hex UUID
+    const providerSel = () => getStep2Nodes().find((n) => n.props?.["data-testid"] === "intake-step2-provider");
+    providerSel().props.onChange({ currentTarget: { value: "hrp" } });
+    await step2PrefillMount.flush();
+    const recCombo = () => getStep2Nodes().find((n) => n.props?.["data-testid"] === "intake-step2-recruiter");
+    assert.equal(recCombo().props.placeholder, "Gõ tên, mã hoặc login nhân viên HRP...");
+    recCombo().props.onFocus();
+    await step2PrefillMount.flush();
+    recCombo().props.onChange({ target: { value: "98610000" } });
+    await step2PrefillMount.flush();
+    assert.equal(
+      getStep2Nodes().filter((n) => n.props?.role === "option").length,
+      0,
+      "Hex UUID substring must NOT match recruiter combobox options",
+    );
+    recCombo().props.onChange({ target: { value: "vinht.td" } });
+    await step2PrefillMount.flush();
+    const hrpOpt = getStep2Nodes().find((n) => n.props?.["data-option-value"] === REC_HRP_ID);
+    assert.ok(hrpOpt, "HRP recruiter must match by personnel_code");
+    hrpOpt.props.onClick();
+    await step2PrefillMount.flush();
+    assert.equal(recCombo().props["data-selected-value"], REC_HRP_ID);
+
+    // Switch provider -> vendor & verify vendor_id keyword matches without UUID match
+    providerSel().props.onChange({ currentTarget: { value: "vendor" } });
+    await step2PrefillMount.flush();
+    assert.equal(recCombo().props["data-selected-value"], "");
+    assert.equal(recCombo().props.placeholder, "Gõ tìm tên hoặc mã Vendor...");
+    recCombo().props.onFocus();
+    await step2PrefillMount.flush();
+    recCombo().props.onChange({ target: { value: "V_BETA" } });
+    await step2PrefillMount.flush();
+    assert.ok(
+      getStep2Nodes().find((n) => n.props?.["data-option-value"] === REC_VENDOR_ID),
+      "Vendor combobox must match by vendor_id keyword",
+    );
+
+    // Switch provider -> ctv & verify CTV combobox unlocks after HRP recruiter selection
+    providerSel().props.onChange({ currentTarget: { value: "ctv" } });
+    await step2PrefillMount.flush();
+    const ctvCombo = () => getStep2Nodes().find((n) => n.props?.["data-testid"] === "intake-step2-collaborator");
+    assert.equal(ctvCombo().props.disabled, true);
+    recCombo().props.onFocus();
+    await step2PrefillMount.flush();
+    getStep2Nodes().find((n) => n.props?.["data-option-value"] === REC_HRP_ID).props.onClick();
+    await step2PrefillMount.flush();
+    assert.equal(ctvCombo().props.disabled, false);
+    ctvCombo().props.onFocus();
+    await step2PrefillMount.flush();
+    ctvCombo().props.onChange({ target: { value: "CTV_01" } });
+    await step2PrefillMount.flush();
+    getStep2Nodes().find((n) => n.props?.["data-option-value"] === "CTV_01").props.onClick();
+    await step2PrefillMount.flush();
+    assert.equal(ctvCombo().props["data-selected-value"], "CTV_01");
 
     // 2d. Masked phone in Step 1 lookup + inline edit omits phone when blank, rejects '*', and submits real phone
     const maskedWorker = {
@@ -955,6 +1106,243 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
     await maskMount.flush();
     assert.equal(patchCalls.length, 2);
     assert.equal(patchCalls[1].patch.phone, "0988777666");
+
+    // 2e. Item 6.2: TEMPORARY_LOAN KPI yes/no toggle, 3 success states, and masked out-of-scope prefill
+    const OUT_OF_SCOPE_WORKER_ID = "22222222-3333-4444-8555-666666666666";
+    const HOME_ENTRY_ID = "33333333-4444-4555-8666-777777777777";
+    const attachRequests = [];
+    let attachResponseFactory = (payload) => ({
+      ok: true,
+      outcome: "CREATED",
+      created: true,
+      replayed: false,
+      worker_id: OUT_OF_SCOPE_WORKER_ID,
+      worker_code: "NLD-0004123",
+      entry_id: "44444444-5555-4666-8777-888888888888",
+      employee_code: "hrp-0004123",
+      submission_id: "55555555-6666-4777-8888-999999999999",
+      submission_state: "SUBMITTED",
+      project_id: payload.project_id,
+      first_work_date: payload.first_work_date,
+      visible: true,
+      intake_confirmation_status: "PENDING",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: HOME_ENTRY_ID,
+      loan_counts_for_recruitment_kpi: payload.loan_counts_for_recruitment_kpi ?? true,
+      counts_for_recruitment_kpi: false,
+      conflicting_episode: {
+        entry_id: HOME_ENTRY_ID,
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+      },
+    });
+    const prevFetchLoan = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === `/api/direct-entry/worker-profiles/${OUT_OF_SCOPE_WORKER_ID}`) {
+        return Response.json(
+          {
+            ok: true,
+            profile: {
+              worker_id: OUT_OF_SCOPE_WORKER_ID,
+              worker_code: "NLD-0004123",
+              identity_status: "VERIFIED",
+              display_name: "Lê Ngoài Phạm Vi",
+              date_of_birth: "1995-03-10",
+              gender: "MALE",
+              phone: "09****3456",
+              phone_masked: true,
+              address: null,
+              national_id_kind: "CCCD_12",
+              national_id: null,
+              national_id_masked: "001******890",
+              cccd_ref: "ref-oos",
+              national_id_issued_at: null,
+              national_id_issued_place: null,
+              version: 1,
+              cccd_locked: true,
+              created_at: "2026-12-01T00:00:00.000Z",
+              updated_at: "2026-12-01T00:00:00.000Z",
+              allowed_actions: {
+                can_intake_edit: true,
+                can_privileged_edit: false,
+                can_privileged_edit_cccd: false,
+                can_attach_project: true,
+              },
+              episode_count: 1,
+              active_episodes: [],
+              loan_home_candidates: [
+                {
+                  entry_id: HOME_ENTRY_ID,
+                  project_id: "PRJ_ALPHA",
+                  project_name: "Dự án Alpha",
+                  first_work_date: "2026-12-01",
+                },
+              ],
+              requested_worker_id: OUT_OF_SCOPE_WORKER_ID,
+              merged_from_worker_id: null,
+              episodes: [],
+              revisions: null,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      if (
+        u === `/api/direct-entry/worker-profiles/${OUT_OF_SCOPE_WORKER_ID}/projects` &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body));
+        attachRequests.push(body);
+        return Response.json(attachResponseFactory(body), { status: 200 });
+      }
+      return prevFetchLoan(url, init);
+    };
+
+    const loanMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialWorkerId: OUT_OF_SCOPE_WORKER_ID,
+      initialProjectId: PROJECT_B,
+    });
+    const getLoanNodes = () => collectNodes(loanMount.inst.tree);
+    const loanStep2 = getLoanNodes().find((n) => n.props?.["data-testid"] === "intake-step-2");
+    assert.ok(loanStep2);
+    // Out-of-scope masked CCCD and masked phone render cleanly without throwing
+    assert.ok(textOf(loanStep2).includes("001******890"));
+    assert.ok(textOf(loanStep2).includes("09****3456"));
+
+    // Select HRP provider + recruiter + TEMPORARY_LOAN
+    getLoanNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-provider")
+      .props.onChange({ currentTarget: { value: "hrp" } });
+    await loanMount.flush();
+    getLoanNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-recruiter")
+      .props.onFocus();
+    await loanMount.flush();
+    getLoanNodes()
+      .find((n) => n.props?.["data-option-value"] === REC_HRP_ID)
+      .props.onClick();
+    await loanMount.flush();
+    getLoanNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-assignment-loan")
+      .props.onChange();
+    await loanMount.flush();
+
+    const kpiYes = getLoanNodes().find((n) => n.props?.["data-testid"] === "intake-step2-loan-kpi-yes");
+    const kpiNo = getLoanNodes().find((n) => n.props?.["data-testid"] === "intake-step2-loan-kpi-no");
+    assert.ok(kpiYes && kpiNo, "Loan KPI yes/no radios must render inside Hình thức điều động");
+    assert.equal(kpiYes.props.checked, true);
+    assert.equal(kpiNo.props.checked, false);
+
+    // State 1: Submit with default (+1 công)
+    await getLoanNodes()
+      .find((n) => n.type === "form")
+      .props.onSubmit({ preventDefault() {} });
+    await loanMount.flush();
+    assert.equal(attachRequests[0].loan_counts_for_recruitment_kpi, true);
+    assert.ok(
+      textOf(getLoanNodes().find((n) => n.props?.["data-testid"] === "intake-step2-success")).includes(
+        "Có tính công tuyển (+1 sau khi xác nhận)",
+      ),
+    );
+
+    // State 2: Mount again, choose 0 công -> sends false -> shows "Không tính công tuyển (0 công)"
+    const loanZeroMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialWorkerId: OUT_OF_SCOPE_WORKER_ID,
+      initialProjectId: PROJECT_B,
+    });
+    const getZeroNodes = () => collectNodes(loanZeroMount.inst.tree);
+    getZeroNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-provider")
+      .props.onChange({ currentTarget: { value: "hrp" } });
+    await loanZeroMount.flush();
+    getZeroNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-recruiter")
+      .props.onFocus();
+    await loanZeroMount.flush();
+    getZeroNodes()
+      .find((n) => n.props?.["data-option-value"] === REC_HRP_ID)
+      .props.onClick();
+    await loanZeroMount.flush();
+    getZeroNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-assignment-loan")
+      .props.onChange();
+    await loanZeroMount.flush();
+    getZeroNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-loan-kpi-no")
+      .props.onChange();
+    await loanZeroMount.flush();
+    await getZeroNodes()
+      .find((n) => n.type === "form")
+      .props.onSubmit({ preventDefault() {} });
+    await loanZeroMount.flush();
+    assert.equal(attachRequests[1].loan_counts_for_recruitment_kpi, false);
+    assert.ok(
+      textOf(getZeroNodes().find((n) => n.props?.["data-testid"] === "intake-step2-success")).includes(
+        "Không tính công tuyển (0 công)",
+      ),
+    );
+
+    // State 3: CONFIRMED with 30-day duplicate KPI suppression
+    attachResponseFactory = (payload) => ({
+      ok: true,
+      outcome: "CREATED",
+      created: true,
+      replayed: false,
+      worker_id: OUT_OF_SCOPE_WORKER_ID,
+      worker_code: "NLD-0004123",
+      entry_id: "44444444-5555-4666-8777-888888888889",
+      employee_code: "hrp-0004124",
+      submission_id: "55555555-6666-4777-8888-999999999990",
+      submission_state: "SUBMITTED",
+      project_id: payload.project_id,
+      first_work_date: payload.first_work_date,
+      visible: true,
+      intake_confirmation_status: "CONFIRMED",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: HOME_ENTRY_ID,
+      loan_counts_for_recruitment_kpi: true,
+      counts_for_recruitment_kpi: false,
+    });
+    const loanDupMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialWorkerId: OUT_OF_SCOPE_WORKER_ID,
+      initialProjectId: PROJECT_B,
+    });
+    const getDupNodes = () => collectNodes(loanDupMount.inst.tree);
+    getDupNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-provider")
+      .props.onChange({ currentTarget: { value: "hrp" } });
+    await loanDupMount.flush();
+    getDupNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-recruiter")
+      .props.onFocus();
+    await loanDupMount.flush();
+    getDupNodes()
+      .find((n) => n.props?.["data-option-value"] === REC_HRP_ID)
+      .props.onClick();
+    await loanDupMount.flush();
+    getDupNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-assignment-loan")
+      .props.onChange();
+    await loanDupMount.flush();
+    await getDupNodes()
+      .find((n) => n.type === "form")
+      .props.onSubmit({ preventDefault() {} });
+    await loanDupMount.flush();
+    assert.ok(
+      textOf(getDupNodes().find((n) => n.props?.["data-testid"] === "intake-step2-success")).includes(
+        "Không tính công tuyển lặp trong 30 ngày",
+      ),
+    );
   } finally {
     for (const inst of mounts) {
       inst.unmounted = true;

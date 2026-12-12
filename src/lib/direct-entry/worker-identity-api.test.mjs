@@ -1857,3 +1857,111 @@ test("13. Temporary Loan contract: parseAttachProjectRequest validates assignmen
     { ok: false, code: "LOAN_HOME_ENTRY_INVALID" },
   );
 });
+
+test("14. PR #104 HF: global search PHONE/in_my_scope/phone_masked, loan_counts_for_recruitment_kpi contract, and INTAKE_PENDING_CANNOT_OFFBOARD mapping", async () => {
+  // Search API projects PHONE matched_via + in_my_scope + phone_masked
+  const searchDeps = {
+    resolveSession: async () => ({
+      actor: { ok: true, actor: { auth_subject: "91000000-0000-4000-8000-000000000001", app_user_id: "92000000-0000-4000-8000-000000000001" } },
+      response_headers: {},
+    }),
+    repository: createWorkerIdentityRepository(async () => ({
+      data: {
+        items: [
+          {
+            worker_id: "11000000-0000-4000-8000-000000000001",
+            worker_code: "NLD-0000101",
+            display_name: "Nguyễn Thị Lan",
+            date_of_birth: "1996-03-15",
+            gender: "FEMALE",
+            phone: "09****3456",
+            phone_masked: true,
+            in_my_scope: false,
+            national_id_kind: "CCCD_12",
+            national_id: null,
+            national_id_masked: "001******789",
+            cccd_ref: "CCCD#12345678",
+            version: 1,
+            cccd_locked: false,
+            address: null,
+            identity_status: "VERIFIED",
+            episode_count: 1,
+            active_episode_count: 1,
+            off_episode_count: 0,
+            matched_via: "PHONE",
+            matched_entry_id: null,
+            created_at: "2026-12-01T00:00:00.000000Z",
+            updated_at: "2026-12-01T00:00:00.000000Z",
+          },
+        ],
+        total: 1,
+        page_size: 20,
+        offset: 0,
+      },
+      error: null,
+    })),
+  };
+  const searchRes = await postWorkerProfileSearch(
+    new Request("https://example.test/api/direct-entry/worker-profiles/search", {
+      method: "POST",
+      headers: {
+        origin: "https://example.test",
+        host: "example.test",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ query: "0912343456" }),
+    }),
+    "true",
+    searchDeps,
+  );
+  assert.equal(searchRes.status, 200);
+  const searchJson = await searchRes.json();
+  assert.equal(searchJson.items[0].matched_via, "PHONE");
+  assert.equal(searchJson.items[0].in_my_scope, false);
+  assert.equal(searchJson.items[0].phone_masked, true);
+  assert.equal(searchJson.items[0].phone, "09****3456");
+
+  // loan_counts_for_recruitment_kpi accepted on TEMPORARY_LOAN, rejected non-boolean or false on STANDARD
+  const baseAttach = {
+    project_id: "proj_b",
+    first_work_date: "2026-12-11",
+    recruiter_id: RECRUITER_ID,
+    labor_type: "TEMPORARY",
+    provider_type: "hrp",
+    employment_status: "ON",
+    submission_state: "SUBMITTED",
+  };
+  const okNoKpiLoan = parseAttachProjectRequest({
+    ...baseAttach,
+    assignment_kind: "TEMPORARY_LOAN",
+    loan_home_entry_id: ENTRY_ID,
+    loan_counts_for_recruitment_kpi: false,
+  });
+  assert.equal(okNoKpiLoan.ok, true);
+  assert.equal(okNoKpiLoan.value.loan_counts_for_recruitment_kpi, false);
+
+  assert.equal(
+    parseAttachProjectRequest({
+      ...baseAttach,
+      assignment_kind: "STANDARD",
+      loan_counts_for_recruitment_kpi: false,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    parseAttachProjectRequest({
+      ...baseAttach,
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: ENTRY_ID,
+      loan_counts_for_recruitment_kpi: "false",
+    }).ok,
+    false,
+  );
+
+  // INTAKE_PENDING_CANNOT_OFFBOARD maps to 409
+  assert.deepEqual(
+    classifyWorkerIdentityRpcError({ code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" }),
+    { status: 409, code: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  );
+  assert.equal(workerIdentityHttpStatusForError("INTAKE_PENDING_CANNOT_OFFBOARD"), 409);
+});

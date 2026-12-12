@@ -353,8 +353,19 @@ test("Temporary Loan: directory projects all 7 additive loan fields and fails cl
     "bad assignment_kind": { ...row, assignment_kind: "LOAN" },
     "bad loan_home_entry_id": { ...row, loan_home_entry_id: "not-uuid" },
     "bad counts_for_recruitment_kpi": { ...row, counts_for_recruitment_kpi: 1 },
+    "bad loan_counts_for_recruitment_kpi": { ...row, loan_counts_for_recruitment_kpi: "false" },
+    "null loan_counts_for_recruitment_kpi": { ...row, loan_counts_for_recruitment_kpi: null },
     "bad pending_loan_target_entry_id": { ...row, pending_loan_target_entry_id: "bad" },
   })) {
     assert.equal(projectWorkerDirectoryRow(bad), null, label);
   }
+
+  const noKpiLoanRow = projectWorkerDirectoryRow({
+    ...row,
+    assignment_kind: "TEMPORARY_LOAN",
+    loan_home_entry_id: loanHomeId,
+    counts_for_recruitment_kpi: false,
+    loan_counts_for_recruitment_kpi: false,
+  });
+  assert.equal(noKpiLoanRow?.loan_counts_for_recruitment_kpi, false);
 });

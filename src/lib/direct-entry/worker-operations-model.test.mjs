@@ -26,6 +26,8 @@ import {
   hasActiveWorkerDirectoryFilters,
   initialWorkerTab,
   isCccdLikeSearchQuery,
+  isPhoneLikeSearchQuery,
+  isSensitiveWorkerSearchQuery,
   isWorkerOperationsTab,
   parseChangeRequestPageResponse,
   parseSessionWorkerPermissionsResponse,
@@ -149,6 +151,21 @@ test("quick offboarding only selects editable ON or UNCONFIRMED workers", () => 
   assert.equal(canSelectQuickOffboardingWorker(row({
     employment_status: "ON", allowed_actions: actions({ direct_edit: false }),
   })), false);
+  assert.equal(canSelectQuickOffboardingWorker(row({
+    employment_status: "ON",
+    intake_confirmation_status: "PENDING",
+    allowed_actions: actions({ direct_edit: true }),
+  })), false);
+  assert.equal(canSelectQuickOffboardingWorker(row({
+    employment_status: "UNCONFIRMED",
+    intake_confirmation_status: "PENDING",
+    allowed_actions: actions({ direct_edit: true }),
+  })), false);
+  assert.equal(canSelectQuickOffboardingWorker(row({
+    employment_status: "ON",
+    intake_confirmation_status: "CONFIRMED",
+    allowed_actions: actions({ direct_edit: true }),
+  })), true);
 });
 
 test("W06-R1: review queue chi khi change_review + all scope", () => {
@@ -1841,6 +1858,31 @@ test("PR #104 Track A/B: canActorFlexibleStatusEdit & sanitized reopen/overlap m
     privilegedEditErrorMessage(400, "WORKER_EDIT_REASON_REQUIRED"),
     /Vui lòng nhập lý do khi khôi phục/,
   );
+  assert.match(
+    privilegedEditErrorMessage(409, "INTAKE_PENDING_CANNOT_OFFBOARD"),
+    /Đợt làm việc đang chờ xác nhận.*Hủy đợt chờ/,
+  );
+});
+
+test("PR104 Item 5.2: isPhoneLikeSearchQuery & isSensitiveWorkerSearchQuery prevent raw VN phones from leaking into GET URL", () => {
+  for (const phoneLike of [
+    "0912345678",
+    "0912 345 678",
+    "0912-345-678",
+    "(091) 234-5678",
+    "+84912345678",
+    "84912345678",
+    "01234567890",
+  ]) {
+    assert.equal(isPhoneLikeSearchQuery(phoneLike), true, `expected phone=true for ${phoneLike}`);
+    assert.equal(isSensitiveWorkerSearchQuery(phoneLike), true);
+    const query = workersQuery({ scope: "managed", search: phoneLike, status: "", cursor: null });
+    assert.equal(query.includes("search="), false, `workersQuery must omit search for ${phoneLike}: ${query}`);
+    assert.equal(query.includes(phoneLike.replace(/\D+/g, "")), false);
+  }
+  for (const nonPhone of ["0912", "Nguyễn Văn A", "NLD-0000123", "hrp-2026-000123", "123456789"]) {
+    assert.equal(isPhoneLikeSearchQuery(nonPhone), false, `expected phone=false for ${nonPhone}`);
+  }
 });
 
 

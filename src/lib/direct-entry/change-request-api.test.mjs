@@ -397,4 +397,25 @@ test("raw database errors, reasons and PII never reach the response or the log",
   );
   assert.equal(lockedApprove.status, 409);
   assert.deepEqual(await lockedApprove.json(), { ok: false, code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" });
+
+  const pendingOffDeps = dependencies({
+    async createChangeRequest() {
+      return { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" };
+    },
+    async approveChangeRequest() {
+      return { ok: false, kind: "conflict", code: "INTAKE_PENDING_CANNOT_OFFBOARD" };
+    },
+  });
+  const pendingOffCreate = await createChangeRequest(request(createBody()), "true", pendingOffDeps);
+  assert.equal(pendingOffCreate.status, 409);
+  assert.deepEqual(await pendingOffCreate.json(), { ok: false, code: "INTAKE_PENDING_CANNOT_OFFBOARD" });
+
+  const pendingOffApprove = await decideChangeRequest(
+    request({ decision: "approve", expected_version: 1, reason: "x", idempotency_key: "k" }),
+    requestId,
+    "true",
+    pendingOffDeps,
+  );
+  assert.equal(pendingOffApprove.status, 409);
+  assert.deepEqual(await pendingOffApprove.json(), { ok: false, code: "INTAKE_PENDING_CANNOT_OFFBOARD" });
 });

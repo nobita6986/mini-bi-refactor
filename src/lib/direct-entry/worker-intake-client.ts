@@ -96,6 +96,7 @@ export type WorkerIntakeStep2Form = {
   employment_status: "ON" | "UNCONFIRMED";
   assignment_kind: "STANDARD" | "TEMPORARY_LOAN";
   loan_home_entry_id: string;
+  loan_counts_for_recruitment_kpi?: boolean;
   general_note: string;
   bank_id: string;
   bank_name: string;
@@ -180,6 +181,8 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
     "Người lao động đang có nhiều dự án chính hoạt động. Vui lòng chọn rõ dự án chính.",
   LOAN_ALREADY_ACTIVE_AT_PROJECT:
     "Người lao động đang có đợt làm việc hoạt động tại dự án đích này.",
+  INTAKE_PENDING_CANNOT_OFFBOARD:
+    "Đợt làm việc đang chờ xác nhận — không thể cho nghỉ việc. Nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.",
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1016,6 +1019,7 @@ export function createEmptyStep2Form(
     employment_status: "ON",
     assignment_kind: "STANDARD",
     loan_home_entry_id: "",
+    loan_counts_for_recruitment_kpi: true,
     general_note: "",
     bank_id: "",
     bank_name: "",
@@ -1130,6 +1134,10 @@ export function loadWorkerIntakeDraft(
         employment_status: employmentStatus,
         assignment_kind: assignmentKind,
         loan_home_entry_id: assignmentKind === "TEMPORARY_LOAN" ? asString(rawStep2.loan_home_entry_id) : "",
+        loan_counts_for_recruitment_kpi:
+          assignmentKind === "TEMPORARY_LOAN" && rawStep2.loan_counts_for_recruitment_kpi === false
+            ? false
+            : true,
         general_note: asString(rawStep2.general_note),
         bank_id: asString(rawStep2.bank_id),
         bank_name: asString(rawStep2.bank_name),

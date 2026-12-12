@@ -1279,4 +1279,175 @@ describe("Pending-Confirmation Intake Cancel & Batch Worker Detail View (PG18)",
     assert.equal(b2bWp.phone, "0901000222");
     assert.equal(b2bWp.address, "Hải Dương");
   });
+
+  it("6. PR #104 HF: unified directory exposes cancel/loan flags, supports exact normalized phone search, and blocks offboarding PENDING entries", async () => {
+    const cccdHf = nextCccd();
+    const phoneHf = "0912345678";
+
+    await commitBatch(PM_A.app, [
+      {
+        national_id: cccdHf,
+        display_name: "Trần Thị Minh Thư",
+        date_of_birth: "1998-06-12",
+        gender: "FEMALE",
+        phone: phoneHf,
+        project_id: PRJ_A,
+        first_work_date: D_5,
+        recruiter_id: REC_A,
+        provider_type: "hrp",
+        labor_type: "TEMPORARY",
+        employment_status: "ON",
+      },
+    ]);
+
+    const pendBatch = await commitBatch(PM_B.app, [
+      {
+        national_id: cccdHf,
+        display_name: "Trần Thị Minh Thư",
+        date_of_birth: "1998-06-12",
+        gender: "FEMALE",
+        phone: phoneHf,
+        project_id: PRJ_B,
+        first_work_date: TODAY_VN,
+        recruiter_id: REC_B,
+        provider_type: "hrp",
+        labor_type: "TEMPORARY",
+        employment_status: "ON",
+      },
+    ]);
+    const pendSubId = pendBatch.submission_id;
+    const pendEntryId = pendBatch.items[0].entry_id;
+    assert.equal(pendBatch.items[0].intake_confirmation_status, "PENDING");
+
+    // 1) Legacy direct_entry_list_workers AND worker_identity_list_workers_filtered both expose cancel/loan flags and support normalized phone search
+    const legacyDir = await serviceRpc(
+      "direct_entry_list_workers",
+      [PM_B.auth, PM_B.app, "managed", PRJ_B, null, null, null, 25, "+84 912 345 678", null, null, null, null],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "integer", "text", "date", "date", "text", "text"],
+    );
+    const legacyRow = legacyDir.items.find((r) => r.entry_id === pendEntryId);
+    assert.ok(legacyRow, "direct_entry_list_workers must find PENDING worker by normalized phone");
+    assert.equal(legacyRow.submission_id, pendSubId);
+    assert.equal(legacyRow.can_cancel_pending_intake, true);
+    assert.equal(legacyRow.sibling_pending_intake_count, 0);
+    assert.equal(legacyRow.loan_counts_for_recruitment_kpi, true);
+
+    const filteredDir = await serviceRpc(
+      "worker_identity_list_workers_filtered",
+      [PM_B.app, "managed", null, null, PRJ_B, "84912345678", 25, null, null, null, null, null, null, null, null, false],
+      ["uuid", "text", "uuid", "text", "text", "text", "integer", "date", "uuid", "text", "text", "date", "date", "text", "text", "boolean"],
+    );
+    const filteredRow = filteredDir.items.find((r) => r.entry_id === pendEntryId);
+    assert.ok(filteredRow, "worker_identity_list_workers_filtered must find worker by exact normalized phone");
+    assert.equal(filteredRow.submission_id, pendSubId);
+    assert.equal(filteredRow.can_cancel_pending_intake, true);
+    assert.equal(filteredRow.sibling_pending_intake_count, 0);
+    assert.equal(filteredRow.loan_counts_for_recruitment_kpi, true);
+
+    const shortPhoneDir = await serviceRpc(
+      "worker_identity_list_workers_filtered",
+      [PM_B.app, "managed", null, null, PRJ_B, "5678", 25, null, null, null, null, null, null, null, null, false],
+      ["uuid", "text", "uuid", "text", "text", "text", "integer", "date", "uuid", "text", "text", "date", "date", "text", "text", "boolean"],
+    );
+    assert.equal(
+      shortPhoneDir.items.some((r) => r.entry_id === pendEntryId),
+      false,
+      "4-digit phone suffix must NOT match in directory search",
+    );
+
+    // 2) Block offboarding PENDING entries across privileged_edit, create_change_request, and approve_change_request (PT409 INTAKE_PENDING_CANNOT_OFFBOARD)
+    const { rows: [pendVer] } = await setup.query(
+      "select version from public.direct_entries where entry_id = $1::uuid",
+      [pendEntryId],
+    );
+
+    await expectRpcError(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        pendEntryId,
+        pendVer.version,
+        JSON.stringify({
+          employment_status: {
+            status: "OFF",
+            effective_date: TODAY_VN,
+            leave_reason: "Thử báo nghỉ trên hồ sơ chờ xác nhận",
+          },
+        }),
+        "Test privileged offboard block on PENDING entry",
+        nextKey("hf_priv_off_pend"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+      "PT409",
+      /INTAKE_PENDING_CANNOT_OFFBOARD/,
+    );
+
+    await expectRpcError(
+      "direct_entry_create_change_request",
+      [
+        PM_B.auth,
+        PM_B.app,
+        JSON.stringify([
+          {
+            entry_id: pendEntryId,
+            target_kind: "WORK_STATUS",
+            expected_version: pendVer.version,
+            proposal: {
+              status: "OFF",
+              effective_date: TODAY_VN,
+              leave_reason: "Thử đề xuất cho nghỉ khi đang chờ xác nhận",
+            },
+          },
+        ]),
+        "Test create CR offboard block on PENDING entry",
+        nextKey("hf_cr_create_off_pend"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+      "PT409",
+      /INTAKE_PENDING_CANNOT_OFFBOARD/,
+    );
+
+    const legacyOffCrId = nextUuid();
+    const { rows: [legacyOffReason] } = await setup.query(
+      "select public.direct_entry_reason($1::uuid, 'Legacy pending offboard CR trước khi có #339') as reason_id",
+      [PM_B.app],
+    );
+    await setup.query(
+      `insert into public.direct_entry_change_requests (
+         request_id, proposer_user_id, state, version, idempotency_key, request_hash, reason_id
+       ) values ($1::uuid, $2::uuid, 'PENDING', 1, $3, $4, $5::uuid)`,
+      [legacyOffCrId, PM_B.app, nextKey("legacy_off_cr"), "b".repeat(64), legacyOffReason.reason_id],
+    );
+    await setup.query(
+      `insert into public.direct_entry_change_request_items (
+         request_id, entry_id, expected_version, target_kind, proposal
+       ) values ($1::uuid, $2::uuid, $3, 'WORK_STATUS', $4::jsonb)`,
+      [
+        legacyOffCrId,
+        pendEntryId,
+        pendVer.version,
+        JSON.stringify({
+          status: "OFF",
+          effective_date: TODAY_VN,
+          leave_reason: "Legacy CR từ trước hotfix",
+        }),
+      ],
+    );
+
+    await expectRpcError(
+      "direct_entry_approve_change_request",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        legacyOffCrId,
+        1,
+        "Thử duyệt CR báo nghỉ cho hồ sơ PENDING",
+        nextKey("hf_cr_approve_off_pend"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+      "PT409",
+      /INTAKE_PENDING_CANNOT_OFFBOARD/,
+    );
+  });
 });

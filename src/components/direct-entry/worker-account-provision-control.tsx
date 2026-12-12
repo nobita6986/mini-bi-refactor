@@ -140,7 +140,7 @@ export function WorkerAccountQuickCreate({
   if (state === undefined || state === "EXISTS") return null;
   const label = state === "MISSING_CCCD"
     ? "Thiếu CCCD"
-    : submitting ? "Đang tạo…" : "Tạo tài khoản đăng nhập";
+    : submitting ? "Đang tạo…" : "Tạo tài khoản";
 
   async function createAccount() {
     if (submitting || state !== "AVAILABLE") return;

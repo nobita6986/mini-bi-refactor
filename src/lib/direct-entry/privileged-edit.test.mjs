@@ -481,3 +481,59 @@ test("HF-Worker-Profile: privileged edit accepts and validates banking payment p
     null,
   );
 });
+
+test("PR #104 HF: offboarding a PENDING intake entry maps PT409 INTAKE_PENDING_CANNOT_OFFBOARD to 409 conflict", async () => {
+  assert.deepEqual(classifyPrivilegedEditError({ code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" }), {
+    ok: false,
+    kind: "conflict",
+    code: "INTAKE_PENDING_CANNOT_OFFBOARD",
+  });
+
+  const repo = createPrivilegedEditRepository(async () => ({
+    data: null,
+    error: { code: "PT409", message: "INTAKE_PENDING_CANNOT_OFFBOARD" },
+  }));
+  const repoResult = await repo.edit({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    entry_id: entryId,
+    expected_version: 3,
+    patch: {
+      employment_status: {
+        status: "OFF",
+        effective_date: "2026-12-12",
+        leave_reason: "Nghỉ việc",
+      },
+    },
+    reason: null,
+    idempotency_key: "00000000-0000-4000-8000-000000000901",
+  });
+  assert.deepEqual(repoResult, {
+    ok: false,
+    kind: "conflict",
+    code: "INTAKE_PENDING_CANNOT_OFFBOARD",
+  });
+
+  const deps = dependencies({
+    async edit() {
+      return repoResult;
+    },
+  });
+  const res = await privilegedEditEntry(
+    request({
+      expected_entry_version: 3,
+      patch: {
+        employment_status: {
+          status: "OFF",
+          effective_date: "2026-12-12",
+          leave_reason: "Nghỉ việc",
+        },
+      },
+    }),
+    entryId,
+    "true",
+    deps,
+  );
+  assert.equal(res.status, 409);
+  assert.deepEqual(await res.json(), { ok: false, code: "INTAKE_PENDING_CANNOT_OFFBOARD" });
+});

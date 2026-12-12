@@ -121,6 +121,7 @@ const SAFE_CHANGE_REQUEST_CONFLICT_CODES = new Set([
   "WORKER_IDENTITY_DUPLICATE_CCCD",
   "WORKER_DUPLICATE_EPISODE",
   "WORKER_CLOSED_EPISODE_OVERLAP",
+  "INTAKE_PENDING_CANNOT_OFFBOARD",
 ]);
 
 function mapOutcome(kind: OutcomeKind, notFoundCode: string, detailCode?: string): Response {

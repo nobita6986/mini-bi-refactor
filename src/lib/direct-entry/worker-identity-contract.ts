@@ -59,6 +59,7 @@ const ATTACH_ALLOWED_KEYS = new Set([
   "submission_state",
   "assignment_kind",
   "loan_home_entry_id",
+  "loan_counts_for_recruitment_kpi",
 ]);
 
 const PAYMENT_ALLOWED_KEYS = new Set([
@@ -204,6 +205,7 @@ export type WorkerIdentityErrorCode =
   | "WORKER_CCCD_LOCKED_BY_ACCOUNT"
   | "WORKER_DUPLICATE_EPISODE"
   | "WORKER_CLOSED_EPISODE_OVERLAP"
+  | "INTAKE_PENDING_CANNOT_OFFBOARD"
   | "WORKER_IDENTITY_SERVICE_UNAVAILABLE";
 
 export type WorkerIdentityStatus =
@@ -247,6 +249,7 @@ export type WorkerIdentityEpisodeSummary = {
   created_at: string;
   assignment_kind?: WorkerAssignmentKind;
   loan_home_entry_id?: string | null;
+  loan_counts_for_recruitment_kpi?: boolean;
 };
 
 export type WorkerProfileSummary = {
@@ -297,6 +300,8 @@ export type WorkerSearchAccountState =
   | "EXISTS"
   | "NEEDS_VERIFICATION";
 
+export type WorkerSearchMatchedVia = "CCCD" | "CODE" | "NAME" | "PHONE" | "LIST";
+
 export type WorkerSearchItem = {
   worker_id: string;
   worker_code: string;
@@ -305,6 +310,7 @@ export type WorkerSearchItem = {
   date_of_birth: string | null;
   gender: string | null;
   phone: string | null;
+  phone_masked?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id_masked: string | null;
@@ -312,6 +318,7 @@ export type WorkerSearchItem = {
   cccd_ref: string | null;
   version: number;
   cccd_locked: boolean;
+  in_my_scope?: boolean;
   worker_account_id?: string | null;
   worker_account_linked?: boolean;
   can_reset_worker_password?: boolean;
@@ -319,7 +326,7 @@ export type WorkerSearchItem = {
   episode_count: number;
   active_episode_count?: number;
   off_episode_count?: number;
-  matched_via: "CCCD" | "CODE" | "NAME" | "LIST";
+  matched_via: WorkerSearchMatchedVia;
   matched_entry_id: string | null;
   created_at: string;
   updated_at: string;
@@ -404,6 +411,7 @@ export type WorkerAttachProjectResult = {
   assignment_kind?: WorkerAssignmentKind | null;
   loan_home_entry_id?: string | null;
   counts_for_recruitment_kpi?: boolean | null;
+  loan_counts_for_recruitment_kpi?: boolean | null;
   conflicting_episode?: WorkerAttachConflictingEpisode | null;
   reconciliation_hold_id?: string | null;
 };
@@ -476,6 +484,7 @@ export type WorkerAttachProjectRequest = {
   submission_state?: "SUBMITTED" | "DRAFT";
   assignment_kind?: WorkerAssignmentKind;
   loan_home_entry_id?: string | null;
+  loan_counts_for_recruitment_kpi?: boolean;
 };
 
 export type ParseResult<T> =
@@ -1114,7 +1123,18 @@ export function parseAttachProjectRequest(
     }
   }
 
+  let loanCountsForRecruitmentKpi: boolean | undefined;
+  if (body.loan_counts_for_recruitment_kpi !== undefined && body.loan_counts_for_recruitment_kpi !== null) {
+    if (typeof body.loan_counts_for_recruitment_kpi !== "boolean") {
+      return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
+    }
+    loanCountsForRecruitmentKpi = body.loan_counts_for_recruitment_kpi;
+  }
+
   const effectiveAssignmentKind: WorkerAssignmentKind = assignmentKind ?? "STANDARD";
+  if (effectiveAssignmentKind !== "TEMPORARY_LOAN" && loanCountsForRecruitmentKpi === false) {
+    return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
+  }
   if (effectiveAssignmentKind === "STANDARD" && loanHomeEntryId) {
     return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
   }
@@ -1146,6 +1166,9 @@ export function parseAttachProjectRequest(
       submission_state: submissionState,
       ...(assignmentKind !== undefined ? { assignment_kind: assignmentKind } : {}),
       ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
+      ...(loanCountsForRecruitmentKpi !== undefined
+        ? { loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi }
+        : {}),
     },
   };
 }
@@ -1164,7 +1187,8 @@ export function workerIdentityHttpStatusForError(code: WorkerIdentityErrorCode):
     code === "WORKER_DUPLICATE_EPISODE" ||
     code === "WORKER_CLOSED_EPISODE_OVERLAP" ||
     code === "LOAN_HOME_ENTRY_AMBIGUOUS" ||
-    code === "LOAN_ALREADY_ACTIVE_AT_PROJECT"
+    code === "LOAN_ALREADY_ACTIVE_AT_PROJECT" ||
+    code === "INTAKE_PENDING_CANNOT_OFFBOARD"
   ) {
     return 409;
   }
@@ -1198,7 +1222,8 @@ export function classifyWorkerIdentityRpcError(error: {
       message === "WORKER_DUPLICATE_EPISODE" ||
       message === "WORKER_CLOSED_EPISODE_OVERLAP" ||
       message === "LOAN_HOME_ENTRY_AMBIGUOUS" ||
-      message === "LOAN_ALREADY_ACTIVE_AT_PROJECT"
+      message === "LOAN_ALREADY_ACTIVE_AT_PROJECT" ||
+      message === "INTAKE_PENDING_CANNOT_OFFBOARD"
     ) {
       return { status: 409, code: message };
     }
@@ -1523,6 +1548,7 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       !isNullableString(raw.date_of_birth) ||
       !isNullableString(raw.gender) ||
       !isNullableString(raw.phone) ||
+      (raw.phone_masked !== undefined && typeof raw.phone_masked !== "boolean") ||
       !isNullableString(raw.address) ||
       nationalIdKind === undefined ||
       !isNullableString(raw.national_id_masked) ||
@@ -1530,6 +1556,7 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       !isNullableString(raw.cccd_ref) ||
       !isPositiveSafeInt(raw.version) ||
       typeof raw.cccd_locked !== "boolean" ||
+      (raw.in_my_scope !== undefined && typeof raw.in_my_scope !== "boolean") ||
       (raw.worker_account_id !== undefined &&
         raw.worker_account_id !== null &&
         !isUuid(raw.worker_account_id)) ||
@@ -1544,6 +1571,7 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       (raw.matched_via !== "CCCD" &&
         raw.matched_via !== "CODE" &&
         raw.matched_via !== "NAME" &&
+        raw.matched_via !== "PHONE" &&
         raw.matched_via !== "LIST") ||
       (raw.matched_entry_id !== null && !isUuid(raw.matched_entry_id)) ||
       typeof raw.created_at !== "string" ||
@@ -1559,6 +1587,7 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       date_of_birth: raw.date_of_birth,
       gender: raw.gender,
       phone: raw.phone,
+      ...(raw.phone_masked !== undefined ? { phone_masked: raw.phone_masked } : {}),
       address: raw.address,
       national_id_kind: nationalIdKind,
       national_id_masked: raw.national_id_masked,
@@ -1566,6 +1595,7 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       cccd_ref: raw.cccd_ref,
       version: raw.version,
       cccd_locked: raw.cccd_locked,
+      ...(raw.in_my_scope !== undefined ? { in_my_scope: raw.in_my_scope } : {}),
       ...(raw.worker_account_id !== undefined
         ? { worker_account_id: raw.worker_account_id }
         : {}),
@@ -1843,6 +1873,17 @@ export function projectWorkerAttachProjectResult(
     countsForRecruitmentKpi = value.counts_for_recruitment_kpi;
   }
 
+  let loanCountsForRecruitmentKpi: boolean | null | undefined;
+  if (Object.hasOwn(value, "loan_counts_for_recruitment_kpi")) {
+    if (
+      value.loan_counts_for_recruitment_kpi !== null &&
+      typeof value.loan_counts_for_recruitment_kpi !== "boolean"
+    ) {
+      return null;
+    }
+    loanCountsForRecruitmentKpi = value.loan_counts_for_recruitment_kpi;
+  }
+
   return {
     outcome: value.outcome,
     created: value.created,
@@ -1867,6 +1908,9 @@ export function projectWorkerAttachProjectResult(
     ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
     ...(countsForRecruitmentKpi !== undefined
       ? { counts_for_recruitment_kpi: countsForRecruitmentKpi }
+      : {}),
+    ...(loanCountsForRecruitmentKpi !== undefined
+      ? { loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi }
       : {}),
     ...(conflictingEpisode !== undefined ? { conflicting_episode: conflictingEpisode } : {}),
     ...(reconciliationHoldId !== undefined

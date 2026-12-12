@@ -573,7 +573,7 @@ test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và k
   const ready = mount(WorkerAccountQuickCreate, {
     ...props, row: { ...props.row, worker_account_state: "AVAILABLE" },
   });
-  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản đăng nhập");
+  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản");
   assert.equal(ready.tree.props.disabled, false);
   ready.tree.props.onClick();
   await ready.flush();
@@ -1480,4 +1480,15 @@ test("WorkerDetailDialog uses 'Mã đợt' labels in Dialog.Description (linked 
     /\)\s*:\s*\(\s*<>\s*Mã đợt: <strong>\{row\.employee_code\}<\/strong>\s*<\/>\s*\)/,
   );
   assert.match(dialog, /<dt>Mã đợt<\/dt>/);
+});
+
+test("PR104 Item 5.2: WorkerDetailDialog handles national_id=null + national_id_masked smoothly", () => {
+  assert.match(
+    dialog,
+    /rootProfile\?\.national_id \?\? detail\.worker\.national_id \?\? rootProfile\?\.national_id_masked \?\? null/,
+  );
+  assert.match(
+    dialog,
+    /rootProfile\.national_id \?\? rootProfile\.national_id_masked \?\? "Chưa khai báo"/,
+  );
 });

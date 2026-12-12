@@ -18,7 +18,6 @@ import {
 import { useNotify } from "@/components/ui/notify-provider";
 import {
   intakeConfirmationStatusUiLabel,
-  workerEpisodeWorkStatusLabel,
 } from "@/lib/direct-entry/display-labels";
 import {
   projectCancelPendingIntakeResult,
@@ -44,6 +43,7 @@ export type CancelPendingIntakeTarget = {
   pendingCountInBatch: number;
   siblingPendingCount: number;
   defaultMode: "single" | "batch";
+  allowScopeChoice?: boolean;
 };
 
 function makeIdempotencyKey(): string {
@@ -107,7 +107,11 @@ function CancelPendingIntakeDialogBody({
   const notify = useNotify();
   const reasonId = useId();
   const [mode, setMode] = useState<"single" | "batch">(() =>
-    target?.entryId ? target.defaultMode : "batch",
+    target?.allowScopeChoice === false
+      ? "single"
+      : target?.entryId
+        ? target.defaultMode
+        : "batch",
   );
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -116,7 +120,12 @@ function CancelPendingIntakeDialogBody({
   const idempotencyKeyRef = useRef<string>(makeIdempotencyKey());
 
   const open = target !== null;
-  const canChooseScope = Boolean(target && target.entryId !== null && target.siblingPendingCount > 0);
+  const canChooseScope = Boolean(
+    target &&
+      target.allowScopeChoice !== false &&
+      target.entryId !== null &&
+      target.siblingPendingCount > 0,
+  );
   const effectiveEntryId = target
     ? mode === "single" && target.entryId !== null
       ? target.entryId
@@ -485,8 +494,6 @@ export function IntakeBatchDetailDialog({
       );
     }
 
-    const isActivePending =
-      entry.employment_status === "ON" && entry.intake_confirmation_status === "PENDING";
     const statusTone =
       entry.employment_status === "ON"
         ? "success"
@@ -496,24 +503,20 @@ export function IntakeBatchDetailDialog({
 
     return (
       <div className={styles.statusBadgeGroup}>
-        {isActivePending ? (
-          <StatusBadge tone="warning" dot className="!h-auto !whitespace-normal text-left leading-snug">
-            {workerEpisodeWorkStatusLabel(entry.employment_status, entry.intake_confirmation_status)}
+        <StatusBadge tone={statusTone} dot className="whitespace-nowrap w-fit">
+          {workerStatusLabel(entry.employment_status)}
+        </StatusBadge>
+        {entry.intake_confirmation_status === "CONFIRMED" ? (
+          <StatusBadge tone="info" className="whitespace-nowrap w-fit">
+            {intakeConfirmationStatusUiLabel("CONFIRMED")}
           </StatusBadge>
-        ) : (
-          <>
-            <StatusBadge tone={statusTone} dot>
-              {workerStatusLabel(entry.employment_status)}
-            </StatusBadge>
-            {entry.intake_confirmation_status === "CONFIRMED" ? (
-              <StatusBadge tone="info">{intakeConfirmationStatusUiLabel("CONFIRMED")}</StatusBadge>
-            ) : entry.intake_confirmation_status === "PENDING" ? (
-              <StatusBadge tone="warning">{intakeConfirmationStatusUiLabel("PENDING")}</StatusBadge>
-            ) : null}
-          </>
-        )}
+        ) : entry.intake_confirmation_status === "PENDING" ? (
+          <StatusBadge tone="warning" className="whitespace-nowrap w-fit">
+            {intakeConfirmationStatusUiLabel("PENDING")}
+          </StatusBadge>
+        ) : null}
         {entry.assignment_kind === "TEMPORARY_LOAN" ? (
-          <StatusBadge tone="info">Tăng cường</StatusBadge>
+          <StatusBadge tone="info" className="whitespace-nowrap w-fit">Tăng cường</StatusBadge>
         ) : null}
       </div>
     );

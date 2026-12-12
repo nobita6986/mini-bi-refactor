@@ -88,21 +88,24 @@ test("listWorkers calls only its RPC with the server actor and exact query", asy
   assert.equal(result.ok, true);
   assert.deepEqual(result.data, { ...payload, scope: "recruited" });
   assert.deepEqual(calls, [{
-    name: "direct_entry_list_workers",
+    name: "worker_identity_list_workers_filtered",
     args: {
-      p_auth_subject: actor.auth_subject,
-      p_app_user_id: actor.app_user_id,
+      p_actor_app_user_id: actor.app_user_id,
       p_scope: "recruited",
+      p_worker_id: null,
+      p_intake_confirmation_status: null,
       p_project_id: "proj_a",
+      p_search: "000021",
+      p_page_size: 25,
+      p_authorization_date: null,
       p_recruiter_id: recruiterId,
       p_employment_status: "ON",
-      p_search: "000021",
       p_cursor: "2026-10-08T09:00:00.000000Z|" + entryId,
-      p_page_size: 25,
       p_first_work_date_from: "2026-10-01",
       p_first_work_date_to: "2026-10-31",
       p_provider_type: "hrp",
       p_labor_type: "TEMPORARY",
+      p_include_worker_account_state: false,
     },
   }]);
 
@@ -124,7 +127,7 @@ test("the enabled worker portal lists account states with one directory RPC", as
     return { data: { ...payload, items }, error: null };
   }, true);
   const result = await repository.listWorkers({ ...actor, ...query, scope: payload.scope });
-  assert.deepEqual(calls, ["direct_entry_list_workers_with_account_state"]);
+  assert.deepEqual(calls, ["worker_identity_list_workers_filtered"]);
   assert.equal(result.ok, true);
   assert.equal(result.data.items[0].worker_account_state, "MISSING_CCCD");
 });

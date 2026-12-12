@@ -993,6 +993,21 @@ export const PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES = Object.freeze
   "public.direct_entry_get_intake_batch_entries(uuid, uuid, uuid)",
   "public.direct_entry_cancel_pending_intake(uuid, uuid, uuid, uuid, text, text)",
 ]);
+export const PR104_HF_UNIFY_MIGRATION_NAME =
+  "20261212180000_pr104_hf_unify_worker_directory_loan_kpi_and_step2_ux.sql";
+export const PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_attach_project(uuid, uuid, uuid, jsonb, text)",
+  "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
+  "public.worker_identity_resolve_review_hold(uuid, uuid, text, text, boolean)",
+  "public.direct_entry_privileged_edit(uuid, uuid, uuid, integer, jsonb, text, text)",
+  "public.direct_entry_create_change_request(uuid, uuid, jsonb, text, text)",
+  "public.worker_identity_list_workers_filtered(uuid, text, uuid, text, text, text, integer, date, uuid, text, text, date, date, text, text, boolean)",
+  "public.worker_identity_get_worker_directory_by_entry(uuid, text, uuid, text, date)",
+  "public.worker_identity_list_transfer_notifications(uuid, boolean, integer)",
+  "public.worker_identity_search_profiles_v2(uuid, uuid, text, text, text, integer, integer, boolean, date)",
+  "public.worker_identity_search_profiles(uuid, uuid, text, text, text, integer, integer)",
+  "public.worker_identity_get_profile(uuid, uuid, uuid, boolean)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",

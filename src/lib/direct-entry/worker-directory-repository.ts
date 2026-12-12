@@ -159,50 +159,23 @@ export function createWorkerDirectoryRepository(
           return { ok: true, data: applySingleEntryDeepLinkFilters(normalized, input) };
         }
 
-        if (input.worker_id || input.intake_confirmation_status) {
-          const { data, error } = await callRpc("worker_identity_list_workers_filtered", {
-            p_actor_app_user_id: input.app_user_id,
-            p_scope: input.scope,
-            p_worker_id: input.worker_id ?? null,
-            p_intake_confirmation_status: input.intake_confirmation_status ?? null,
-            p_project_id: input.project_id,
-            p_search: input.search,
-            p_page_size: input.page_size,
-            p_authorization_date: null,
-            p_recruiter_id: input.recruiter_id,
-            p_employment_status: input.employment_status,
-            p_cursor: input.cursor,
-            p_first_work_date_from: input.first_work_date_from ?? null,
-            p_first_work_date_to: input.first_work_date_to ?? null,
-            p_provider_type: input.provider_type ?? null,
-            p_labor_type: input.labor_type ?? null,
-            p_include_worker_account_state: includeWorkerAccountState,
-          });
-          if (error) return { ok: false, kind: normalizeKind(classifyWorkerDirectoryError(error)) };
-          const page = projectWorkerDirectoryPage(data, {
-            scope: input.scope,
-            page_size: input.page_size,
-          });
-          return page ? { ok: true, data: page } : { ok: false, kind: "unavailable" };
-        }
-
-        const rpcName = includeWorkerAccountState
-          ? "direct_entry_list_workers_with_account_state"
-          : "direct_entry_list_workers";
-        const { data, error } = await callRpc(rpcName, {
-          p_auth_subject: input.auth_subject,
-          p_app_user_id: input.app_user_id,
+        const { data, error } = await callRpc("worker_identity_list_workers_filtered", {
+          p_actor_app_user_id: input.app_user_id,
           p_scope: input.scope,
+          p_worker_id: input.worker_id ?? null,
+          p_intake_confirmation_status: input.intake_confirmation_status ?? null,
           p_project_id: input.project_id,
+          p_search: input.search,
+          p_page_size: input.page_size,
+          p_authorization_date: null,
           p_recruiter_id: input.recruiter_id,
           p_employment_status: input.employment_status,
-          p_search: input.search,
           p_cursor: input.cursor,
-          p_page_size: input.page_size,
           p_first_work_date_from: input.first_work_date_from ?? null,
           p_first_work_date_to: input.first_work_date_to ?? null,
           p_provider_type: input.provider_type ?? null,
           p_labor_type: input.labor_type ?? null,
+          p_include_worker_account_state: includeWorkerAccountState,
         });
         if (error) return { ok: false, kind: normalizeKind(classifyWorkerDirectoryError(error)) };
         const page = projectWorkerDirectoryPage(data, {
