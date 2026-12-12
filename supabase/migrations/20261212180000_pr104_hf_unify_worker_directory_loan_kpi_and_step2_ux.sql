@@ -4839,6 +4839,18 @@ begin
 
   if not v_in_scope then
     v_summary := pg_catalog.jsonb_set(v_summary, '{national_id}', 'null'::jsonb, true);
+    v_summary := pg_catalog.jsonb_set(
+      v_summary,
+      '{episode_count}',
+      pg_catalog.to_jsonb((
+        select count(*)::integer
+          from public.direct_entries e
+         where e.worker_id = v_canonical_id
+           and e.deleted_at is null
+           and e.voided_at is null
+      )),
+      true
+    );
   end if;
 
   if coalesce(p_include_revisions, false) then

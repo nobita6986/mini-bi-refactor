@@ -349,7 +349,7 @@ export function WorkerIntakeTwoStep({
   const [step2Error, setStep2Error] = useState<WorkerIntakeError | null>(null);
   const [step2Outcome, setStep2Outcome] = useState<Step2OutcomeState>({ kind: "none" });
   const [step2ValidationMessage, setStep2ValidationMessage] = useState<string | null>(null);
-  const [loanCountsForRecruitmentKpi, setLoanCountsForRecruitmentKpi] = useState(true);
+  const loanCountsForRecruitmentKpi = draft.step2Form.loan_counts_for_recruitment_kpi !== false;
 
   const [lookupController] = useState<CccdLookupController>(() => createCccdLookupController());
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -1355,7 +1355,6 @@ export function WorkerIntakeTwoStep({
       setStep2Error(null);
       setStep2Outcome({ kind: "none" });
       setStep2ValidationMessage(null);
-      setLoanCountsForRecruitmentKpi(true);
       setDraft((current) => ({
         ...current,
         step: 2,
@@ -1367,6 +1366,7 @@ export function WorkerIntakeTwoStep({
           labor_type: current.step2Form.labor_type || defaultLaborType,
           assignment_kind: "STANDARD",
           loan_home_entry_id: "",
+          loan_counts_for_recruitment_kpi: true,
         },
       }));
     },
@@ -1656,7 +1656,6 @@ export function WorkerIntakeTwoStep({
     setStep2Error(null);
     setStep2Outcome({ kind: "none" });
     setStep2ValidationMessage(null);
-    setLoanCountsForRecruitmentKpi(true);
     setQrMessage(null);
     setInlineEditOpen(false);
     setDraft(
@@ -2844,7 +2843,6 @@ export function WorkerIntakeTwoStep({
                       onChange={() => {
                         setStep2ValidationMessage(null);
                         setStep2Error(null);
-                        setLoanCountsForRecruitmentKpi(true);
                         setDraft((curr) => ({
                           ...curr,
                           step2Indeterminate: false,
@@ -2852,6 +2850,7 @@ export function WorkerIntakeTwoStep({
                             ...curr.step2Form,
                             assignment_kind: "STANDARD",
                             loan_home_entry_id: "",
+                            loan_counts_for_recruitment_kpi: true,
                           },
                         }));
                       }}
@@ -2879,7 +2878,6 @@ export function WorkerIntakeTwoStep({
                       onChange={() => {
                         setStep2ValidationMessage(null);
                         setStep2Error(null);
-                        setLoanCountsForRecruitmentKpi(true);
                         const defaultHomeId =
                           activeOtherHomeEpisodes.length === 1
                             ? activeOtherHomeEpisodes[0].entry_id
@@ -2895,6 +2893,7 @@ export function WorkerIntakeTwoStep({
                             ...curr.step2Form,
                             assignment_kind: "TEMPORARY_LOAN",
                             loan_home_entry_id: defaultHomeId,
+                            loan_counts_for_recruitment_kpi: true,
                             employment_status: "ON",
                             provider_type:
                               curr.step2Form.provider_type === ""
@@ -2938,10 +2937,7 @@ export function WorkerIntakeTwoStep({
                           checked={loanCountsForRecruitmentKpi === true}
                           disabled={step2Busy}
                           onChange={() => {
-                            setStep2ValidationMessage(null);
-                            setStep2Error(null);
-                            setStep2Outcome({ kind: "none" });
-                            setLoanCountsForRecruitmentKpi(true);
+                            updateStep2Field("loan_counts_for_recruitment_kpi", true);
                           }}
                         />
                         <span>
@@ -2957,10 +2953,7 @@ export function WorkerIntakeTwoStep({
                           checked={loanCountsForRecruitmentKpi === false}
                           disabled={step2Busy}
                           onChange={() => {
-                            setStep2ValidationMessage(null);
-                            setStep2Error(null);
-                            setStep2Outcome({ kind: "none" });
-                            setLoanCountsForRecruitmentKpi(false);
+                            updateStep2Field("loan_counts_for_recruitment_kpi", false);
                           }}
                         />
                         <span>
@@ -3232,13 +3225,6 @@ export function WorkerIntakeTwoStep({
                       setStep2ValidationMessage(null);
                       setStep2Error(null);
                       setStep2Outcome({ kind: "none" });
-                      const candidates = resolveLoanHomeCandidates(
-                        draft.selectedProfile,
-                        nextProjectId,
-                      );
-                      if (candidates.length === 0) {
-                        setLoanCountsForRecruitmentKpi(true);
-                      }
                       setDraft((curr) => {
                         const nextCandidates = resolveLoanHomeCandidates(
                           curr.selectedProfile,
@@ -3264,6 +3250,9 @@ export function WorkerIntakeTwoStep({
                             project_id: nextProjectId,
                             assignment_kind: stillHasLoan ? "TEMPORARY_LOAN" : "STANDARD",
                             loan_home_entry_id: nextLoanHomeId,
+                            loan_counts_for_recruitment_kpi: stillHasLoan
+                              ? curr.step2Form.loan_counts_for_recruitment_kpi !== false
+                              : true,
                           },
                         };
                       });
@@ -3299,9 +3288,6 @@ export function WorkerIntakeTwoStep({
                       setStep2ValidationMessage(null);
                       setStep2Error(null);
                       setStep2Outcome({ kind: "none" });
-                      if (nextProvider !== "hrp") {
-                        setLoanCountsForRecruitmentKpi(true);
-                      }
                       setDraft((curr) => {
                         const prevProvider = curr.step2Form.provider_type;
                         const nextRecruiterId =
@@ -3331,6 +3317,9 @@ export function WorkerIntakeTwoStep({
                             collaborator_id: nextCollaboratorId,
                             assignment_kind: keepLoan ? "TEMPORARY_LOAN" : "STANDARD",
                             loan_home_entry_id: keepLoan ? curr.step2Form.loan_home_entry_id : "",
+                            loan_counts_for_recruitment_kpi: keepLoan
+                              ? curr.step2Form.loan_counts_for_recruitment_kpi !== false
+                              : true,
                           },
                         };
                       });

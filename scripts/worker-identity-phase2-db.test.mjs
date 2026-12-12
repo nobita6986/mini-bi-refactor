@@ -2930,6 +2930,7 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(opB9aProfile.phone_masked, true);
     assert.equal(opB9aProfile.national_id, null);
     assert.equal(opB9aProfile.national_id_masked, "009******101");
+    assert.equal(opB9aProfile.episode_count, 1, "Out-of-scope get_profile preserves true episode_count without leaking episode details");
     assert.equal(opB9aProfile.episodes.length, 0);
     assert.equal(opB9aProfile.revisions[0].after_snapshot.phone, "09****0001");
     assert.equal(opB9aProfile.revisions[0].after_snapshot.national_id_normalized, "009******101");

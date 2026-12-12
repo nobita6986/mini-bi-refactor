@@ -400,14 +400,9 @@ export function WorkerOperations({
       ? initialPageTab
       : "workers",
   );
-  const [onlyUnattached, setOnlyUnattached] = useState<boolean>(() => {
-    if (initialPageTab === "profiles") return true;
-    if (typeof window !== "undefined") {
-      const parsed = readWorkerDirectoryQueryFromSearch(window.location.search);
-      return parsed.legacyProfilesTab === true || parsed.onlyUnattached === true;
-    }
-    return false;
-  });
+  const [onlyUnattached, setOnlyUnattached] = useState<boolean>(
+    () => initialPageTab === "profiles",
+  );
   const isPmOrAdminScope =
     tabs.includes("managed") || tabs.includes("all") || effectiveCanManageReviewHolds;
   const showCrmHandoffTab =

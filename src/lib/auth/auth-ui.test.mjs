@@ -543,6 +543,16 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
   assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "profiles" }), {
     initialPageTab: "profiles",
   });
+  assert.deepEqual(parseWorkerOperationsDeepLink({ page_tab: "profiles" }), {
+    initialPageTab: "profiles",
+  });
+  assert.deepEqual(parseWorkerOperationsDeepLink({ only_unattached: "true" }), {
+    initialPageTab: "profiles",
+  });
+  assert.equal(
+    resolveSafeWorkersLoginNext(null, { page_tab: "profiles" }),
+    "/direct-entry/workers?tab=profiles",
+  );
   assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "crm-handoff" }), {
     initialPageTab: "crm-handoff",
   });
