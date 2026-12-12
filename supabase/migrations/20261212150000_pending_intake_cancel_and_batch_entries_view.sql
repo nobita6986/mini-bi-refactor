@@ -820,8 +820,6 @@ begin
     into v_entry
     from public.direct_entries de
    where de.employee_code = v_code
-     and de.deleted_at is null
-     and de.voided_at is null
    limit 1;
 
   if found then
