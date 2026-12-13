@@ -587,3 +587,82 @@ test("0-KPI loan lock: 22023 LOAN_ZERO_KPI_RECRUITER_LOCKED maps to 400 invalid 
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
 });
+
+test("P0-2 #057: privileged edit accepts leave_reason: null when status !== OFF and strips leave_reason before RPC", async () => {
+  for (const nonOffStatus of ["ON", "UNCONFIRMED"]) {
+    const projected = projectPrivilegedEditRequest({
+      expected_entry_version: 4,
+      patch: {
+        employment_status: {
+          status: nonOffStatus,
+          effective_date: "2026-12-10",
+          leave_reason: null,
+        },
+      },
+    });
+    assert.notEqual(projected, null, nonOffStatus);
+    assert.deepEqual(projected.patch, {
+      employment_status: {
+        status: nonOffStatus,
+        effective_date: "2026-12-10",
+      },
+    });
+    assert.equal(Object.hasOwn(projected.patch.employment_status, "leave_reason"), false);
+
+    const deps = dependencies();
+    const res = await privilegedEditEntry(
+      request({
+        expected_entry_version: 4,
+        patch: {
+          employment_status: {
+            status: nonOffStatus,
+            effective_date: "2026-12-10",
+            leave_reason: null,
+          },
+        },
+      }),
+      entryId,
+      "true",
+      deps,
+    );
+    assert.equal(res.status, 200, nonOffStatus);
+    assert.deepEqual(deps.calls[0].patch.employment_status, {
+      status: nonOffStatus,
+      effective_date: "2026-12-10",
+    });
+    assert.equal(Object.hasOwn(deps.calls[0].patch.employment_status, "leave_reason"), false);
+  }
+
+  // Non-null/non-undefined leave_reason on ON/UNCONFIRMED and null leave_reason on OFF still reject with 400
+  for (const invalidStatus of [
+    { status: "ON", effective_date: "2026-12-10", leave_reason: "" },
+    { status: "ON", effective_date: "2026-12-10", leave_reason: "   " },
+    { status: "UNCONFIRMED", effective_date: "2026-12-10", leave_reason: "Nghỉ" },
+    { status: "ON", effective_date: "2026-12-10", leave_reason: 0 },
+    { status: "ON", effective_date: "2026-12-10", leave_reason: false },
+    { status: "ON", effective_date: "2026-12-10", leave_reason: {} },
+    { status: "OFF", effective_date: "2026-12-10", leave_reason: null },
+  ]) {
+    assert.equal(
+      projectPrivilegedEditRequest({
+        expected_entry_version: 4,
+        patch: { employment_status: invalidStatus },
+      }),
+      null,
+      JSON.stringify(invalidStatus),
+    );
+    const deps = dependencies();
+    const res = await privilegedEditEntry(
+      request({
+        expected_entry_version: 4,
+        patch: { employment_status: invalidStatus },
+      }),
+      entryId,
+      "true",
+      deps,
+    );
+    assert.equal(res.status, 400, JSON.stringify(invalidStatus));
+    assert.deepEqual(await res.json(), { ok: false, code: "PRIVILEGED_EDIT_INVALID" });
+    assert.equal(deps.calls.length, 0);
+  }
+});

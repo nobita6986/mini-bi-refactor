@@ -838,7 +838,11 @@ export function parseListSalaryAdvanceRequestsQuery(
 
   const rawProjectId = url.searchParams.get("project_id");
   let projectId: string | null = null;
-  if (rawProjectId !== null && rawProjectId.trim().length > 0) {
+  if (
+    rawProjectId !== null &&
+    rawProjectId.trim().length > 0 &&
+    rawProjectId.trim().toUpperCase() !== "ALL"
+  ) {
     const parsedProj = parseProjectIdParam(rawProjectId);
     if (!parsedProj.ok) return parsedProj;
     projectId = parsedProj.project_id;
@@ -848,28 +852,32 @@ export function parseListSalaryAdvanceRequestsQuery(
   let requestState: SalaryAdvanceRequestState | null = null;
   if (rawReqState !== null && rawReqState.trim().length > 0) {
     const upper = rawReqState.trim().toUpperCase();
-    if (
-      !SALARY_ADVANCE_REQUEST_STATES.includes(
-        upper as SalaryAdvanceRequestState,
-      )
-    ) {
-      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    if (upper !== "ALL") {
+      if (
+        !SALARY_ADVANCE_REQUEST_STATES.includes(
+          upper as SalaryAdvanceRequestState,
+        )
+      ) {
+        return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+      }
+      requestState = upper as SalaryAdvanceRequestState;
     }
-    requestState = upper as SalaryAdvanceRequestState;
   }
 
   const rawEvState = url.searchParams.get("evidence_review_state");
   let evidenceReviewState: SalaryAdvanceEvidenceReviewState | null = null;
   if (rawEvState !== null && rawEvState.trim().length > 0) {
     const upper = rawEvState.trim().toUpperCase();
-    if (
-      !SALARY_ADVANCE_EVIDENCE_REVIEW_STATES.includes(
-        upper as SalaryAdvanceEvidenceReviewState,
-      )
-    ) {
-      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    if (upper !== "ALL") {
+      if (
+        !SALARY_ADVANCE_EVIDENCE_REVIEW_STATES.includes(
+          upper as SalaryAdvanceEvidenceReviewState,
+        )
+      ) {
+        return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+      }
+      evidenceReviewState = upper as SalaryAdvanceEvidenceReviewState;
     }
-    evidenceReviewState = upper as SalaryAdvanceEvidenceReviewState;
   }
 
   const rawSearch = url.searchParams.get("search");

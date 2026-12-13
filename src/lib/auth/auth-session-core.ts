@@ -68,12 +68,18 @@ export type AuthDependencies = {
   getMaintenanceState?: () => Promise<OrgMaintenanceState>;
 };
 
+export const BI_PARTNER_LOGIN_MOVED_MESSAGE =
+  "Tài khoản Đối tác (Vendor/CTV) đã chuyển sang ứng dụng Việc làm HRPartner (hrpartner.vn).";
+
 function json(body: unknown, status: number): Response {
   return Response.json(body, { status, headers: NO_STORE_HEADERS });
 }
 
-function failure(code: string, status: number): Response {
-  return json({ ok: false, code }, status);
+function failure(code: string, status: number, message?: string): Response {
+  return json(
+    message !== undefined ? { ok: false, code, message } : { ok: false, code },
+    status,
+  );
 }
 
 function actorProjection(actor: DirectEntryActor) {
@@ -268,7 +274,11 @@ export async function createAuthLoginResponse(
     dependencies.hostScope === "bi" &&
     (credentials.loginMode === "worker" || credentials.loginMode === "partner")
   ) {
-    return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
+    return failure(
+      "AUTH_LOGIN_MODE_MISMATCH",
+      403,
+      credentials.loginMode === "partner" ? BI_PARTNER_LOGIN_MOVED_MESSAGE : undefined,
+    );
   }
 
   const maintenance = dependencies.getMaintenanceState
@@ -362,7 +372,13 @@ export async function createAuthLoginResponse(
     ) {
       const signedOut = await client.auth.signOut({ scope: "local" });
       if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);
-      return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
+      return failure(
+        "AUTH_LOGIN_MODE_MISMATCH",
+        403,
+        dependencies.hostScope === "bi" && isPartnerActor
+          ? BI_PARTNER_LOGIN_MOVED_MESSAGE
+          : undefined,
+      );
     }
     if (maintenance) {
       const maintenanceResponse = evaluateAuthActorMaintenance({

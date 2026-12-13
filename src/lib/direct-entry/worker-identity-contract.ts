@@ -816,7 +816,7 @@ function parseProfilePatchObject(
   if (Object.hasOwn(rawPatch, "phone")) {
     const parsed = parseOptionalBoundedText(rawPatch.phone, 64, "WORKER_PHONE_INVALID");
     if (!parsed.ok) return parsed;
-    if (parsed.value !== null && parsed.value.includes("*")) {
+    if (mode === "privileged" && parsed.value !== null && parsed.value.includes("*")) {
       return { ok: false, code: "WORKER_PHONE_INVALID" };
     }
     patch.phone = parsed.value;

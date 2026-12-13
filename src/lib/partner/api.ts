@@ -21,7 +21,9 @@ import {
   parsePartnerSummaryQuery,
   parsePartnerWorkersQuery,
   partnerHttpStatusForError,
+  sanitizeNullablePartnerProfileField,
   type PartnerErrorCode,
+  type PartnerProfile,
 } from "./contract.ts";
 import {
   activatePartnerAccount,
@@ -489,6 +491,17 @@ export async function handleAdminResetPartnerPassword(
 
 /* ---------- 6. Partner Self-Service Profile: GET/PATCH /api/partner/profile ---------- */
 
+function formatPartnerProfileResponse(
+  profile: PartnerProfile,
+): PartnerProfile & { partner_code: string } {
+  return {
+    ...profile,
+    partner_code: profile.code,
+    address: sanitizeNullablePartnerProfileField(profile.address),
+    phone: sanitizeNullablePartnerProfileField(profile.phone),
+  };
+}
+
 export async function handleGetPartnerProfile(
   request: Request,
   enabledFlag: string | undefined,
@@ -505,7 +518,7 @@ export async function handleGetPartnerProfile(
     app_user_id: partner.actor.app_user_id,
   });
   if (!outcome.ok) return partnerFail(outcome.code);
-  return partnerOk({ profile: outcome.data });
+  return partnerOk({ profile: formatPartnerProfileResponse(outcome.data) });
 }
 
 export async function handlePatchPartnerProfile(
@@ -540,7 +553,7 @@ export async function handlePatchPartnerProfile(
     idempotency_key: parsed.value.idempotency_key,
   });
   if (!outcome.ok) return partnerFail(outcome.code);
-  return partnerOk({ profile: outcome.data });
+  return partnerOk({ profile: formatPartnerProfileResponse(outcome.data) });
 }
 
 /* ---------- 7. Vendor Recruitment Summary: GET /api/partner/recruitment/summary ---------- */

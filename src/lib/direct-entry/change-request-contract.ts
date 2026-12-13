@@ -286,8 +286,33 @@ function projectEntryFieldProposal(value: Record<string, unknown>): Record<strin
 }
 
 function projectPaymentProposal(value: Record<string, unknown>): Record<string, unknown> | null {
-  const payment = projectPaymentInput(value);
+  let normalizedInput: Record<string, unknown> = value;
+  if (Object.hasOwn(value, "bank_name")) {
+    const rawBankName = value.bank_name;
+    if (
+      rawBankName !== undefined &&
+      rawBankName !== null &&
+      (typeof rawBankName !== "string" ||
+        [...rawBankName].length > 256 ||
+        hasControlCharacter(rawBankName))
+    ) {
+      return null;
+    }
+    normalizedInput = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (key !== "bank_name") normalizedInput[key] = entry;
+    }
+  }
+  const payment = projectPaymentInput(normalizedInput);
   if (!payment) return null;
+  if (
+    payment.state !== "provided" &&
+    Object.hasOwn(value, "bank_name") &&
+    value.bank_name !== undefined &&
+    value.bank_name !== null
+  ) {
+    return null;
+  }
   return {
     state: payment.state,
     account_number: payment.account_number,

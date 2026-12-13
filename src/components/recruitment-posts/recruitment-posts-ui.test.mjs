@@ -2706,6 +2706,16 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     const appShellSrc = readRel("src/components/app-shell/app-shell.tsx");
     assert.doesNotMatch(appShellSrc, /ApplicationNotificationsControl/);
     assert.match(bellSrc, /export const JOB_APPLICATIONS_CHANGED_EVENT/);
+
+    const formSrc = readRel("src/components/recruitment-posts/recruitment-post-form.tsx");
+    assert.match(
+      formSrc,
+      /fetch\(\s*"\/api\/recruitment-posts\/context\?include_actor_phone=true"/,
+    );
+    const feedSrc = readRel(
+      "src/components/recruitment-posts/recruitment-post-feed-workspace.tsx",
+    );
+    assert.match(feedSrc, /fetch\("\/api\/recruitment-posts\/context"/);
   });
 });
 

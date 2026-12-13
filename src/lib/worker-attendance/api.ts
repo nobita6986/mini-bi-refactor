@@ -11,7 +11,11 @@ import {
   resolveWorkerPortalSession,
   type WorkerPortalSessionActor,
 } from "../worker-portal/session-context.ts";
-import type { PunchInput, WorkerAttendanceRepository } from "./repository.ts";
+import {
+  normalizeWorkerAttendanceHistoryPayload,
+  type PunchInput,
+  type WorkerAttendanceRepository,
+} from "./repository.ts";
 import {
   buildWorkerAttendanceReconciliationXlsx,
   WORKER_ATTENDANCE_EXPORT_XLSX_CONTENT_TYPE,
@@ -412,7 +416,9 @@ export async function handleWorkerAttendanceHistory(
     auth_subject: auth.worker.auth_subject, app_user_id: auth.worker.app_user_id,
     session_id: auth.worker.session_id, page,
   });
-  return out.ok ? attOk(out.data) : attFail(out.code, out.status);
+  return out.ok
+    ? attOk(normalizeWorkerAttendanceHistoryPayload(out.data))
+    : attFail(out.code, out.status);
 }
 
 export async function handleWorkerAttendancePhoto(

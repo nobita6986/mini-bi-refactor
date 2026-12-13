@@ -1395,6 +1395,23 @@ test("handleGetSalaryAdvanceRequests and handleGetSalaryAdvanceContext compute e
     "PM badge_count must equal all 32 open requests across pages, not 25 from page 1",
   );
 
+  // 2b. Mobile "ALL" query values normalize to null/unfiltered and preserve unfiltered first-page badge computation
+  rpcCalls.length = 0;
+  const pmAllNormalizedRes = await handleGetSalaryAdvanceRequests(
+    new Request(
+      `${ORIGIN}/api/salary-advance/requests?queue=PM&project_id=ALL&request_state=all&evidence_review_state=%20All%20&page_size=25`,
+    ),
+    "true",
+    deps,
+  );
+  assert.equal(pmAllNormalizedRes.status, 200);
+  const pmAllNormalizedPayload = await pmAllNormalizedRes.json();
+  assert.equal(rpcCalls[0].args.p_project_id, null);
+  assert.equal(rpcCalls[0].args.p_request_state, null);
+  assert.equal(rpcCalls[0].args.p_evidence_review_state, null);
+  assert.equal(pmAllNormalizedPayload.data.requests.length, 25);
+  assert.equal(pmAllNormalizedPayload.data.badge_count, 32);
+
   // 3. Normal filtered PM query or cursor load-more query does NOT re-scan the queue for badges (0 extra badge RPCs)
   rpcCalls.length = 0;
   const pmFilteredNoBadgeScanRes = await handleGetSalaryAdvanceRequests(

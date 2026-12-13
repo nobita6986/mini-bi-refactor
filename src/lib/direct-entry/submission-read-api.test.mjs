@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { listOwnSubmissions, readOwnSubmission } from "./submission-read-api.ts";
+import {
+  listOwnSubmissions,
+  readOwnSubmission,
+  readOwnSubmissionDuplicateCccdPreflight,
+} from "./submission-read-api.ts";
 
 const actor = {
   auth_subject: "91000000-0000-4000-8000-000000000001",
@@ -204,4 +209,164 @@ test("unexpected repository or session failures never leak raw detail", async ()
   } finally {
     console.error = originalError;
   }
+});
+
+test("P0-1 #056: restored duplicate-cccd-preflight route & handler gate flag/UUID/auth, verify readOwnSubmission, and return empty conflicts", async () => {
+  const preflightRoute = readFileSync(
+    new URL(
+      "../../app/api/direct-entry/submissions/[submissionId]/duplicate-cccd-preflight/route.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const gateIdx = preflightRoute.indexOf('process.env.DIRECT_ENTRY_API_ENABLED !== "true"');
+  const notFoundIdx = preflightRoute.indexOf('code: "NOT_FOUND"');
+  const paramsIdx = preflightRoute.indexOf("await context.params");
+  const authIdx = preflightRoute.indexOf("getDirectEntryActor(");
+  const repoIdx = preflightRoute.indexOf("createSubmissionReadRepository()");
+  const handlerIdx = preflightRoute.indexOf("readOwnSubmissionDuplicateCccdPreflight(");
+  assert.ok(gateIdx >= 0 && notFoundIdx > gateIdx);
+  assert.ok(paramsIdx > notFoundIdx && authIdx > paramsIdx && repoIdx > paramsIdx && handlerIdx > paramsIdx);
+  assert.match(preflightRoute, /import "server-only"/);
+  assert.match(preflightRoute, /export const runtime = "nodejs"/);
+  assert.match(preflightRoute, /export const dynamic = "force-dynamic"/);
+  assert.match(preflightRoute, /export async function GET\(/);
+  assert.doesNotMatch(preflightRoute, /\.from\s*\(/);
+
+  const preflightPath = `/api/direct-entry/submissions/${submissionId}/duplicate-cccd-preflight`;
+
+  // Gate disabled -> 404 before session or repo
+  const gatedDeps = dependencies();
+  const gatedRes = await readOwnSubmissionDuplicateCccdPreflight(
+    request(preflightPath),
+    submissionId,
+    undefined,
+    gatedDeps,
+  );
+  assert.equal(gatedRes.status, 404);
+  assert.equal(gatedRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await gatedRes.json(), { ok: false, code: "NOT_FOUND" });
+  assert.equal(gatedDeps.sessionCount(), 0);
+  assert.equal(gatedDeps.calls.length, 0);
+
+  // Invalid UUID -> 400 SUBMISSION_ID_INVALID before session or repo
+  const badIdDeps = dependencies();
+  const badIdRes = await readOwnSubmissionDuplicateCccdPreflight(
+    request("/api/direct-entry/submissions/not-a-uuid/duplicate-cccd-preflight"),
+    "not-a-uuid",
+    "true",
+    badIdDeps,
+  );
+  assert.equal(badIdRes.status, 400);
+  assert.deepEqual(await badIdRes.json(), { ok: false, code: "SUBMISSION_ID_INVALID" });
+  assert.equal(badIdDeps.sessionCount(), 0);
+  assert.equal(badIdDeps.calls.length, 0);
+
+  // Unauthenticated / disabled actor -> 401 / 403 before repo
+  for (const [session, status, code] of [
+    [{ actor: { ok: false, reason: "UNAUTHENTICATED" } }, 401, "UNAUTHENTICATED"],
+    [{ actor: { ok: false, reason: "ACTOR_DISABLED" } }, 403, "ACTOR_NOT_AVAILABLE"],
+  ]) {
+    const authDeps = dependencies();
+    authDeps.resolveSession = async () => ({ ...session, response_headers: {} });
+    const res = await readOwnSubmissionDuplicateCccdPreflight(
+      request(preflightPath),
+      submissionId,
+      "true",
+      authDeps,
+    );
+    assert.equal(res.status, status);
+    assert.deepEqual(await res.json(), { ok: false, code });
+    assert.equal(authDeps.calls.length, 0);
+  }
+
+  // Repository failure mapping matches submissions/[submissionId]
+  for (const [kind, status, code] of [
+    ["not-found", 404, "SUBMISSION_NOT_FOUND"],
+    ["denied", 403, "SUBMISSION_READ_DENIED"],
+    ["invalid", 400, "SUBMISSION_ID_INVALID"],
+    ["unavailable", 500, "SUBMISSION_UNAVAILABLE"],
+  ]) {
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      const failDeps = dependencies({
+        async readOwnSubmission() {
+          return { ok: false, kind };
+        },
+      });
+      const res = await readOwnSubmissionDuplicateCccdPreflight(
+        request(preflightPath),
+        submissionId,
+        "true",
+        failDeps,
+      );
+      assert.equal(res.status, status, kind);
+      assert.deepEqual(await res.json(), { ok: false, code }, kind);
+    } finally {
+      console.error = originalError;
+    }
+  }
+
+  // Non-owner assigned PM read (project_scoped: true) is denied with 404 anti-enumeration
+  const pmScopedDeps = dependencies({
+    async readOwnSubmission() {
+      return {
+        ok: true,
+        data: {
+          ...detail,
+          state: "SUBMITTED",
+          submitted_at: createdAt,
+          allowed_transitions: [],
+          project_scoped: true,
+        },
+      };
+    },
+  });
+  const pmScopedRes = await readOwnSubmissionDuplicateCccdPreflight(
+    request(preflightPath),
+    submissionId,
+    "true",
+    pmScopedDeps,
+  );
+  assert.equal(pmScopedRes.status, 404);
+  assert.deepEqual(await pmScopedRes.json(), { ok: false, code: "SUBMISSION_NOT_FOUND" });
+
+  // Happy path returns exact preflight backward-compat payload (including empty-set SHA-256 fingerprint)
+  const okDeps = dependencies({
+    async readOwnSubmission(input) {
+      okDeps.calls.push({ name: "read", input });
+      return {
+        ok: true,
+        data: { ...detail, state: "DRAFT", version: 2, project_scoped: false },
+      };
+    },
+  });
+  const okRes = await readOwnSubmissionDuplicateCccdPreflight(
+    request(preflightPath),
+    submissionId,
+    "true",
+    okDeps,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await okRes.json(), {
+    ok: true,
+    submission_id: submissionId,
+    state: "DRAFT",
+    version: 2,
+    fingerprint: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    conflict_count: 0,
+    conflicts: [],
+  });
+  assert.deepEqual(okDeps.calls, [
+    {
+      name: "read",
+      input: {
+        auth_subject: actor.auth_subject,
+        app_user_id: actor.app_user_id,
+        submission_id: submissionId,
+      },
+    },
+  ]);
 });

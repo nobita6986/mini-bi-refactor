@@ -242,7 +242,45 @@ test("review API enforces feature flag, metadata-only inbox, CSRF, reason requir
   assert.equal(listBody.ok, true);
   assert.equal(listBody.items.length, 1);
   assert.equal("payload_json" in listBody.items[0], false);
+  assert.equal(listBody.items[0].subject_display_name, "Staff A1");
+  assert.equal(listBody.items[0].subject_user_id, ASSIGNEE_APP);
+  assert.equal(listBody.items[0].org_unit_name, "Nhóm Tuyển Dụng A");
+  assert.equal(listBody.data.items[0].subject_display_name, "Staff A1");
+  assert.equal(listBody.data.items[0].subject_user_id, ASSIGNEE_APP);
+  assert.equal(listBody.data.items[0].org_unit_name, "Nhóm Tuyển Dụng A");
   assert.equal(listBody.next_cursor, SAMPLE_PENDING_LIST.next_cursor);
+
+  // Backward-compat org_unit_name falls back to team_label, then "Chưa phân nhóm"
+  const fallbackRepo = createReviewRepository(async () => ({
+    data: {
+      items: [
+        {
+          ...SAMPLE_PENDING_LIST.items[0],
+          snapshot_team_id: null,
+          team_display_name: null,
+          team_label: "Nhóm Kế Toán",
+        },
+        {
+          ...SAMPLE_PENDING_LIST.items[0],
+          obligation_id: "70000000-0000-4000-8000-000000000002",
+          snapshot_team_id: null,
+          team_display_name: null,
+        },
+      ],
+      next_cursor: null,
+      has_more: false,
+    },
+    error: null,
+  }));
+  const fallbackRes = await listPendingWorkReportReviews(
+    new Request("http://localhost/api/work-reports/reviews"),
+    "true",
+    { resolveSession: activeSession, repository: fallbackRepo },
+  );
+  assert.equal(fallbackRes.status, 200);
+  const fallbackBody = await fallbackRes.json();
+  assert.equal(fallbackBody.items[0].org_unit_name, "Nhóm Kế Toán");
+  assert.equal(fallbackBody.items[1].org_unit_name, "Chưa phân nhóm");
 
   // Repository rejects inbox items that accidentally contain payload_json
   const leakyRepo = createReviewRepository(async () => ({

@@ -284,11 +284,15 @@ const PROFILE_PATCH_ALLOWED_KEYS = new Set([
   "idempotency_key",
 ]);
 
+function isNullLiteralOrEmpty(trimmed: string): boolean {
+  return trimmed === "" || trimmed.toLowerCase() === "null";
+}
+
 function normalizeOptionalAddress(raw: unknown): { ok: true; value: string | null } | { ok: false } {
   if (raw === undefined || raw === null) return { ok: true, value: null };
   if (typeof raw !== "string") return { ok: false };
   const trimmed = raw.trim();
-  if (trimmed === "") return { ok: true, value: null };
+  if (isNullLiteralOrEmpty(trimmed)) return { ok: true, value: null };
   if (trimmed.length > 500 || CONTROL_CHAR_PATTERN.test(trimmed)) return { ok: false };
   return { ok: true, value: trimmed };
 }
@@ -297,7 +301,7 @@ function normalizeOptionalPhone(raw: unknown): { ok: true; value: string | null 
   if (raw === undefined || raw === null) return { ok: true, value: null };
   if (typeof raw !== "string") return { ok: false };
   const trimmed = raw.trim();
-  if (trimmed === "") return { ok: true, value: null };
+  if (isNullLiteralOrEmpty(trimmed)) return { ok: true, value: null };
   if (trimmed.length < 6 || trimmed.length > 32 || !PARTNER_PHONE_PATTERN.test(trimmed)) {
     return { ok: false };
   }
@@ -690,6 +694,7 @@ export type PartnerProfile = {
   partner_kind: PartnerKind;
   partner_id: string;
   code: string;
+  partner_code?: string;
   canonical_code: string;
   username: string;
   display_name: string;
@@ -1220,6 +1225,11 @@ export function projectActivateReleaseResult(
   };
 }
 
+export function sanitizeNullablePartnerProfileField(value: string | null): string | null {
+  if (value === null) return null;
+  return isNullLiteralOrEmpty(value.trim()) ? null : value;
+}
+
 export function projectPartnerProfile(raw: unknown): PartnerProfile | null {
   if (!isRecord(raw)) return null;
   const partner_kind = partnerKindVal(raw.partner_kind);
@@ -1248,16 +1258,18 @@ export function projectPartnerProfile(raw: unknown): PartnerProfile | null {
   ) {
     return null;
   }
+  const code = raw.code as string;
   return {
     partner_account_id: raw.partner_account_id,
     partner_kind,
     partner_id: raw.partner_id as string,
-    code: raw.code as string,
+    code,
+    partner_code: code,
     canonical_code: raw.canonical_code as string,
     username: raw.username as string,
     display_name: raw.display_name as string,
-    address,
-    phone,
+    address: sanitizeNullablePartnerProfileField(address),
+    phone: sanitizeNullablePartnerProfileField(phone),
     active: raw.active,
     version,
     account_state,

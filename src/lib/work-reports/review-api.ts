@@ -132,13 +132,26 @@ export async function listPendingWorkReportReviews(
       page_size: pageSize,
     });
     if (!result.ok) return mapErrorOutcome(result);
+    const items = result.data.items.map((item) => {
+      const teamLabel = (item as { team_label?: string | null }).team_label;
+      return {
+        ...item,
+        subject_display_name: item.assignee_display_name,
+        subject_user_id: item.assignee_app_user_id,
+        org_unit_name: item.team_display_name ?? teamLabel ?? "Chưa phân nhóm",
+      };
+    });
+    const data = {
+      ...result.data,
+      items,
+    };
     return respond(
       {
         ok: true,
-        items: result.data.items,
-        next_cursor: result.data.next_cursor,
-        has_more: result.data.has_more,
-        data: result.data,
+        items,
+        next_cursor: data.next_cursor,
+        has_more: data.has_more,
+        data,
       },
       200,
     );

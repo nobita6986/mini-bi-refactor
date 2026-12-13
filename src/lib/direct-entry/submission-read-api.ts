@@ -146,3 +146,52 @@ export async function readOwnSubmission(
   }
   return respond({ ok: true, ...result.data }, 200);
 }
+
+const EMPTY_DUPLICATE_CCCD_PREFLIGHT_FINGERPRINT =
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+export async function readOwnSubmissionDuplicateCccdPreflight(
+  _request: Request,
+  submissionId: string,
+  flag: string | undefined,
+  dependencies: SubmissionReadDependencies,
+): Promise<Response> {
+  if (flag !== "true") return fail("NOT_FOUND", 404);
+
+  if (typeof submissionId !== "string" || !UUID.test(submissionId)) {
+    return fail("SUBMISSION_ID_INVALID", 400);
+  }
+
+  const session = await resolveTrustedActor(dependencies);
+  if (!session.ok) return session.response;
+
+  let result: Awaited<ReturnType<SubmissionReadRepository["readOwnSubmission"]>>;
+  try {
+    result = await dependencies.repository.readOwnSubmission({
+      ...session.actor,
+      submission_id: submissionId,
+    });
+  } catch {
+    console.error("[direct-entry] duplicate CCCD preflight read failed");
+    return fail("SUBMISSION_UNAVAILABLE", 500);
+  }
+  if (!result.ok) {
+    if (result.kind === "denied") return fail("SUBMISSION_READ_DENIED", 403);
+    if (result.kind === "invalid") return fail("SUBMISSION_ID_INVALID", 400);
+    if (result.kind === "not-found") return fail("SUBMISSION_NOT_FOUND", 404);
+    console.error("[direct-entry] duplicate CCCD preflight unavailable");
+    return fail("SUBMISSION_UNAVAILABLE", 500);
+  }
+  if (result.data.project_scoped) {
+    return fail("SUBMISSION_NOT_FOUND", 404);
+  }
+  return respond({
+    ok: true,
+    submission_id: result.data.submission_id,
+    state: result.data.state,
+    version: result.data.version,
+    fingerprint: EMPTY_DUPLICATE_CCCD_PREFLIGHT_FINGERPRINT,
+    conflict_count: 0,
+    conflicts: [],
+  }, 200);
+}

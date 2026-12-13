@@ -194,6 +194,9 @@ function projectDeliveryItem(raw: unknown): TransferNotificationDeliveryItem | n
   };
 }
 
+export const TEMPORARY_LOAN_LEGACY_MOBILE_WARNING =
+  "KHÔNG chốt nghỉ ở dự án gốc; dùng Web BI hoặc cập nhật ứng dụng mới nhất để xác nhận tăng cường.";
+
 function projectActorNotification(raw: unknown): ActorTransferNotification | null {
   if (!isRecord(raw)) return null;
   if (
@@ -233,6 +236,13 @@ function projectActorNotification(raw: unknown): ActorTransferNotification | nul
     if (!isNullableString(raw.target_project_name)) return null;
     targetProjectName = raw.target_project_name;
   }
+  const actionSummary =
+    notificationKind === "TEMPORARY_LOAN" &&
+    !raw.action_summary.includes(TEMPORARY_LOAN_LEGACY_MOBILE_WARNING)
+      ? raw.action_summary.trim().length > 0
+        ? `${raw.action_summary.trimEnd()} ${TEMPORARY_LOAN_LEGACY_MOBILE_WARNING}`
+        : TEMPORARY_LOAN_LEGACY_MOBILE_WARNING
+      : raw.action_summary;
   return {
     notification_id: raw.notification_id,
     event_key: raw.event_key,
@@ -245,7 +255,7 @@ function projectActorNotification(raw: unknown): ActorTransferNotification | nul
     target_entry_id: raw.target_entry_id,
     target_project_id: raw.target_project_id,
     ...(targetProjectName !== undefined ? { target_project_name: targetProjectName } : {}),
-    action_summary: raw.action_summary,
+    action_summary: actionSummary,
     deep_link_path: raw.deep_link_path,
     channel_state: raw.channel_state,
     read_at: (raw.read_at ?? null) as string | null,

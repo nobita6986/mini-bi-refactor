@@ -232,6 +232,7 @@ export function projectPrivilegedEditRequest(body: unknown): PrivilegedEditReque
       return null;
     }
   }
+  let normalizedEmploymentStatus: Record<string, unknown> | undefined;
   if (patch.employment_status !== undefined) {
     if (!isRecord(patch.employment_status)) return null;
     const status = patch.employment_status;
@@ -245,11 +246,26 @@ export function projectPrivilegedEditRequest(body: unknown): PrivilegedEditReque
     if (status.status === "OFF") {
       if (typeof status.leave_reason !== "string" || status.leave_reason.trim().length === 0 ||
           status.leave_reason.length > 4000) return null;
-    } else if (status.leave_reason !== undefined) return null;
+      normalizedEmploymentStatus = {
+        status: status.status,
+        effective_date: status.effective_date,
+        leave_reason: status.leave_reason,
+      };
+    } else if (status.leave_reason !== undefined && status.leave_reason !== null) {
+      return null;
+    } else {
+      normalizedEmploymentStatus = {
+        status: status.status,
+        effective_date: status.effective_date,
+      };
+    }
   }
   const normalizedPatch: Record<string, unknown> = { ...patch };
   if (normalizedCollaboratorId !== undefined) {
     normalizedPatch.collaborator_id = normalizedCollaboratorId;
+  }
+  if (normalizedEmploymentStatus !== undefined) {
+    normalizedPatch.employment_status = normalizedEmploymentStatus;
   }
   if (patch.payment !== undefined) {
     const payment = projectPrivilegedEditPaymentPatch(patch.payment);

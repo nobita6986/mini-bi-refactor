@@ -11,7 +11,10 @@ import {
   handleRecruitmentPostUpdate,
   handleRecruitmentPostWithdraw,
 } from "./api.ts";
-import { projectRecruitmentPostListWithFacets } from "./contract.ts";
+import {
+  projectRecruitmentPostContext,
+  projectRecruitmentPostListWithFacets,
+} from "./contract.ts";
 
 const ACTOR = {
   auth_subject: "11111111-1111-4111-8111-111111111111",
@@ -1034,4 +1037,76 @@ test("handleRecruitmentPostList supports include_facets=true&page_size=10 in one
     "page_size",
     "snapshot_token",
   ]);
+});
+
+test("handleRecruitmentPostContext omits actor_phone by default (6 keys) and includes actor_phone only when include_actor_phone=true|1 (7 keys)", async () => {
+  const EXPECTED_6_KEYS = [
+    "can_create",
+    "managed_projects",
+    "filter_projects",
+    "provinces",
+    "industrial_parks",
+    "labor_types",
+  ];
+  const EXPECTED_7_KEYS = [
+    "can_create",
+    "actor_phone",
+    "managed_projects",
+    "filter_projects",
+    "provinces",
+    "industrial_parks",
+    "labor_types",
+  ];
+
+  for (const query of ["", "?include_actor_phone=false", "?include_actor_phone=0"]) {
+    const { calls, dependencies } = makeDeps({ ok: true, data: {} });
+    const res = await handleRecruitmentPostContext(
+      new Request(`https://app.test/api/recruitment-posts/context${query}`),
+      "true",
+      dependencies,
+    );
+    assert.equal(res.status, 200, query);
+    assert.equal(calls.length, 1);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.deepEqual(Object.keys(body.data), EXPECTED_6_KEYS, query);
+    assert.equal("actor_phone" in body.data, false, query);
+    assert.ok(projectRecruitmentPostContext(body.data) !== null);
+  }
+
+  for (const query of ["?include_actor_phone=true", "?include_actor_phone=1"]) {
+    const { calls, dependencies } = makeDeps({ ok: true, data: {} });
+    const res = await handleRecruitmentPostContext(
+      new Request(`https://app.test/api/recruitment-posts/context${query}`),
+      "true",
+      dependencies,
+    );
+    assert.equal(res.status, 200, query);
+    assert.equal(calls.length, 1);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.deepEqual(Object.keys(body.data), EXPECTED_7_KEYS, query);
+    assert.equal(body.data.actor_phone, "0912345678", query);
+    assert.ok(projectRecruitmentPostContext(body.data) !== null);
+  }
+
+  for (const invalidQuery of [
+    "?foo=1",
+    "?include_actor_phone=true&extra=1",
+    "?include_actor_phone=true&include_actor_phone=1",
+    "?include_actor_phone=invalid",
+  ]) {
+    const { calls, dependencies } = makeDeps({ ok: true, data: {} });
+    const res = await handleRecruitmentPostContext(
+      new Request(`https://app.test/api/recruitment-posts/context${invalidQuery}`),
+      "true",
+      dependencies,
+    );
+    assert.equal(res.status, 400, invalidQuery);
+    assert.equal(calls.length, 0, invalidQuery);
+    assert.deepEqual(await res.json(), {
+      ok: false,
+      code: "RECRUITMENT_POST_INPUT_INVALID",
+    });
+  }
 });

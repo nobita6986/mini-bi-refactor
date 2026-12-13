@@ -175,6 +175,54 @@ export async function finalizeDirectEntryDocument(
   }
 }
 
+async function streamWorkerPortraitForActor(
+  actor: { auth_subject: string; app_user_id: string },
+  entryId: string,
+  documentId: string,
+  dependencies: DocumentApiDependencies,
+): Promise<Response> {
+  const context = await dependencies.repository.getDocumentContext({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    entry_id: entryId,
+    document_id: documentId,
+    purpose: "preview",
+  });
+  if (!context.ok) return mapFailure(context.kind);
+  const document = context.data;
+  if (document.document_type !== "WORKER_PORTRAIT" ||
+      (document.mime_type !== "image/jpeg" && document.mime_type !== "image/png") ||
+      document.upload_status !== "READY" || document.validation_status !== "VALIDATED" ||
+      (document.scan_status !== "NOT_REQUIRED" && document.scan_status !== "CLEAN") ||
+      !document.checksum_sha256) {
+    return fail("ENTRY_NOT_FOUND", 404);
+  }
+
+  const bytes = await dependencies.storage.readFinal(document.storage_key);
+  if (!bytes || bytes.byteLength !== document.size_bytes ||
+      sha256Hex(bytes) !== document.checksum_sha256 ||
+      !inspectDocumentContent({
+        document_type: document.document_type,
+        mime_type: document.mime_type,
+        bytes,
+      }).ok) {
+    console.error("[direct-entry] portrait object integrity check failed");
+    return fail("DOCUMENT_STORAGE_UNAVAILABLE", 503);
+  }
+  return new Response(Buffer.from(bytes), {
+    status: 200,
+    headers: {
+      "Content-Type": document.mime_type,
+      "Content-Length": String(bytes.byteLength),
+      "Content-Disposition": "inline",
+      "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
+}
+
 export async function downloadDirectEntryDocument(
   request: Request,
   entryId: string,
@@ -197,10 +245,17 @@ export async function downloadDirectEntryDocument(
       document_id: documentId,
       purpose: "download",
     });
-    if (!context.ok) return mapFailure(context.kind);
+    if (!context.ok) {
+      if (context.kind === "not-found" || context.kind === "denied") {
+        return await streamWorkerPortraitForActor(actor, entryId, documentId, dependencies);
+      }
+      return mapFailure(context.kind);
+    }
     const document = context.data;
-    if (document.document_type === "WORKER_PORTRAIT" ||
-        document.upload_status !== "READY" || document.validation_status !== "VALIDATED" ||
+    if (document.document_type === "WORKER_PORTRAIT") {
+      return await streamWorkerPortraitForActor(actor, entryId, documentId, dependencies);
+    }
+    if (document.upload_status !== "READY" || document.validation_status !== "VALIDATED" ||
         (document.scan_status !== "NOT_REQUIRED" && document.scan_status !== "CLEAN")) {
       return fail("ENTRY_NOT_FOUND", 404);
     }
@@ -239,46 +294,7 @@ export async function previewWorkerPortraitDocument(
     const actor = await resolveActor(dependencies, "document_view");
     if (!actor.ok) return actor.response;
     if (!dependencies.storage.available()) return fail("DOCUMENT_STORAGE_UNAVAILABLE", 503);
-    const context = await dependencies.repository.getDocumentContext({
-      auth_subject: actor.auth_subject,
-      app_user_id: actor.app_user_id,
-      entry_id: entryId,
-      document_id: documentId,
-      purpose: "preview",
-    });
-    if (!context.ok) return mapFailure(context.kind);
-    const document = context.data;
-    if (document.document_type !== "WORKER_PORTRAIT" ||
-        (document.mime_type !== "image/jpeg" && document.mime_type !== "image/png") ||
-        document.upload_status !== "READY" || document.validation_status !== "VALIDATED" ||
-        (document.scan_status !== "NOT_REQUIRED" && document.scan_status !== "CLEAN") ||
-        !document.checksum_sha256) {
-      return fail("ENTRY_NOT_FOUND", 404);
-    }
-
-    const bytes = await dependencies.storage.readFinal(document.storage_key);
-    if (!bytes || bytes.byteLength !== document.size_bytes ||
-        sha256Hex(bytes) !== document.checksum_sha256 ||
-        !inspectDocumentContent({
-          document_type: document.document_type,
-          mime_type: document.mime_type,
-          bytes,
-        }).ok) {
-      console.error("[direct-entry] portrait object integrity check failed");
-      return fail("DOCUMENT_STORAGE_UNAVAILABLE", 503);
-    }
-    return new Response(Buffer.from(bytes), {
-      status: 200,
-      headers: {
-        "Content-Type": document.mime_type,
-        "Content-Length": String(bytes.byteLength),
-        "Content-Disposition": "inline",
-        "Cache-Control": "private, no-store",
-        "Referrer-Policy": "no-referrer",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-      },
-    });
+    return await streamWorkerPortraitForActor(actor, entryId, documentId, dependencies);
   } catch {
     console.error("[direct-entry] portrait preview unavailable");
     return fail("DOCUMENT_STORAGE_UNAVAILABLE", 503);

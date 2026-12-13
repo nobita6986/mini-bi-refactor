@@ -364,12 +364,15 @@ export function RecruitmentPostForm({
       const copyFromUuidValid =
         hasCopyFrom && isValidRecruitmentPostUuid(activeCopyFromBriefId);
 
-      const contextPromise = fetch("/api/recruitment-posts/context", {
-        method: "GET",
-        cache: "no-store",
-        credentials: "same-origin",
-        signal: ticket.signal,
-      });
+      const contextPromise = fetch(
+        "/api/recruitment-posts/context?include_actor_phone=true",
+        {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+          signal: ticket.signal,
+        },
+      );
 
       const detailPromise =
         mode === "edit" && briefId
