@@ -10,6 +10,10 @@ import {
   quickApplyResultSchema,
 } from "./jobs-contract.ts";
 import { summarizePublicJobsForMap } from "./spatial/spatial-adapter.js";
+import {
+  projectPublicJobProjectMedia,
+  type PublicJobProjectMedia,
+} from "../project-hub/project-hub-media-contract.ts";
 
 const MAX_MAP_PAGES = 10;
 
@@ -117,6 +121,20 @@ export async function getPublicJob(slug: string) {
     p_slug_or_code: key,
   });
   return data === null ? null : jobDetail.parse(data);
+}
+
+export async function getPublicJobProjectMedia(
+  slug: string,
+): Promise<PublicJobProjectMedia | null> {
+  const key = slug.trim().toLowerCase();
+  if (key.length > 120 || !jobLookupKey.test(key)) return null;
+  const data = await read("public_jobs_get_project_media_by_slug_v1", {
+    p_slug_or_code: key,
+  });
+  if (data === null) return null;
+  const projected = projectPublicJobProjectMedia(data);
+  if (!projected) throw new Error("Public jobs media payload invalid");
+  return projected;
 }
 
 export type SubmitPublicJobApplicationOutcome =

@@ -7,6 +7,9 @@ const SEGMENT = "[a-zA-Z0-9-]{1,120}";
 const publicVanityPage = new RegExp(`^/viec-lam(?:/${SEGMENT})?/?$`);
 const publicInfoPage = /^\/(?:gioi-thieu|lien-he)\/?$/;
 const publicApi = new RegExp(`^/api/public/jobs(?:/${SEGMENT})?/?$`);
+const publicJobMediaApi = new RegExp(`^/api/public/jobs/${SEGMENT}/media/?$`);
+const publicProjectPhotoApi =
+  /^\/api\/public\/project-photos\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
 const publicApplyApi = new RegExp(`^/api/public/jobs/${SEGMENT}/apply/?$`);
 const publicBrandingAssetApi =
   /^\/api\/branding\/assets\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
@@ -154,7 +157,7 @@ export function portalRoute(
 
   const role = resolvePortalHostRole(host, options);
   if (role === "bi") {
-    return /^\/(?:portal|viec-lam|api\/public\/jobs|worker|api\/worker|partner|api\/partner|activate|api\/auth\/activate-partner)(?:\/|$)/.test(
+    return /^\/(?:portal|viec-lam|api\/public\/jobs|api\/public\/project-photos|worker|api\/worker|partner|api\/partner|activate|api\/auth\/activate-partner)(?:\/|$)/.test(
       path,
     )
       ? "deny"
@@ -201,6 +204,8 @@ export function portalRoute(
   }
   if (
     publicApi.test(path) ||
+    publicJobMediaApi.test(path) ||
+    publicProjectPhotoApi.test(path) ||
     publicBrandingAssetApi.test(path) ||
     path.startsWith("/_next/static/") ||
     path === "/brand/hrpartner-logo.png" ||
@@ -281,7 +286,7 @@ export function resolvePortalProxyDecision(input: {
   }
 
   const headers: Record<string, string> = {};
-  if (!path.startsWith("/_next/static/")) {
+  if (!path.startsWith("/_next/static/") && !publicProjectPhotoApi.test(path)) {
     headers["Cache-Control"] = "no-store";
   }
   if (

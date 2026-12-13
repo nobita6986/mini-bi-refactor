@@ -25,6 +25,14 @@ export default async function RecruitmentPostsPage({
   await connection();
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const initialTab = parseRecruitmentPostFeedTab(resolvedSearchParams?.tab);
+  const rawCreateForProject = resolvedSearchParams?.create_for_project;
+  const rawProjectId = Array.isArray(rawCreateForProject)
+    ? rawCreateForProject[0]
+    : rawCreateForProject;
+  const createForProject =
+    typeof rawProjectId === "string" && rawProjectId.trim().length > 0
+      ? rawProjectId.trim()
+      : "";
   const actor = await resolveActorForRequest().catch(() => null);
   const decision = decideRecruitmentPostsPageAccess({
     enabledFlag: process.env.DIRECT_ENTRY_API_ENABLED,
@@ -34,8 +42,14 @@ export default async function RecruitmentPostsPage({
   switch (decision) {
     case "NOT_FOUND":
       notFound();
-    case "REDIRECT_LOGIN":
+    case "REDIRECT_LOGIN": {
+      if (createForProject) {
+        redirect(
+          `/login?next=${encodeURIComponent(`/recruitment-posts?create_for_project=${encodeURIComponent(createForProject)}`)}`,
+        );
+      }
       redirect("/login?next=%2Frecruitment-posts");
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
@@ -47,6 +61,9 @@ export default async function RecruitmentPostsPage({
       }
       if (partnerBlock === "ACCESS_DENIED") {
         return <AccessDenied />;
+      }
+      if (createForProject) {
+        redirect(`/recruitment-posts/new?project_id=${encodeURIComponent(createForProject)}`);
       }
       return <RecruitmentPostFeedWorkspace initialTab={initialTab} />;
     }

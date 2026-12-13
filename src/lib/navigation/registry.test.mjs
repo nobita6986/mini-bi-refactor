@@ -345,10 +345,10 @@ test("projectNavMenuEntries attaches badgeCount on Duyệt phép only when pendi
 });
 
 const EXPECTED_WITHOUT_DIRECT_ENTRY = EXPECTED_CURRENT_IDS.filter(
-  (id) => !["direct-entry", "worker-operations", "change-requests", "project-operations"].includes(id),
+  (id) => !["direct-entry", "worker-operations", "change-requests"].includes(id),
 );
 
-test("Desktop viewport theo feature flag, luôn giữ Dashboard và ẩn 4 mục /direct-entry* khi flag off", () => {
+test("Desktop viewport theo feature flag, luôn giữ Dashboard và ẩn 3 mục /direct-entry* khi flag off", () => {
   const desktop = entriesForViewport("desktop", true);
   assert.ok(!desktop.some((e) => e.id === "pipeline-check"));
   assert.ok(desktop.some((e) => e.id === "dashboard"));
@@ -359,7 +359,7 @@ test("Desktop viewport theo feature flag, luôn giữ Dashboard và ẩn 4 mục
   );
 });
 
-test("Mobile viewport theo feature flag, luôn giữ Dashboard và ẩn 4 mục /direct-entry* khi flag off", () => {
+test("Mobile viewport theo feature flag, luôn giữ Dashboard và ẩn 3 mục /direct-entry* khi flag off", () => {
   const mobile = entriesForViewport("mobile", true);
   assert.ok(!mobile.some((e) => e.id === "pipeline-check"));
   assert.ok(mobile.some((e) => e.id === "dashboard"));
@@ -405,6 +405,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "entry_team",
     "entry_admin",
     "project_admin",
+    "project_hub",
     "worker_operations",
     "change_requests",
     "admin_area",
@@ -508,6 +509,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/direct-entry")?.id, "direct-entry");
   assert.equal(findEntryByPath("/direct-entry/workers")?.id, "worker-operations");
   assert.equal(findEntryByPath("/direct-entry/change-requests")?.id, "change-requests");
+  assert.equal(findEntryByPath("/projects")?.id, "project-operations");
+  assert.equal(findEntryByPath("/projects/PROJ_1")?.id, "project-operations");
   assert.equal(findEntryByPath("/direct-entry/projects")?.id, "project-operations");
   assert.equal(findEntryByPath("/work-reports")?.id, "work-reports");
   assert.equal(findEntryByPath("/work-reports/my-reports")?.id, "work-reports");

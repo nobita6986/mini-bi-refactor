@@ -66,6 +66,7 @@ import {
   type RecruitmentPostFormDraftState,
   type RecruitmentPostFormMode,
   type RecruitmentPostGenderRequirement,
+  type RecruitmentPostIndustrialParkOption,
   type RecruitmentPostItem,
   type RecruitmentPostShiftPattern,
   type UpdateRecruitmentPostRequestBody,
@@ -161,10 +162,120 @@ function VndFieldPreview({ rawValue, label }: { rawValue: string; label: string 
   return <p className="text-xs text-danger">{preview.message}</p>;
 }
 
+export type ProjectHubProfilePrefill = {
+  readonly customer_name?: string | null;
+  readonly default_province_id?: string | null;
+  readonly default_industrial_park_id?: string | null;
+  readonly manufacturing_industry?: string | null;
+  readonly rehire_policy?: string | null;
+};
+
+export function parseProjectHubProfilePrefill(
+  payload: unknown,
+): ProjectHubProfilePrefill | null {
+  if (!payload || typeof payload !== "object") return null;
+  const root = payload as Record<string, unknown>;
+  const data =
+    root.data && typeof root.data === "object"
+      ? (root.data as Record<string, unknown>)
+      : root;
+  const rawProfile = data.profile;
+  if (!rawProfile || typeof rawProfile !== "object") return null;
+  const profile = rawProfile as Record<string, unknown>;
+  return {
+    customer_name: typeof profile.customer_name === "string" ? profile.customer_name : null,
+    default_province_id:
+      typeof profile.default_province_id === "string" ? profile.default_province_id : null,
+    default_industrial_park_id:
+      typeof profile.default_industrial_park_id === "string"
+        ? profile.default_industrial_park_id
+        : null,
+    manufacturing_industry:
+      typeof profile.manufacturing_industry === "string"
+        ? profile.manufacturing_industry
+        : null,
+    rehire_policy: typeof profile.rehire_policy === "string" ? profile.rehire_policy : null,
+  };
+}
+
+export async function loadProjectHubProfilePrefill(input: {
+  readonly projectId: string;
+  readonly signal?: AbortSignal;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<ProjectHubProfilePrefill | null> {
+  const normalizedProjectId = input.projectId.trim();
+  if (!normalizedProjectId) return null;
+  const doFetch = input.fetchImpl ?? fetch;
+  try {
+    const response = await doFetch(
+      `/api/projects/${encodeURIComponent(normalizedProjectId)}`,
+      {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: input.signal,
+      },
+    );
+    if (input.signal?.aborted || !response.ok) return null;
+    const payload: unknown = await response.json().catch(() => null);
+    if (input.signal?.aborted) return null;
+    return parseProjectHubProfilePrefill(payload);
+  } catch {
+    return null;
+  }
+}
+
+export function applyProjectHubProfilePrefill(
+  draft: RecruitmentPostFormDraftState,
+  profile: ProjectHubProfilePrefill,
+  selectableParks: readonly RecruitmentPostIndustrialParkOption[],
+  options?: { readonly rehireTouched?: boolean },
+): RecruitmentPostFormDraftState {
+  if (draft.mode !== "create" || draft.repostFromBriefId) {
+    return draft;
+  }
+
+  let next = draft;
+  const profileCustomerName = profile.customer_name?.trim() ?? "";
+  if (!next.customerName.trim() && profileCustomerName) {
+    next = { ...next, customerName: profileCustomerName };
+  }
+
+  const profileParkId = profile.default_industrial_park_id?.trim() ?? "";
+  const profileProvinceId = profile.default_province_id?.trim() ?? "";
+  if (!next.industrialParkId.trim() && profileParkId) {
+    const matchedPark = selectableParks.find(
+      (park) =>
+        park.industrial_park_id.toLowerCase() === profileParkId.toLowerCase() &&
+        (!profileProvinceId ||
+          park.province_id.toLowerCase() === profileProvinceId.toLowerCase()),
+    );
+    if (matchedPark) {
+      next = { ...next, industrialParkId: matchedPark.industrial_park_id };
+    }
+  }
+
+  const profileIndustry = profile.manufacturing_industry?.trim() ?? "";
+  if (!next.manufacturingIndustry.trim() && profileIndustry) {
+    next = { ...next, manufacturingIndustry: profileIndustry };
+  }
+
+  const profileRehirePolicy = profile.rehire_policy?.trim() ?? "";
+  if (!options?.rehireTouched && profileRehirePolicy) {
+    const acceptFormer = profileRehirePolicy !== "NOT_ALLOWED";
+    if (next.acceptFormerCustomerWorkers !== acceptFormer) {
+      next = { ...next, acceptFormerCustomerWorkers: acceptFormer };
+    }
+  }
+
+  return next;
+}
+
 export function RecruitmentPostForm({
   mode,
   briefId,
   copyFromBriefId,
+  initialProjectId,
   actorDisplayName,
   onNavigate,
   initialStateForTest,
@@ -172,6 +283,7 @@ export function RecruitmentPostForm({
   mode: RecruitmentPostFormMode;
   briefId?: string;
   copyFromBriefId?: string;
+  initialProjectId?: string;
   actorDisplayName?: string;
   onNavigate?: (href: string) => void;
   initialStateForTest?: RecruitmentPostFormInitialTestState;
@@ -192,6 +304,14 @@ export function RecruitmentPostForm({
   const [activeCopyFromBriefId, setActiveCopyFromBriefId] = useState<string>(
     () => resolvedCopyFromParam,
   );
+  const resolvedInitialProjectId = useMemo(() => {
+    if (mode !== "create" || activeCopyFromBriefId.trim().length > 0) return "";
+    if (typeof initialProjectId === "string" && initialProjectId.trim().length > 0) {
+      return initialProjectId.trim();
+    }
+    const fromQuery = searchParams?.get("project_id");
+    return typeof fromQuery === "string" ? fromQuery.trim() : "";
+  }, [activeCopyFromBriefId, initialProjectId, mode, searchParams]);
   const [copyFromError, setCopyFromError] = useState<string | null>(
     () => initialStateForTest?.copyFromError ?? null,
   );
@@ -243,8 +363,15 @@ export function RecruitmentPostForm({
       actorDisplayName,
     });
     if (mode === "create" && initialStateForTest?.context) {
+      const matchedInitialProject =
+        resolvedInitialProjectId &&
+        initialStateForTest.context.managed_projects.some(
+          (project) => project.project_id === resolvedInitialProjectId,
+        );
       return applyCreateFormContextDefaults(
-        emptyDraft,
+        matchedInitialProject
+          ? { ...emptyDraft, projectId: resolvedInitialProjectId }
+          : emptyDraft,
         initialStateForTest.context,
         actorDisplayName,
       );
@@ -305,6 +432,9 @@ export function RecruitmentPostForm({
     );
 
   const loadTrackerRef = useRef<LatestRequestTracker | null>(null);
+  const rehireTouchedRef = useRef<boolean>(
+    Boolean(initialStateForTest?.draft && initialStateForTest.draft.acceptFormerCustomerWorkers === false),
+  );
 
   const ambiguousRetryLocked =
     pendingIntent !== null && ambiguousLockMessage !== null;
@@ -524,13 +654,22 @@ export function RecruitmentPostForm({
       }
 
       setContext(contextOutcome.context);
-      setDraft((prev) =>
-        applyCreateFormContextDefaults(
-          prev,
+      setDraft((prev) => {
+        const matchedInitialProject =
+          resolvedInitialProjectId &&
+          !prev.projectId.trim() &&
+          contextOutcome.context.managed_projects.some(
+            (project) => project.project_id === resolvedInitialProjectId,
+          );
+        const nextDraft = matchedInitialProject
+          ? { ...prev, projectId: resolvedInitialProjectId }
+          : prev;
+        return applyCreateFormContextDefaults(
+          nextDraft,
           contextOutcome.context,
           actorDisplayName,
-        ),
-      );
+        );
+      });
       setInitialLoading(false);
       setLoadError(null);
     } catch (error) {
@@ -540,7 +679,7 @@ export function RecruitmentPostForm({
         recruitmentPostErrorMessage("RECRUITMENT_POST_UNAVAILABLE"),
       );
     }
-  }, [activeCopyFromBriefId, actorDisplayName, briefId, handleAccessRevoked, mode]);
+  }, [activeCopyFromBriefId, actorDisplayName, briefId, handleAccessRevoked, mode, resolvedInitialProjectId]);
 
   useEffect(() => {
     if (initialStateForTest) {
@@ -829,6 +968,53 @@ export function RecruitmentPostForm({
       ),
     [context],
   );
+
+  const selectedCreateProjectId =
+    mode === "create" && !activeCopyFromBriefId.trim()
+      ? draft.projectId.trim()
+      : "";
+
+  useEffect(() => {
+    if (
+      mode !== "create" ||
+      activeCopyFromBriefId.trim().length > 0 ||
+      !context ||
+      !selectedCreateProjectId
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    void (async () => {
+      const profile = await loadProjectHubProfilePrefill({
+        projectId: selectedCreateProjectId,
+        signal: controller.signal,
+      });
+      if (!active || controller.signal.aborted || !profile) return;
+      setDraft((prev) => {
+        if (prev.projectId.trim() !== selectedCreateProjectId) return prev;
+        return applyProjectHubProfilePrefill(
+          prev,
+          profile,
+          selectableIndustrialParks,
+          { rehireTouched: rehireTouchedRef.current },
+        );
+      });
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    activeCopyFromBriefId,
+    context,
+    mode,
+    selectableIndustrialParks,
+    selectedCreateProjectId,
+  ]);
 
   const derivedProvinceDisplayName = useMemo(
     () =>
@@ -2213,12 +2399,13 @@ export function RecruitmentPostForm({
                   data-testid="recruitment-post-checkbox-accept-former-workers"
                   disabled={formLocked}
                   checked={draft.acceptFormerCustomerWorkers}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    rehireTouchedRef.current = true;
                     setDraft((prev) => ({
                       ...prev,
                       acceptFormerCustomerWorkers: event.target.checked,
-                    }))
-                  }
+                    }));
+                  }}
                   className="h-4 w-4 rounded border-border"
                 />
                 <span>Nhận lao động từng làm tại khách hàng</span>

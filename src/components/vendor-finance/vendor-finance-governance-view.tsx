@@ -388,7 +388,12 @@ export function VendorFinanceGovernanceView() {
                           <tr className={DATA_TABLE_ROW_CLASS}>
                             <td className={DATA_TABLE_TD_CLASS}>
                               <div className="font-semibold text-foreground">
-                                {project.display_name}
+                                <Link
+                                  href={`/projects/${encodeURIComponent(project.project_id)}?tab=organization`}
+                                  className="hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
+                                >
+                                  {project.display_name}
+                                </Link>
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                                 <span className="font-mono">{project.project_id}</span>

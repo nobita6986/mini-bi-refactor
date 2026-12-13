@@ -1,10 +1,45 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { ProjectMediaGalleryViewer } from "@/components/project-hub/project-media-gallery-viewer";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
+import {
+  projectProjectHubMediaOverview,
+  type ProjectHubMediaOverview,
+} from "@/lib/project-hub/project-hub-media-contract";
 import type { RecruitmentPostDetailViewModel } from "@/lib/recruitment-posts/recruitment-post-ui-model";
+
+export async function loadRecruitmentPostProjectMedia(input: {
+  readonly projectId: string;
+  readonly signal?: AbortSignal;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<ProjectHubMediaOverview | null> {
+  const normalizedProjectId = input.projectId.trim();
+  if (!normalizedProjectId) return null;
+  const doFetch = input.fetchImpl ?? fetch;
+  try {
+    const response = await doFetch(
+      `/api/projects/${encodeURIComponent(normalizedProjectId)}/media`,
+      {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: input.signal,
+      },
+    );
+    if (input.signal?.aborted || !response.ok) return null;
+    const payload: unknown = await response.json().catch(() => null);
+    if (input.signal?.aborted || !payload || typeof payload !== "object") return null;
+    const root = payload as Record<string, unknown>;
+    if (root.ok !== true) return null;
+    return projectProjectHubMediaOverview(root.data);
+  } catch {
+    return null;
+  }
+}
 
 function DetailField({
   label,
@@ -51,6 +86,7 @@ export function RecruitmentPostDetailDialog({
   error,
   onRetry,
   onWithdraw,
+  initialMedia,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -59,7 +95,53 @@ export function RecruitmentPostDetailDialog({
   error: string | null;
   onRetry: () => void;
   onWithdraw?: (detail: RecruitmentPostDetailViewModel) => void;
+  initialMedia?: ProjectHubMediaOverview | null;
 }) {
+  const [mediaState, setMediaState] = useState<{
+    projectId: string | null;
+    status: "idle" | "loaded" | "error";
+    overview: ProjectHubMediaOverview | null;
+  }>({ projectId: null, status: "idle", overview: null });
+  const [lightboxScopeOpen, setLightboxScopeOpen] = useState<string | null>(null);
+  const mediaRequestSeqRef = useRef(0);
+
+  const projectId = detail?.projectId ?? null;
+  const lightboxOpen = open && projectId !== null && lightboxScopeOpen === projectId;
+
+  useEffect(() => {
+    if (!open || !projectId || initialMedia !== undefined) {
+      return;
+    }
+
+    const seq = ++mediaRequestSeqRef.current;
+    const controller = new AbortController();
+
+    void loadRecruitmentPostProjectMedia({
+      projectId,
+      signal: controller.signal,
+    }).then((overview) => {
+      if (controller.signal.aborted || mediaRequestSeqRef.current !== seq) {
+        return;
+      }
+      if (overview) {
+        setMediaState({ projectId, status: "loaded", overview });
+      } else {
+        setMediaState({ projectId, status: "error", overview: null });
+      }
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [initialMedia, open, projectId]);
+
+  const resolvedMedia =
+    initialMedia !== undefined
+      ? initialMedia
+      : projectId && mediaState.projectId === projectId && mediaState.status === "loaded"
+        ? mediaState.overview
+        : null;
+
   const titleText = detail
     ? `Chi tiết tin tuyển dụng — ${detail.section1General.projectName}`
     : "Chi tiết tin tuyển dụng";
@@ -75,6 +157,7 @@ export function RecruitmentPostDetailDialog({
       description={descriptionText}
       descriptionId="recruitment-post-detail-description"
       closeAriaLabel="Đóng hộp thoại chi tiết tin tuyển dụng"
+      closeDisabled={lightboxOpen}
       contentClassName="sm:w-[min(56rem,calc(100vw-2rem))] lg:w-[min(64rem,calc(100vw-2rem))] border-t-2 border-t-primary"
       dataTestId="recruitment-post-detail-dialog"
     >
@@ -582,6 +665,51 @@ export function RecruitmentPostDetailDialog({
               </dl>
             </section>
             </div>
+
+            {resolvedMedia ? (
+              <section
+                aria-labelledby="recruitment-post-detail-sec-media"
+                data-testid="recruitment-post-detail-media-section"
+                className="lg:col-span-12 rounded-[10px] border border-border bg-surface p-4 shadow-[var(--shadow-card)] space-y-3"
+              >
+                <h3
+                  id="recruitment-post-detail-sec-media"
+                  className="text-sm font-semibold tracking-tight text-[var(--navy)] border-b border-primary/20 pb-2"
+                >
+                  Hình ảnh thực tế tại dự án
+                </h3>
+                {resolvedMedia.total_photo_count > 0 ? (
+                  <ProjectMediaGalleryViewer
+                    key={detail.projectId}
+                    albums={resolvedMedia.albums}
+                    projectId={detail.projectId}
+                    projectName={detail.section1General.projectName}
+                    showPrivacyBadge={true}
+                    variant="bi"
+                    onLightboxOpenChange={(nextOpen) =>
+                      setLightboxScopeOpen(nextOpen ? detail.projectId : null)
+                    }
+                    dataTestIdPrefix="recruitment-post-detail-media"
+                  />
+                ) : (
+                  <div
+                    data-testid="recruitment-post-detail-media-empty"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-surface-muted/50 px-3 py-2.5 text-xs text-muted"
+                  >
+                    <span>
+                      Chưa có hình ảnh thực tế.{" "}
+                      <Link
+                        href={`/projects/${encodeURIComponent(detail.projectId)}?tab=media`}
+                        data-testid="recruitment-post-detail-media-project-link"
+                        className="font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      >
+                        Mở Hồ sơ Dự án để bổ sung ảnh -&gt;
+                      </Link>
+                    </span>
+                  </div>
+                )}
+              </section>
+            ) : null}
 
             <div className="lg:col-span-12 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
               <span>

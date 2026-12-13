@@ -77,6 +77,7 @@ export type NavCapability =
   | "entry_team"
   | "entry_admin"
   | "project_admin"
+  | "project_hub"
   | "admin_area"
   | "admin_security"
   | "admin_permission_groups"
@@ -266,11 +267,12 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   {
     id: "project-operations",
     label: "Dự án",
-    path: "/direct-entry/projects",
+    path: "/projects",
+    matchPaths: ["/projects", "/direct-entry/projects"],
     description: "Quản lý dự án và phân công quản lý dự án theo thẩm quyền.",
     icon: Building2,
     status: "current",
-    capability: "project_admin",
+    capability: "project_hub",
     group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },

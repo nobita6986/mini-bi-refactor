@@ -348,6 +348,10 @@ export const projectAdminNavPredicate: NavCapabilityPredicate = (actor) =>
   (hasNavTeamCapability(actor, "team_manager_assign") ||
     hasNavAllCapability(actor, "entry_admin"));
 
+/** Project Hub 360 (`/projects`): visible to all authenticated internal BI actors (never partner/worker accounts). */
+export const projectHubNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
 /**
  * P2.5-W06-R1: Worker Operations audience.
  *
@@ -750,6 +754,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   entry_team: directEntryNavPredicate,
   entry_admin: directEntryNavPredicate,
   project_admin: projectAdminNavPredicate,
+  project_hub: projectHubNavPredicate,
   worker_operations: workerOperationsNavPredicate,
   change_requests: changeRequestsNavPredicate,
   work_reports: workReportsNavPredicate,

@@ -85,6 +85,8 @@ import {
   CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
   CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
   PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES,
+  PROJECT_HUB_360_RPC_SIGNATURES,
+  PROJECT_HUB_360_MEDIA_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1768,6 +1770,12 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.pendingIntakeCancelAndBatchViewApplied
         ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.projectHub360Applied
+        ? PROJECT_HUB_360_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.projectHub360MediaApplied
+        ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

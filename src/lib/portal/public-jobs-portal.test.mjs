@@ -2260,3 +2260,173 @@ test("public portal nav caching, AbortSignal plumbing, and mobile header scrollb
   assert.match(headerSrc, /\[scrollbar-width:none\]/);
   assert.match(headerSrc, /\[&::-webkit-scrollbar\]:hidden/);
 });
+
+test("portalRoute and resolvePortalProxyDecision isolate public job media and project photo routes to public hosts", () => {
+  const photoId = "11111111-2222-4333-8444-555555555555";
+  const mediaPaths = [
+    "/api/public/jobs/cong-nhan-san-xuat-11111111-2222-4333-8444-555555555555/media",
+    `/api/public/project-photos/${photoId}`,
+  ];
+
+  for (const mediaPath of mediaPaths) {
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, mediaPath, undefined), "public", mediaPath);
+    assert.equal(portalRoute("bi.hrpartner.vn", mediaPath, undefined), "deny", `bi ${mediaPath}`);
+
+    for (const method of ["GET", "HEAD"]) {
+      const publicDecision = resolvePortalProxyDecision({
+        host: PUBLIC_JOB_HOST,
+        path: mediaPath,
+        method,
+        preview: undefined,
+      });
+      assert.equal(publicDecision.kind, "next", `${method} ${mediaPath}`);
+
+      const biDecision = resolvePortalProxyDecision({
+        host: "bi.hrpartner.vn",
+        path: mediaPath,
+        method,
+        preview: undefined,
+      });
+      assert.deepEqual(
+        biDecision,
+        { kind: "deny", status: 404, headers: { "Cache-Control": "no-store" } },
+        `bi ${method} ${mediaPath}`,
+      );
+    }
+
+    for (const method of ["POST", "PATCH", "DELETE"]) {
+      assert.deepEqual(
+        resolvePortalProxyDecision({
+          host: PUBLIC_JOB_HOST,
+          path: mediaPath,
+          method,
+          preview: undefined,
+        }),
+        { kind: "deny", status: 404, headers: { "Cache-Control": "no-store" } },
+        `public ${method} ${mediaPath}`,
+      );
+    }
+  }
+});
+
+test("JobDetailModal renders public project media gallery in quick and full modes, hides when empty, and guards Escape during lightbox", async () => {
+  const { JobDetailModal, loadPublicJobProjectMedia } = await import(
+    "../../components/portal/job-detail-modal.tsx"
+  );
+  const sampleJob = makePublicJobRecord();
+  const albumId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const photoId = "bbbbbbbb-2222-4222-8222-222222222222";
+  const photoUrl = `/api/public/project-photos/${photoId}`;
+
+  const populatedMedia = {
+    canonical_slug: sampleJob.public_slug,
+    total_photo_count: 1,
+    cover_photo_id: photoId,
+    albums: [
+      {
+        album_id: albumId,
+        title: "Nhà xưởng & KTX",
+        description: "Hình ảnh thực tế",
+        sort_order: 0,
+        photo_count: 1,
+        photos: [
+          {
+            photo_id: photoId,
+            album_id: albumId,
+            caption: "Dây chuyền lắp ráp",
+            width: 1280,
+            height: 960,
+            is_cover: true,
+            sort_order: 0,
+            url: photoUrl,
+          },
+        ],
+      },
+    ],
+  };
+
+  for (const mode of ["quick", "full"]) {
+    const withPhotosHtml = renderToStaticMarkup(
+      createElement(JobDetailModal, {
+        job: sampleJob,
+        mode,
+        onApply: () => {},
+        initialMedia: populatedMedia,
+      }),
+    );
+    assert.match(withPhotosHtml, /class="bi-detail-section"/);
+    assert.match(withPhotosHtml, /data-testid="job-detail-media-section"/);
+    assert.match(withPhotosHtml, /Hình ảnh thực tế nhà máy \/ dự án/);
+    assert.match(withPhotosHtml, /Nhà xưởng &amp; KTX \(1\)/);
+    assert.match(withPhotosHtml, new RegExp(`src="${photoUrl}"`));
+    assert.doesNotMatch(withPhotosHtml, /Chỉ nội bộ/);
+
+    const emptyMediaHtml = renderToStaticMarkup(
+      createElement(JobDetailModal, {
+        job: sampleJob,
+        mode,
+        onApply: () => {},
+        initialMedia: {
+          canonical_slug: sampleJob.public_slug,
+          total_photo_count: 0,
+          cover_photo_id: null,
+          albums: [],
+        },
+      }),
+    );
+    assert.doesNotMatch(emptyMediaHtml, /job-detail-media-section|Hình ảnh thực tế nhà máy \/ dự án/);
+
+    const nullMediaHtml = renderToStaticMarkup(
+      createElement(JobDetailModal, {
+        job: sampleJob,
+        mode,
+        onApply: () => {},
+        initialMedia: null,
+      }),
+    );
+    assert.doesNotMatch(nullMediaHtml, /job-detail-media-section|Hình ảnh thực tế nhà máy \/ dự án/);
+  }
+
+  // Client fetch helper uses /api/public/jobs/[slug]/media and fails open
+  const requested = [];
+  const fetched = await loadPublicJobProjectMedia({
+    slug: sampleJob.public_slug,
+    fetchImpl: async (url) => {
+      requested.push(String(url));
+      return new Response(
+        JSON.stringify({ schema_version: 1, data: populatedMedia }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+  assert.deepEqual(requested, [
+    `/api/public/jobs/${encodeURIComponent(sampleJob.public_slug)}/media`,
+  ]);
+  assert.equal(fetched?.total_photo_count, 1);
+
+  assert.equal(
+    await loadPublicJobProjectMedia({
+      slug: sampleJob.public_slug,
+      fetchImpl: async () => new Response(JSON.stringify({ code: "NOT_FOUND" }), { status: 404 }),
+    }),
+    null,
+  );
+  assert.equal(
+    await loadPublicJobProjectMedia({
+      slug: sampleJob.public_slug,
+      fetchImpl: async () => {
+        throw new Error("network");
+      },
+    }),
+    null,
+  );
+
+  // Source invariants: Escape guard when lightboxOpen, and SSR parallel fail-open wiring in [slug]/page.tsx
+  const modalSrc = source("../../components/portal/job-detail-modal.tsx");
+  assert.match(modalSrc, /if \(disableEscape \|\| lightboxOpen\) return;/);
+  assert.match(modalSrc, /onLightboxOpenChange=\{[\s\S]*setLightboxSlugOpen/);
+
+  const detailPageSrc = source("../../app/portal/viec-lam/[slug]/page.tsx");
+  assert.match(detailPageSrc, /getPublicJobProjectMedia\(d\.canonical_slug\)\.catch\(\(\) => null\)/);
+  assert.match(detailPageSrc, /initialMedia=\{initialMedia\}/);
+});

@@ -236,6 +236,12 @@ import {
   HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_MIGRATION_NAME,
   HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_UPDATED_RPC_SIGNATURES,
   HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_INTERNAL_SIGNATURES,
+  PROJECT_HUB_360_MIGRATION_NAME,
+  PROJECT_HUB_360_RPC_SIGNATURES,
+  PROJECT_HUB_360_INTERNAL_SIGNATURES,
+  PROJECT_HUB_360_MEDIA_MIGRATION_NAME,
+  PROJECT_HUB_360_MEDIA_RPC_SIGNATURES,
+  PROJECT_HUB_360_MEDIA_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -250,7 +256,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1358,6 +1364,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME)
           ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
           : []),
+        ...(names.includes(PROJECT_HUB_360_MIGRATION_NAME)
+          ? PROJECT_HUB_360_RPC_SIGNATURES
+          : []),
+        ...(names.includes(PROJECT_HUB_360_MEDIA_MIGRATION_NAME)
+          ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1542,6 +1554,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME)
             ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
+            : []),
+          ...(names.includes(PROJECT_HUB_360_MIGRATION_NAME)
+            ? PROJECT_HUB_360_RPC_SIGNATURES
+            : []),
+          ...(names.includes(PROJECT_HUB_360_MEDIA_MIGRATION_NAME)
+            ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -4252,6 +4270,136 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(PROJECT_HUB_360_MIGRATION_NAME)) {
+          const projectHubMigration = await readFile(
+            path.join(MIGRATION_DIR, PROJECT_HUB_360_MIGRATION_NAME),
+            "utf8",
+          );
+          const projectHubNormalized = projectHubMigration
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of PROJECT_HUB_360_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of PROJECT_HUB_360_INTERNAL_SIGNATURES) {
+            assert.ok(
+              projectHubNormalized.includes(
+                `revoke all on function ${internalSig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `migration #344 explicitly revokes all grants on ${internalSig}`,
+            );
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            assert.equal(internalRow.secdef, true, `${internalSig} is SECURITY DEFINER`);
+            assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+          }
+        }
+
+        if (names.includes(PROJECT_HUB_360_MEDIA_MIGRATION_NAME)) {
+          const projectHubMediaMigration = await readFile(
+            path.join(MIGRATION_DIR, PROJECT_HUB_360_MEDIA_MIGRATION_NAME),
+            "utf8",
+          );
+          const projectHubMediaNormalized = projectHubMediaMigration
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of PROJECT_HUB_360_MEDIA_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of PROJECT_HUB_360_MEDIA_INTERNAL_SIGNATURES) {
+            assert.ok(
+              projectHubMediaNormalized.includes(
+                `revoke all on function ${internalSig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `migration #345 explicitly revokes all grants on ${internalSig}`,
+            );
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            assert.equal(internalRow.secdef, true, `${internalSig} is SECURITY DEFINER`);
+            assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+          }
+        }
+
         if (names.includes(PR104_HF_UNIFY_MIGRATION_NAME)) {
           for (const sig of PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES) {
             const { rows: [row] } = await client.query(
@@ -5176,6 +5324,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_OA_FB_ADS_ATTRIBUTION_UPDATED_CRM_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse oa/fb ads attribution RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(PROJECT_HUB_360_MIGRATION_NAME)) {
+                for (const sig of PROJECT_HUB_360_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse project hub RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(PROJECT_HUB_360_MEDIA_MIGRATION_NAME)) {
+                for (const sig of PROJECT_HUB_360_MEDIA_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse project hub media RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

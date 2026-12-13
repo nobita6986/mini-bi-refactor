@@ -25,6 +25,14 @@ export default async function NewRecruitmentPostPage({
   const copyFromBriefId = Array.isArray(rawCopyFrom)
     ? rawCopyFrom[0]
     : rawCopyFrom;
+  const rawProjectId = resolvedSearchParams?.project_id;
+  const rawInitialProjectId = Array.isArray(rawProjectId)
+    ? rawProjectId[0]
+    : rawProjectId;
+  const initialProjectId =
+    typeof rawInitialProjectId === "string" && rawInitialProjectId.trim().length > 0
+      ? rawInitialProjectId.trim()
+      : undefined;
   const actor = await resolveActorForRequest().catch(() => null);
   const decision = decideRecruitmentPostsPageAccess({
     enabledFlag: process.env.DIRECT_ENTRY_API_ENABLED,
@@ -34,8 +42,20 @@ export default async function NewRecruitmentPostPage({
   switch (decision) {
     case "NOT_FOUND":
       notFound();
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=%2Frecruitment-posts%2Fnew");
+    case "REDIRECT_LOGIN": {
+      const nextParams = new URLSearchParams();
+      if (typeof copyFromBriefId === "string" && copyFromBriefId.trim().length > 0) {
+        nextParams.set("copy_from", copyFromBriefId.trim());
+      }
+      if (initialProjectId) {
+        nextParams.set("project_id", initialProjectId);
+      }
+      const nextQuery = nextParams.toString();
+      const nextPath = nextQuery
+        ? `/recruitment-posts/new?${nextQuery}`
+        : "/recruitment-posts/new";
+      redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
@@ -54,6 +74,7 @@ export default async function NewRecruitmentPostPage({
           copyFromBriefId={
             typeof copyFromBriefId === "string" ? copyFromBriefId : undefined
           }
+          initialProjectId={initialProjectId}
           actorDisplayName={actor && actor.ok ? actor.actor.display_name : ""}
         />
       );

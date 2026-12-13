@@ -148,13 +148,21 @@ const {
 const { RecruitmentPostCard } = await import(
   "@/components/recruitment-posts/recruitment-post-card"
 );
-const { RecruitmentPostDetailDialog } = await import(
+const {
+  RecruitmentPostDetailDialog,
+  loadRecruitmentPostProjectMedia,
+} = await import(
   "@/components/recruitment-posts/recruitment-post-detail-dialog"
 );
 const { RecruitmentPostFeedWorkspace } = await import(
   "@/components/recruitment-posts/recruitment-post-feed-workspace"
 );
-const { RecruitmentPostForm } = await import(
+const {
+  RecruitmentPostForm,
+  applyProjectHubProfilePrefill,
+  loadProjectHubProfilePrefill,
+  parseProjectHubProfilePrefill,
+} = await import(
   "@/components/recruitment-posts/recruitment-post-form"
 );
 const { RecruitmentPostWithdrawDialog } = await import(
@@ -2716,6 +2724,390 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       "src/components/recruitment-posts/recruitment-post-feed-workspace.tsx",
     );
     assert.match(feedSrc, /fetch\("\/api\/recruitment-posts\/context"/);
+  });
+
+  it("supports ?create_for_project redirect and ?project_id pre-fill via GET /api/projects/[projectId] while preserving user edits and failing open", async () => {
+    const listPageSrc = readRel("src/app/recruitment-posts/page.tsx");
+    assert.match(listPageSrc, /create_for_project/);
+    assert.match(
+      listPageSrc,
+      /redirect\(`\/recruitment-posts\/new\?project_id=\$\{encodeURIComponent\(createForProject\)\}`\)/,
+    );
+    assert.match(listPageSrc, /resolveInternalBiPartnerBlock/);
+
+    const newPageSrc = readRel("src/app/recruitment-posts/new/page.tsx");
+    assert.match(newPageSrc, /resolvedSearchParams\?\.project_id/);
+    assert.match(newPageSrc, /nextParams\.set\("project_id", initialProjectId\)/);
+    assert.match(newPageSrc, /initialProjectId=\{initialProjectId\}/);
+
+    const formSrc = readRel("src/components/recruitment-posts/recruitment-post-form.tsx");
+    assert.match(formSrc, /searchParams\?\.get\("project_id"\)/);
+    assert.match(formSrc, /\/api\/projects\/\$\{encodeURIComponent\(normalizedProjectId\)\}/);
+    assert.match(formSrc, /fetch\(\s*"\/api\/recruitment-posts\/context\?include_actor_phone=true"/);
+
+    // 1. SSR renders initialProjectId pre-selected when in managed_projects, ignored otherwise or when copy_from is active
+    const twoProjectsContext = {
+      can_create: true,
+      actor_phone: "0912345678",
+      managed_projects: [
+        { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
+        { project_id: "PROJ_XYZ", display_name: "Dự án Cơ khí XYZ" },
+      ],
+      provinces: [
+        { province_id: PROVINCE_VP_ID, province_code: "VINH_PHUC", display_name: "Vĩnh Phúc", active: true },
+      ],
+      industrial_parks: [
+        {
+          industrial_park_id: PARK_KHAI_QUANG_ID,
+          industrial_park_code: "KCN_KHAI_QUANG",
+          display_name: "KCN Khai Quang",
+          province_id: PROVINCE_VP_ID,
+          active: true,
+        },
+        {
+          industrial_park_id: PARK_INACTIVE_ID,
+          industrial_park_code: "KCN_NGUNG",
+          display_name: "KCN Ngừng",
+          province_id: PROVINCE_VP_ID,
+          active: false,
+        },
+      ],
+      labor_types: [],
+    };
+
+    const preselectedHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostForm, {
+        mode: "create",
+        initialProjectId: "PROJ_XYZ",
+        actorDisplayName: "Nguyễn Văn PM",
+        initialStateForTest: {
+          context: twoProjectsContext,
+          initialLoading: false,
+        },
+      }),
+    );
+    assert.match(preselectedHtml, /<option value="PROJ_XYZ" selected="">/);
+
+    const unmanagedInitialHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostForm, {
+        mode: "create",
+        initialProjectId: "PROJ_NOT_MANAGED",
+        actorDisplayName: "Nguyễn Văn PM",
+        initialStateForTest: {
+          context: twoProjectsContext,
+          initialLoading: false,
+        },
+      }),
+    );
+    assert.doesNotMatch(unmanagedInitialHtml, /PROJ_NOT_MANAGED/);
+    assert.doesNotMatch(
+      unmanagedInitialHtml,
+      /<option value="(?:PROJ_ABC|PROJ_XYZ)" selected="">/,
+    );
+
+    // 2. Fetch helper queries GET /api/projects/[projectId] (never /api/recruitment-posts/context) and parses profile
+    const requestedUrls = [];
+    const fetchedProfile = await loadProjectHubProfilePrefill({
+      projectId: "PROJ_ABC/1",
+      fetchImpl: async (url) => {
+        requestedUrls.push(String(url));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              profile: {
+                customer_name: "Công ty TNHH ABC Tech",
+                default_province_id: PROVINCE_VP_ID,
+                default_industrial_park_id: PARK_KHAI_QUANG_ID,
+                manufacturing_industry: "Linh kiện điện tử",
+                rehire_policy: "NOT_ALLOWED",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    assert.deepEqual(requestedUrls, ["/api/projects/PROJ_ABC%2F1"]);
+    assert.deepEqual(fetchedProfile, {
+      customer_name: "Công ty TNHH ABC Tech",
+      default_province_id: PROVINCE_VP_ID,
+      default_industrial_park_id: PARK_KHAI_QUANG_ID,
+      manufacturing_industry: "Linh kiện điện tử",
+      rehire_policy: "NOT_ALLOWED",
+    });
+
+    // 3. Fail-open on HTTP 403/500, invalid JSON, abort, and network error
+    assert.equal(
+      await loadProjectHubProfilePrefill({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => new Response(JSON.stringify({ ok: false }), { status: 403 }),
+      }),
+      null,
+    );
+    assert.equal(
+      await loadProjectHubProfilePrefill({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => {
+          throw new TypeError("Failed to fetch");
+        },
+      }),
+      null,
+    );
+    const abortController = new AbortController();
+    abortController.abort();
+    assert.equal(
+      await loadProjectHubProfilePrefill({
+        projectId: "PROJ_ABC",
+        signal: abortController.signal,
+        fetchImpl: async () => new Response("{}", { status: 200 }),
+      }),
+      null,
+    );
+    assert.equal(parseProjectHubProfilePrefill({ ok: false }), null);
+
+    // 4. applyProjectHubProfilePrefill fills ONLY currently empty fields, validates active KCN, and keeps user edits intact
+    const selectableParks = twoProjectsContext.industrial_parks.filter((p) => p.active);
+    const blankDraft = {
+      ...createEmptyRecruitmentPostFormDraft("create", { actorDisplayName: "Nguyễn Văn PM" }),
+      projectId: "PROJ_ABC",
+    };
+    const prefilled = applyProjectHubProfilePrefill(blankDraft, fetchedProfile, selectableParks);
+    assert.equal(prefilled.customerName, "Công ty TNHH ABC Tech");
+    assert.equal(prefilled.industrialParkId, PARK_KHAI_QUANG_ID);
+    assert.equal(prefilled.manufacturingIndustry, "Linh kiện điện tử");
+    assert.equal(prefilled.acceptFormerCustomerWorkers, false);
+
+    // Inactive park & mismatched province are skipped without crashing
+    const inactiveParkFilled = applyProjectHubProfilePrefill(
+      blankDraft,
+      {
+        customer_name: "Khách hàng 2",
+        default_province_id: PROVINCE_VP_ID,
+        default_industrial_park_id: PARK_INACTIVE_ID,
+        manufacturing_industry: null,
+        rehire_policy: "ALLOWED",
+      },
+      selectableParks,
+    );
+    assert.equal(inactiveParkFilled.industrialParkId, "");
+    assert.equal(inactiveParkFilled.customerName, "Khách hàng 2");
+    assert.equal(inactiveParkFilled.acceptFormerCustomerWorkers, true);
+
+    // User-edited fields stay intact
+    const userEditedDraft = {
+      ...blankDraft,
+      customerName: "Tên KH do PM tự nhập",
+      industrialParkId: PARK_KHAI_QUANG_ID,
+      manufacturingIndustry: "Cơ khí chính xác",
+      acceptFormerCustomerWorkers: true,
+    };
+    const preserved = applyProjectHubProfilePrefill(
+      userEditedDraft,
+      fetchedProfile,
+      selectableParks,
+      { rehireTouched: true },
+    );
+    assert.equal(preserved.customerName, "Tên KH do PM tự nhập");
+    assert.equal(preserved.industrialParkId, PARK_KHAI_QUANG_ID);
+    assert.equal(preserved.manufacturingIndustry, "Cơ khí chính xác");
+    assert.equal(preserved.acceptFormerCustomerWorkers, true);
+
+    // Repost (copy_from) and edit mode never get overwritten by profile prefill
+    const copyFromDraft = { ...blankDraft, repostFromBriefId: makeBriefId(7) };
+    assert.equal(applyProjectHubProfilePrefill(copyFromDraft, fetchedProfile, selectableParks), copyFromDraft);
+    const editDraft = { ...blankDraft, mode: "edit" };
+    assert.equal(applyProjectHubProfilePrefill(editDraft, fetchedProfile, selectableParks), editDraft);
+  });
+
+  it("renders project media gallery with internal badge, empty state link to /projects/[id]?tab=media, fail-open fetch, and closeDisabled lightbox guard", async () => {
+    const detailVm = toRecruitmentPostDetailViewModel(makeCompleteItem());
+    const albumPublicId = "11111111-1111-4111-8111-111111111111";
+    const albumInternalId = "22222222-2222-4222-8222-222222222222";
+    const photoPublicId = "33333333-3333-4333-8333-333333333333";
+    const photoInternalId = "44444444-4444-4444-8444-444444444444";
+
+    const populatedOverview = {
+      project_id: "PROJ_ABC",
+      project_name: "Dự án Điện tử ABC",
+      can_manage_media: true,
+      total_photo_count: 2,
+      cover_photo_id: photoPublicId,
+      albums: [
+        {
+          album_id: albumPublicId,
+          project_id: "PROJ_ABC",
+          title: "Xưởng sản xuất",
+          description: null,
+          is_public: true,
+          sort_order: 0,
+          version: 1,
+          photo_count: 1,
+          cover_photo_id: photoPublicId,
+          created_at: "2026-12-13T10:00:00.000Z",
+          updated_at: "2026-12-13T10:00:00.000Z",
+          photos: [
+            {
+              photo_id: photoPublicId,
+              project_id: "PROJ_ABC",
+              album_id: albumPublicId,
+              mime_type: "image/webp",
+              byte_size: 12000,
+              width: 1280,
+              height: 960,
+              sha256: "a".repeat(64),
+              caption: "Cổng nhà máy",
+              is_cover: true,
+              sort_order: 0,
+              uploaded_by_user_id: null,
+              uploaded_by_display_name: null,
+              created_at: "2026-12-13T10:00:00.000Z",
+              updated_at: "2026-12-13T10:00:00.000Z",
+            },
+          ],
+        },
+        {
+          album_id: albumInternalId,
+          project_id: "PROJ_ABC",
+          title: "Khu vực nội bộ",
+          description: "Chỉ xem nội bộ",
+          is_public: false,
+          sort_order: 1,
+          version: 1,
+          photo_count: 1,
+          cover_photo_id: null,
+          created_at: "2026-12-13T10:00:00.000Z",
+          updated_at: "2026-12-13T10:00:00.000Z",
+          photos: [
+            {
+              photo_id: photoInternalId,
+              project_id: "PROJ_ABC",
+              album_id: albumInternalId,
+              mime_type: "image/webp",
+              byte_size: 14000,
+              width: 1280,
+              height: 960,
+              sha256: "b".repeat(64),
+              caption: "Bảng phân ca nội bộ",
+              is_cover: false,
+              sort_order: 0,
+              uploaded_by_user_id: null,
+              uploaded_by_display_name: null,
+              created_at: "2026-12-13T10:00:00.000Z",
+              updated_at: "2026-12-13T10:00:00.000Z",
+            },
+          ],
+        },
+      ],
+    };
+
+    const htmlWithPhotos = renderToStaticMarkup(
+      createElement(RecruitmentPostDetailDialog, {
+        open: true,
+        onOpenChange: () => {},
+        detail: detailVm,
+        loading: false,
+        error: null,
+        onRetry: () => {},
+        initialMedia: populatedOverview,
+      }),
+    );
+
+    assert.match(htmlWithPhotos, /data-testid="recruitment-post-detail-media-section"/);
+    assert.match(htmlWithPhotos, /Hình ảnh thực tế tại dự án/);
+    assert.match(htmlWithPhotos, /Xưởng sản xuất \(1\)/);
+    assert.match(htmlWithPhotos, /Khu vực nội bộ \(1\)/);
+    assert.match(htmlWithPhotos, /Chỉ nội bộ/);
+    assert.match(
+      htmlWithPhotos,
+      new RegExp(`/api/projects/PROJ_ABC/media/photos/${photoPublicId}`),
+    );
+    assert.match(
+      htmlWithPhotos,
+      new RegExp(`/api/projects/PROJ_ABC/media/photos/${photoInternalId}`),
+    );
+
+    // Empty state renders compact link to /projects/[id]?tab=media
+    const htmlEmpty = renderToStaticMarkup(
+      createElement(RecruitmentPostDetailDialog, {
+        open: true,
+        onOpenChange: () => {},
+        detail: detailVm,
+        loading: false,
+        error: null,
+        onRetry: () => {},
+        initialMedia: {
+          ...populatedOverview,
+          total_photo_count: 0,
+          cover_photo_id: null,
+          albums: [],
+        },
+      }),
+    );
+
+    assert.match(htmlEmpty, /data-testid="recruitment-post-detail-media-empty"/);
+    assert.match(htmlEmpty, /Chưa có hình ảnh thực tế\./);
+    assert.match(htmlEmpty, /Mở Hồ sơ Dự án để bổ sung ảnh/);
+    assert.match(htmlEmpty, /href="\/projects\/PROJ_ABC\?tab=media"/);
+
+    // Fetch helper uses encoded projectId, parses ProjectHubMediaOverview, and fails open
+    const fetchedUrls = [];
+    const loaded = await loadRecruitmentPostProjectMedia({
+      projectId: "PROJ_ABC/1",
+      fetchImpl: async (url) => {
+        fetchedUrls.push(String(url));
+        return new Response(
+          JSON.stringify({ ok: true, data: populatedOverview }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    assert.deepEqual(fetchedUrls, ["/api/projects/PROJ_ABC%2F1/media"]);
+    assert.equal(loaded?.total_photo_count, 2);
+    assert.equal(loaded?.albums[1]?.is_public, false);
+
+    assert.equal(
+      await loadRecruitmentPostProjectMedia({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => new Response(JSON.stringify({ ok: false }), { status: 403 }),
+      }),
+      null,
+    );
+    assert.equal(
+      await loadRecruitmentPostProjectMedia({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => new Response(JSON.stringify({ ok: true, data: { bad: 1 } }), { status: 200 }),
+      }),
+      null,
+    );
+    assert.equal(
+      await loadRecruitmentPostProjectMedia({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => {
+          throw new TypeError("network");
+        },
+      }),
+      null,
+    );
+    const ac = new AbortController();
+    ac.abort();
+    assert.equal(
+      await loadRecruitmentPostProjectMedia({
+        projectId: "PROJ_ABC",
+        signal: ac.signal,
+        fetchImpl: async () => new Response("{}", { status: 200 }),
+      }),
+      null,
+    );
+
+    // Source invariants: AbortController + sequence guard + FormDialog closeDisabled={lightboxOpen}
+    const detailDialogSrc = readRel(
+      "src/components/recruitment-posts/recruitment-post-detail-dialog.tsx",
+    );
+    assert.match(detailDialogSrc, /new AbortController\(\)/);
+    assert.match(detailDialogSrc, /mediaRequestSeqRef\.current/);
+    assert.match(detailDialogSrc, /closeDisabled=\{lightboxOpen\}/);
+    assert.match(detailDialogSrc, /onLightboxOpenChange=\{[\s\S]*setLightboxScopeOpen/);
   });
 });
 
