@@ -1,0 +1,3635 @@
+{
+  "schema_version": 1,
+  "status": "active",
+  "generated_at": "2026-12-13",
+  "target_baseline": "main @ 98891dd4 (PR #106 + PR #107 merged)",
+  "published_snapshots_covered": {
+    "mini-bi-android": [
+      "mba-vc60",
+      "mba-vc54",
+      "mba-vc53"
+    ],
+    "mini-bi-ios": [
+      "mbi-b195-196",
+      "mbi-b194",
+      "mbi-b193",
+      "mbi-b190"
+    ],
+    "vieclammienbac-android": [
+      "vla-vc17",
+      "vla-vc16",
+      "vla-vc15",
+      "vla-vc12"
+    ],
+    "vieclammienbac-ios": [
+      "vli-b21",
+      "vli-b20",
+      "vli-b19",
+      "vli-b18"
+    ]
+  },
+  "counts": {
+    "total_observed_api_endpoints": 155,
+    "enforced_active_routes": 138,
+    "retired_or_dead_client_routes_untracked_by_be_gate": 17,
+    "strict_exact_keys_frozen_routes": 10
+  },
+  "backward_compat_invariants": [
+    {
+      "id": "INV-P0-1-PREFLIGHT",
+      "route": "GET /api/direct-entry/submissions/[submissionId]/duplicate-cccd-preflight",
+      "rule": "Route must exist and return 200 {ok:true, submission_id, state, version, conflict_count:0, conflicts:[]} for mini-bi-android vc53/vc54/vc60.",
+      "retire_condition": "All mini-bi-android users upgraded past vc60 (verified via X-App-Version telemetry)."
+    },
+    {
+      "id": "INV-P0-2-LEAVE-REASON-NULL",
+      "route": "POST /api/direct-entry/entries/[entryId]/privileged-edit",
+      "rule": "Accept employment_status.leave_reason === null when status !== 'OFF' and strip key before SQL RPC (mini-bi-ios b190..b196).",
+      "retire_condition": "All mini-bi-ios users upgraded past b196."
+    },
+    {
+      "id": "INV-P0-3-SALARY-ADVANCE-ALL",
+      "route": "GET /api/salary-advance/requests",
+      "rule": "Treat case-insensitive 'ALL' as null for project_id, request_state, and evidence_review_state (mini-bi-ios b190..b196).",
+      "retire_condition": "All mini-bi-ios users upgraded past b196."
+    },
+    {
+      "id": "INV-P0-4-RECRUITMENT-CONTEXT-OPT-IN",
+      "route": "GET /api/recruitment-posts/context",
+      "rule": "Default response (without ?include_actor_phone=true) MUST emit exact 6 legacy keys [can_create, managed_projects, filter_projects, provinces, industrial_parks, labor_types] and OMIT actor_phone. Emit actor_phone ONLY when ?include_actor_phone=true.",
+      "retire_condition": "All published mini-bi-android & mini-bi-ios builds with requireExactKeys() retired."
+    },
+    {
+      "id": "INV-EXACT-KEYS-FREEZE",
+      "route": "/api/recruitment-posts/* and /api/public/jobs/*",
+      "rule": "Do NOT add new top-level or nested keys to default responses (and never emit any of the 16 forbidden internal keys on /api/public/jobs/*; keep schema_version === 1) while published builds still enforce requireExactKeys().",
+      "retire_condition": "All published builds migrated to requireRequiredKeys() and old builds retired."
+    },
+    {
+      "id": "INV-ALLOWED-WORKER-TABS-CLOSED",
+      "route": "GET /api/auth/session & GET /api/direct-entry/session",
+      "rule": "Do NOT add unknown enum strings to actor.allowed_worker_tabs without client rollout (all 7 published mini-bi builds fail-closed to empty list []).",
+      "retire_condition": "Client parsers relaxed to ignore unknown tab keys."
+    },
+    {
+      "id": "INV-OMITTED-LOGIN-MODE",
+      "route": "POST /api/auth/login (hostScope='bi')",
+      "rule": "Omitted login_mode on BI host MUST default to 'hrp' (required by mba-vc53/vc54, mbi-b190/b193).",
+      "retire_condition": "All builds older than vc60 / b194 retired."
+    },
+    {
+      "id": "INV-PORTAL-HOST-ALLOWLIST",
+      "route": "src/lib/portal/host.ts",
+      "rule": "All 21 vieclammienbac endpoints (host_scope in ['portal','both']) MUST remain permitted by portalRoute() & resolvePortalProxyDecision() on canonical portal host hrpartner.vn.",
+      "retire_condition": "Permanent."
+    },
+    {
+      "id": "INV-PR107-P1-SHIMS",
+      "route": "Multiple (PR #107)",
+      "rule": "Keep PR #107 backward-compat shims covered by unit tests: 3-digit ms UTC in worker_attendance_list_history (#134), 'null' string normalization in partner profile (#094/#095), stringified tag_ids JSON array in CRM (#015/#030), optional bank_name tolerance in PAYMENT change-request (#036) paired with allowed_actions.direct_edit (#048), iOS review aliases (#127), and portrait /download -> /preview delegation (#047).",
+      "retire_condition": "Verified via X-App-Version telemetry after old builds drain."
+    }
+  ],
+  "enforced_endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/admin/catalog/teams",
+      "be_route_file": "src/app/api/admin/catalog/teams/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attendance/check-in",
+      "be_route_file": "src/app/api/attendance/check-in/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attendance/checkins/{checkinId}/photo",
+      "be_route_file": "src/app/api/attendance/checkins/[checkinId]/photo/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attendance/explanations",
+      "be_route_file": "src/app/api/attendance/explanations/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attendance/explanations",
+      "be_route_file": "src/app/api/attendance/explanations/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attendance/explanations/approvals",
+      "be_route_file": "src/app/api/attendance/explanations/approvals/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/attendance/explanations/approvals/{explanationId}/decision",
+      "be_route_file": "src/app/api/attendance/explanations/approvals/[explanationId]/decision/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attendance/history",
+      "be_route_file": "src/app/api/attendance/history/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/attendance/time",
+      "be_route_file": "src/app/api/attendance/time/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/change-password",
+      "be_route_file": "src/app/api/auth/change-password/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "both"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "be_route_file": "src/app/api/auth/login/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "both",
+      "compat_notes": "Legacy mini-bi-android vc53/54 and mini-bi-ios b190/193 omit login_mode for HRP staff logins; omitted login_mode on BI host MUST continue defaulting to 'hrp'."
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "be_route_file": "src/app/api/auth/logout/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "both"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/session",
+      "be_route_file": "src/app/api/auth/session/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "both"
+    },
+    {
+      "method": "GET",
+      "path": "/api/bulletins",
+      "be_route_file": "src/app/api/bulletins/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/bulletins/read-all",
+      "be_route_file": "src/app/api/bulletins/read-all/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/bulletins/{bulletinId}",
+      "be_route_file": "src/app/api/bulletins/[bulletinId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/bulletins/{bulletinId}/attachments/{attachmentId}/content",
+      "be_route_file": "src/app/api/bulletins/[bulletinId]/attachments/[attachmentId]/content/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/bulletins/{bulletinId}/read",
+      "be_route_file": "src/app/api/bulletins/[bulletinId]/read/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/access",
+      "be_route_file": "src/app/api/crm/access/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/catalogs",
+      "be_route_file": "src/app/api/crm/catalogs/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/disputes",
+      "be_route_file": "src/app/api/crm/disputes/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/disputes",
+      "be_route_file": "src/app/api/crm/disputes/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/disputes/lookup",
+      "be_route_file": "src/app/api/crm/disputes/lookup/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/disputes/{disputeId}/qlda-respond",
+      "be_route_file": "src/app/api/crm/disputes/[disputeId]/qlda-respond/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/disputes/{disputeId}/resolve",
+      "be_route_file": "src/app/api/crm/disputes/[disputeId]/resolve/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/handoffs",
+      "be_route_file": "src/app/api/crm/handoffs/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/handoffs/{conversionId}/reject",
+      "be_route_file": "src/app/api/crm/handoffs/[conversionId]/reject/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/leads",
+      "be_route_file": "src/app/api/crm/leads/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads",
+      "be_route_file": "src/app/api/crm/leads/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/assign",
+      "be_route_file": "src/app/api/crm/leads/assign/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/phone-check",
+      "be_route_file": "src/app/api/crm/leads/phone-check/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/stop-care",
+      "be_route_file": "src/app/api/crm/leads/stop-care/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/tags",
+      "be_route_file": "src/app/api/crm/leads/tags/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/leads/{careCycleId}",
+      "be_route_file": "src/app/api/crm/leads/[careCycleId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/{careCycleId}/acknowledge-mismatch",
+      "be_route_file": "src/app/api/crm/leads/[careCycleId]/acknowledge-mismatch/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/{careCycleId}/appointments",
+      "be_route_file": "src/app/api/crm/leads/[careCycleId]/appointments/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/{careCycleId}/attempts",
+      "be_route_file": "src/app/api/crm/leads/[careCycleId]/attempts/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/{careCycleId}/convert-tier1",
+      "be_route_file": "src/app/api/crm/leads/[careCycleId]/convert-tier1/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/leads/{careCycleId}/recheck-dispute",
+      "be_route_file": "src/app/api/crm/leads/[careCycleId]/recheck-dispute/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/notifications",
+      "be_route_file": "src/app/api/crm/notifications/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/notifications",
+      "be_route_file": "src/app/api/crm/notifications/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/policy",
+      "be_route_file": "src/app/api/crm/policy/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/crm/presets",
+      "be_route_file": "src/app/api/crm/presets/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/crm/presets/{presetId}",
+      "be_route_file": "src/app/api/crm/presets/[presetId]/route.ts",
+      "be_methods": [
+        "DELETE"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/crm/today",
+      "be_route_file": "src/app/api/crm/today/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/batches",
+      "be_route_file": "src/app/api/direct-entry/batches/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/batches/full-profile",
+      "be_route_file": "src/app/api/direct-entry/batches/full-profile/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/catalog",
+      "be_route_file": "src/app/api/direct-entry/catalog/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/cccd-review",
+      "be_route_file": "src/app/api/direct-entry/cccd-review/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/change-requests",
+      "be_route_file": "src/app/api/direct-entry/change-requests/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/entries/{entryId}",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/route.ts",
+      "be_methods": [
+        "DELETE",
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/cccd-qr",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/cccd-qr/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/cccd-review",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/cccd-review/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/documents",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/documents/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/entries/{entryId}/documents/{documentId}/cccd-preview",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/documents/[documentId]/cccd-preview/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/entries/{entryId}/documents/{documentId}/download",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/documents/[documentId]/download/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/documents/{documentId}/finalize",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/documents/[documentId]/finalize/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/entries/{entryId}/documents/{documentId}/preview",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/documents/[documentId]/preview/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/privileged-edit",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/privileged-edit/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi",
+      "compat_notes": "P0-2 (PR #107): must accept employment_status.leave_reason === null when status !== 'OFF' and strip key before RPC (mini-bi-ios b190..196)."
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/temporary-loan/decision",
+      "be_route_file": "src/app/api/direct-entry/entries/[entryId]/temporary-loan/decision/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/session",
+      "be_route_file": "src/app/api/direct-entry/session/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/submissions",
+      "be_route_file": "src/app/api/direct-entry/submissions/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/submissions/{submissionId}/duplicate-cccd-preflight",
+      "be_route_file": "src/app/api/direct-entry/submissions/[submissionId]/duplicate-cccd-preflight/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active_compat_shim",
+      "restored_in_pr": 107,
+      "host_scope": "bi",
+      "compat_notes": "PR #107 thin read-only shim for mini-bi-android vc53/vc54/vc60 (returns 200 {ok:true, submission_id, state, version, conflict_count:0, conflicts:[]}). Do not remove until vc53/vc54/vc60 are retired."
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/submissions/{submissionId}/transition",
+      "be_route_file": "src/app/api/direct-entry/submissions/[submissionId]/transition/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/direct-entry/worker-portrait-stages",
+      "be_route_file": "src/app/api/direct-entry/worker-portrait-stages/route.ts",
+      "be_methods": [
+        "DELETE",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-portrait-stages",
+      "be_route_file": "src/app/api/direct-entry/worker-portrait-stages/route.ts",
+      "be_methods": [
+        "DELETE",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-profiles",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-profiles/lookup",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/lookup/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/worker-profiles/notifications",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/notifications/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-profiles/notifications",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/notifications/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-profiles/search",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/search/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/worker-profiles/{workerId}",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/[workerId]/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/direct-entry/worker-profiles/{workerId}",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/[workerId]/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-profiles/{workerId}/privileged-edit",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/[workerId]/privileged-edit/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/worker-profiles/{workerId}/projects",
+      "be_route_file": "src/app/api/direct-entry/worker-profiles/[workerId]/projects/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/workers",
+      "be_route_file": "src/app/api/direct-entry/workers/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/workers/export",
+      "be_route_file": "src/app/api/direct-entry/workers/export/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/home/summary",
+      "be_route_file": "src/app/api/home/summary/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/hrp-profiles/me",
+      "be_route_file": "src/app/api/hrp-profiles/me/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/leave/approvals",
+      "be_route_file": "src/app/api/leave/approvals/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/leave/approvals/{requestId}/decision",
+      "be_route_file": "src/app/api/leave/approvals/[requestId]/decision/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/leave/me",
+      "be_route_file": "src/app/api/leave/me/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/leave/requests",
+      "be_route_file": "src/app/api/leave/requests/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/leave/requests/{requestId}/withdraw",
+      "be_route_file": "src/app/api/leave/requests/[requestId]/withdraw/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner/finance",
+      "be_route_file": "src/app/api/partner/finance/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner/finance/monthly",
+      "be_route_file": "src/app/api/partner/finance/monthly/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner/finance/transactions",
+      "be_route_file": "src/app/api/partner/finance/transactions/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner/profile",
+      "be_route_file": "src/app/api/partner/profile/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/partner/profile",
+      "be_route_file": "src/app/api/partner/profile/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner/recruitment/summary",
+      "be_route_file": "src/app/api/partner/recruitment/summary/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner/workers",
+      "be_route_file": "src/app/api/partner/workers/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public/jobs",
+      "be_route_file": "src/app/api/public/jobs/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public/jobs/{slug}",
+      "be_route_file": "src/app/api/public/jobs/[slug]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/public/jobs/{slug}/apply",
+      "be_route_file": "src/app/api/public/jobs/[slug]/apply/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ],
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recruitment-posts",
+      "be_route_file": "src/app/api/recruitment-posts/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/recruitment-posts",
+      "be_route_file": "src/app/api/recruitment-posts/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recruitment-posts/context",
+      "be_route_file": "src/app/api/recruitment-posts/context/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi",
+      "compat_notes": "P0-4 (PR #106/#107): default response MUST emit exact 6 legacy keys (omit actor_phone) to avoid breaking requireExactKeys() on published mini-bi-android vc53..60 & mini-bi-ios b190..196; emit actor_phone ONLY when query ?include_actor_phone=true is passed.",
+      "opt_in_query_flags": [
+        "include_actor_phone=true"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/recruitment-posts/mine",
+      "be_route_file": "src/app/api/recruitment-posts/mine/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recruitment-posts/{briefId}",
+      "be_route_file": "src/app/api/recruitment-posts/[briefId]/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/recruitment-posts/{briefId}",
+      "be_route_file": "src/app/api/recruitment-posts/[briefId]/route.ts",
+      "be_methods": [
+        "GET",
+        "PATCH"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/recruitment-posts/{briefId}/withdraw",
+      "be_route_file": "src/app/api/recruitment-posts/[briefId]/withdraw/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": true,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/reporting/overview",
+      "be_route_file": "src/app/api/reporting/overview/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/reporting/team-drill-down",
+      "be_route_file": "src/app/api/reporting/team-drill-down/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/reporting/team-report",
+      "be_route_file": "src/app/api/reporting/team-report/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/reporting/workforce-deep",
+      "be_route_file": "src/app/api/reporting/workforce-deep/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/context",
+      "be_route_file": "src/app/api/salary-advance/context/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/projects/{projectId}/workers",
+      "be_route_file": "src/app/api/salary-advance/projects/[projectId]/workers/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/projects/{projectId}/workers/{workerEntryId}/worker-history",
+      "be_route_file": "src/app/api/salary-advance/projects/[projectId]/workers/[workerEntryId]/worker-history/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/requests",
+      "be_route_file": "src/app/api/salary-advance/requests/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi",
+      "compat_notes": "P0-3 (PR #107): must normalize case-insensitive 'ALL' to null for project_id, request_state, evidence_review_state (mini-bi-ios b190..196)."
+    },
+    {
+      "method": "POST",
+      "path": "/api/salary-advance/requests",
+      "be_route_file": "src/app/api/salary-advance/requests/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/requests/{requestId}",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/salary-advance/requests/{requestId}/actions",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/actions/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/salary-advance/requests/{requestId}/evidence/reserve",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/evidence/reserve/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/salary-advance/requests/{requestId}/evidence/{evidenceRef}/finalize",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/evidence/[evidenceRef]/finalize/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/requests/{requestId}/evidence/{evidenceRef}/preview",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/evidence/[evidenceRef]/preview/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/salary-advance/requests/{requestId}/messages",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/messages/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/requests/{requestId}/worker-history",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/worker-history/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/salary-advance/requests/{requestId}/worker-portrait",
+      "be_route_file": "src/app/api/salary-advance/requests/[requestId]/worker-portrait/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/analytics/breakdown",
+      "be_route_file": "src/app/api/work-reports/analytics/breakdown/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/analytics/contributions",
+      "be_route_file": "src/app/api/work-reports/analytics/contributions/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/analytics/options",
+      "be_route_file": "src/app/api/work-reports/analytics/options/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/analytics/overview",
+      "be_route_file": "src/app/api/work-reports/analytics/overview/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/assignments",
+      "be_route_file": "src/app/api/work-reports/assignments/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/obligations",
+      "be_route_file": "src/app/api/work-reports/obligations/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/obligations/{obligationId}",
+      "be_route_file": "src/app/api/work-reports/obligations/[obligationId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/reviews",
+      "be_route_file": "src/app/api/work-reports/reviews/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/reviews/{obligationId}",
+      "be_route_file": "src/app/api/work-reports/reviews/[obligationId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/work-reports/reviews/{obligationId}/decision",
+      "be_route_file": "src/app/api/work-reports/reviews/[obligationId]/decision/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/work-reports/submissions/{obligationId}/draft",
+      "be_route_file": "src/app/api/work-reports/submissions/[obligationId]/draft/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/work-reports/submissions/{obligationId}/submit",
+      "be_route_file": "src/app/api/work-reports/submissions/[obligationId]/submit/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/work-reports/templates",
+      "be_route_file": "src/app/api/work-reports/templates/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "bi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/attendance/context",
+      "be_route_file": "src/app/api/worker/attendance/context/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/attendance/history",
+      "be_route_file": "src/app/api/worker/attendance/history/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal",
+      "compat_notes": "P1 #134 (PR #107): recorded_at timestamps MUST stay 3-digit ms UTC (.MS\"Z\"), never 6-digit microseconds, to prevent +16m39s SimpleDateFormat shift on vieclammienbac-android vc12..17."
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/attendance/photos/{eventId}",
+      "be_route_file": "src/app/api/worker/attendance/photos/[eventId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/worker/attendance/punch",
+      "be_route_file": "src/app/api/worker/attendance/punch/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/episodes",
+      "be_route_file": "src/app/api/worker/episodes/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/episodes/{entryId}",
+      "be_route_file": "src/app/api/worker/episodes/[entryId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/profile",
+      "be_route_file": "src/app/api/worker/profile/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc12",
+          "vla-vc15",
+          "vla-vc16",
+          "vla-vc17"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b18",
+          "vli-b19",
+          "vli-b20",
+          "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    }
+  ],
+  "retired_or_dead_client_endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/attendance/export",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/attendance/photos",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/attendance/photos/upload-url",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/cccd-review/{entryId}/resolve",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/cccd-review/{entryId}/retry-qr",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/check-duplicates",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/direct-entry/duplicate-cccd-report",
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/duplicate-cccd-report/self-withdraw",
+      "apps": {
+        "mini-bi-android": [
+          "mba-vc53",
+          "mba-vc54",
+          "mba-vc60"
+        ],
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/cccd-review/resolve",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/entries/{entryId}/cccd-review/retry-qr",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/workers/{ma_nld}/change-requests",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/direct-entry/workers/{ma_nld}/direct-edit",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/notifications",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/read-all",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/notifications/stream",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/notifications/{notificationId}/read",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/{notificationId}/read",
+      "apps": {
+        "mini-bi-ios": [
+          "mbi-b190",
+          "mbi-b193",
+          "mbi-b194",
+          "mbi-b195-196"
+        ]
+      }
+    }
+  ],
+  "baseline_commit": "98891dd4"
+}
