@@ -1075,4 +1075,240 @@ describe("HRP Staff Profile Phase 1 — Schema, External Isolation & OCC Guard (
     assert.equal(inactiveSelfRes.code, "42501");
     assert.match(inactiveSelfRes.message, /FORBIDDEN/);
   });
+
+  it("(e) T-PHONE-01..04: recruitment_post_get_context actor_phone, server manager_phone override on create/update, and live sync from organization_persons", async () => {
+    const pmLinked = await seedInternalAccount("pm.phone.linked", "App User PM Linked");
+    const pmUnlinked = await seedInternalAccount("pm.phone.unlinked", "App User PM Unlinked");
+    const pmLinkedRecId = nextUuid();
+    const pmUnlinkedRecId = nextUuid();
+
+    await setup.query(
+      `insert into public.recruiters (recruiter_id, display_name, active) values
+        ($1::uuid, 'Recruiter PM Linked', true),
+        ($2::uuid, 'Recruiter PM Unlinked', true)`,
+      [pmLinkedRecId, pmUnlinkedRecId],
+    );
+    await setup.query(
+      `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values
+        ($1::uuid, 'hrp', '2025-01-01', true),
+        ($2::uuid, 'hrp', '2025-01-01', true)`,
+      [pmLinkedRecId, pmUnlinkedRecId],
+    );
+    await setup.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values
+        ($1::uuid, $2::uuid, true, '2025-01-01', true),
+        ($3::uuid, $4::uuid, true, '2025-01-01', true)`,
+      [pmLinked.app, pmLinkedRecId, pmUnlinked.app, pmUnlinkedRecId],
+    );
+    await setup.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active)
+       values ('PRJ_RP_PHONE', 'Project Phone Sync', true) on conflict do nothing`,
+    );
+    await setup.query(
+      `insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, valid_from, is_current) values
+        ('PRJ_RP_PHONE', $1::uuid, '2025-01-01', true),
+        ('PRJ_RP_PHONE', $2::uuid, '2025-01-01', true)`,
+      [pmLinkedRecId, pmUnlinkedRecId],
+    );
+    await setup.query(
+      `insert into public.direct_entry_labor_types (labor_type_key, display_name, reporting_key, sort_order, active)
+       values ('CHINH_THUC', 'Chính thức', 'chinh_thuc', 10, true) on conflict do nothing`,
+    );
+    const { rows: [activeParkRow] } = await setup.query(
+      `select ip.industrial_park_id::text as id
+         from public.industrial_parks ip
+         join public.administrative_provinces ap on ap.province_id = ip.province_id
+        where ip.active = true and ap.active = true
+        order by ip.industrial_park_code asc
+        limit 1`,
+    );
+    assert.ok(activeParkRow?.id, "Expected at least one seeded active industrial park");
+    const parkId = activeParkRow.id;
+
+    const pmPersonCreated = await createPerson({
+      code: "EMP-RP-PHONE",
+      fullName: "Hồ sơ Nhân sự PM",
+      deptId: deptByKey.RECRUITMENT,
+      accountRef: pmLinked.app,
+      expectedAccountVersion: 1,
+    });
+    const pmPersonId = pmPersonCreated.person.person_id;
+
+    // 1. Unlinked PM & Linked PM with phone = null -> actor_phone = null
+    const ctxUnlinked = await serviceRpc(
+      "recruitment_post_get_context",
+      [pmUnlinked.auth, pmUnlinked.app],
+      ["uuid", "uuid"],
+    );
+    assert.equal(ctxUnlinked.actor_phone, null);
+    const ctxLinkedNull = await serviceRpc(
+      "recruitment_post_get_context",
+      [pmLinked.auth, pmLinked.app],
+      ["uuid", "uuid"],
+    );
+    assert.equal(ctxLinkedNull.actor_phone, null);
+
+    // 2. Self-edit phone in organization_persons -> actor_phone populated
+    await serviceRpc(
+      "hrp_profile_update_fields_admin",
+      [pmLinked.auth, pmLinked.app, pmPersonId, 1, "0911222333", null, null, null, "", "rp-phone-set-1"],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    const ctxLinkedPhone = await serviceRpc(
+      "recruitment_post_get_context",
+      [pmLinked.auth, pmLinked.app],
+      ["uuid", "uuid"],
+    );
+    assert.equal(ctxLinkedPhone.actor_phone, "0911222333");
+
+    const makeContent = (generalOverrides = {}) => ({
+      general: {
+        customer_name: "Công ty TNHH Điện tử Việt Hàn",
+        investment_origin: "Hàn Quốc",
+        manufacturing_industry: "Sản xuất linh kiện điện tử",
+        job_description: "Lắp ráp và kiểm tra ngoại quan linh kiện điện tử",
+        environment_types: ["CLEAN_ROOM"],
+        work_postures: ["SITTING"],
+        shift_pattern: "TWO_SHIFTS",
+        shift_details: null,
+        manager_name: "Trần Quản Lý",
+        manager_phone: "0912345678",
+        labor_type_keys: ["CHINH_THUC"],
+        supply_schedule_text: "Tuyển liên tục",
+        expected_headcount: 50,
+        ...generalOverrides,
+      },
+      candidate: {
+        age_min: 18,
+        age_max: 40,
+        gender_requirement: "ANY",
+        education_requirement: "SECONDARY",
+        experience_required: false,
+        experience_details: null,
+        accept_former_customer_workers: true,
+        entry_assessment_text: "Phỏng vấn trực tiếp",
+        other_requirements_text: null,
+      },
+      compensation: {
+        base_salary_vnd: "6000000",
+        base_salary_conditions: "Đủ 26 công",
+        attendance_bonus_vnd: null,
+        attendance_bonus_conditions: null,
+        living_allowance_vnd: null,
+        living_allowance_conditions: null,
+        seniority_allowance_vnd: null,
+        seniority_allowance_conditions: null,
+        eyesight_allowance_vnd: null,
+        eyesight_allowance_conditions: null,
+        other_allowance_text: null,
+        average_income_min_vnd: "9000000",
+        average_income_max_vnd: "12000000",
+        salary_payment_schedule: "Ngày 10 hàng tháng",
+        salary_advance_available: false,
+        salary_advance_amount_vnd: null,
+        salary_advance_schedule: null,
+        weekly_salary_available: false,
+        weekly_salary_payment_schedule: null,
+        day_shift_8h_vnd: null,
+        day_shift_11h_vnd: null,
+        night_shift_8h_vnd: null,
+        night_shift_11h_vnd: null,
+        sunday_day_11h_vnd: null,
+        sunday_night_11h_vnd: null,
+        holiday_day_11h_vnd: null,
+        holiday_night_11h_vnd: null,
+        ppe_provided: false,
+        ppe_details: null,
+        other_benefits: null,
+      },
+      documents: {
+        require_original_cccd_and_copy: true,
+        require_certified_resume: false,
+        require_health_certificate_within_6_months: false,
+        require_photo_3x4: false,
+        require_degree_or_certificate: false,
+        require_social_insurance_book: false,
+        require_other_documents: false,
+        other_documents_text: null,
+      },
+    });
+
+    // 3. recruitment_post_create overrides spoofed manager_phone with DB actor_phone & prioritizes organization_persons.full_name
+    const createPayload = {
+      project_id: "PRJ_RP_PHONE",
+      industrial_park_id: parkId,
+      ...makeContent({ manager_name: "Spoof Name", manager_phone: "0999000111" }),
+    };
+    const created = await serviceRpc(
+      "recruitment_post_create",
+      [pmLinked.auth, pmLinked.app, JSON.stringify(createPayload), nextUuid()],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    assert.equal(created.post.general.manager_phone, "0911222333");
+    assert.equal(created.post.created_by_display_name, "Hồ sơ Nhân sự PM");
+
+    // 4. recruitment_post_update ignores spoofed manager_phone from client
+    const updatePayload = makeContent({
+      customer_name: "Khách hàng đã cập nhật",
+      manager_phone: "0988777666",
+    });
+    const updated = await serviceRpc(
+      "recruitment_post_update",
+      [pmLinked.auth, pmLinked.app, created.post.brief_id, 1, JSON.stringify(updatePayload), nextUuid()],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(updated.changed, true);
+    assert.equal(updated.post.general.manager_phone, "0911222333");
+
+    // 5. Live sync: when organization_persons.phone changes to 0944555666, reads immediately project 0944555666
+    await serviceRpc(
+      "hrp_profile_update_fields_admin",
+      [pmLinked.auth, pmLinked.app, pmPersonId, 2, "0944555666", null, null, null, "", "rp-phone-set-2"],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    const ctxAfter = await serviceRpc(
+      "recruitment_post_get_context",
+      [pmLinked.auth, pmLinked.app],
+      ["uuid", "uuid"],
+    );
+    assert.equal(ctxAfter.actor_phone, "0944555666");
+
+    const fetched = await serviceRpc(
+      "recruitment_post_get",
+      [pmLinked.auth, pmLinked.app, created.post.brief_id],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(fetched.post.general.manager_phone, "0944555666");
+
+    const listed = await serviceRpc(
+      "recruitment_post_list_with_facets",
+      [pmLinked.auth, pmLinked.app, "PRJ_RP_PHONE", null, null, null, null, null, null, null, 10],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "date", "date", "text", "text", "integer"],
+    );
+    assert.equal(listed.items[0].general.manager_phone, "0944555666");
+
+    const syncedUpdate = await serviceRpc(
+      "recruitment_post_update",
+      [pmLinked.auth, pmLinked.app, created.post.brief_id, 2, JSON.stringify(updatePayload), nextUuid()],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(syncedUpdate.changed, true);
+    assert.equal(syncedUpdate.post.general.manager_phone, "0944555666");
+    const { rows: [briefRow] } = await setup.query(
+      "select manager_phone from public.recruitment_project_briefs where brief_id = $1::uuid",
+      [created.post.brief_id],
+    );
+    assert.equal(briefRow.manager_phone, "0944555666");
+
+    // 6. Verify internal helper has 0 grants
+    const { rows: [aclRow] } = await setup.query(
+      `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+              pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+              pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+              pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+         from pg_catalog.pg_proc p
+        where p.oid = 'public.recruitment_post__internal_actor_phone(uuid)'::pg_catalog.regprocedure`,
+    );
+    assert.deepEqual(aclRow, { pub_exec: false, anon_exec: false, auth_exec: false, svc_exec: false });
+  });
 });
