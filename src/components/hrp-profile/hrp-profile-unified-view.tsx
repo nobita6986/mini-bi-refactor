@@ -86,7 +86,7 @@ export function missingFieldLabel(field: string): string {
     case "address":
       return "Địa chỉ";
     case "job_title":
-      return "Chức danh";
+      return "Bio";
     case "joined_on":
     case "leave_work_start_date":
       return "Ngày vào làm";
@@ -152,7 +152,7 @@ export function leavePayTreatmentLabel(payTreatment: string): string {
 export function auditActionLabel(action: string): string {
   switch (action) {
     case "HRP_PROFILE_FIELDS_UPDATED":
-      return "Cập nhật thông tin liên hệ & chức danh";
+      return "Cập nhật thông tin liên hệ & Bio";
     case "PERSON_CREATED":
       return "Tạo hồ sơ nhân sự";
     case "PERSON_UPDATED":
@@ -251,7 +251,7 @@ export function summarizeAuditSnapshots(
     for (const k of Object.keys(after)) keys.add(k);
   }
   const fieldNames: Record<string, string> = {
-    job_title: "Chức danh",
+    job_title: "Bio",
     phone: "SĐT",
     contact_email: "Email liên hệ",
     address: "Địa chỉ",
@@ -279,7 +279,10 @@ export function summarizeAuditSnapshots(
   return changes.length > 0 ? changes.join(" · ") : null;
 }
 
-export function validateProfileEditDraft(draft: EditDraft): {
+export function validateProfileEditDraft(
+  draft: EditDraft,
+  options?: { allowEmptyReason?: boolean },
+): {
   ok: true;
   normalized: {
     job_title: string | null;
@@ -297,18 +300,26 @@ export function validateProfileEditDraft(draft: EditDraft): {
   const phone = norm(draft.phone);
   const contactEmail = norm(draft.contactEmail);
   const address = norm(draft.address);
-  const reason = draft.reason.trim();
+  const trimmedReason = draft.reason.trim();
+  const reason =
+    trimmedReason.length === 0 && options?.allowEmptyReason
+      ? "Tự cập nhật thông tin cá nhân"
+      : trimmedReason;
 
   if (jobTitle !== null && (jobTitle.length > 120 || STRICT_CTRL_REGEX.test(jobTitle))) {
-    return { ok: false, message: "Chức danh tối đa 120 ký tự và không chứa ký tự điều khiển." };
+    return { ok: false, message: "Bio tối đa 120 ký tự và không chứa ký tự điều khiển." };
   }
   if (
     phone !== null &&
-    (phone.length < 8 || phone.length > 32 || !PHONE_REGEX.test(phone) || STRICT_CTRL_REGEX.test(phone))
+    (phone.length < 8 ||
+      phone.length > 32 ||
+      !PHONE_REGEX.test(phone) ||
+      phone.replace(/[^0-9]/g, "").length < 8 ||
+      STRICT_CTRL_REGEX.test(phone))
   ) {
     return {
       ok: false,
-      message: "Số điện thoại phải từ 8–32 ký tự và chỉ gồm số, +, (), dấu chấm, gạch ngang.",
+      message: "Số điện thoại phải từ 8–32 ký tự, có ít nhất 8 chữ số và chỉ gồm số, +, (), dấu chấm, gạch ngang.",
     };
   }
   if (
@@ -582,14 +593,14 @@ export function HrpProfileUnifiedView({
   }, []);
 
   const openEditForm = useCallback(() => {
-    if (!data?.person || mode !== "admin" || !data.can_edit_fields) return;
+    if (!data?.person || !data.can_edit_fields) return;
     setEditBaselineVersion(data.person.version);
     setEditDraft({
       jobTitle: data.person.job_title ?? "",
       phone: data.person.phone ?? "",
       contactEmail: data.person.contact_email ?? "",
       address: data.person.address ?? "",
-      reason: "",
+      reason: mode === "self" ? "Tự cập nhật thông tin cá nhân" : "",
     });
     setEditError(null);
     setVersionConflictMsg(null);
@@ -613,10 +624,10 @@ export function HrpProfileUnifiedView({
 
   const handleEditSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    const targetPersonId = personId ?? data?.person?.person_id;
     if (
       editBusy ||
-      mode !== "admin" ||
-      !personId ||
+      !targetPersonId ||
       !data?.person ||
       !data.can_edit_fields ||
       versionConflictMsg !== null
@@ -624,7 +635,9 @@ export function HrpProfileUnifiedView({
       return;
     }
 
-    const validated = validateProfileEditDraft(editDraft);
+    const validated = validateProfileEditDraft(editDraft, {
+      allowEmptyReason: mode === "self",
+    });
     if (!validated.ok) {
       setEditError(validated.message);
       return;
@@ -639,7 +652,7 @@ export function HrpProfileUnifiedView({
     setVersionConflictMsg(null);
 
     try {
-      const response = await fetch(`/api/hrp-profiles/${encodeURIComponent(personId)}`, {
+      const response = await fetch(`/api/hrp-profiles/${encodeURIComponent(targetPersonId)}`, {
         method: "PATCH",
         cache: "no-store",
         headers: {
@@ -671,8 +684,8 @@ export function HrpProfileUnifiedView({
         setEditError(null);
         setVersionConflictMsg(null);
         notify.success({
-          title: "Đã cập nhật thông tin liên hệ và chức danh nhân sự.",
-          dedupeKey: `hrp-profile-patch:${personId}:${projected.version}`,
+          title: "Đã cập nhật thông tin liên hệ và Bio.",
+          dedupeKey: `hrp-profile-patch:${targetPersonId}:${projected.version}`,
         });
         setInternalReloadTick((v) => v + 1);
         onFieldsUpdated?.(projected);
@@ -783,7 +796,7 @@ export function HrpProfileUnifiedView({
     data.employment_dates.org_joined_on ??
     data.employment_dates.leave_work_start_date;
   const leaveStatusMeta = leaveEmploymentStatusBadge(data.attendance_leave_work.leave.employment_status);
-  const canEdit = mode === "admin" && data.can_edit_fields && data.person !== null;
+  const canEdit = data.can_edit_fields && data.person !== null;
   const org = data.organization_and_projects;
   const kpi = data.recruitment_kpi;
   const work = data.attendance_leave_work;
@@ -914,8 +927,10 @@ export function HrpProfileUnifiedView({
                 title="1. Thông tin cá nhân & Quá trình công tác"
                 description={
                   mode === "self"
-                    ? "Thông tin nhân sự ở chế độ chỉ đọc. Liên hệ Quản trị viên khi cần điều chỉnh thông tin cá nhân."
-                    : "Thông tin liên hệ, chức danh và các mốc ngày công tác của nhân sự."
+                    ? canEdit
+                      ? "Thông tin liên hệ và câu Bio cá nhân hiển thị trên Không gian của tôi."
+                      : "Thông tin nhân sự ở chế độ chỉ đọc. Liên hệ Quản trị viên khi cần điều chỉnh thông tin cá nhân."
+                    : "Thông tin liên hệ, Bio và các mốc ngày công tác của nhân sự."
                 }
                 action={
                   canEdit && !editOpen ? (
@@ -925,7 +940,7 @@ export function HrpProfileUnifiedView({
                       data-testid="hrp-profile-edit-btn"
                       onClick={openEditForm}
                     >
-                      Cập nhật liên hệ &amp; chức danh
+                      Cập nhật thông tin cá nhân
                     </Button>
                   ) : mode === "self" ? (
                     <Link
@@ -943,7 +958,7 @@ export function HrpProfileUnifiedView({
                   <div className={styles.subSection}>
                     <p className={styles.subSectionHint}>
                       Thông tin tài khoản đăng nhập hiện tại (chưa có bản ghi hồ sơ nhân sự để hiển
-                      thị mã nhân viên, chức danh hoặc thông tin liên hệ):
+                      thị mã nhân viên, Bio hoặc thông tin liên hệ):
                     </p>
                     <dl className={styles.fieldGrid}>
                       <div className={styles.fieldItem}>
@@ -1001,7 +1016,7 @@ export function HrpProfileUnifiedView({
                         </dd>
                       </div>
                       <div className={styles.fieldItem}>
-                        <dt className={styles.fieldLabel}>Chức danh</dt>
+                        <dt className={styles.fieldLabel}>Bio</dt>
                         <dd
                           className={
                             data.person.job_title ? styles.fieldValue : styles.fieldMissing
@@ -1076,7 +1091,7 @@ export function HrpProfileUnifiedView({
                       >
                         <div className={styles.subSectionTitleRow}>
                           <h3 className={styles.subSectionTitle}>
-                            Chỉnh sửa thông tin liên hệ &amp; chức danh
+                            Cập nhật thông tin cá nhân
                           </h3>
                           <span className="font-mono text-xs text-muted">
                             Phiên bản v{editBaselineVersion ?? data.person.version}
@@ -1106,7 +1121,7 @@ export function HrpProfileUnifiedView({
                         <div className={styles.editGrid}>
                           <div className={styles.inputGroup}>
                             <label htmlFor="hrp-edit-job-title" className={styles.inputLabel}>
-                              Chức danh
+                              Bio
                             </label>
                             <input
                               id="hrp-edit-job-title"
@@ -1116,7 +1131,7 @@ export function HrpProfileUnifiedView({
                               disabled={editBusy || versionConflictMsg !== null}
                               value={editDraft.jobTitle}
                               onChange={(e) => updateEditField("jobTitle", e.target.value)}
-                              placeholder="Ví dụ: Chuyên viên Tuyển dụng"
+                              placeholder="Ví dụ: Tổng tư lệnh hạm đội diệt mồi…"
                               className={styles.inputControl}
                             />
                           </div>
@@ -1170,23 +1185,25 @@ export function HrpProfileUnifiedView({
                           </div>
                         </div>
 
-                        <div className={styles.inputGroup}>
-                          <label htmlFor="hrp-edit-reason" className={styles.inputLabel}>
-                            Lý do cập nhật <span className="text-rose-600">*</span>
-                          </label>
-                          <textarea
-                            id="hrp-edit-reason"
-                            data-testid="hrp-profile-input-reason"
-                            required
-                            rows={2}
-                            maxLength={500}
-                            disabled={editBusy || versionConflictMsg !== null}
-                            value={editDraft.reason}
-                            onChange={(e) => updateEditField("reason", e.target.value)}
-                            placeholder="Nhập lý do cập nhật hồ sơ (bắt buộc, 1–500 ký tự)…"
-                            className={styles.textareaControl}
-                          />
-                        </div>
+                        {mode === "admin" ? (
+                          <div className={styles.inputGroup}>
+                            <label htmlFor="hrp-edit-reason" className={styles.inputLabel}>
+                              Lý do cập nhật <span className="text-rose-600">*</span>
+                            </label>
+                            <textarea
+                              id="hrp-edit-reason"
+                              data-testid="hrp-profile-input-reason"
+                              required
+                              rows={2}
+                              maxLength={500}
+                              disabled={editBusy || versionConflictMsg !== null}
+                              value={editDraft.reason}
+                              onChange={(e) => updateEditField("reason", e.target.value)}
+                              placeholder="Nhập lý do cập nhật hồ sơ (bắt buộc, 1–500 ký tự)…"
+                              className={styles.textareaControl}
+                            />
+                          </div>
+                        ) : null}
 
                         {editError ? (
                           <p

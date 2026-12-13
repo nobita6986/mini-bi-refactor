@@ -83,6 +83,7 @@ export const RECRUITMENT_POST_ERROR_CODES = [
   "RECRUITMENT_POST_STALE",
   "RECRUITMENT_POST_ALREADY_WITHDRAWN",
   "RECRUITMENT_POST_IDEMPOTENCY_CONFLICT",
+  "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
   "RECRUITMENT_POST_UNAVAILABLE",
 ] as const;
 
@@ -115,6 +116,7 @@ export function recruitmentPostHttpStatusForError(
     case "RECRUITMENT_POST_IDEMPOTENCY_INVALID":
     case "RECRUITMENT_POST_INPUT_INVALID":
     case "RECRUITMENT_POST_SNAPSHOT_INVALID":
+    case "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED":
       return 400;
     case "RECRUITMENT_POST_UNAVAILABLE":
     default:
@@ -150,6 +152,7 @@ export type RecruitmentPostLaborTypeOption = {
 
 export type RecruitmentPostContext = {
   can_create: boolean;
+  actor_phone: string | null;
   managed_projects: RecruitmentPostProjectOption[];
   filter_projects: RecruitmentPostProjectOption[];
   provinces: RecruitmentPostProvinceOption[];
@@ -519,6 +522,11 @@ const CONTEXT_KEYS = [
   "provinces",
   "industrial_parks",
   "labor_types",
+] as const;
+
+const CONTEXT_KEYS_WITH_ACTOR_PHONE = [
+  ...CONTEXT_KEYS,
+  "actor_phone",
 ] as const;
 
 const LIST_KEYS = [
@@ -1014,7 +1022,12 @@ function parseOptionalVndField(
 
 export function parseRecruitmentPostContent(
   raw: Record<string, unknown>,
-  options?: { actorDisplayName?: string; managerNameOverride?: string },
+  options?: {
+    actorDisplayName?: string;
+    managerNameOverride?: string;
+    actorPhone?: string;
+    managerPhoneOverride?: string;
+  },
 ): RecruitmentPostParseResult<RecruitmentPostContentInput> {
   const general = raw.general;
   const candidate = raw.candidate;
@@ -1129,10 +1142,22 @@ export function parseRecruitmentPostContent(
   if (typeof general.manager_phone !== "string") {
     return { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" };
   }
-  const manager_phone = general.manager_phone.trim();
+  if (CONTROL_CHAR_PATTERN.test(general.manager_phone)) {
+    return { ok: false, code: "RECRUITMENT_POST_CONTENT_INVALID" };
+  }
+  const managerPhoneSource =
+    options?.managerPhoneOverride !== undefined
+      ? options.managerPhoneOverride
+      : options?.actorPhone !== undefined
+        ? options.actorPhone
+        : general.manager_phone;
+  if (typeof managerPhoneSource !== "string") {
+    return { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" };
+  }
+  const manager_phone = managerPhoneSource.trim();
   const phoneDigits = manager_phone.replace(/[^0-9]/g, "");
   if (
-    CONTROL_CHAR_PATTERN.test(general.manager_phone) ||
+    CONTROL_CHAR_PATTERN.test(managerPhoneSource) ||
     !MANAGER_PHONE_PATTERN.test(manager_phone) ||
     phoneDigits.length < 6
   ) {
@@ -1488,7 +1513,7 @@ export type CreateRecruitmentPostRequest = {
 
 export function parseCreateRecruitmentPostBody(
   body: unknown,
-  options?: { actorDisplayName?: string },
+  options?: { actorDisplayName?: string; actorPhone?: string },
 ): RecruitmentPostParseResult<CreateRecruitmentPostRequest> {
   if (containsForbiddenClientAuthorityKey(body)) {
     return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN" };
@@ -1557,7 +1582,7 @@ export type UpdateRecruitmentPostRequest = {
 
 export function parseUpdateRecruitmentPostBody(
   body: unknown,
-  options?: { managerNameOverride?: string },
+  options?: { managerNameOverride?: string; managerPhoneOverride?: string },
 ): RecruitmentPostParseResult<UpdateRecruitmentPostRequest> {
   if (containsForbiddenClientAuthorityKey(body)) {
     return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN" };
@@ -1735,9 +1760,13 @@ function projectLaborTypeOption(
 export function projectRecruitmentPostContext(
   raw: unknown,
 ): RecruitmentPostContext | null {
+  if (!isPlainRecord(raw)) {
+    return null;
+  }
+  const hasLegacyKeys = hasExactKeys(raw, CONTEXT_KEYS);
+  const hasCurrentKeys = hasExactKeys(raw, CONTEXT_KEYS_WITH_ACTOR_PHONE);
   if (
-    !isPlainRecord(raw) ||
-    !hasExactKeys(raw, CONTEXT_KEYS) ||
+    (!hasLegacyKeys && !hasCurrentKeys) ||
     typeof raw.can_create !== "boolean" ||
     !Array.isArray(raw.managed_projects) ||
     !Array.isArray(raw.filter_projects) ||
@@ -1746,6 +1775,24 @@ export function projectRecruitmentPostContext(
     !Array.isArray(raw.labor_types)
   ) {
     return null;
+  }
+
+  let actor_phone: string | null = null;
+  if (hasCurrentKeys) {
+    if (raw.actor_phone === null) {
+      actor_phone = null;
+    } else if (typeof raw.actor_phone === "string") {
+      if (CONTROL_CHAR_PATTERN.test(raw.actor_phone)) {
+        return null;
+      }
+      const trimmedPhone = raw.actor_phone.trim();
+      if (trimmedPhone.length > 64) {
+        return null;
+      }
+      actor_phone = trimmedPhone.length > 0 ? trimmedPhone : null;
+    } else {
+      return null;
+    }
   }
 
   const managed_projects: RecruitmentPostProjectOption[] = [];
@@ -1785,6 +1832,7 @@ export function projectRecruitmentPostContext(
 
   return {
     can_create: raw.can_create,
+    actor_phone,
     managed_projects,
     filter_projects,
     provinces,

@@ -524,9 +524,12 @@ function parseNullableTrimmedText(
   return { ok: true, value: trimmed === "" ? null : trimmed };
 }
 
+const DEFAULT_SELF_PATCH_REASON = "Tự cập nhật thông tin cá nhân";
+
 export function parsePatchHrpProfileBody(
   raw: unknown,
   headerIdempotencyKey: string | null,
+  options?: { allowEmptyReason?: boolean },
 ): ParseResult<ParsedPatchHrpProfileBody> {
   if (!isRecord(raw)) {
     return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
@@ -572,6 +575,7 @@ export function parsePatchHrpProfileBody(
     (phone.value.length < 8 ||
       phone.value.length > 32 ||
       !PHONE_REGEX.test(phone.value) ||
+      phone.value.replace(/[^0-9]/g, "").length < 8 ||
       STRICT_CTRL_REGEX.test(phone.value))
   ) {
     return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
@@ -605,12 +609,26 @@ export function parsePatchHrpProfileBody(
     return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
   }
 
-  if (typeof raw.reason !== "string") {
+  let reason: string;
+  if (raw.reason === undefined || raw.reason === null) {
+    if (!options?.allowEmptyReason) {
+      return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
+    }
+    reason = DEFAULT_SELF_PATCH_REASON;
+  } else if (typeof raw.reason !== "string") {
     return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
-  }
-  const reason = raw.reason.trim();
-  if (reason.length < 1 || reason.length > 500 || REASON_CTRL_REGEX.test(reason)) {
-    return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
+  } else {
+    const trimmedReason = raw.reason.trim();
+    if (trimmedReason.length === 0) {
+      if (!options?.allowEmptyReason) {
+        return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
+      }
+      reason = DEFAULT_SELF_PATCH_REASON;
+    } else if (trimmedReason.length > 500 || REASON_CTRL_REGEX.test(trimmedReason)) {
+      return { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" };
+    } else {
+      reason = trimmedReason;
+    }
   }
 
   let bodyIdem: string | null = null;

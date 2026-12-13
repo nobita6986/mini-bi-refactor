@@ -168,6 +168,7 @@ for (const ext of [".ts", ".tsx"]) {
 
 const {
   HrpProfileUnifiedView,
+  auditActionLabel,
   classifyHrpProfileApiError,
   computeCurrentMonthRange,
   computeCurrentQuarterRange,
@@ -175,6 +176,7 @@ const {
   missingFieldLabel,
   pmDriftReasonLabel,
   sanitizeInternalHref,
+  summarizeAuditSnapshots,
   validateProfileEditDraft,
 } = Module.createRequire(path.join(repoRoot, "package.json"))(
   "./src/components/hrp-profile/hrp-profile-unified-view.tsx",
@@ -601,6 +603,12 @@ test("pure helpers: unified missing-field labels, quarter/month ranges, draft va
   assert.equal(missingFieldLabel("leave_work_start_date"), "Ngày vào làm");
   assert.equal(missingFieldLabel("leave_official_effective_date"), "Ngày chính thức");
   assert.equal(missingFieldLabel("contact_email"), "Email liên hệ");
+  assert.equal(missingFieldLabel("job_title"), "Bio");
+  assert.equal(auditActionLabel("HRP_PROFILE_FIELDS_UPDATED"), "Cập nhật thông tin liên hệ & Bio");
+  assert.equal(
+    summarizeAuditSnapshots({ job_title: "Cũ" }, { job_title: "Mới" }),
+    "Bio: Cũ → Mới",
+  );
   assert.equal(pmDriftReasonLabel("ACCOUNT_DISABLED"), "Tài khoản đăng nhập đang bị khóa");
 
   assert.deepEqual(computeCurrentMonthRange("2026-12-08"), { from: "2026-12-01", to: "2026-12-08" });
@@ -620,6 +628,21 @@ test("pure helpers: unified missing-field labels, quarter/month ranges, draft va
     validateProfileEditDraft({ jobTitle: "HR", phone: "123", contactEmail: "", address: "", reason: "OK" }).ok,
     false,
   );
+  assert.equal(
+    validateProfileEditDraft({ jobTitle: "HR", phone: "---12345", contactEmail: "", address: "", reason: "OK" }).ok,
+    false,
+  );
+  const longBioRes = validateProfileEditDraft({
+    jobTitle: "b".repeat(121),
+    phone: "0901234567",
+    contactEmail: "",
+    address: "",
+    reason: "OK",
+  });
+  assert.deepEqual(longBioRes, {
+    ok: false,
+    message: "Bio tối đa 120 ký tự và không chứa ký tự điều khiển.",
+  });
   assert.equal(
     validateProfileEditDraft({ jobTitle: "HR", phone: "0901234567", contactEmail: "bad", address: "", reason: "OK" }).ok,
     false,
@@ -936,6 +959,85 @@ test("HrpProfileUnifiedView mode='admin' edits Phase 1 fields, handles 409 VERSI
   assert.notEqual(patch2.body.idempotency_key, patch1.body.idempotency_key);
   assert.ok(updatedCallbackResult);
   assert.equal(updatedCallbackResult.version, 6);
+  assert.equal(notifications.success.length, 1);
+
+  h.unmount();
+});
+
+test("HrpProfileUnifiedView mode='self' with can_edit_fields=true shows Bio labels, hides reason textarea, and submits self-update", async () => {
+  const calls = [];
+  let currentBio = "Chuyên viên Tuyển dụng";
+  globalThis.fetch = async (url, init = {}) => {
+    const method = (init.method ?? "GET").toUpperCase();
+    const body = init.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url: String(url), method, body });
+    if (method === "GET") {
+      return Response.json(
+        {
+          ok: true,
+          profile: makeProfile({
+            viewer_mode: "SELF",
+            can_edit_fields: true,
+            person: {
+              ...makeProfile().person,
+              job_title: currentBio,
+            },
+          }),
+        },
+        { status: 200 },
+      );
+    }
+    currentBio = body.job_title;
+    return Response.json(
+      {
+        ok: true,
+        replayed: false,
+        person_id: PERSON_ID,
+        version: 5,
+        phone: body.phone,
+        contact_email: body.contact_email,
+        address: body.address,
+        job_title: body.job_title,
+        updated_at: "2026-12-08T03:00:00.000Z",
+        audit_event_id: AUDIT_ID,
+      },
+      { status: 200 },
+    );
+  };
+
+  const h = mount(HrpProfileUnifiedView, { mode: "self" });
+  await h.flush();
+
+  const initialText = textOf(h.tree);
+  assert.match(initialText, /Thông tin liên hệ và câu Bio cá nhân hiển thị trên Không gian của tôi\./);
+  assert.doesNotMatch(initialText, /Chế độ chỉ đọc/);
+
+  let nodes = collectNodes(h.tree);
+  assert.ok(nodes.find((n) => n.props?.href === "/dashboard/account/password"));
+  const editBtn = nodes.find((n) => n.props["data-testid"] === "hrp-profile-edit-btn");
+  assert.ok(editBtn);
+  assert.equal(textOf(editBtn).trim(), "Cập nhật thông tin cá nhân");
+  editBtn.props.onClick();
+  await h.flush();
+
+  nodes = collectNodes(h.tree);
+  assert.equal(nodes.find((n) => n.props["data-testid"] === "hrp-profile-input-reason"), undefined);
+  const bioInput = nodes.find((n) => n.props["data-testid"] === "hrp-profile-input-job-title");
+  assert.ok(bioInput);
+  assert.equal(bioInput.props.placeholder, "Ví dụ: Tổng tư lệnh hạm đội diệt mồi…");
+  bioInput.props.onChange({ target: { value: "Tổng tư lệnh hạm đội diệt mồi" } });
+  await h.flush();
+
+  collectNodes(h.tree)
+    .find((n) => n.props["data-testid"] === "hrp-profile-edit-form")
+    .props.onSubmit({ preventDefault() {} });
+  await h.flush();
+
+  const patchCall = calls.find((c) => c.method === "PATCH");
+  assert.ok(patchCall);
+  assert.equal(patchCall.url, `/api/hrp-profiles/${PERSON_ID}`);
+  assert.equal(patchCall.body.job_title, "Tổng tư lệnh hạm đội diệt mồi");
+  assert.equal(patchCall.body.reason, "Tự cập nhật thông tin cá nhân");
   assert.equal(notifications.success.length, 1);
 
   h.unmount();

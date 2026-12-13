@@ -315,7 +315,7 @@ test("Finance group entries Công nợ đối tác (/finance/vendors), Báo cáo
 
   const salaryAdvances = CURRENT_NAV_ENTRIES.find((item) => item.id === "salary-advances");
   assert.ok(salaryAdvances);
-  assert.equal(salaryAdvances?.label, "Ứng lương");
+  assert.equal(salaryAdvances?.label, "Ứng lương NLĐ");
   assert.equal(salaryAdvances?.path, "/salary-advances");
   assert.equal(salaryAdvances?.group, "finance");
   assert.equal(salaryAdvances?.capability, "salary_advances");

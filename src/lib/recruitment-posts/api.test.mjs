@@ -131,9 +131,23 @@ const SAMPLE_ITEM = {
 };
 delete SAMPLE_ITEM.general.labor_type_keys;
 
+const DEFAULT_CONTEXT_RESULT = {
+  ok: true,
+  data: {
+    can_create: true,
+    actor_phone: "0912345678",
+    managed_projects: [{ project_id: "PROJ_A", display_name: "Dự án A" }],
+    filter_projects: [{ project_id: "PROJ_A", display_name: "Dự án A" }],
+    provinces: [],
+    industrial_parks: [],
+    labor_types: [],
+  },
+};
+
 function makeDeps(
   repoResult,
   sessionResult = { actor: { ok: true, actor: ACTOR }, response_headers: {} },
+  contextResult = DEFAULT_CONTEXT_RESULT,
 ) {
   const calls = [];
   return {
@@ -143,7 +157,7 @@ function makeDeps(
       repository: {
         getContext: async (input) => {
           calls.push(["getContext", input]);
-          return repoResult;
+          return contextResult;
         },
         list: async (input) => {
           calls.push(["list", input]);
@@ -404,7 +418,7 @@ test("create returns 201 when replayed=false and 200 when replayed=true; update 
   assert.equal(getRes.status, 200);
 });
 
-test("create enforces manager_name from server-verified actor display_name and ignores client manager_name, while update preserves existing manager_name", async () => {
+test("create enforces manager_name and manager_phone from server context and ignores client overrides, while update preserves existing manager_name and manager_phone", async () => {
   const createDeps = makeDeps(
     {
       ok: true,
@@ -420,10 +434,18 @@ test("create enforces manager_name from server-verified actor display_name and i
       },
       response_headers: {},
     },
+    {
+      ok: true,
+      data: {
+        ...DEFAULT_CONTEXT_RESULT.data,
+        actor_phone: "0901112233",
+      },
+    },
   );
 
   const clientBodyWithSpoofedManager = makeValidContent();
   clientBodyWithSpoofedManager.general.manager_name = "Tên Giả Mạo Từ Client";
+  clientBodyWithSpoofedManager.general.manager_phone = "";
 
   const createRes = await handleRecruitmentPostCreate(
     makeMutationRequest({
@@ -435,11 +457,78 @@ test("create enforces manager_name from server-verified actor display_name and i
     createDeps.dependencies,
   );
   assert.equal(createRes.status, 201);
-  assert.equal(createDeps.calls.length, 1);
-  assert.equal(createDeps.calls[0][0], "create");
+  assert.equal(createDeps.calls.length, 2);
+  assert.equal(createDeps.calls[0][0], "getContext");
+  assert.equal(createDeps.calls[1][0], "create");
   assert.equal(
-    createDeps.calls[0][1].payload.general.manager_name,
+    createDeps.calls[1][1].payload.general.manager_name,
     "Phạm Thị Quản Lý Dự Án",
+  );
+  assert.equal(
+    createDeps.calls[1][1].payload.general.manager_phone,
+    "0901112233",
+  );
+
+  // Missing actor_phone in DB context fails closed with 400 RECRUITMENT_POST_ACTOR_PHONE_REQUIRED without calling create
+  const missingPhoneDeps = makeDeps(
+    {
+      ok: true,
+      data: { post: SAMPLE_ITEM, changed: true, replayed: false },
+    },
+    { actor: { ok: true, actor: ACTOR }, response_headers: {} },
+    {
+      ok: true,
+      data: {
+        ...DEFAULT_CONTEXT_RESULT.data,
+        actor_phone: null,
+      },
+    },
+  );
+  const missingPhoneRes = await handleRecruitmentPostCreate(
+    makeMutationRequest({
+      project_id: "PROJ_A",
+      industrial_park_id: PARK_ID,
+      content: makeValidContent(),
+    }),
+    "true",
+    missingPhoneDeps.dependencies,
+  );
+  assert.equal(missingPhoneRes.status, 400);
+  assert.deepEqual(await missingPhoneRes.json(), {
+    ok: false,
+    code: "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+  });
+  assert.deepEqual(
+    missingPhoneDeps.calls.map(([name]) => name),
+    ["getContext"],
+  );
+
+  // Failed getContext during create returns context error code without calling create
+  const failedContextDeps = makeDeps(
+    {
+      ok: true,
+      data: { post: SAMPLE_ITEM, changed: true, replayed: false },
+    },
+    { actor: { ok: true, actor: ACTOR }, response_headers: {} },
+    { ok: false, code: "RECRUITMENT_POST_UNAVAILABLE" },
+  );
+  const failedContextRes = await handleRecruitmentPostCreate(
+    makeMutationRequest({
+      project_id: "PROJ_A",
+      industrial_park_id: PARK_ID,
+      content: makeValidContent(),
+    }),
+    "true",
+    failedContextDeps.dependencies,
+  );
+  assert.equal(failedContextRes.status, 503);
+  assert.deepEqual(await failedContextRes.json(), {
+    ok: false,
+    code: "RECRUITMENT_POST_UNAVAILABLE",
+  });
+  assert.deepEqual(
+    failedContextDeps.calls.map(([name]) => name),
+    ["getContext"],
   );
 
   // Missing or blank actor display_name on create fails closed with 403 ACTOR_NOT_AVAILABLE
@@ -485,6 +574,7 @@ test("create enforces manager_name from server-verified actor display_name and i
     general: {
       ...SAMPLE_ITEM.general,
       manager_name: "Nguyễn Văn Quản Lý Gốc",
+      manager_phone: "0912345678",
     },
   };
   const adminEditorDeps = makeDeps(
@@ -509,7 +599,7 @@ test("create enforces manager_name from server-verified actor display_name and i
   );
   const updateContent = makeValidContent();
   updateContent.general.manager_name = "Tên Giả Mạo Khi Sửa";
-  updateContent.general.manager_phone = "0988777666";
+  updateContent.general.manager_phone = "";
 
   const updateRes = await handleRecruitmentPostUpdate(
     makeMutationRequest(
@@ -533,7 +623,7 @@ test("create enforces manager_name from server-verified actor display_name and i
   );
   assert.equal(
     adminEditorDeps.calls[1][1].payload.general.manager_phone,
-    "0988777666",
+    "0912345678",
   );
 });
 

@@ -54,6 +54,7 @@ test("W06C team view: team-scoped copy, member ranking and recruiter filter", ()
   assert.equal(view.scopeLabel, "Nhóm Alpha");
   assert.ok(view.eyebrow.includes("Trưởng nhóm"));
   assert.ok(view.title.includes("Nhóm Alpha"), "team title must name the DB scope label");
+  assert.equal(view.description, "");
   assert.ok(view.scopeNote.includes("Nhóm Alpha"), "scope note must name the DB scope label");
   assert.ok(view.emptyTitle.includes("Nhóm"));
   assert.equal(view.showMemberRanking, true);

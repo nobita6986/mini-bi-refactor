@@ -1008,6 +1008,23 @@ export const PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES = Object.freeze([
   "public.worker_identity_search_profiles(uuid, uuid, text, text, text, integer, integer)",
   "public.worker_identity_get_profile(uuid, uuid, uuid, boolean)",
 ]);
+export const HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_MIGRATION_NAME =
+  "20261213083000_hrp_profile_self_edit_bio_and_home_banner.sql";
+export const HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_UPDATED_RPC_SIGNATURES = Object.freeze([
+  "public.hrp_profile_get_me(uuid, uuid, date, date, date)",
+  "public.hrp_profile_get_detail_admin(uuid, uuid, uuid, date, date, date)",
+  "public.hrp_profile_update_fields_admin(uuid, uuid, uuid, integer, text, text, text, text, text, text)",
+  "public.bi_home_get_summary_v1(uuid, uuid)",
+  "public.recruitment_post_get_context(uuid, uuid)",
+  "public.recruitment_post_create(uuid, uuid, jsonb, text)",
+  "public.recruitment_post_update(uuid, uuid, uuid, integer, jsonb, text)",
+]);
+export const HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_INTERNAL_SIGNATURES = Object.freeze([
+  "public.hrp_profile__internal_build_unified(uuid, uuid, text, boolean, date, date, date)",
+  "public.recruitment_post__internal_actor_phone(uuid)",
+  "public.recruitment_post__internal_actor_label(uuid)",
+  "public.recruitment_post__internal_projection(public.recruitment_project_briefs, uuid)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",

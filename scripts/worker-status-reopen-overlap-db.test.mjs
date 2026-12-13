@@ -13,9 +13,9 @@
  *   2. Track (A) Change Request (`WORK_STATUS`) reopen path:
  *      - Admin approves WORK_STATUS OFF -> ON (with reason) -> succeeds; TEAM_LEADER denied (42501).
  *      - Re-offboarding a reopened episode with new leave_date succeeds cleanly.
- *   3. Track (B) Closed-episode `[x, y]` inclusive overlap guard:
- *      - Blocks intake/attach/batch (existing DB & in-batch)/draft/create_batch overlapping `[x, y]` with 23P01 `worker_closed_episode_overlap` (testing `< x`, `= x`, middle, `= y`).
- *      - Allows starting on `y + 1` (same project & other project).
+ *   3. Track (B) Closed-episode `[x, y)` half-open overlap guard:
+ *      - Blocks intake/attach/batch (existing DB & in-batch)/draft/create_batch overlapping `[x, y)` with 23P01 `worker_closed_episode_overlap` (testing `< x`, `= x`, middle, and 0-day `OFF` inside `(x, y)`).
+ *      - Allows starting on `= y` (same leave date, including same-day `[y, y)`) and `y + 1`.
  *   4. Track (B) Active `ON`/`UNCONFIRMED` episodes remain ALLOWED:
  *      - Worker active `ON` at A (not OFF) CAN be attached `STANDARD` to B (`PENDING` handoff), then PM_A confirms resignation at A `[x, y]` cleanly.
  *      - Concurrent `TEMPORARY_LOAN` while home A is `ON` allowed (unless loan's start date overlaps a historical closed episode D `[x, y]`), and loan approval succeeds even after home A closes.
@@ -118,6 +118,7 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
   let D_9 = "";
   let D_10 = "";
   let D_15 = "";
+  let D_16 = "";
   let D_20 = "";
   let D_25 = "";
   let D_30 = "";
@@ -422,6 +423,7 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
               (d.today_vn - 9)::text as d_9,
               (d.today_vn - 10)::text as d_10,
               (d.today_vn - 15)::text as d_15,
+              (d.today_vn - 16)::text as d_16,
               (d.today_vn - 20)::text as d_20,
               (d.today_vn - 25)::text as d_25,
               (d.today_vn - 30)::text as d_30
@@ -434,6 +436,7 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
     D_9 = dates.d_9;
     D_10 = dates.d_10;
     D_15 = dates.d_15;
+    D_16 = dates.d_16;
     D_20 = dates.d_20;
     D_25 = dates.d_25;
     D_30 = dates.d_30;
@@ -888,9 +891,9 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
     assert.equal(afterReoff.effective_date, D_2);
   });
 
-  it("3. Track (B): Closed-episode [x, y] overlap guard blocks <x, =x, mid, =y across attach/batch/draft and allows y+1", async () => {
+  it("3. Track (B): Closed-episode [x, y) half-open overlap guard blocks <x, =x, mid, inner 0-day OFF and allows =y and y+1", async () => {
     const w = await createWorkerProfile({ displayName: "Closed Overlap Worker" });
-    // Closed episode at A: [D_20, D_10]
+    // Closed episode at A: [D_20, D_10)
     await attachProject({
       actor: PM_A,
       workerId: w.workerId,
@@ -902,8 +905,8 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       leaveReasonText: "Đã nghỉ dự án A",
     });
 
-    // Reject < x (open [D_25, +inf) spans over [D_20, D_10]), = x, mid, and = y (inclusive!)
-    for (const badDate of [D_25, D_20, D_15, D_10]) {
+    // Reject < x (open [D_25, +inf) spans over [D_20, D_10)), = x, and strictly inside (D_15)
+    for (const badDate of [D_25, D_20, D_15]) {
       await expectRpcError(
         "worker_identity_attach_project",
         [
@@ -926,6 +929,31 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
         /worker_closed_episode_overlap/,
       );
     }
+
+    // 0-day OFF strictly inside [D_20, D_10) -> [D_15, D_15) MUST still be rejected with 23P01
+    await expectRpcError(
+      "worker_identity_attach_project",
+      [
+        PM_B.auth,
+        PM_B.app,
+        w.workerId,
+        JSON.stringify({
+          project_id: PRJ_B,
+          first_work_date: D_15,
+          recruiter_id: REC_PM_B,
+          provider_type: "hrp",
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+          employment_status: "OFF",
+          leave_date: D_15,
+          leave_reason_text: "Nghỉ trong ngày giữa khoảng",
+        }),
+        nextKey("ov_zero_day_attach"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+      "23P01",
+      /worker_closed_episode_overlap/,
+    );
 
     // Batch commit overlapping existing DB closed episode -> 23P01
     await expectRpcError(
@@ -952,7 +980,34 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       /worker_closed_episode_overlap/,
     );
 
-    // Batch commit with in-batch closed [D_20, D_10] + overlapping row [D_15, +inf) for fresh CCCD -> 23P01
+    // Batch commit 0-day OFF [D_15, D_15) strictly inside existing DB [D_20, D_10) -> 23P01
+    await expectRpcError(
+      "worker_identity_batch_commit",
+      [
+        ADMIN.app,
+        nextKey("batch_db_zero_ov"),
+        "SUBMITTED",
+        JSON.stringify([
+          {
+            row_index: 0,
+            national_id: w.cccd,
+            display_name: "Closed Overlap Worker",
+            project_id: PRJ_B,
+            first_work_date: D_15,
+            recruiter_id: REC_PM_B,
+            labor_type: "TEMPORARY",
+            employment_status: "OFF",
+            leave_date: D_15,
+            leave_reason_text: "Nghỉ trong ngày",
+          },
+        ]),
+      ],
+      ["uuid", "text", "text", "jsonb"],
+      "23P01",
+      /worker_closed_episode_overlap/,
+    );
+
+    // Batch commit with in-batch closed [D_20, D_10) + overlapping row [D_15, +inf) for fresh CCCD -> 23P01
     const cccdInBatch = nextCccd();
     await expectRpcError(
       "worker_identity_batch_commit",
@@ -990,7 +1045,47 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       /worker_closed_episode_overlap/,
     );
 
-    // Legacy direct_entry_create_batch overlapping closed [D_20, D_10] -> 23P01
+    // Batch commit with in-batch closed [D_20, D_10) + inner 0-day OFF [D_15, D_15) -> 23P01
+    const cccdInBatchZeroDay = nextCccd();
+    await expectRpcError(
+      "worker_identity_batch_commit",
+      [
+        ADMIN.app,
+        nextKey("batch_inbatch_zero_ov"),
+        "SUBMITTED",
+        JSON.stringify([
+          {
+            row_index: 0,
+            national_id: cccdInBatchZeroDay,
+            display_name: "In Batch Zero Day Worker",
+            project_id: PRJ_A,
+            first_work_date: D_20,
+            recruiter_id: REC_PM_A,
+            labor_type: "TEMPORARY",
+            employment_status: "OFF",
+            leave_date: D_10,
+            leave_reason_text: "Nghỉ",
+          },
+          {
+            row_index: 1,
+            national_id: cccdInBatchZeroDay,
+            display_name: "In Batch Zero Day Worker",
+            project_id: PRJ_B,
+            first_work_date: D_15,
+            recruiter_id: REC_PM_B,
+            labor_type: "TEMPORARY",
+            employment_status: "OFF",
+            leave_date: D_15,
+            leave_reason_text: "Nghỉ trong ngày",
+          },
+        ]),
+      ],
+      ["uuid", "text", "text", "jsonb"],
+      "23P01",
+      /worker_closed_episode_overlap/,
+    );
+
+    // Legacy direct_entry_create_batch overlapping closed [D_20, D_10) -> 23P01
     const yr = D_15.slice(0, 4);
     await expectRpcError(
       "direct_entry_create_batch",
@@ -1020,10 +1115,128 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       /worker_closed_episode_overlap/,
     );
 
-    // Allowed at y + 1 (D_9) -> both project B and rehire at project A succeed!
-    const okB = await attachProject({
+    // Allowed at = y (D_10) on worker_identity_attach_project -> CREATED!
+    const okEqYAttach = await attachProject({
       actor: PM_B,
       workerId: w.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: D_10,
+      recruiterId: REC_PM_B,
+      employmentStatus: "ON",
+    });
+    assert.equal(okEqYAttach.outcome, "CREATED");
+
+    // Allowed at = y (D_10) on worker_identity_batch_commit against existing DB [D_20, D_10)
+    const wBatchEqY = await createWorkerProfile({ displayName: "Batch Eq Y Worker" });
+    await attachProject({
+      actor: PM_A,
+      workerId: wBatchEqY.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: D_20,
+      recruiterId: REC_PM_A,
+      employmentStatus: "OFF",
+      leaveDate: D_10,
+      leaveReasonText: "Nghỉ A",
+    });
+    const okBatchDbEqY = await serviceRpc(
+      "worker_identity_batch_commit",
+      [
+        ADMIN.app,
+        nextKey("batch_db_eq_y"),
+        "SUBMITTED",
+        JSON.stringify([
+          {
+            row_index: 0,
+            national_id: wBatchEqY.cccd,
+            display_name: "Batch Eq Y Worker",
+            project_id: PRJ_B,
+            first_work_date: D_10,
+            recruiter_id: REC_PM_B,
+            labor_type: "TEMPORARY",
+            employment_status: "ON",
+          },
+        ]),
+      ],
+      ["uuid", "text", "text", "jsonb"],
+    );
+    assert.equal(okBatchDbEqY.ok, true);
+    assert.equal(okBatchDbEqY.items.length, 1);
+
+    // Allowed at = y (D_10) in-batch [D_20, D_10) + [D_10, +inf) for fresh CCCD
+    const cccdInBatchEqY = nextCccd();
+    const okInBatchEqY = await serviceRpc(
+      "worker_identity_batch_commit",
+      [
+        ADMIN.app,
+        nextKey("batch_inbatch_eq_y"),
+        "SUBMITTED",
+        JSON.stringify([
+          {
+            row_index: 0,
+            national_id: cccdInBatchEqY,
+            display_name: "In Batch Eq Y Worker",
+            project_id: PRJ_A,
+            first_work_date: D_20,
+            recruiter_id: REC_PM_A,
+            labor_type: "TEMPORARY",
+            employment_status: "OFF",
+            leave_date: D_10,
+            leave_reason_text: "Nghỉ A",
+          },
+          {
+            row_index: 1,
+            national_id: cccdInBatchEqY,
+            display_name: "In Batch Eq Y Worker",
+            project_id: PRJ_B,
+            first_work_date: D_10,
+            recruiter_id: REC_PM_B,
+            labor_type: "TEMPORARY",
+            employment_status: "ON",
+          },
+        ]),
+      ],
+      ["uuid", "text", "text", "jsonb"],
+    );
+    assert.equal(okInBatchEqY.ok, true);
+    assert.equal(okInBatchEqY.items.length, 2);
+
+    // Same-day start & leave [D_10, D_10) at PRJ_A allows attaching PRJ_B on same date D_10
+    const wSameDay = await createWorkerProfile({ displayName: "Same Day Closed Worker" });
+    await attachProject({
+      actor: PM_A,
+      workerId: wSameDay.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: D_10,
+      recruiterId: REC_PM_A,
+      employmentStatus: "OFF",
+      leaveDate: D_10,
+      leaveReasonText: "Nghỉ ngay trong ngày đầu",
+    });
+    const okSameDay = await attachProject({
+      actor: PM_B,
+      workerId: wSameDay.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: D_10,
+      recruiterId: REC_PM_B,
+      employmentStatus: "ON",
+    });
+    assert.equal(okSameDay.outcome, "CREATED");
+
+    // Allowed at y + 1 (D_9) -> fresh worker closed at PRJ_A [D_20, D_10) attaches PRJ_B on D_9
+    const wNextDay = await createWorkerProfile({ displayName: "Next Day Allowed Worker" });
+    await attachProject({
+      actor: PM_A,
+      workerId: wNextDay.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: D_20,
+      recruiterId: REC_PM_A,
+      employmentStatus: "OFF",
+      leaveDate: D_10,
+      leaveReasonText: "Nghỉ A",
+    });
+    const okB = await attachProject({
+      actor: PM_B,
+      workerId: wNextDay.workerId,
       projectId: PRJ_B,
       firstWorkDate: D_9,
       recruiterId: REC_PM_B,
@@ -1192,7 +1405,7 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       /worker_active_episode_exists/,
     );
 
-    // Moving ep2's first_work_date into closed ep1 [D_20, D_15] -> 23P01 worker_closed_episode_overlap
+    // Moving ep2's first_work_date into closed ep1 [D_20, D_15) -> D_16 rejected 23P01, D_15 (= y) succeeds
     await expectRpcError(
       "direct_entry_privileged_edit",
       [
@@ -1200,7 +1413,7 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
         ADMIN.app,
         ep2.entry_id,
         1,
-        JSON.stringify({ first_work_date: D_15 }),
+        JSON.stringify({ first_work_date: D_16 }),
         "Move into closed A",
         nextKey("sym_date"),
       ],
@@ -1208,6 +1421,22 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       "23P01",
       /worker_closed_episode_overlap/,
     );
+
+    await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        ep2.entry_id,
+        1,
+        JSON.stringify({ first_work_date: D_15 }),
+        "Move to exact leave date of A",
+        nextKey("sym_date_eq_y"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+    const ep2AfterBoundaryMove = await readEntryState(ep2.entry_id);
+    assert.equal(ep2AfterBoundaryMove.first_work_date, D_15);
 
     // With separate worker having ONLY ep1 [D_20, D_15] OFF and ep2 [D_10, D_5] OFF (no active episode):
     // reopening ep1 OFF -> ON MUST reject with 23P01 worker_closed_episode_overlap!

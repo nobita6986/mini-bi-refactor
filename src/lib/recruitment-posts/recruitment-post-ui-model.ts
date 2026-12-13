@@ -1428,6 +1428,8 @@ export function recruitmentPostErrorMessage(code: string | null): string {
       return "Phiếu tuyển dụng này đã được rút và không thể chỉnh sửa hoặc rút lại.";
     case "RECRUITMENT_POST_IDEMPOTENCY_CONFLICT":
       return "Khóa định danh thao tác đang được sử dụng cho một nội dung khác.";
+    case "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED":
+      return "Bạn chưa cập nhật Số điện thoại trong Hồ sơ cá nhân. Vui lòng cập nhật tại Hồ sơ cá nhân (/profile) trước khi đăng tin.";
     case "RECRUITMENT_POST_INPUT_INVALID":
     case "RECRUITMENT_POST_CONTENT_INVALID":
       return "Dữ liệu biểu mẫu chưa hợp lệ hoặc còn thiếu trường bắt buộc. Vui lòng kiểm tra lại.";
@@ -2108,7 +2110,10 @@ export function createCreateRecruitmentPostFormDraftFromItem(
     shiftPattern: item.general.shift_pattern,
     shiftDetails: item.general.shift_details ?? "",
     managerName: actorManagerName,
-    managerPhone: item.general.manager_phone,
+    managerPhone:
+      typeof context?.actor_phone === "string"
+        ? context.actor_phone.trim()
+        : "",
     laborTypeKeys: item.general.labor_types.map((lt) => lt.labor_type_key),
     supplyScheduleText: item.general.supply_schedule_text ?? "",
     expectedHeadcount:
@@ -2321,6 +2326,8 @@ export function applyCreateFormContextDefaults(
   const normalizedActorName =
     typeof actorDisplayName === "string" ? actorDisplayName.trim() : "";
   const nextManagerName = normalizedActorName || draft.managerName;
+  const nextActorPhone =
+    typeof context.actor_phone === "string" ? context.actor_phone.trim() : "";
 
   if (draft.repostFromBriefId) {
     const isManagedProject = context.managed_projects.some(
@@ -2341,6 +2348,7 @@ export function applyCreateFormContextDefaults(
       industrialParkId: isActivePark ? draft.industrialParkId : "",
       managerName: nextManagerName,
       lockedManagerName: nextManagerName,
+      managerPhone: nextActorPhone,
     };
   }
 
@@ -2363,6 +2371,7 @@ export function applyCreateFormContextDefaults(
     customerName: nextCustomerName,
     managerName: nextManagerName,
     lockedManagerName: nextManagerName,
+    managerPhone: nextActorPhone,
   };
 }
 
@@ -2589,6 +2598,8 @@ export function buildRecruitmentPostPreSubmitSummary(input: {
   readonly managedProjects: readonly RecruitmentPostProjectOption[];
   readonly industrialParks: readonly RecruitmentPostIndustrialParkOption[];
   readonly provinces: readonly RecruitmentPostProvinceOption[];
+  readonly context?: RecruitmentPostContext | null;
+  readonly loadedPost?: RecruitmentPostItem | null;
 }): RecruitmentPostPreSubmitSummaryViewModel {
   const { draft, managedProjects, industrialParks, provinces } = input;
 
@@ -2648,9 +2659,16 @@ export function buildRecruitmentPostPreSubmitSummary(input: {
     maxRes?.ok ? maxRes.canonical : null,
   );
 
-  const managerPhone = draft.managerPhone.trim();
+  const resolvedPhone =
+    draft.mode === "create"
+      ? input.context !== undefined
+        ? (input.context?.actor_phone?.trim() ?? "")
+        : draft.managerPhone.trim()
+      : input.loadedPost
+        ? input.loadedPost.general.manager_phone.trim()
+        : draft.managerPhone.trim();
   const managerContactDisplay =
-    managerPhone || "Chưa nhập số điện thoại liên hệ";
+    resolvedPhone || "Chưa cập nhật số điện thoại trong Hồ sơ cá nhân";
 
   return {
     projectDisplay,
@@ -2706,10 +2724,21 @@ export function validateAndBuildRecruitmentPostWritePayload(
   options?: {
     readonly actorDisplayName?: string;
     readonly context?: RecruitmentPostContext | null;
+    readonly loadedPost?: RecruitmentPostItem | null;
+    readonly actorPhone?: string | null;
   },
 ): BuiltRecruitmentPostWriteRequest {
   const fieldErrors: Record<string, string> = {};
   const context = options?.context ?? null;
+  const actorPhone =
+    typeof options?.actorPhone === "string"
+      ? options.actorPhone.trim()
+      : typeof context?.actor_phone === "string"
+        ? context.actor_phone.trim()
+        : "";
+  const effectiveEditManagerPhone =
+    options?.loadedPost?.general.manager_phone.trim() ||
+    draft.managerPhone.trim();
   const effectiveManagerName =
     draft.mode === "create" &&
     typeof options?.actorDisplayName === "string" &&
@@ -2776,11 +2805,6 @@ export function validateAndBuildRecruitmentPostWritePayload(
   if (draft.shiftPattern === "OTHER" && !draft.shiftDetails.trim()) {
     fieldErrors.shiftDetails =
       "Vui lòng nhập chi tiết ca làm việc khi chọn Khác.";
-  }
-  const phoneDigits = draft.managerPhone.trim().replace(/[^0-9]/g, "");
-  if (!draft.managerPhone.trim() || phoneDigits.length < 6) {
-    fieldErrors.managerPhone =
-      "Vui lòng nhập số điện thoại liên hệ hợp lệ (tối thiểu 6 chữ số).";
   }
   if (draft.laborTypeKeys.length === 0) {
     fieldErrors.laborTypeKeys =
@@ -2976,6 +3000,17 @@ export function validateAndBuildRecruitmentPostWritePayload(
     };
   }
 
+  if (draft.mode === "create" && !actorPhone) {
+    return {
+      ok: false,
+      code: "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+      message: recruitmentPostErrorMessage(
+        "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+      ),
+      fieldErrors: {},
+    };
+  }
+
   const contentCandidate: RecruitmentPostContentInput = {
     general: {
       customer_name: draft.customerName.trim(),
@@ -2989,7 +3024,10 @@ export function validateAndBuildRecruitmentPostWritePayload(
       shift_pattern: draft.shiftPattern,
       shift_details: normalizeOptionalDraftText(draft.shiftDetails),
       manager_name: effectiveManagerName,
-      manager_phone: draft.managerPhone.trim(),
+      manager_phone:
+        draft.mode === "create"
+          ? actorPhone
+          : effectiveEditManagerPhone || "0900000000",
       labor_type_keys: [...draft.laborTypeKeys],
       supply_schedule_text: normalizeOptionalDraftText(
         draft.supplyScheduleText,
@@ -3086,7 +3124,10 @@ export function validateAndBuildRecruitmentPostWritePayload(
       industrial_park_id: draft.industrialParkId.trim().toLowerCase(),
       content: contentCandidate,
     };
-    const parsed = parseCreateRecruitmentPostBody(rawBody);
+    const parsed = parseCreateRecruitmentPostBody(rawBody, {
+      actorDisplayName: effectiveManagerName,
+      actorPhone,
+    });
     if (!parsed.ok) {
       return {
         ok: false,
@@ -3110,7 +3151,10 @@ export function validateAndBuildRecruitmentPostWritePayload(
     expected_version: draft.expectedVersion,
     content: contentCandidate,
   };
-  const parsed = parseUpdateRecruitmentPostBody(rawBody);
+  const parsed = parseUpdateRecruitmentPostBody(rawBody, {
+    managerNameOverride: effectiveManagerName,
+    managerPhoneOverride: effectiveEditManagerPhone || "0900000000",
+  });
   if (!parsed.ok) {
     return {
       ok: false,

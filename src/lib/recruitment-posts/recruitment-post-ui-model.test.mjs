@@ -98,6 +98,7 @@ function makeBriefId(index) {
 
 const SAMPLE_CONTEXT = {
   can_create: false,
+  actor_phone: "0912345678",
   managed_projects: [],
   filter_projects: [
     { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
@@ -986,6 +987,7 @@ test("Phase 4: Authoring draft state, dependent field clearing, KCN search & pro
     "Dự án Điện tử ABC",
   );
   assert.equal(autoSelectedSingleProjectDraft.managerName, "Phạm Văn PM");
+  assert.equal(autoSelectedSingleProjectDraft.managerPhone, "0912345678");
 
   // Reloading single-project context after user edits customerName preserves user edit
   const editedSingleProjectDraft = {
@@ -1128,16 +1130,39 @@ test("Phase 4: Pre-submit 6-item confirmation block, write payload validation, w
   });
   assert.equal(
     summaryWithoutPhone.managerContactDisplay,
-    "Chưa nhập số điện thoại liên hệ",
+    "Chưa cập nhật số điện thoại trong Hồ sơ cá nhân",
   );
 
-  // Valid create payload (KCN remains required; actorDisplayName overrides draft managerName in create mode, and empty managerName never causes a validation error for the hidden field)
-  const missingParkCreate = validateAndBuildRecruitmentPostWritePayload({
-    ...editDraft,
-    mode: "create",
-    projectId: "PROJ_ABC",
-    industrialParkId: "",
+  // Create mode summary syncs from context.actor_phone
+  const createSummarySynced = buildRecruitmentPostPreSubmitSummary({
+    draft: { ...editDraft, mode: "create", managerPhone: "" },
+    managedProjects: SAMPLE_CONTEXT.managed_projects,
+    industrialParks: SAMPLE_CONTEXT.industrial_parks,
+    provinces: SAMPLE_CONTEXT.provinces,
+    context: { ...SAMPLE_CONTEXT, actor_phone: "0909888777" },
   });
+  assert.equal(createSummarySynced.managerContactDisplay, "0909888777");
+
+  const createContext = {
+    ...SAMPLE_CONTEXT,
+    can_create: true,
+    actor_phone: "0912345678",
+    managed_projects: [
+      { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
+    ],
+  };
+
+  // Valid create payload (KCN remains required; actorDisplayName & context.actor_phone override draft fields in create mode; empty managerPhone never yields fieldErrors.managerPhone)
+  const missingParkCreate = validateAndBuildRecruitmentPostWritePayload(
+    {
+      ...editDraft,
+      mode: "create",
+      projectId: "PROJ_ABC",
+      industrialParkId: "",
+      managerPhone: "",
+    },
+    { context: createContext },
+  );
   assert.equal(missingParkCreate.ok, false);
   if (!missingParkCreate.ok) {
     assert.equal(
@@ -1145,6 +1170,7 @@ test("Phase 4: Pre-submit 6-item confirmation block, write payload validation, w
       "Vui lòng chọn Khu công nghiệp.",
     );
     assert.equal(missingParkCreate.fieldErrors.managerName, undefined);
+    assert.equal(missingParkCreate.fieldErrors.managerPhone, undefined);
   }
 
   const createDraft = {
@@ -1153,9 +1179,11 @@ test("Phase 4: Pre-submit 6-item confirmation block, write payload validation, w
     projectId: "PROJ_ABC",
     industrialParkId: PARK_KHAI_QUANG_ID,
     managerName: "Tên Nháp Cũ",
+    managerPhone: "",
   };
   const builtCreate = validateAndBuildRecruitmentPostWritePayload(createDraft, {
     actorDisplayName: "Phạm Văn PM",
+    context: createContext,
   });
   assert.equal(builtCreate.ok, true);
   if (builtCreate.ok && builtCreate.mode === "create") {
@@ -1173,19 +1201,48 @@ test("Phase 4: Pre-submit 6-item confirmation block, write payload validation, w
       "Phạm Văn PM",
     );
     assert.equal(
+      builtCreate.requestBody.content.general.manager_phone,
+      "0912345678",
+    );
+    assert.equal(
       builtCreate.requestBody.content.candidate.gender_requirement,
       "ANY",
     );
   }
 
-  // Even if both draft.managerName and actorDisplayName are empty, hidden manager_name never triggers a UI validation error
+  // Create mode blocks submit when actor_phone is null/empty and maps RECRUITMENT_POST_ACTOR_PHONE_REQUIRED to /profile message
+  const blockedMissingActorPhone = validateAndBuildRecruitmentPostWritePayload(
+    createDraft,
+    {
+      actorDisplayName: "Phạm Văn PM",
+      context: { ...createContext, actor_phone: null },
+    },
+  );
+  assert.equal(blockedMissingActorPhone.ok, false);
+  if (!blockedMissingActorPhone.ok) {
+    assert.equal(
+      blockedMissingActorPhone.code,
+      "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+    );
+    assert.deepEqual(blockedMissingActorPhone.fieldErrors, {});
+    assert.match(blockedMissingActorPhone.message, /\/profile/);
+  }
+  assert.match(
+    recruitmentPostErrorMessage("RECRUITMENT_POST_ACTOR_PHONE_REQUIRED"),
+    /Hồ sơ cá nhân.*\/profile/,
+  );
+
+  // Even if both draft.managerName and actorDisplayName are empty, hidden manager_name never triggers a UI validation error when actor_phone is set
   const builtCreateWithEmptyManagerName =
     validateAndBuildRecruitmentPostWritePayload(
       {
         ...createDraft,
         managerName: "",
       },
-      { actorDisplayName: "" },
+      {
+        actorDisplayName: "",
+        context: createContext,
+      },
     );
   assert.equal(builtCreateWithEmptyManagerName.ok, true);
 
@@ -1582,12 +1639,13 @@ test("createCreateRecruitmentPostFormDraftFromItem, inspectRepostDraftCompatibil
   const pmContext = {
     ...SAMPLE_CONTEXT,
     can_create: true,
+    actor_phone: "0912345678",
     managed_projects: [
       { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
     ],
   };
 
-  // 1. Active project + active KCN + active labor types -> copies all 4 sections cleanly into mode="create"
+  // 1. Active project + active KCN + active labor types -> copies all 4 sections cleanly into mode="create" and uses current actor_phone from context
   const draft = createCreateRecruitmentPostFormDraftFromItem(
     sourceWithdrawnItem,
     {
@@ -1600,7 +1658,7 @@ test("createCreateRecruitmentPostFormDraftFromItem, inspectRepostDraftCompatibil
   assert.equal(draft.projectId, "PROJ_ABC");
   assert.equal(draft.industrialParkId, PARK_KHAI_QUANG_ID);
   assert.equal(draft.managerName, "Phạm Quản Lý Mới");
-  assert.equal(draft.managerPhone, "0988111222");
+  assert.equal(draft.managerPhone, "0912345678");
   assert.equal(draft.customerName, sourceWithdrawnItem.general.customer_name);
   assert.equal(draft.jobDescription, sourceWithdrawnItem.general.job_description);
   assert.deepEqual(draft.environmentTypes, ["CLEAN_ROOM", "SEMI_CLEAN_ROOM"]);

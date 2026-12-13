@@ -1196,14 +1196,39 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     assert.equal(res.actor.app_user_id, NVTD.app);
     assert.equal(res.actor.recruiter_id, nvtdRecruiterId);
 
-    // Profile banner read-only missing fields
+    // Profile banner self-editable missing fields (only phone/contact_email/address)
     assert.equal(res.cards_status.profile_banner, "ok");
-    assert.equal(res.profile_banner.read_only, true);
+    assert.equal(res.profile_banner.read_only, false);
     assert.equal(res.profile_banner.href, "/profile");
     assert.equal(res.profile_banner.is_complete, false);
-    assert.ok(res.profile_banner.missing_fields.includes("phone"));
-    assert.ok(res.profile_banner.missing_fields.includes("contact_email"));
-    assert.ok(res.profile_banner.missing_fields.includes("joined_on"));
+    assert.deepEqual(res.profile_banner.missing_fields, ["phone", "contact_email", "address"]);
+
+    // Updating only the 3 contact fields marks profile_banner complete even without job_title / official_effective_date
+    const { rows: [nvtdPerson] } = await db.query(
+      "select version from public.organization_persons where person_id = $1::uuid",
+      [res.actor.person_id],
+    );
+    await svc.query(
+      "select public.hrp_profile_update_fields_admin($1::uuid, $2::uuid, $3::uuid, $4::integer, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text)",
+      [
+        NVTD.auth,
+        NVTD.app,
+        res.actor.person_id,
+        nvtdPerson.version,
+        "0912000111",
+        "nvtd@hrpartner.vn",
+        "789 Giai Phong, Ha Noi",
+        null,
+        "",
+        "bi-home-nvtd-complete-1",
+      ],
+    );
+    const resAfterProfile = await callHomeSummary(svc, NVTD);
+    assert.ok(resAfterProfile.profile_banner !== null);
+    assert.equal(resAfterProfile.profile_banner.read_only, false);
+    assert.equal(resAfterProfile.profile_banner.is_complete, true);
+    assert.equal(resAfterProfile.profile_banner.missing_count, 0);
+    assert.deepEqual(resAfterProfile.profile_banner.missing_fields, []);
 
     // Card 1 CRM operate strictly MINE-only
     assert.equal(res.cards_status.card_crm_operate, "ok");

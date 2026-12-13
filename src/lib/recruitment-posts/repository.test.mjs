@@ -18,6 +18,7 @@ const FILTER_HASH = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
 const SAMPLE_CONTEXT = {
   can_create: true,
+  actor_phone: "0912345678",
   managed_projects: [{ project_id: "PROJ_A", display_name: "Dự án A" }],
   filter_projects: [{ project_id: "PROJ_A", display_name: "Dự án A" }],
   provinces: [
@@ -274,6 +275,19 @@ test("createRecruitmentPostRepository calls all 7 RPCs with server-resolved acto
 
   const ctxRes = await repo.getContext(ACTOR);
   assert.equal(ctxRes.ok, true);
+  if (ctxRes.ok) {
+    assert.equal(ctxRes.data.actor_phone, "0912345678");
+  }
+
+  const nullPhoneCtxRepo = createRecruitmentPostRepository(async () => ({
+    data: { ...SAMPLE_CONTEXT, actor_phone: null },
+    error: null,
+  }));
+  const nullPhoneCtxRes = await nullPhoneCtxRepo.getContext(ACTOR);
+  assert.equal(nullPhoneCtxRes.ok, true);
+  if (nullPhoneCtxRes.ok) {
+    assert.equal(nullPhoneCtxRes.data.actor_phone, null);
+  }
 
   const listRes = await repo.list({
     ...ACTOR,

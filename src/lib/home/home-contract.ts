@@ -64,7 +64,7 @@ export type HomeCapabilitiesSummary = {
 
 export type HomeProfileBanner = {
   profile_state: "LINKED" | "UNLINKED_ACCOUNT";
-  read_only: true;
+  read_only: boolean;
   href: "/profile";
   missing_fields: string[];
   missing_count: number;
