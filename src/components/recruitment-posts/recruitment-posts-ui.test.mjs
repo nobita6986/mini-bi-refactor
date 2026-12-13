@@ -154,7 +154,12 @@ const { RecruitmentPostDetailDialog } = await import(
 const { RecruitmentPostFeedWorkspace } = await import(
   "@/components/recruitment-posts/recruitment-post-feed-workspace"
 );
-const { RecruitmentPostForm } = await import(
+const {
+  RecruitmentPostForm,
+  applyProjectHubProfilePrefill,
+  loadProjectHubProfilePrefill,
+  parseProjectHubProfilePrefill,
+} = await import(
   "@/components/recruitment-posts/recruitment-post-form"
 );
 const { RecruitmentPostWithdrawDialog } = await import(
@@ -2716,6 +2721,200 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       "src/components/recruitment-posts/recruitment-post-feed-workspace.tsx",
     );
     assert.match(feedSrc, /fetch\("\/api\/recruitment-posts\/context"/);
+  });
+
+  it("supports ?create_for_project redirect and ?project_id pre-fill via GET /api/projects/[projectId] while preserving user edits and failing open", async () => {
+    const listPageSrc = readRel("src/app/recruitment-posts/page.tsx");
+    assert.match(listPageSrc, /create_for_project/);
+    assert.match(
+      listPageSrc,
+      /redirect\(`\/recruitment-posts\/new\?project_id=\$\{encodeURIComponent\(createForProject\)\}`\)/,
+    );
+    assert.match(listPageSrc, /resolveInternalBiPartnerBlock/);
+
+    const newPageSrc = readRel("src/app/recruitment-posts/new/page.tsx");
+    assert.match(newPageSrc, /resolvedSearchParams\?\.project_id/);
+    assert.match(newPageSrc, /nextParams\.set\("project_id", initialProjectId\)/);
+    assert.match(newPageSrc, /initialProjectId=\{initialProjectId\}/);
+
+    const formSrc = readRel("src/components/recruitment-posts/recruitment-post-form.tsx");
+    assert.match(formSrc, /searchParams\?\.get\("project_id"\)/);
+    assert.match(formSrc, /\/api\/projects\/\$\{encodeURIComponent\(normalizedProjectId\)\}/);
+    assert.match(formSrc, /fetch\(\s*"\/api\/recruitment-posts\/context\?include_actor_phone=true"/);
+
+    // 1. SSR renders initialProjectId pre-selected when in managed_projects, ignored otherwise or when copy_from is active
+    const twoProjectsContext = {
+      can_create: true,
+      actor_phone: "0912345678",
+      managed_projects: [
+        { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
+        { project_id: "PROJ_XYZ", display_name: "Dự án Cơ khí XYZ" },
+      ],
+      provinces: [
+        { province_id: PROVINCE_VP_ID, province_code: "VINH_PHUC", display_name: "Vĩnh Phúc", active: true },
+      ],
+      industrial_parks: [
+        {
+          industrial_park_id: PARK_KHAI_QUANG_ID,
+          industrial_park_code: "KCN_KHAI_QUANG",
+          display_name: "KCN Khai Quang",
+          province_id: PROVINCE_VP_ID,
+          active: true,
+        },
+        {
+          industrial_park_id: PARK_INACTIVE_ID,
+          industrial_park_code: "KCN_NGUNG",
+          display_name: "KCN Ngừng",
+          province_id: PROVINCE_VP_ID,
+          active: false,
+        },
+      ],
+      labor_types: [],
+    };
+
+    const preselectedHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostForm, {
+        mode: "create",
+        initialProjectId: "PROJ_XYZ",
+        actorDisplayName: "Nguyễn Văn PM",
+        initialStateForTest: {
+          context: twoProjectsContext,
+          initialLoading: false,
+        },
+      }),
+    );
+    assert.match(preselectedHtml, /<option value="PROJ_XYZ" selected="">/);
+
+    const unmanagedInitialHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostForm, {
+        mode: "create",
+        initialProjectId: "PROJ_NOT_MANAGED",
+        actorDisplayName: "Nguyễn Văn PM",
+        initialStateForTest: {
+          context: twoProjectsContext,
+          initialLoading: false,
+        },
+      }),
+    );
+    assert.doesNotMatch(unmanagedInitialHtml, /PROJ_NOT_MANAGED/);
+    assert.doesNotMatch(
+      unmanagedInitialHtml,
+      /<option value="(?:PROJ_ABC|PROJ_XYZ)" selected="">/,
+    );
+
+    // 2. Fetch helper queries GET /api/projects/[projectId] (never /api/recruitment-posts/context) and parses profile
+    const requestedUrls = [];
+    const fetchedProfile = await loadProjectHubProfilePrefill({
+      projectId: "PROJ_ABC/1",
+      fetchImpl: async (url) => {
+        requestedUrls.push(String(url));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              profile: {
+                customer_name: "Công ty TNHH ABC Tech",
+                default_province_id: PROVINCE_VP_ID,
+                default_industrial_park_id: PARK_KHAI_QUANG_ID,
+                manufacturing_industry: "Linh kiện điện tử",
+                rehire_policy: "NOT_ALLOWED",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    assert.deepEqual(requestedUrls, ["/api/projects/PROJ_ABC%2F1"]);
+    assert.deepEqual(fetchedProfile, {
+      customer_name: "Công ty TNHH ABC Tech",
+      default_province_id: PROVINCE_VP_ID,
+      default_industrial_park_id: PARK_KHAI_QUANG_ID,
+      manufacturing_industry: "Linh kiện điện tử",
+      rehire_policy: "NOT_ALLOWED",
+    });
+
+    // 3. Fail-open on HTTP 403/500, invalid JSON, abort, and network error
+    assert.equal(
+      await loadProjectHubProfilePrefill({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => new Response(JSON.stringify({ ok: false }), { status: 403 }),
+      }),
+      null,
+    );
+    assert.equal(
+      await loadProjectHubProfilePrefill({
+        projectId: "PROJ_ABC",
+        fetchImpl: async () => {
+          throw new TypeError("Failed to fetch");
+        },
+      }),
+      null,
+    );
+    const abortController = new AbortController();
+    abortController.abort();
+    assert.equal(
+      await loadProjectHubProfilePrefill({
+        projectId: "PROJ_ABC",
+        signal: abortController.signal,
+        fetchImpl: async () => new Response("{}", { status: 200 }),
+      }),
+      null,
+    );
+    assert.equal(parseProjectHubProfilePrefill({ ok: false }), null);
+
+    // 4. applyProjectHubProfilePrefill fills ONLY currently empty fields, validates active KCN, and keeps user edits intact
+    const selectableParks = twoProjectsContext.industrial_parks.filter((p) => p.active);
+    const blankDraft = {
+      ...createEmptyRecruitmentPostFormDraft("create", { actorDisplayName: "Nguyễn Văn PM" }),
+      projectId: "PROJ_ABC",
+    };
+    const prefilled = applyProjectHubProfilePrefill(blankDraft, fetchedProfile, selectableParks);
+    assert.equal(prefilled.customerName, "Công ty TNHH ABC Tech");
+    assert.equal(prefilled.industrialParkId, PARK_KHAI_QUANG_ID);
+    assert.equal(prefilled.manufacturingIndustry, "Linh kiện điện tử");
+    assert.equal(prefilled.acceptFormerCustomerWorkers, false);
+
+    // Inactive park & mismatched province are skipped without crashing
+    const inactiveParkFilled = applyProjectHubProfilePrefill(
+      blankDraft,
+      {
+        customer_name: "Khách hàng 2",
+        default_province_id: PROVINCE_VP_ID,
+        default_industrial_park_id: PARK_INACTIVE_ID,
+        manufacturing_industry: null,
+        rehire_policy: "ALLOWED",
+      },
+      selectableParks,
+    );
+    assert.equal(inactiveParkFilled.industrialParkId, "");
+    assert.equal(inactiveParkFilled.customerName, "Khách hàng 2");
+    assert.equal(inactiveParkFilled.acceptFormerCustomerWorkers, true);
+
+    // User-edited fields stay intact
+    const userEditedDraft = {
+      ...blankDraft,
+      customerName: "Tên KH do PM tự nhập",
+      industrialParkId: PARK_KHAI_QUANG_ID,
+      manufacturingIndustry: "Cơ khí chính xác",
+      acceptFormerCustomerWorkers: true,
+    };
+    const preserved = applyProjectHubProfilePrefill(
+      userEditedDraft,
+      fetchedProfile,
+      selectableParks,
+      { rehireTouched: true },
+    );
+    assert.equal(preserved.customerName, "Tên KH do PM tự nhập");
+    assert.equal(preserved.industrialParkId, PARK_KHAI_QUANG_ID);
+    assert.equal(preserved.manufacturingIndustry, "Cơ khí chính xác");
+    assert.equal(preserved.acceptFormerCustomerWorkers, true);
+
+    // Repost (copy_from) and edit mode never get overwritten by profile prefill
+    const copyFromDraft = { ...blankDraft, repostFromBriefId: makeBriefId(7) };
+    assert.equal(applyProjectHubProfilePrefill(copyFromDraft, fetchedProfile, selectableParks), copyFromDraft);
+    const editDraft = { ...blankDraft, mode: "edit" };
+    assert.equal(applyProjectHubProfilePrefill(editDraft, fetchedProfile, selectableParks), editDraft);
   });
 });
 

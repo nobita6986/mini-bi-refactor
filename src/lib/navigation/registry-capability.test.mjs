@@ -26,6 +26,7 @@ const {
   externalAccountProvisionerNavPredicate,
   vendorCatalogNavPredicate,
   projectAdminNavPredicate,
+  projectHubNavPredicate,
   recruitmentLocationCatalogNavPredicate,
   workforceOffboardingNavPredicate,
   workerOperationsAllScopePredicate,
@@ -418,13 +419,14 @@ test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụ
     "dashboard",
     "direct-entry",
     "worker-operations",
+    "project-operations",
     "recruitment-posts",
     "cccd-review",
     "bulletins",
   ]);
 });
 
-test("filterEntriesForActor: reader (no capability, active BI account) → Dashboard + Tin tuyển dụng + Rà soát + Bản tin HRPartner", () => {
+test("filterEntriesForActor: reader (no capability, active BI account) → Dashboard + Dự án + Tin tuyển dụng + Rà soát + Bản tin HRPartner", () => {
   const readerActor = makeActor([]);
   const result = filterEntriesForActor({
     viewport: "desktop",
@@ -434,6 +436,7 @@ test("filterEntriesForActor: reader (no capability, active BI account) → Dashb
   });
   assert.deepEqual(result.map((e) => e.id), [
     "dashboard",
+    "project-operations",
     "recruitment-posts",
     "cccd-review",
     "bulletins",
@@ -460,7 +463,7 @@ test("filterEntriesForActor: Work Reports chỉ hiện với actor có quyền t
   assert.ok(!denied.some((entry) => entry.id === "work-reports"));
 });
 
-test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh sách NLĐ + Tin tuyển dụng; hides direct-entry, project-operations & change-requests", () => {
+test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh sách NLĐ + Dự án + Tin tuyển dụng; hides direct-entry & change-requests", () => {
   const reviewerActor = makeActor(["change_review", "document_view"]);
   const result = filterEntriesForActor({
     viewport: "mobile",
@@ -471,12 +474,13 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh
   assert.deepEqual(result.map((e) => e.id), [
     "dashboard",
     "worker-operations",
+    "project-operations",
     "recruitment-posts",
     "cccd-review",
     "bulletins",
   ]);
   assert.equal(result.some((e) => e.id === "direct-entry"), false);
-  assert.equal(result.some((e) => e.id === "project-operations"), false);
+  assert.equal(result.some((e) => e.id === "project-operations"), true);
   assert.equal(result.some((e) => e.id === "change-requests"), false);
 });
 
@@ -560,6 +564,7 @@ test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route /dir
   });
   assert.deepEqual(result.map((e) => e.id), [
     "dashboard",
+    "project-operations",
     "recruitment-posts",
     "cccd-review",
     "bulletins",
@@ -578,6 +583,7 @@ test("Admin catalog navigation remains available when Direct Entry UI is disable
     result.map((entry) => entry.id),
     [
       "dashboard",
+      "project-operations",
       "recruitment-posts",
       "cccd-review",
       "catalog-personnel",
@@ -771,6 +777,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       children: [
         "direct-entry",
         "worker-operations",
+        "project-operations",
         "recruitment-posts",
         "cccd-review",
       ],
@@ -787,7 +794,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
   ]);
   assert.equal(recruiterMenu.ids.includes("admin-users"), false);
-  assert.equal(recruiterMenu.ids.includes("project-operations"), false);
+  assert.equal(recruiterMenu.ids.includes("project-operations"), true);
 
   // 2. Team Leader sees Project, Offboarding, Work Reports items, and team-scoped Attendance Report, but not /admin/organization or /finance.
   const teamLeader = {
@@ -861,7 +868,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "recruitment",
       label: "Tuyển dụng",
-      children: ["recruitment-posts", "cccd-review"],
+      children: ["project-operations", "recruitment-posts", "cccd-review"],
     },
     {
       id: "attendance-leave",
@@ -882,7 +889,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
   ]);
   assert.equal(departmentHeadMenu.ids.includes("attendance-report"), false);
   assert.equal(departmentHeadMenu.ids.includes("admin-users"), false);
-  assert.equal(departmentHeadMenu.ids.includes("project-operations"), false);
+  assert.equal(departmentHeadMenu.ids.includes("project-operations"), true);
 
   // 4a. BoD (executive reader + reviewer + finance view): sees Tài chính group and Tuyển dụng location catalog + Công & Phép.
   const bodActor = {
@@ -904,6 +911,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       label: "Tuyển dụng",
       children: [
         "worker-operations",
+        "project-operations",
         "recruitment-posts",
         "cccd-review",
         "catalog-provinces",
@@ -1028,6 +1036,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       id: "recruitment",
       label: "Tuyển dụng",
       children: [
+        "project-operations",
         "recruitment-posts",
         "cccd-review",
         "catalog-personnel",
@@ -2607,4 +2616,63 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
   assert.equal(crmOperateNavPredicate(workerWithSpoofedCrm), false);
   assert.equal(crmManageNavPredicate(workerWithSpoofedCrm), false);
   assert.equal(crmManagementOrBodNavPredicate(workerWithSpoofedCrm), false);
+});
+
+test("project_hub capability opens /projects for all internal BI actors and stays hidden for partner/worker/null", () => {
+  const projectEntry = CURRENT_NAV_ENTRIES.find((item) => item.id === "project-operations");
+  assert.ok(projectEntry);
+  assert.equal(projectEntry.path, "/projects");
+  assert.equal(projectEntry.capability, "project_hub");
+  assert.equal(resolveNavCapabilityPredicate("project_hub"), projectHubNavPredicate);
+  assert.equal(resolveNavCapabilityPredicate("project_admin"), projectAdminNavPredicate);
+
+  const internalNoCap = makeActor([]);
+  const internalPartner = {
+    ...makeActor(["entry_admin"], [{ kind: "all" }]),
+    partner_account: { partner_kind: "VENDOR", must_change_password: false },
+  };
+  const internalWorker = {
+    ...makeActor(["entry_admin"], [{ kind: "all" }]),
+    worker_account: { account_state: "ACTIVE", must_change_password: false },
+  };
+
+  assert.equal(projectHubNavPredicate(internalNoCap), true);
+  assert.equal(projectHubNavPredicate(internalPartner), false);
+  assert.equal(projectHubNavPredicate(internalWorker), false);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "project_hub",
+      actor: null,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "project_hub",
+      actor: internalNoCap,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    true,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "project_hub",
+      actor: internalPartner,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "project_hub",
+      actor: internalWorker,
+      viewport: "mobile",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
 });

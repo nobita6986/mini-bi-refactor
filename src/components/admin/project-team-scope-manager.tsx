@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "radix-ui/dialog";
 
@@ -321,7 +322,14 @@ export function ProjectTeamScopeManager() {
               <tbody className="divide-y divide-border">
                 {mappings.map((m) => (
                   <tr key={m.mapping_id} className="border-b border-border/80 last:border-0 transition-colors hover:bg-surface-hover">
-                    <td data-card-header="true" className="px-3.5 py-2.5 font-medium">{m.project_display_name}</td>
+                    <td data-card-header="true" className="px-3.5 py-2.5 font-medium">
+                      <Link
+                        href={`/projects/${encodeURIComponent(m.project_id)}?tab=organization`}
+                        className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
+                      >
+                        {m.project_display_name}
+                      </Link>
+                    </td>
                     <td data-label="Tổ đội" className="px-3.5 py-2.5">{m.team_display_name} ({m.team_code})</td>
                     <td data-label="Hiệu lực" className="px-3.5 py-2.5 font-mono tabular-nums whitespace-nowrap">{formatVnDate(m.valid_from)} → {m.valid_to ? formatVnDate(m.valid_to) : "∞"}</td>
                     <td data-label="Trạng thái" className="px-3.5 py-2.5">

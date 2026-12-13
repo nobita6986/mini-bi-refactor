@@ -658,10 +658,10 @@ describe("PR #107 Mobile & Satellite Backward Compatibility Fixes (#343, PG18)",
     }
   });
 
-  it("1. Migration #343 hygiene (strict LF 0 CR bytes, 343 migrations) and S0-T1-C RPC ACL postconditions", async () => {
+  it("1. Migration #343 hygiene (strict LF 0 CR bytes, >=343 migrations) and S0-T1-C RPC ACL postconditions", async () => {
     const allMigrations = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
-    assert.equal(allMigrations.length, 343, "Total SQL migrations must equal 343");
-    assert.equal(allMigrations.at(-1), MIGRATION_343_NAME);
+    assert.ok(allMigrations.length >= 343, "Total SQL migrations must include at least 343 migrations");
+    assert.ok(allMigrations.includes(MIGRATION_343_NAME), `Missing migration ${MIGRATION_343_NAME}`);
 
     const rawBytes = await readFile(path.join(MIGRATION_DIR, MIGRATION_343_NAME));
     assert.equal(rawBytes.includes(0x0d), false, "Migration #343 must contain zero CR (0x0d) bytes");

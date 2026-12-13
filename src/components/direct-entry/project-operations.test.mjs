@@ -244,12 +244,12 @@ test("conflict stays locked until both authoritative reloads succeed", () => {
   assert.match(source, /locked=\{conflict !== null\}/);
 });
 
-test("page boundary: gate flag truoc + dung project admin decision (F5)", () => {
-  assert.match(page, /isDirectEntryUiEnabled\(process\.env\.DIRECT_ENTRY_UI_ENABLED\)/);
-  assert.match(page, /decideProjectOperationsPageAccess/);
-  assert.match(page, /case "NOT_FOUND":[\s\S]{0,40}notFound\(\)/);
+test("page boundary: giu auth + internal-account access check roi redirect sang /projects", () => {
+  assert.match(page, /decideSessionPageAccess/);
+  assert.match(page, /resolveInternalBiPartnerBlock/);
   assert.match(page, /redirect\("\/login\?next=\/direct-entry\/projects"\)/);
-  assert.match(page, /case "ALLOW":[\s\S]{0,180}<ProjectOperations canManageProjectMasterForEmptyList=\{canManageProjectMasterFromActor\(actor\)\} \/>/);
+  assert.match(page, /<AccessDenied \/>/);
+  assert.match(page, /redirect\("\/projects"\)/);
 });
 
 test("Project↔Team flags gate leader project-master and PM assignment controls", () => {

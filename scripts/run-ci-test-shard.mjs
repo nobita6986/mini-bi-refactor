@@ -98,6 +98,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/crm-ads-attribution-credit-db.test.mjs",
   "scripts/pending-intake-cancel-and-batch-view-db.test.mjs",
   "scripts/mobile-satellite-compat-db.test.mjs",
+  "scripts/project-hub-360-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);

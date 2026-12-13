@@ -316,7 +316,9 @@ test("Project Operations page admits Team Leader; mapping page stays Full Admin-
   assert.doesNotMatch(source, /decideAdminAreaAccess/);
   assert.match(source, /case "ACCESS_DENIED":\s*return <AccessDenied \/>/);
   const operationsPage = readFileSync(new URL("../../app/direct-entry/projects/page.tsx", import.meta.url), "utf8");
-  assert.match(operationsPage, /canManageProjectMasterForEmptyList=\{canManageProjectMasterFromActor\(actor\)\}/);
+  assert.match(operationsPage, /decideSessionPageAccess\(actor\)/);
+  assert.match(operationsPage, /resolveInternalBiPartnerBlock\(actor\)/);
+  assert.match(operationsPage, /redirect\("\/projects"\)/);
 });
 
 test("WP4 Organization Persons page decision mirrors Full Admin triple and rejects BoD, Team Leader, Accounting, and Project Admin", async () => {

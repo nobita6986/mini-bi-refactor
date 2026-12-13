@@ -312,6 +312,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
     flagsOffItems.map((e) => e.id),
     [
       "dashboard",
+      "project-operations",
       "cccd-review",
       "catalog-personnel",
       "catalog-teams",
@@ -544,12 +545,13 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
     }),
   });
 
-  // Recruiter has direct-entry & work-reports, NOT project-operations or work-report-* management items
+  // Recruiter has direct-entry, project-operations (/projects) & work-reports, NOT work-report-* management items
   assert.equal(findActiveNavEntry("/direct-entry", recruiterItems)?.id, "direct-entry");
+  assert.equal(findActiveNavEntry("/projects", recruiterItems)?.id, "project-operations");
+  assert.equal(findActiveNavEntry("/projects/proj-1", recruiterItems)?.id, "project-operations");
   assert.equal(
-    findActiveNavEntry("/direct-entry/projects", recruiterItems),
-    undefined,
-    "Shorter prefix /direct-entry must NOT highlight when project-operations is hidden",
+    findActiveNavEntry("/direct-entry/projects", recruiterItems)?.id,
+    "project-operations",
   );
   assert.equal(
     findActiveNavEntry("/direct-entry/change-requests", recruiterItems),
@@ -623,7 +625,7 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
 
   // Unauthenticated (dashboard-only) NEVER leaks hidden labels
   const anonItems = simulateAppShellMenu({ actor: null });
-  for (const hiddenPath of ["/admin", "/finance", "/work-reports", "/direct-entry/projects", "/dashboard?tab=cccd-review"]) {
+  for (const hiddenPath of ["/admin", "/finance", "/work-reports", "/projects", "/direct-entry/projects", "/dashboard?tab=cccd-review"]) {
     assert.equal(findActiveNavEntry(hiddenPath, anonItems), undefined, hiddenPath);
   }
   assert.equal(findActiveNavEntry("/dashboard", anonItems)?.id, "dashboard");
