@@ -103,6 +103,10 @@ const EXPLICIT_SQL_MESSAGE_TOKENS: ReadonlyArray<
     "idempotency key reused with different input",
     "RECRUITMENT_POST_IDEMPOTENCY_CONFLICT",
   ],
+  [
+    "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+    "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+  ],
 ];
 
 export function classifyRecruitmentPostError(

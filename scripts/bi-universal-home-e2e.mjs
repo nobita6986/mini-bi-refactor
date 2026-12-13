@@ -6,7 +6,7 @@
  *   1. 7 Core Personas + Office Staff + External Portal Boundaries:
  *      - NVTD (`CRM_AGENT`): Card 1 MINE-only (0 pool / 0 unassigned / 0 self-claim),
  *        protection badge (`Bảo hộ NLĐ nghỉ`) & `Đề xuất ngừng chăm sóc`, Card 3 Recruit Ops,
- *        Card 0 `/profile` read-only banner (`Chế độ chỉ đọc — liên hệ Quản trị viên để cập nhật`).
+ *        Card 0 `/profile` self-editable banner when incomplete (`Cập nhật để hoàn tất hồ sơ cá nhân`) and hidden when complete.
  *      - QLDA (`Project Manager` + `CRM_AGENT`): Card 1 `Bảo hộ đơn Web` & `Lịch PV dự án`
  *        cross-agent appointment on managed project; Card 3 `Quản lý Dự án & Tuyển dụng`
  *        with `Điều chuyển cần cho nghỉ`, `Ứng lương dự án` & `Chấm công NLĐ`.
@@ -1863,7 +1863,10 @@ try {
     const card1Text = card1?.innerText || "";
     return {
       hasProfileBanner: Boolean(banner),
-      hasReadOnlyCopy: (banner?.innerText || "").includes("Chế độ chỉ đọc — liên hệ Quản trị viên để cập nhật"),
+      hasEditableBannerCopy:
+        (banner?.innerText || "").includes("Cập nhật để hoàn tất hồ sơ cá nhân") &&
+        (bannerLink?.innerText || "").includes("Cập nhật hồ sơ"),
+      hasAddBioHint: body.includes("+ Thêm Bio cá nhân…"),
       bannerHref: bannerLink?.getAttribute("href"),
       hasCard1: Boolean(card1),
       hasCard2: Boolean(document.querySelector('[data-testid="home-card-crm-manage"]')),
@@ -1947,7 +1950,7 @@ try {
   await tabNvtd.clickElement(`document.querySelector('[data-testid="profile-banner-link"]')`);
   await tabNvtd.waitForFn(
     `window.location.pathname === "/profile" && (document.body?.innerText || "").includes("Hồ sơ")`,
-    "Card 0 Xem hồ sơ navigates cleanly to /profile",
+    "Card 0 Cập nhật hồ sơ navigates cleanly to /profile",
   );
   await tabNvtd.checkForbiddenCopy("NVTD /profile");
 
@@ -1956,7 +1959,8 @@ try {
     crmRedirectResp.status === 307 &&
       crmRedirectLocation === "/?focus=crm" &&
       nvtdAudit.hasProfileBanner &&
-      nvtdAudit.hasReadOnlyCopy &&
+      nvtdAudit.hasEditableBannerCopy &&
+      nvtdAudit.hasAddBioHint &&
       nvtdAudit.bannerHref === "/profile" &&
       nvtdAudit.hasCard1 &&
       !nvtdAudit.hasCard2 &&
@@ -2310,7 +2314,8 @@ try {
     hasOfficeLayout: Boolean(document.querySelector('[data-testid="home-office-layout"]')),
     hasCard5: Boolean(document.querySelector('[data-testid="home-card-attendance-self"]')),
     hasSwitcher: Boolean(document.querySelector('[data-testid="overview-mode-switcher"]')),
-    hasCompleteProfileBanner: (document.querySelector('[data-testid="home-card-profile-banner"]')?.innerText || "").includes("đầy đủ thông tin cơ bản"),
+    profileBannerHidden: !document.querySelector('[data-testid="home-card-profile-banner"]'),
+    hasHeroBio: (document.body?.innerText || "").includes("Chuyên viên nhân sự"),
   }))()`);
 
   record(
@@ -2326,7 +2331,8 @@ try {
       staffAudit.hasOfficeLayout &&
       staffAudit.hasCard5 &&
       !staffAudit.hasSwitcher &&
-      staffAudit.hasCompleteProfileBanner,
+      staffAudit.profileBannerHidden &&
+      staffAudit.hasHeroBio,
     { adminAudit, adminCrmDropdown, staffAudit },
   );
 

@@ -634,7 +634,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
   {
     id: "salary-advances",
-    label: "Ứng lương",
+    label: "Ứng lương NLĐ",
     path: "/salary-advances",
     description:
       "Tạo đề nghị ứng lương cho người lao động thuộc dự án, xử lý phê duyệt/từ chối và đối chiếu ảnh NLĐ nhận tiền mặt theo phân quyền máy chủ.",

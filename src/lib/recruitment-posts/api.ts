@@ -435,14 +435,27 @@ export async function handleRecruitmentPostCreate(
     return recruitmentPostError(idempotencyKey.code);
   }
 
-  const parsedBody = parseCreateRecruitmentPostBody(boundedBody.value, {
-    actorDisplayName: actor.display_name,
-  });
-  if (!parsedBody.ok) {
-    return recruitmentPostError(parsedBody.code);
-  }
-
   try {
+    const context = await dependencies.repository.getContext({
+      auth_subject: actor.auth_subject,
+      app_user_id: actor.app_user_id,
+    });
+    if (!context.ok) {
+      return recruitmentPostError(context.code);
+    }
+    const actorPhone = context.data.actor_phone?.trim() ?? "";
+    if (!actorPhone) {
+      return recruitmentPostError("RECRUITMENT_POST_ACTOR_PHONE_REQUIRED");
+    }
+
+    const parsedBody = parseCreateRecruitmentPostBody(boundedBody.value, {
+      actorDisplayName: actor.display_name,
+      actorPhone,
+    });
+    if (!parsedBody.ok) {
+      return recruitmentPostError(parsedBody.code);
+    }
+
     const created = await dependencies.repository.create({
       auth_subject: actor.auth_subject,
       app_user_id: actor.app_user_id,
@@ -513,6 +526,7 @@ export async function handleRecruitmentPostUpdate(
 
   const precheckedBody = parseUpdateRecruitmentPostBody(boundedBody.value, {
     managerNameOverride: "__LOCKED_ORIGINAL_MANAGER_NAME__",
+    managerPhoneOverride: "0900000000",
   });
   if (!precheckedBody.ok) {
     return recruitmentPostError(precheckedBody.code);
@@ -528,6 +542,7 @@ export async function handleRecruitmentPostUpdate(
 
     const parsedBody = parseUpdateRecruitmentPostBody(boundedBody.value, {
       managerNameOverride: existing.data.post.general.manager_name,
+      managerPhoneOverride: existing.data.post.general.manager_phone,
     });
     if (!parsedBody.ok) {
       return recruitmentPostError(parsedBody.code);

@@ -291,9 +291,7 @@ export async function patchHrpProfileFields(
   const actorResult = await resolveVerifiedInternalActor(dependencies.resolveSession);
   if (!actorResult.ok) return actorResult.response;
 
-  if (!adminAuthorityNavPredicate(actorResult.actor.nav_actor)) {
-    return profileError("FORBIDDEN");
-  }
+  const isAdmin = adminAuthorityNavPredicate(actorResult.actor.nav_actor);
 
   const bounded = await readBoundedJsonBody(request, MAX_PATCH_JSON_BYTES);
   if (!bounded.ok) {
@@ -305,6 +303,7 @@ export async function patchHrpProfileFields(
   const parsedBody = parsePatchHrpProfileBody(
     bounded.value,
     request.headers.get("idempotency-key"),
+    { allowEmptyReason: !isAdmin },
   );
   if (!parsedBody.ok) return profileError(parsedBody.code);
 

@@ -14,7 +14,7 @@ import { decideSalaryAdvancePageAccess } from "@/lib/salary-advance/salary-advan
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Ứng lương",
+  title: "Ứng lương NLĐ",
 };
 
 export default async function SalaryAdvancesPage() {

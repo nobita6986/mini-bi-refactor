@@ -3,10 +3,14 @@
  * PGlite Database Acceptance & Regression Suite (T-AUTH-01..13, T-ACL-01..02, T-MULTI-POST-01..02, T-CAT-01..04, T-VAL-01..12, T-OCC-01..02, T-IDEM-01..05, T-FEED-01..08, T-PROJ-01).
  */
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { Client } from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import {
   projectRecruitmentPostContext,
@@ -26,6 +30,7 @@ import {
   RECRUITMENT_POSTS_MIGRATION_NAME,
   RECRUITMENT_POSTS_RPC_SIGNATURES,
   migrationSqlForTransaction,
+  runMigrationApply,
 } from "./lib/migration-validation.mjs";
 import { AUTH_PROLOGUE } from "./lib/s04c-read-fixture.mjs";
 
@@ -2651,5 +2656,282 @@ test("T-FACETS-01..07: recruitment_post_list_with_facets ACL, >20-post fixture w
     assert.equal(webLegacyProjected.has_more, true);
   } finally {
     await db.exec("rollback");
+  }
+});
+
+test("T-PHONE-01..04: migration #341 actor_phone in get_context, server override on create/update, and live sync from organization_persons", async () => {
+  const binary = (name) => {
+    const binDir =
+      process.env.P3_1_W02A_PG_BIN ??
+      (process.platform === "win32" ? "C:\\Program Files\\PostgreSQL\\18\\bin" : "");
+    const candidate = binDir
+      ? path.join(binDir, `${name}${process.platform === "win32" ? ".exe" : ""}`)
+      : name;
+    const result = spawnSync(candidate, ["--version"], { encoding: "utf8", windowsHide: true });
+    return result.error ? null : candidate;
+  };
+  const runBin = (file, args) => {
+    const res = spawnSync(file, args, { encoding: "utf8", windowsHide: true, stdio: "ignore" });
+    assert.equal(res.status, 0, `${path.basename(file)} failed`);
+  };
+  const freePort = async () => {
+    const server = net.createServer();
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address();
+    await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    return port;
+  };
+
+  const initdb = binary("initdb");
+  const pgCtl = binary("pg_ctl");
+  assert.ok(initdb && pgCtl, "PostgreSQL 18 initdb and pg_ctl binaries are required");
+
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "rp-phone-pg18-"));
+  const pgData = path.join(tmpDir, "data");
+  const pgLog = path.join(tmpDir, "pg.log");
+  let started = false;
+  let client = null;
+
+  try {
+    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--locale=C"]);
+    const port = await freePort();
+    runBin(pgCtl, [
+      "-D",
+      pgData,
+      "-l",
+      pgLog,
+      "-o",
+      `-F -h 127.0.0.1 -p ${port} ${process.platform === "win32" ? "" : '-k "" '}-c log_min_messages=warning`,
+      "-w",
+      "start",
+    ]);
+    started = true;
+
+    client = new Client({
+      host: "127.0.0.1",
+      port,
+      user: "postgres",
+      database: "postgres",
+      application_name: "rp_phone_test",
+      connectionTimeoutMillis: 5000,
+    });
+    await client.connect();
+
+    await client.query(
+      "create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;" +
+        " create schema auth;" +
+        " create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+        " create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
+    );
+
+    const databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
+    await runMigrationApply({
+      directory: MIGRATION_DIR,
+      loadConfig: async () => ({ databaseUrl, projectRef: "rpphone", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+      errorLog: (m) => console.error(m),
+    });
+
+    const svcCall = async (fn, args, casts) => {
+      const ph = args.map((_, i) => `$${i + 1}::${casts[i]}`).join(", ");
+      await client.query("begin");
+      try {
+        await client.query("set local role service_role");
+        const { rows } = await client.query(`select public.${fn}(${ph}) as res`, args);
+        await client.query("commit");
+        return rows[0].res;
+      } catch (err) {
+        await client.query("rollback").catch(() => {});
+        throw err;
+      }
+    };
+
+    const OWNER_AUTH = "90000000-0000-4000-8000-000000000001";
+    const OWNER_APP = "90000000-0000-4000-8000-000000000002";
+    const PM_LINKED_AUTH = "90000000-0000-4000-8000-000000000011";
+    const PM_LINKED_APP = "90000000-0000-4000-8000-000000000012";
+    const PM_LINKED_REC = "90000000-0000-4000-8000-000000000013";
+    const PM_UNLINKED_AUTH = "90000000-0000-4000-8000-000000000021";
+    const PM_UNLINKED_APP = "90000000-0000-4000-8000-000000000022";
+    const PM_UNLINKED_REC = "90000000-0000-4000-8000-000000000023";
+    const PERSON_ID = "90000000-0000-4000-8000-000000000031";
+
+    await client.query(
+      `insert into auth.users (id, email) values
+        ($1::uuid, 'owner@rp.local'),
+        ($2::uuid, 'pmlinked@rp.local'),
+        ($3::uuid, 'pmunlinked@rp.local')`,
+      [OWNER_AUTH, PM_LINKED_AUTH, PM_UNLINKED_AUTH],
+    );
+    await client.query(
+      `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version) values
+        ($1::uuid, $2::uuid, 'Owner Admin', true, true, 1),
+        ($3::uuid, $4::uuid, 'App User PM Linked', true, true, 1),
+        ($5::uuid, $6::uuid, 'App User PM Unlinked', true, true, 1)`,
+      [OWNER_APP, OWNER_AUTH, PM_LINKED_APP, PM_LINKED_AUTH, PM_UNLINKED_APP, PM_UNLINKED_AUTH],
+    );
+    await client.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason)
+       select g.group_id, $1::uuid, 'ADMIN_ASSIGNMENT', 'Seed owner'
+         from public.authz_user_groups g where g.code = 'SYSTEM_ADMIN'`,
+      [OWNER_APP],
+    );
+    await client.query(
+      `insert into public.recruiters (recruiter_id, display_name, active) values
+        ($1::uuid, 'Recruiter PM Linked', true),
+        ($2::uuid, 'Recruiter PM Unlinked', true)`,
+      [PM_LINKED_REC, PM_UNLINKED_REC],
+    );
+    await client.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values
+        ($1::uuid, $2::uuid, true, '2025-01-01', true),
+        ($3::uuid, $4::uuid, true, '2025-01-01', true)`,
+      [PM_LINKED_APP, PM_LINKED_REC, PM_UNLINKED_APP, PM_UNLINKED_REC],
+    );
+    await client.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active)
+       values ('PRJ_RP_PHONE', 'Project Phone Sync', true) on conflict do nothing`,
+    );
+    await client.query(
+      `insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, valid_from, is_current) values
+        ('PRJ_RP_PHONE', $1::uuid, '2025-01-01', true),
+        ('PRJ_RP_PHONE', $2::uuid, '2025-01-01', true)`,
+      [PM_LINKED_REC, PM_UNLINKED_REC],
+    );
+    await client.query(
+      `insert into public.direct_entry_labor_types (labor_type_key, display_name, reporting_key, sort_order, active)
+       values ('CHINH_THUC', 'Chính thức', 'chinh_thuc', 10, true) on conflict do nothing`,
+    );
+    const { rows: [activeParkRow] } = await client.query(
+      `select ip.industrial_park_id::text as id
+         from public.industrial_parks ip
+         join public.administrative_provinces ap on ap.province_id = ip.province_id
+        where ip.active = true and ap.active = true
+        order by ip.industrial_park_code asc
+        limit 1`,
+    );
+    assert.ok(activeParkRow?.id, "Expected at least one seeded active industrial park");
+    const PARK_ID = activeParkRow.id;
+    await client.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, status, version, phone)
+       values ($1::uuid, 'EMP-RP-PHONE', 'Hồ sơ Nhân sự PM', 'ACTIVE', 1, null)`,
+      [PERSON_ID],
+    );
+    await client.query(
+      `insert into public.organization_account_person_links (app_user_id, person_id, started_at, reason)
+       values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Link PM person')`,
+      [PM_LINKED_APP, PERSON_ID],
+    );
+
+    // 1. Unlinked PM & Linked PM with phone = null -> actor_phone = null
+    const ctxUnlinked = await svcCall("recruitment_post_get_context", [PM_UNLINKED_AUTH, PM_UNLINKED_APP], ["uuid", "uuid"]);
+    assert.equal(ctxUnlinked.actor_phone, null);
+    const ctxLinkedNull = await svcCall("recruitment_post_get_context", [PM_LINKED_AUTH, PM_LINKED_APP], ["uuid", "uuid"]);
+    assert.equal(ctxLinkedNull.actor_phone, null);
+
+    // 2. Self-edit phone in organization_persons -> actor_phone populated
+    await svcCall(
+      "hrp_profile_update_fields_admin",
+      [PM_LINKED_AUTH, PM_LINKED_APP, PERSON_ID, 1, "0911222333", null, null, null, "", "rp-phone-set-1"],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    const ctxLinkedPhone = await svcCall("recruitment_post_get_context", [PM_LINKED_AUTH, PM_LINKED_APP], ["uuid", "uuid"]);
+    assert.equal(ctxLinkedPhone.actor_phone, "0911222333");
+
+    // 3. recruitment_post_create overrides spoofed manager_phone with DB actor_phone & prioritizes organization_persons.full_name
+    const createPayload = makeCreatePayload("PRJ_RP_PHONE", PARK_ID, {
+      general: { manager_name: "Spoof Name", manager_phone: "0999000111" },
+    });
+    const created = await svcCall(
+      "recruitment_post_create",
+      [PM_LINKED_AUTH, PM_LINKED_APP, JSON.stringify(createPayload), "91000000-0000-4000-8000-000000000001"],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    assert.equal(created.post.general.manager_phone, "0911222333");
+    assert.equal(created.post.created_by_display_name, "Hồ sơ Nhân sự PM");
+
+    // 4. recruitment_post_update ignores spoofed manager_phone from client
+    const updatePayload = makeBriefContent({
+      general: { customer_name: "Khách hàng đã cập nhật", manager_phone: "0988777666" },
+    });
+    const updated = await svcCall(
+      "recruitment_post_update",
+      [
+        PM_LINKED_AUTH,
+        PM_LINKED_APP,
+        created.post.brief_id,
+        1,
+        JSON.stringify(updatePayload),
+        "91000000-0000-4000-8000-000000000002",
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(updated.changed, true);
+    assert.equal(updated.post.general.manager_phone, "0911222333");
+
+    // 5. Live sync: when organization_persons.phone changes to 0944555666, reads immediately project 0944555666
+    await svcCall(
+      "hrp_profile_update_fields_admin",
+      [PM_LINKED_AUTH, PM_LINKED_APP, PERSON_ID, 2, "0944555666", null, null, null, "", "rp-phone-set-2"],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    const ctxAfter = await svcCall("recruitment_post_get_context", [PM_LINKED_AUTH, PM_LINKED_APP], ["uuid", "uuid"]);
+    assert.equal(ctxAfter.actor_phone, "0944555666");
+
+    const fetched = await svcCall(
+      "recruitment_post_get",
+      [PM_LINKED_AUTH, PM_LINKED_APP, created.post.brief_id],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(fetched.post.general.manager_phone, "0944555666");
+
+    const listed = await svcCall(
+      "recruitment_post_list_with_facets",
+      [PM_LINKED_AUTH, PM_LINKED_APP, null, null, null, null, null, null, null, null, 10],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "date", "date", "text", "text", "integer"],
+    );
+    assert.equal(listed.items[0].general.manager_phone, "0944555666");
+
+    // Subsequent update persists synced phone into briefs table as well
+    const syncedUpdate = await svcCall(
+      "recruitment_post_update",
+      [
+        PM_LINKED_AUTH,
+        PM_LINKED_APP,
+        created.post.brief_id,
+        2,
+        JSON.stringify(updatePayload),
+        "91000000-0000-4000-8000-000000000003",
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(syncedUpdate.changed, true);
+    assert.equal(syncedUpdate.post.general.manager_phone, "0944555666");
+    const { rows: [briefRow] } = await client.query(
+      "select manager_phone from public.recruitment_project_briefs where brief_id = $1::uuid",
+      [created.post.brief_id],
+    );
+    assert.equal(briefRow.manager_phone, "0944555666");
+
+    // 6. Verify internal helper has 0 grants
+    const { rows: [aclRow] } = await client.query(
+      `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+              pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+              pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+              pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+         from pg_catalog.pg_proc p
+        where p.oid = 'public.recruitment_post__internal_actor_phone(uuid)'::pg_catalog.regprocedure`,
+    );
+    assert.deepEqual(aclRow, { pub_exec: false, anon_exec: false, auth_exec: false, svc_exec: false });
+  } finally {
+    await client?.end().catch(() => {});
+    if (started && pgCtl) {
+      spawnSync(pgCtl, ["-D", pgData, "-m", "immediate", "-w", "stop"], { stdio: "ignore" });
+    }
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 });

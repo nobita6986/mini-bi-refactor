@@ -269,7 +269,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
       [
         { id: "finance", label: "Công nợ đối tác", path: "/finance/vendors" },
         { id: "finance-reports", label: "Báo cáo công nợ", path: "/finance/reports" },
-        { id: "salary-advances", label: "Ứng lương", path: "/salary-advances" },
+        { id: "salary-advances", label: "Ứng lương NLĐ", path: "/salary-advances" },
       ],
     );
     for (const item of items) {

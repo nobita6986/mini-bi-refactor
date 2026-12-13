@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { AlertCircle, RefreshCw } from "lucide-react";
 
 import {
@@ -26,7 +27,6 @@ import {
   PartnerFinanceCard,
   ProfileBannerCard,
   RecruitOpsCard,
-  formatShortDate,
 } from "./home-cards-ops";
 import { OverviewModeSwitcher } from "./overview-mode-switcher";
 import { SmartQuickLaunch } from "./smart-quick-launch";
@@ -193,12 +193,11 @@ export function HomeWorkspace({
     );
   }
 
-  const urgentCardsCount = rankedCards.filter((c) => c.tier === "P0").length;
-  const degradedCardsCount = rankedCards.filter((c) => c.status === "degraded").length;
   const hasTwoColumnContent =
     columns.main.length > 0 && (columns.side.length > 0 || columns.quiet.length > 0);
   const parsedGeneratedAt = Date.parse(summary.generated_at);
   const referenceNowMs = Number.isFinite(parsedGeneratedAt) ? parsedGeneratedAt : undefined;
+  const profileBio = summary.profile_banner?.job_title?.trim() ?? "";
 
   const renderCard = (card: HomeRankedCard) => {
     switch (card.id) {
@@ -307,15 +306,26 @@ export function HomeWorkspace({
               </span>
             ) : null}
           </div>
-          <p className={styles.heroSub}>
-            Ngày {formatShortDate(summary.today_vn)} ·{" "}
-            {urgentCardsCount > 0
-              ? `${urgentCardsCount} nhóm việc ưu tiên cao cần xử lý ngay`
-              : "Các nhóm việc trong ngày đang ở trạng thái ổn định"}
-            {degradedCardsCount > 0
-              ? ` · ${degradedCardsCount} mục đang tạm gián đoạn`
-              : ""}
-          </p>
+          {profileBio ? (
+            <p className={styles.heroSub}>
+              <Link
+                href="/profile"
+                title="Nhấn để chỉnh sửa Bio cá nhân"
+                className="hover:underline"
+              >
+                {profileBio}
+              </Link>
+            </p>
+          ) : summary.profile_banner?.read_only === false ? (
+            <p className={styles.heroSub}>
+              <Link
+                href="/profile"
+                className="text-muted hover:text-foreground hover:underline"
+              >
+                + Thêm Bio cá nhân…
+              </Link>
+            </p>
+          ) : null}
         </div>
 
         <div className={styles.heroActions}>

@@ -1035,6 +1035,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
   it("Phase 4: renders RecruitmentPostForm (Create & Edit), 6-item pre-submit confirmation block, locked Project/KCN in Edit, OCC 409 reload-to-compare, ambiguous retry lock, and 403 read-only preservation", () => {
     const sampleContext = {
       can_create: true,
+      actor_phone: "0912345678",
       managed_projects: [
         { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
       ],
@@ -1178,7 +1179,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       'data-testid="recruitment-post-input-shift-details"',
     );
     const managerPhonePos = createHtml.indexOf(
-      'data-testid="recruitment-post-input-manager-phone"',
+      'data-testid="recruitment-post-readonly-manager-phone"',
     );
     const headcountPos = createHtml.indexOf(
       'data-testid="recruitment-post-input-headcount"',
@@ -1205,7 +1206,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       "expected_headcount must follow the 3-field shift & contact row",
     );
 
-    // Verify shift_details required marker & fieldErrors for laborTypeKeys, shiftDetails, managerPhone remain intact
+    // Verify shift_details required marker & fieldErrors for laborTypeKeys, shiftDetails remain intact (no manual managerPhone input/error)
     const validationCreateHtml = renderToStaticMarkup(
       createElement(RecruitmentPostForm, {
         mode: "create",
@@ -1220,7 +1221,6 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
           fieldErrors: {
             laborTypeKeys: "Vui lòng chọn ít nhất một Hình thức tuyển dụng.",
             shiftDetails: "Vui lòng nhập Chi tiết ca / giờ làm việc.",
-            managerPhone: "Vui lòng nhập Số điện thoại người phụ trách.",
           },
         },
       }),
@@ -1233,24 +1233,41 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       validationCreateHtml,
       /Vui lòng nhập Chi tiết ca \/ giờ làm việc\./,
     );
-    assert.match(
-      validationCreateHtml,
-      /Vui lòng nhập Số điện thoại người phụ trách\./,
-    );
 
     assert.doesNotMatch(
       createHtml,
       /data-testid="recruitment-post-input-manager-name"/,
     );
+    assert.doesNotMatch(
+      createHtml,
+      /data-testid="recruitment-post-input-manager-phone"/,
+    );
     assert.doesNotMatch(createHtml, /Người phụ trách dự án/);
     assert.doesNotMatch(createHtml, /Tên Client Cố Tình Gửi/);
     assert.match(
       createHtml,
-      /data-testid="recruitment-post-input-manager-phone"[^>]*value="0912345678"/,
+      /data-testid="recruitment-post-readonly-manager-phone"[\s\S]*0912345678[\s\S]*href="\/profile"[\s\S]*Đổi SĐT tại Hồ sơ[\s\S]*Lấy tự động từ Hồ sơ cá nhân/,
     );
-    assert.doesNotMatch(
-      createHtml,
-      /<input[^>]*data-testid="recruitment-post-input-manager-phone"[^>]*readOnly=""/,
+
+    // When context.actor_phone is null in create mode: renders amber prompt box + /profile link and disables submit button
+    const missingActorPhoneHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostForm, {
+        mode: "create",
+        actorDisplayName: "Trần Thị PM",
+        initialStateForTest: {
+          initialLoading: false,
+          context: { ...sampleContext, actor_phone: null },
+          draft: { ...createDraft, managerPhone: "" },
+        },
+      }),
+    );
+    assert.match(
+      missingActorPhoneHtml,
+      /data-testid="recruitment-post-readonly-manager-phone"[\s\S]*Bạn chưa cập nhật Số điện thoại trong Hồ sơ cá nhân[\s\S]*href="\/profile"[\s\S]*Cập nhật số điện thoại tại Hồ sơ cá nhân/,
+    );
+    assert.match(
+      missingActorPhoneHtml,
+      /<button[^>]*disabled=""[^>]*data-testid="recruitment-post-submit-button"/,
     );
     assert.match(
       createHtml,
@@ -1354,7 +1371,11 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     );
     assert.doesNotMatch(
       editStaleHtml,
-      /<input[^>]*data-testid="recruitment-post-input-manager-phone"[^>]*readOnly=""/,
+      /data-testid="recruitment-post-input-manager-phone"/,
+    );
+    assert.match(
+      editStaleHtml,
+      /data-testid="recruitment-post-readonly-manager-phone"[\s\S]*0912345678[\s\S]*Lấy tự động từ Hồ sơ nhân sự người phụ trách/,
     );
     assert.doesNotMatch(editStaleHtml, /Tên Giả Mạo Khi Sửa/);
     assert.doesNotMatch(editStaleHtml, /Lê Quản Trị BOD/);
@@ -2256,6 +2277,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
   it("renders 'Đăng lại' copy_from flow on RecruitmentPostForm only when actor still manages source project, fails closed on unmanaged project deep-link or context error, and redirects to /recruitment-posts?tab=mine with toast after create", () => {
     const sampleContext = {
       can_create: true,
+      actor_phone: "0912345678",
       managed_projects: [
         { project_id: "PROJ_ABC", display_name: "Dự án Điện tử ABC" },
         { project_id: "PROJ_XYZ", display_name: "Dự án Cơ khí XYZ" },
@@ -2331,9 +2353,11 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     );
 
     assert.equal(repostDraft.managerName, "Phạm Thị PM Hiện Tại");
+    assert.equal(repostDraft.managerPhone, "0912345678");
     assert.match(repostFormHtml, /data-testid="recruitment-post-repost-banner"/);
     assert.match(repostFormHtml, /Đang tạo tin mới từ một tin đã rút/);
-    assert.match(repostFormHtml, /0977888999/);
+    assert.match(repostFormHtml, /0912345678/);
+    assert.doesNotMatch(repostFormHtml, /0977888999/);
     assert.doesNotMatch(repostFormHtml, /old\.login/);
     assert.match(
       repostFormHtml,

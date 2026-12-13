@@ -315,11 +315,34 @@ describe("HRP Staff Profile Phase 2 — Contract, Repository & API Handlers", ()
     // Malformed field values & header/body idempotency mismatch
     assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, expected_version: 0 }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
     assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, phone: "123" }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
+    assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, phone: "----1234" }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
     assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, contact_email: "bad-email" }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
     assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, address: "a".repeat(401) }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
     assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, job_title: "j".repeat(121) }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
     assert.deepEqual(parsePatchHrpProfileBody({ ...baseValid, reason: "   " }, null), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
     assert.deepEqual(parsePatchHrpProfileBody(baseValid, "different-header-key"), { ok: false, code: "HRP_PROFILE_VALIDATION_ERROR" });
+
+    // Self-edit mode can omit or send blank reason when allowEmptyReason is true
+    const withoutReason = { ...baseValid };
+    delete withoutReason.reason;
+    const selfParsed = parsePatchHrpProfileBody(withoutReason, null, { allowEmptyReason: true });
+    assert.deepEqual(selfParsed, {
+      ok: true,
+      value: {
+        expected_version: 2,
+        phone: "0912345678",
+        contact_email: "user@hrpartner.vn",
+        address: "Ha Noi",
+        job_title: "Recruiter",
+        reason: "Tự cập nhật thông tin cá nhân",
+        idempotency_key: "k-1",
+      },
+    });
+    const selfBlankReason = parsePatchHrpProfileBody({ ...baseValid, reason: "   " }, null, { allowEmptyReason: true });
+    assert.equal(selfBlankReason.ok, true);
+    if (selfBlankReason.ok) {
+      assert.equal(selfBlankReason.value.reason, "Tự cập nhật thông tin cá nhân");
+    }
   });
 
   it("enforces feature gate, authority headers, external account 403, self-vs-admin GET, and zero PII in error bodies", async () => {
@@ -492,15 +515,48 @@ describe("HRP Staff Profile Phase 2 — Contract, Repository & API Handlers", ()
     assert.equal(badCt.status, 415);
     assert.deepEqual(await badCt.json(), { ok: false, code: "CONTENT_TYPE_INVALID" });
 
-    // Non-admin -> 403 FORBIDDEN
-    const nonAdmin = await patchHrpProfileFields(
+    // Non-admin self-edit passes through to DB RPC (with empty reason defaulted) and DB enforces FORBIDDEN for others
+    let capturedNonAdminArgs = null;
+    const selfCaptureRepo = createServiceHrpProfileRepository(async (_name, args) => {
+      capturedNonAdminArgs = args;
+      return {
+        data: {
+          replayed: false,
+          person_id: PERSON_ID,
+          version: 3,
+          phone: "0912345678",
+          contact_email: "staff@hrpartner.vn",
+          address: "Ha Noi",
+          job_title: "Bio moi",
+          updated_at: "2026-12-08T02:00:00.000000Z",
+          audit_event_id: AUDIT_EVENT_ID,
+        },
+        error: null,
+      };
+    });
+    const selfBodyWithoutReason = { ...validBody };
+    delete selfBodyWithoutReason.reason;
+    const nonAdminSelfOk = await patchHrpProfileFields(
+      makePatchRequest({ ...selfBodyWithoutReason, job_title: "Bio moi" }),
+      PERSON_ID,
+      "true",
+      { resolveSession: async () => makeActor({ isAdmin: false }), repository: selfCaptureRepo },
+    );
+    assert.equal(nonAdminSelfOk.status, 200);
+    assert.equal(capturedNonAdminArgs?.p_reason, "Tự cập nhật thông tin cá nhân");
+
+    const forbiddenRepo = createServiceHrpProfileRepository(async () => ({
+      data: null,
+      error: { code: "42501", message: "forbidden" },
+    }));
+    const nonAdminForbidden = await patchHrpProfileFields(
       makePatchRequest(validBody),
       PERSON_ID,
       "true",
-      { resolveSession: async () => makeActor({ isAdmin: false }), repository: okRepo },
+      { resolveSession: async () => makeActor({ isAdmin: false }), repository: forbiddenRepo },
     );
-    assert.equal(nonAdmin.status, 403);
-    assert.deepEqual(await nonAdmin.json(), { ok: false, code: "FORBIDDEN" });
+    assert.equal(nonAdminForbidden.status, 403);
+    assert.deepEqual(await nonAdminForbidden.json(), { ok: false, code: "FORBIDDEN" });
 
     // External account -> 403 EXTERNAL_ACCOUNT_FORBIDDEN
     const extPatch = await patchHrpProfileFields(

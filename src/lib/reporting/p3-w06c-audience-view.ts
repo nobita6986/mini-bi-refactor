@@ -90,8 +90,7 @@ export function resolveScopedDashboardView(
       scopeLabel,
       eyebrow: "Trưởng nhóm · Báo cáo nhóm",
       title: "Tổng quan nhóm " + scopeLabel,
-      description:
-        "Số người tuyển của (các) nhóm được cấp theo ngày, dự án, thành viên và loại hình làm việc. Chỉ trong phạm vi nhóm được cấp.",
+      description: "",
       scopeNote: "Đang xem dữ liệu trong phạm vi nhóm được cấp: " + scopeLabel + ".",
       emptyTitle: "Nhóm chưa có dữ liệu tuyển dụng",
       emptyDescription:

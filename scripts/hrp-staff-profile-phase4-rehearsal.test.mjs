@@ -864,7 +864,7 @@ describe("HRP Staff Profile Phase 4 — Audit CLI, Backfill Dry-Run/Apply, PG18 
     );
     assert.equal(selfProfileOld.profile_state, "LINKED");
     assert.equal(selfProfileOld.viewer_mode, "SELF");
-    assert.equal(selfProfileOld.can_edit_fields, false);
+    assert.equal(selfProfileOld.can_edit_fields, true);
     assert.equal(selfProfileOld.person.person_id, lifePersonId);
     assert.equal(selfProfileOld.employment_dates.org_joined_on, null);
     assert.equal(selfProfileOld.employment_dates.leave_work_start_date, null);
@@ -1164,7 +1164,26 @@ describe("HRP Staff Profile Phase 4 — Audit CLI, Backfill Dry-Run/Apply, PG18 
     assert.equal(nonAdminOther.ok, false);
     assert.equal(nonAdminOther.code, "PT403");
 
-    const nonAdminPatch = await tryServiceRpc(
+    const nonAdminCrossPatch = await tryServiceRpc(
+      "hrp_profile_update_fields_admin",
+      [
+        staffLeaveAcc.auth,
+        staffLeaveAcc.app,
+        lifePersonId,
+        1,
+        "0909999999",
+        null,
+        null,
+        null,
+        "Cross edit must be denied",
+        "p4-nonadmin-cross-patch-1",
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(nonAdminCrossPatch.ok, false);
+    assert.equal(nonAdminCrossPatch.code, "42501");
+
+    const nonAdminSelfPatch = await tryServiceRpc(
       "hrp_profile_update_fields_admin",
       [
         staffLeaveAcc.auth,
@@ -1175,13 +1194,13 @@ describe("HRP Staff Profile Phase 4 — Audit CLI, Backfill Dry-Run/Apply, PG18 
         null,
         null,
         null,
-        "Self edit must be denied",
-        "p4-nonadmin-patch-1",
+        "",
+        "p4-nonadmin-self-patch-1",
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
     );
-    assert.equal(nonAdminPatch.ok, false);
-    assert.equal(nonAdminPatch.code, "42501");
+    assert.equal(nonAdminSelfPatch.ok, true);
+    assert.equal(nonAdminSelfPatch.data.phone, "0909999999");
 
     for (const extAcc of [vendorPartner, ctvPartner, workerPortalAccounts[0]]) {
       const extMe = await tryServiceRpc(

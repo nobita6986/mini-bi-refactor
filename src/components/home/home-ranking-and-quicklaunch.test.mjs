@@ -560,10 +560,62 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
     );
     assert.ok(html.includes('data-testid="home-office-layout"'));
     assert.ok(html.includes("Chế độ chỉ đọc — liên hệ Quản trị viên để cập nhật"));
+    assert.ok(html.includes("Hồ sơ còn thiếu 2 mục (Số điện thoại, Bio)."));
     assert.ok(html.includes('href="/profile"'));
     assert.ok(html.includes("Xem hồ sơ"));
+    assert.ok(html.includes('title="Nhấn để chỉnh sửa Bio cá nhân"'));
+    assert.ok(html.includes("Chuyên viên"));
+    assert.equal(html.includes("Ngày 10/12/2026"), false);
     assert.equal(html.includes("Báo cáo chuyên sâu"), false);
     assertNoForbiddenStrings(html, "office-employee");
+
+    // Editable incomplete profile -> hides Chỉ đọc, shows Cập nhật hồ sơ + "+ Thêm Bio cá nhân…"
+    const editableIncomplete = makeBaseSummary({
+      profile_banner: {
+        profile_state: "LINKED",
+        read_only: false,
+        href: "/profile",
+        missing_fields: ["phone", "job_title"],
+        missing_count: 2,
+        is_complete: false,
+        person_id: "33333333-3333-4333-8333-333333333333",
+        employee_code: "hrp-2026-000101",
+        job_title: null,
+      },
+    });
+    const editableHtml = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: editableIncomplete }),
+    );
+    assert.ok(editableHtml.includes('data-testid="home-card-profile-banner"'));
+    assert.ok(
+      editableHtml.includes(
+        "Hồ sơ còn thiếu 2 mục (Số điện thoại, Bio). Cập nhật để hoàn tất hồ sơ cá nhân.",
+      ),
+    );
+    assert.ok(editableHtml.includes("Cập nhật hồ sơ"));
+    assert.ok(editableHtml.includes("+ Thêm Bio cá nhân…"));
+    assert.equal(editableHtml.includes("Chỉ đọc"), false);
+
+    // Complete profile -> ProfileBannerCard auto-hides, Bio shown in heroSub
+    const completeProfile = makeBaseSummary({
+      profile_banner: {
+        profile_state: "LINKED",
+        read_only: false,
+        href: "/profile",
+        missing_fields: [],
+        missing_count: 0,
+        is_complete: true,
+        person_id: "33333333-3333-4333-8333-333333333333",
+        employee_code: "hrp-2026-000101",
+        job_title: "Tổng tư lệnh hạm đội diệt mồi",
+      },
+    });
+    const completeHtml = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: completeProfile }),
+    );
+    assert.equal(completeHtml.includes('data-testid="home-card-profile-banner"'), false);
+    assert.ok(completeHtml.includes("Tổng tư lệnh hạm đội diệt mồi"));
+    assert.ok(completeHtml.includes('title="Nhấn để chỉnh sửa Bio cá nhân"'));
   });
 
   it("enforces CRM_AGENT MINE-only Card 1 with protection & stop_care_proposed badges and zero pool", () => {

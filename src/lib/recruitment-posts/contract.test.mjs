@@ -214,6 +214,10 @@ test("error code catalog and HTTP status mapping do not include ACTIVE_PAIR_EXIS
     409,
   );
   assert.equal(
+    recruitmentPostHttpStatusForError("RECRUITMENT_POST_ACTOR_PHONE_REQUIRED"),
+    400,
+  );
+  assert.equal(
     recruitmentPostHttpStatusForError("RECRUITMENT_POST_UNAVAILABLE"),
     503,
   );
@@ -253,16 +257,17 @@ test("parseCreateRecruitmentPostBody accepts nested content and flat sections, n
   });
   assert.equal(flat.ok, true);
 
-  // Server actorDisplayName override replaces client manager_name in both content and rpc_payload
+  // Server actorDisplayName + actorPhone overrides replace client manager_name & manager_phone (even when client sends "")
   const clientSpoofedContent = makeValidContentInput();
   clientSpoofedContent.general.manager_name = "Client Spoofed Manager";
+  clientSpoofedContent.general.manager_phone = "";
   const overridden = parseCreateRecruitmentPostBody(
     {
       project_id: "PROJ_A",
       industrial_park_id: PARK_ID,
       content: clientSpoofedContent,
     },
-    { actorDisplayName: "  Trần Văn PM Server  " },
+    { actorDisplayName: "  Trần Văn PM Server  ", actorPhone: " 0901234567 " },
   );
   assert.equal(overridden.ok, true);
   if (overridden.ok) {
@@ -274,9 +279,32 @@ test("parseCreateRecruitmentPostBody accepts nested content and flat sections, n
       overridden.value.rpc_payload.general.manager_name,
       "Trần Văn PM Server",
     );
+    assert.equal(
+      overridden.value.content.general.manager_phone,
+      "0901234567",
+    );
+    assert.equal(
+      overridden.value.rpc_payload.general.manager_phone,
+      "0901234567",
+    );
   }
 
-  // Server managerNameOverride on update replaces tampered client manager_name while keeping expected_version
+  // Control characters in client general.manager_phone are still rejected even with actorPhone override
+  const controlCharPhoneContent = makeValidContentInput();
+  controlCharPhoneContent.general.manager_phone = "0901\u0000";
+  assert.deepEqual(
+    parseCreateRecruitmentPostBody(
+      {
+        project_id: "PROJ_A",
+        industrial_park_id: PARK_ID,
+        content: controlCharPhoneContent,
+      },
+      { actorDisplayName: "Trần Văn PM Server", actorPhone: "0901234567" },
+    ),
+    { ok: false, code: "RECRUITMENT_POST_CONTENT_INVALID" },
+  );
+
+  // Server managerNameOverride & managerPhoneOverride on update replace tampered/empty client fields while keeping expected_version
   const updateTamperedContent = makeValidContentInput();
   updateTamperedContent.general.manager_name = "Tên Giả Mạo Khi Sửa";
   updateTamperedContent.general.manager_phone = "0988777666";
@@ -285,7 +313,10 @@ test("parseCreateRecruitmentPostBody accepts nested content and flat sections, n
       expected_version: 3,
       content: updateTamperedContent,
     },
-    { managerNameOverride: "  Nguyễn Văn Quản Lý Gốc  " },
+    {
+      managerNameOverride: "  Nguyễn Văn Quản Lý Gốc  ",
+      managerPhoneOverride: "  0912345678  ",
+    },
   );
   assert.equal(overriddenUpdate.ok, true);
   if (overriddenUpdate.ok) {
@@ -299,8 +330,12 @@ test("parseCreateRecruitmentPostBody accepts nested content and flat sections, n
       "Nguyễn Văn Quản Lý Gốc",
     );
     assert.equal(
+      overriddenUpdate.value.content.general.manager_phone,
+      "0912345678",
+    );
+    assert.equal(
       overriddenUpdate.value.rpc_payload.general.manager_phone,
-      "0988777666",
+      "0912345678",
     );
   }
 });
@@ -626,7 +661,7 @@ test("parseListMyRecruitmentPostsQuery accepts only cursor, snapshot_token, and 
 });
 
 test("fail-closed projections accept valid shapes and reject extra or missing keys", () => {
-  const ctx = projectRecruitmentPostContext({
+  const legacyCtxPayload = {
     can_create: true,
     managed_projects: [{ project_id: "PROJ_A", display_name: "Dự án A" }],
     filter_projects: [{ project_id: "PROJ_A", display_name: "Dự án A" }],
@@ -654,8 +689,47 @@ test("fail-closed projections accept valid shapes and reject extra or missing ke
         active: true,
       },
     ],
-  });
+  };
+  const ctx = projectRecruitmentPostContext(legacyCtxPayload);
   assert.ok(ctx !== null);
+  assert.equal(ctx.actor_phone, null);
+
+  const ctxWithPhone = projectRecruitmentPostContext({
+    ...legacyCtxPayload,
+    actor_phone: " 0912345678 ",
+  });
+  assert.ok(ctxWithPhone !== null);
+  assert.equal(ctxWithPhone.actor_phone, "0912345678");
+
+  const ctxWithNullPhone = projectRecruitmentPostContext({
+    ...legacyCtxPayload,
+    actor_phone: null,
+  });
+  assert.ok(ctxWithNullPhone !== null);
+  assert.equal(ctxWithNullPhone.actor_phone, null);
+
+  assert.equal(
+    projectRecruitmentPostContext({
+      ...legacyCtxPayload,
+      actor_phone: 912345678,
+    }),
+    null,
+  );
+  assert.equal(
+    projectRecruitmentPostContext({
+      ...legacyCtxPayload,
+      actor_phone: "0912\u0000",
+    }),
+    null,
+  );
+  assert.equal(
+    projectRecruitmentPostContext({
+      ...legacyCtxPayload,
+      actor_phone: "0912345678",
+      extra_field: true,
+    }),
+    null,
+  );
 
   // Missing `active` on labor_types must fail closed
   assert.equal(

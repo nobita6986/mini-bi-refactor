@@ -53,7 +53,7 @@ const PROFILE_FIELD_LABELS: Readonly<Record<string, string>> = {
   phone: "Số điện thoại",
   contact_email: "Email liên hệ",
   address: "Địa chỉ",
-  job_title: "Chức danh",
+  job_title: "Bio",
   joined_on: "Ngày vào làm",
   leave_official_effective_date: "Ngày chính thức",
   date_of_birth: "Ngày sinh",
@@ -214,16 +214,17 @@ export function HomeDegradedCard({
 }
 
 /* ============================================================================
- * Card 0: profile_banner (Read-Only Personal Profile Reminder)
+ * Card 0: profile_banner (Personal Profile Reminder — auto-hidden when complete)
  * ========================================================================== */
 export function ProfileBannerCard({
   banner,
 }: {
   banner: HomeProfileBanner | null;
 }) {
-  if (!banner) return null;
+  if (!banner || banner.is_complete) return null;
 
   const isUnlinked = banner.profile_state === "UNLINKED_ACCOUNT";
+  const isReadOnly = banner.read_only;
   const missingLabels = banner.missing_fields.map(formatProfileFieldName);
 
   return (
@@ -244,24 +245,33 @@ export function ProfileBannerCard({
             {banner.employee_code ? (
               <StatusBadge tone="neutral">{banner.employee_code}</StatusBadge>
             ) : null}
-            {banner.job_title ? (
-              <StatusBadge tone="primary">{banner.job_title}</StatusBadge>
+            {isReadOnly ? (
+              <StatusBadge tone="info">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                <span>Chỉ đọc</span>
+              </StatusBadge>
             ) : null}
-            <StatusBadge tone="info">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              <span>Chỉ đọc</span>
-            </StatusBadge>
           </div>
 
           <p className="text-xs leading-relaxed text-muted">
-            {isUnlinked
-              ? "Tài khoản chưa liên kết hồ sơ nhân sự. "
-              : banner.missing_count > 0
-                ? `Hồ sơ còn thiếu ${banner.missing_count} mục (${missingLabels.slice(0, 4).join(", ")}${missingLabels.length > 4 ? "…" : ""}). `
-                : "Hồ sơ nhân sự đã đầy đủ thông tin cơ bản. "}
-            <span className="font-medium text-foreground">
-              Chế độ chỉ đọc — liên hệ Quản trị viên để cập nhật
-            </span>
+            {isReadOnly ? (
+              <>
+                {isUnlinked
+                  ? "Tài khoản chưa liên kết hồ sơ nhân sự. "
+                  : banner.missing_count > 0
+                    ? `Hồ sơ còn thiếu ${banner.missing_count} mục (${missingLabels.slice(0, 4).join(", ")}${missingLabels.length > 4 ? "…" : ""}). `
+                    : "Hồ sơ nhân sự cần kiểm tra lại thông tin. "}
+                <span className="font-medium text-foreground">
+                  Chế độ chỉ đọc — liên hệ Quản trị viên để cập nhật
+                </span>
+              </>
+            ) : isUnlinked ? (
+              "Tài khoản chưa liên kết hồ sơ nhân sự."
+            ) : banner.missing_count > 0 ? (
+              `Hồ sơ còn thiếu ${banner.missing_count} mục (${missingLabels.slice(0, 4).join(", ")}${missingLabels.length > 4 ? "…" : ""}). Cập nhật để hoàn tất hồ sơ cá nhân.`
+            ) : (
+              "Cập nhật để hoàn tất hồ sơ cá nhân."
+            )}
           </p>
         </div>
       </div>
@@ -273,7 +283,7 @@ export function ProfileBannerCard({
           data-testid="profile-banner-link"
           className={buttonClasses({ variant: "secondary", size: "sm" })}
         >
-          <span>Xem hồ sơ</span>
+          <span>{isReadOnly ? "Xem hồ sơ" : "Cập nhật hồ sơ"}</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>

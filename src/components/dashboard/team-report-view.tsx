@@ -140,7 +140,7 @@ export function TeamReportView({
         <div className="min-w-0 flex-1">
           <p className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-xs font-medium uppercase tracking-wider text-primary">{view.eyebrow}</p>
           <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-[var(--navy)] sm:text-2xl">{view.title}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted">{view.description}</p>
+          {view.description ? <p className="mt-1 max-w-2xl text-sm text-muted">{view.description}</p> : null}
           {generatedAt ? (
             <p className="mt-1.5 text-xs text-muted">
               Báo cáo tạo lúc: <time className="font-mono text-[var(--navy)]">{formatTimestamp(generatedAt)}</time>

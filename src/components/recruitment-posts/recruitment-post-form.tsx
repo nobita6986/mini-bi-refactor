@@ -309,6 +309,14 @@ export function RecruitmentPostForm({
   const ambiguousRetryLocked =
     pendingIntent !== null && ambiguousLockMessage !== null;
   const permissionRevokedReadOnly = writePermissionRevokedMessage !== null;
+  const actorPhone =
+    typeof context?.actor_phone === "string" &&
+    context.actor_phone.trim().length > 0
+      ? context.actor_phone.trim()
+      : null;
+  const missingActorPhoneForCreate = mode === "create" && !actorPhone;
+  const editManagerPhone =
+    loadedPost?.general.manager_phone?.trim() || draft.managerPhone.trim();
   const formLocked =
     submitting ||
     reloadingLatest ||
@@ -681,6 +689,7 @@ export function RecruitmentPostForm({
       const built = validateAndBuildRecruitmentPostWritePayload(draft, {
         actorDisplayName,
         context,
+        loadedPost,
       });
       if (!built.ok) {
         setFieldErrors(built.fieldErrors);
@@ -840,8 +849,10 @@ export function RecruitmentPostForm({
         managedProjects,
         industrialParks: context?.industrial_parks ?? [],
         provinces: context?.provinces ?? [],
+        context,
+        loadedPost,
       }),
-    [context, draft, managedProjects],
+    [context, draft, loadedPost, managedProjects],
   );
 
   const repostCompatibility = useMemo(
@@ -1861,37 +1872,65 @@ export function RecruitmentPostForm({
                 ) : null}
               </div>
 
-              {/* Số điện thoại người phụ trách */}
+              {/* Số điện thoại người phụ trách (chỉ đọc từ Hồ sơ cá nhân / Hồ sơ nhân sự) */}
               <div className="space-y-1.5">
-                <label
-                  htmlFor="recruitment-post-field-manager-phone"
+                <span
+                  id="recruitment-post-field-manager-phone-label"
                   className="block text-sm font-medium text-foreground"
                 >
                   Số điện thoại người phụ trách{" "}
                   <span className="text-danger">*</span>
-                </label>
-                <input
+                </span>
+                <div
                   id="recruitment-post-field-manager-phone"
-                  type="tel"
-                  data-testid="recruitment-post-input-manager-phone"
-                  readOnly={permissionRevokedReadOnly}
-                  disabled={formLocked && !permissionRevokedReadOnly}
-                  value={draft.managerPhone}
-                  onChange={(event) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      managerPhone: event.target.value,
-                    }))
-                  }
-                  aria-invalid={Boolean(fieldErrors.managerPhone)}
-                  placeholder="Ví dụ: 0912345678"
-                  className={NUMBER_INPUT_CLASS}
-                />
-                {fieldErrors.managerPhone ? (
-                  <p className="text-xs text-danger">
-                    {fieldErrors.managerPhone}
-                  </p>
-                ) : null}
+                  aria-labelledby="recruitment-post-field-manager-phone-label"
+                  data-testid="recruitment-post-readonly-manager-phone"
+                >
+                  {mode === "edit" ? (
+                    <div className="space-y-1.5">
+                      <div className="flex h-11 w-full items-center rounded-lg border border-border bg-surface-muted/50 px-3 text-sm font-mono tabular-nums text-foreground">
+                        {editManagerPhone || "Chưa cung cấp"}
+                      </div>
+                      <p className="text-xs text-muted">
+                        Lấy tự động từ Hồ sơ nhân sự người phụ trách
+                      </p>
+                    </div>
+                  ) : actorPhone ? (
+                    <div className="space-y-1.5">
+                      <div className="flex h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/50 px-3 text-sm text-foreground">
+                        <span className="font-mono tabular-nums font-medium">
+                          {actorPhone}
+                        </span>
+                        <Link
+                          href="/profile"
+                          className="shrink-0 text-xs font-medium text-primary hover:underline"
+                        >
+                          Đổi SĐT tại Hồ sơ
+                        </Link>
+                      </div>
+                      <p className="text-xs text-muted">
+                        Lấy tự động từ Hồ sơ cá nhân
+                      </p>
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      data-testid="recruitment-post-missing-actor-phone-alert"
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100 space-y-1.5"
+                    >
+                      <p className="font-medium">
+                        Bạn chưa cập nhật Số điện thoại trong Hồ sơ cá nhân
+                      </p>
+                      <Link
+                        href="/profile"
+                        data-testid="recruitment-post-missing-actor-phone-link"
+                        className="inline-flex items-center font-semibold text-amber-950 underline hover:opacity-80 dark:text-amber-50"
+                      >
+                        Cập nhật số điện thoại tại Hồ sơ cá nhân →
+                      </Link>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -3356,7 +3395,7 @@ export function RecruitmentPostForm({
               variant="primary"
               size="md"
               data-testid="recruitment-post-submit-button"
-              disabled={formLocked}
+              disabled={formLocked || missingActorPhoneForCreate}
             >
               {submitting
                 ? "Đang gửi dữ liệu…"

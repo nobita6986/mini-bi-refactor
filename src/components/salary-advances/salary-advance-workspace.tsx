@@ -1842,7 +1842,7 @@ export function SalaryAdvanceWorkspace() {
     return (
       <PageShell>
         <PageHeader
-          title="Ứng lương"
+          title="Ứng lương NLĐ"
           description="Đang tải thông tin phân quyền và dự án..."
         />
         <Card>
@@ -1858,7 +1858,7 @@ export function SalaryAdvanceWorkspace() {
     return (
       <PageShell>
         <PageHeader
-          title="Ứng lương"
+          title="Ứng lương NLĐ"
           description="Trao đổi, phê duyệt nội bộ và đối chiếu ảnh NLĐ nhận tiền mặt"
         />
         <ErrorState
@@ -1881,7 +1881,7 @@ export function SalaryAdvanceWorkspace() {
     return (
       <PageShell>
         <PageHeader
-          title="Ứng lương"
+          title="Ứng lương NLĐ"
           description="Trao đổi, phê duyệt nội bộ và đối chiếu ảnh NLĐ nhận tiền mặt"
         />
         <div data-testid="salary-advance-access-denied">
@@ -1899,7 +1899,7 @@ export function SalaryAdvanceWorkspace() {
   return (
     <PageShell>
       <PageHeader
-        title="Ứng lương"
+        title="Ứng lương NLĐ"
         description="Luồng trao đổi, phê duyệt đề nghị ứng lương và đối chiếu ảnh NLĐ nhận tiền mặt giữa QLDA và Kế toán dự án"
         actions={
           <div

@@ -756,6 +756,7 @@ describe("HRP Staff Profile Phase 1 — Schema, External Isolation & OCC Guard (
       ["blank idem key", [personId, 1, "0912345678", null, null, null, "Valid reason", "   "]],
       ["idem key too long", [personId, 1, "0912345678", null, null, null, "Valid reason", "k".repeat(129)]],
       ["version < 1", [personId, 0, "0912345678", null, null, null, "Valid reason", "val-13"]],
+      ["no-digit phone", [personId, 1, "--------", null, null, null, "Bad phone", "val-14"]],
     ];
     for (const [label, tailArgs] of badCases) {
       const res = await tryServiceRpc(
@@ -940,5 +941,138 @@ describe("HRP Staff Profile Phase 1 — Schema, External Isolation & OCC Guard (
     assert.equal(r2.version, 5);
     assert.equal(r1.audit_event_id, r2.audit_event_id);
     assert.deepEqual([r1.replayed, r2.replayed].sort(), [false, true]);
+  });
+
+  it("(d) non-admin ACTIVE linked user can self-edit all 4 fields with default reason, while INACTIVE/unlinked/cross-person are blocked with 42501 before PT404", async () => {
+    const otherCreated = await createPerson({
+      code: "EMP-OTHER-P1",
+      fullName: "Other Target Staff",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    const otherPersonId = otherCreated.person.person_id;
+
+    // 1. Unlinked internal non-admin is rejected with 42501 even for nonexistent personId (before PT404)
+    for (const [label, targetId] of [
+      ["unlinked-other", otherPersonId],
+      ["unlinked-nonexistent", nextUuid()],
+    ]) {
+      const denied = await tryServiceRpc(
+        "hrp_profile_update_fields_admin",
+        [
+          internalUnlinked.auth,
+          internalUnlinked.app,
+          targetId,
+          1,
+          "0912345678",
+          null,
+          null,
+          null,
+          "",
+          `unlinked-${label}`,
+        ],
+        ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+      );
+      assert.equal(denied.ok, false, `${label} must be denied`);
+      assert.equal(denied.code, "42501");
+      assert.match(denied.message, /FORBIDDEN/);
+    }
+
+    // 2. Link NON_ADMIN to an ACTIVE person
+    const selfCreated = await createPerson({
+      code: "EMP-SELF-P1",
+      fullName: "Self Editable Staff",
+      deptId: deptByKey.RECRUITMENT,
+      accountRef: NON_ADMIN.app,
+      expectedAccountVersion: 1,
+    });
+    const selfPersonId = selfCreated.person.person_id;
+
+    // Cross-person and nonexistent person attempts by linked non-admin fail with 42501 BEFORE PT404
+    for (const [label, targetId] of [
+      ["cross-person", otherPersonId],
+      ["nonexistent", nextUuid()],
+    ]) {
+      const denied = await tryServiceRpc(
+        "hrp_profile_update_fields_admin",
+        [NON_ADMIN.auth, NON_ADMIN.app, targetId, 1, "0912345678", null, null, null, "", `self-${label}`],
+        ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+      );
+      assert.equal(denied.ok, false, `${label} must be denied`);
+      assert.equal(denied.code, "42501");
+      assert.match(denied.message, /FORBIDDEN/);
+    }
+
+    // 3. Non-admin ACTIVE self-edit updates all 4 fields with blank reason -> default reason recorded
+    const selfEditKey = "hrp-p1-self-edit-001";
+    const selfRes = await serviceRpc(
+      "hrp_profile_update_fields_admin",
+      [
+        NON_ADMIN.auth,
+        NON_ADMIN.app,
+        selfPersonId,
+        1,
+        "  0987654321  ",
+        "  self.nonadmin@hrpartner.vn  ",
+        "  456 Nguyen Trai, Ha Noi  ",
+        "  Chuyen vien tuyen dung  ",
+        "   ",
+        selfEditKey,
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(selfRes.replayed, false);
+    assert.equal(selfRes.version, 2);
+    assert.equal(selfRes.phone, "0987654321");
+    assert.equal(selfRes.contact_email, "self.nonadmin@hrpartner.vn");
+    assert.equal(selfRes.address, "456 Nguyen Trai, Ha Noi");
+    assert.equal(selfRes.job_title, "Chuyen vien tuyen dung");
+
+    const { rows: [selfAudit] } = await setup.query(
+      `select action, actor_user_id::text, target_person_id::text, reason
+         from public.organization_department_audit_events
+        where audit_event_id = $1::uuid`,
+      [selfRes.audit_event_id],
+    );
+    assert.equal(selfAudit.action, "PERSON_UPDATED");
+    assert.equal(selfAudit.actor_user_id, NON_ADMIN.app);
+    assert.equal(selfAudit.target_person_id, selfPersonId);
+    assert.equal(selfAudit.reason, "Tự cập nhật thông tin cá nhân");
+
+    // Idempotent replay with null reason matches default reason fingerprint
+    const selfReplay = await serviceRpc(
+      "hrp_profile_update_fields_admin",
+      [
+        NON_ADMIN.auth,
+        NON_ADMIN.app,
+        selfPersonId,
+        1,
+        "0987654321",
+        "self.nonadmin@hrpartner.vn",
+        "456 Nguyen Trai, Ha Noi",
+        "Chuyen vien tuyen dung",
+        null,
+        selfEditKey,
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(selfReplay.replayed, true);
+    assert.equal(selfReplay.audit_event_id, selfRes.audit_event_id);
+
+    // 4. Deactivate person -> self-edit blocked with 42501 FORBIDDEN
+    const deactSelfKey = nextUuid();
+    await serviceRpc(
+      "org_department_update_person_admin",
+      [OWNER.auth, OWNER.app, selfPersonId, 2, "EMP-SELF-P1", "Self Editable Staff", "2026-01-15", "INACTIVE", "Offboarded", deactSelfKey, sha256(`deact:${deactSelfKey}`)],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "date", "text", "text", "uuid", "text"],
+    );
+
+    const inactiveSelfRes = await tryServiceRpc(
+      "hrp_profile_update_fields_admin",
+      [NON_ADMIN.auth, NON_ADMIN.app, selfPersonId, 3, "0987654321", null, null, null, "", "self-inactive-1"],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(inactiveSelfRes.ok, false);
+    assert.equal(inactiveSelfRes.code, "42501");
+    assert.match(inactiveSelfRes.message, /FORBIDDEN/);
   });
 });
