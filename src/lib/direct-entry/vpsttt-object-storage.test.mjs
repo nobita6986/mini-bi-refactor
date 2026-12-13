@@ -1094,15 +1094,19 @@ test("full upload -> staging -> finalize -> reopen lifecycle across Direct Entry
       assert.equal(srv.objects.has(`production/final/${docMeta.storage_key}`), true);
 
       if (c.type === "WORKER_PORTRAIT") {
-        // Portrait is sanitized (EXIF stripped) and blocked on generic download, allowed on preview.
-        const dlDenied = await downloadDirectEntryDocument(
+        // Portrait is sanitized (EXIF stripped) and served inline via same-origin preview on both /download and /preview (never presigned).
+        const dlInline = await downloadDirectEntryDocument(
           new Request(`${APP_ORIGIN}/x`),
           entryId,
           reserved.document_id,
           "true",
           { resolveSession, repository: repo.repository, storage: docStorage },
         );
-        assert.equal(dlDenied.status, 404);
+        assert.equal(dlInline.status, 200);
+        assert.equal(dlInline.headers.get("location"), null);
+        assert.equal(dlInline.headers.get("content-disposition"), "inline");
+        const dlStreamed = new Uint8Array(await dlInline.arrayBuffer());
+        assert.equal(Buffer.from(dlStreamed).toString("latin1").includes("private-exif-marker"), false);
 
         const prevRes = await previewWorkerPortraitDocument(
           new Request(`${APP_ORIGIN}/x`),

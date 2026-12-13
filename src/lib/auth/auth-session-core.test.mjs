@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  BI_PARTNER_LOGIN_MOVED_MESSAGE,
   createAuthLoginResponse,
   createAuthLogoutResponse,
   createAuthSessionResponse,
@@ -1374,17 +1375,24 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
       },
     );
     assert.equal(biDeniedModeRes.status, 403, payload.login_mode);
-    assert.equal((await biDeniedModeRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH", payload.login_mode);
+    const biDeniedModeBody = await biDeniedModeRes.json();
+    assert.equal(biDeniedModeBody.code, "AUTH_LOGIN_MODE_MISMATCH", payload.login_mode);
+    assert.equal(
+      biDeniedModeBody.message,
+      payload.login_mode === "partner" ? BI_PARTNER_LOGIN_MOVED_MESSAGE : undefined,
+      payload.login_mode,
+    );
   }
   assert.equal(biPreAuthCalls, 0);
 
-  for (const [label, blockedActor] of [
-    ["worker", workerActor],
-    ["partner", partnerActor],
+  for (const [label, blockedActor, loginPayload] of [
+    ["worker", workerActor, { email: "user@example.com", password: "secret", login_mode: "hrp" }],
+    ["partner-explicit-hrp", partnerActor, { email: "user@example.com", password: "secret", login_mode: "hrp" }],
+    ["partner-default-mode", partnerActor, { email: "vnd_alpha", password: "secret" }],
   ]) {
     let biActorSignOuts = 0;
     const biBlockedActorRes = await createAuthLoginResponse(
-      request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+      request("/api/auth/login", loginPayload),
       {
         ...baseDependencies(),
         hostScope: "bi",
@@ -1401,7 +1409,13 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
       },
     );
     assert.equal(biBlockedActorRes.status, 403, label);
-    assert.equal((await biBlockedActorRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH", label);
+    const biBlockedBody = await biBlockedActorRes.json();
+    assert.equal(biBlockedBody.code, "AUTH_LOGIN_MODE_MISMATCH", label);
+    assert.equal(
+      biBlockedBody.message,
+      label.startsWith("partner") ? BI_PARTNER_LOGIN_MOVED_MESSAGE : undefined,
+      label,
+    );
     assert.equal(biActorSignOuts, 1, label);
   }
 

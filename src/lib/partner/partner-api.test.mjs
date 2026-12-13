@@ -4,7 +4,6 @@
  * Pure ESM (`node --conditions=react-server --test src/lib/partner/partner-api.test.mjs`).
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
@@ -51,6 +50,10 @@ import {
   handleGetPartnerWorkers,
   handlePatchPartnerProfile,
 } from "./api.ts";
+import {
+  parsePartnerProfilePatchBody,
+  projectPartnerProfile,
+} from "./contract.ts";
 import { PARTNER_INITIAL_PASSWORD } from "./provisioning.ts";
 
 const UUID_ADMIN_AUTH = "11111111-1111-4111-8111-111111111111";
@@ -2823,4 +2826,107 @@ test("vendor portal filter cards enforce explicit mobile single-column track and
     /className="flex min-w-0 max-w-full flex-col gap-1"/,
     "FinancePeriodFilterControls field wrappers should include min-w-0 max-w-full",
   );
+});
+
+test("partner profile sanitizes literal 'null' strings on PATCH & GET and exposes partner_code alias", async () => {
+  for (const nullToken of ["null", "NULL", "  Null  "]) {
+    const parsed = parsePartnerProfilePatchBody({
+      display_name: "Vendor Alpha",
+      address: nullToken,
+      phone: nullToken,
+      expected_version: 2,
+      idempotency_key: "idem-null-norm",
+    });
+    assert.equal(parsed.ok, true, nullToken);
+    if (parsed.ok) {
+      assert.equal(parsed.value.address, null, nullToken);
+      assert.equal(parsed.value.phone, null, nullToken);
+    }
+  }
+
+  let capturedUpdateInput = null;
+  const deps = {
+    resolveSession: async () => ({
+      actor: { ok: true, actor: makeVendorActor() },
+      response_headers: {},
+    }),
+    repository: makeStubRepo({
+      getProfile: async () => ({
+        ok: true,
+        data: {
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          partner_id: "V1",
+          code: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          display_name: "Vendor One",
+          address: " null ",
+          phone: "NULL",
+          active: true,
+          version: 1,
+          account_state: "ACTIVE",
+          must_change_password: false,
+          activated_at: "2026-11-28T00:00:00Z",
+          password_changed_at: "2026-11-28T01:00:00Z",
+        },
+      }),
+      updateProfile: async (input) => {
+        capturedUpdateInput = input;
+        return {
+          ok: true,
+          data: {
+            partner_account_id: UUID_VENDOR_PA,
+            partner_kind: "VENDOR",
+            partner_id: "V1",
+            code: "V1",
+            canonical_code: "v1",
+            username: "v1",
+            display_name: input.display_name,
+            address: input.address,
+            phone: input.phone,
+            active: true,
+            version: input.expected_version + 1,
+            account_state: "ACTIVE",
+            must_change_password: false,
+            activated_at: "2026-11-28T00:00:00Z",
+            password_changed_at: "2026-11-28T01:00:00Z",
+          },
+        };
+      },
+    }),
+  };
+
+  const getRes = await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", deps);
+  assert.equal(getRes.status, 200);
+  const getBody = await getRes.json();
+  assert.equal(getBody.profile.code, "V1");
+  assert.equal(getBody.profile.partner_code, "V1");
+  assert.equal(getBody.profile.address, null);
+  assert.equal(getBody.profile.phone, null);
+  const projectedGet = projectPartnerProfile(getBody.profile);
+  assert.ok(projectedGet);
+  assert.equal(projectedGet.partner_code, "V1");
+  assert.equal(projectedGet.address, null);
+  assert.equal(projectedGet.phone, null);
+
+  const patchRes = await handlePatchPartnerProfile(
+    jsonReq("/api/partner/profile", "PATCH", {
+      display_name: "Vendor One Updated",
+      address: "null",
+      phone: " NULL ",
+      expected_version: 1,
+      idempotency_key: "idem-patch-null",
+    }),
+    "true",
+    deps,
+  );
+  assert.equal(patchRes.status, 200);
+  assert.equal(capturedUpdateInput.address, null);
+  assert.equal(capturedUpdateInput.phone, null);
+  const patchBody = await patchRes.json();
+  assert.equal(patchBody.profile.code, "V1");
+  assert.equal(patchBody.profile.partner_code, "V1");
+  assert.equal(patchBody.profile.address, null);
+  assert.equal(patchBody.profile.phone, null);
 });

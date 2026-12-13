@@ -1934,10 +1934,10 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     assert.equal(crmLookupClosed.profile.phone, "09****2333");
     assert.equal(crmLookupClosed.profile.phone_masked, true);
 
-    // 7b. Out-of-scope intake edit: reject '*', preserve real phone when omitted, update real phone when entered, keep revision history
+    // 7b. Out-of-scope intake edit: reject invalid non-masked phone, preserve real phone when masked '***' or omitted, update real phone when valid full phone entered, keep revision history
     await expectRpcError(
       "worker_identity_update_profile_intake",
-      [PM_B.auth, PM_B.app, wMask.workerId, 1, JSON.stringify({ phone: "03****2856" }), nextKey("hf1_star_err")],
+      [PM_B.auth, PM_B.app, wMask.workerId, 1, JSON.stringify({ phone: "abc12345" }), nextKey("hf1_invalid_phone_err")],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
       "22023",
       /WORKER_PHONE_INVALID/,
@@ -1945,7 +1945,14 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
 
     const updNameOnly = await serviceRpc(
       "worker_identity_update_profile_intake",
-      [PM_B.auth, PM_B.app, wMask.workerId, 1, JSON.stringify({ display_name: "Dương Trung Thành Mới" }), nextKey("hf1_upd_name")],
+      [
+        PM_B.auth,
+        PM_B.app,
+        wMask.workerId,
+        1,
+        JSON.stringify({ display_name: "Dương Trung Thành Mới", phone: "03****2856" }),
+        nextKey("hf1_upd_name"),
+      ],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
     );
     assert.equal(updNameOnly.version, 2);
@@ -1955,7 +1962,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     const {
       rows: [wpPreserved],
     } = await setup.query(`select phone from public.worker_profiles where worker_id = $1::uuid`, [wMask.workerId]);
-    assert.equal(wpPreserved.phone, "0395052856", "Omitting masked phone must preserve real DB phone");
+    assert.equal(wpPreserved.phone, "0395052856", "Echoing masked '***' phone must preserve real DB phone untouched");
 
     const updNewPhone = await serviceRpc(
       "worker_identity_update_profile_intake",

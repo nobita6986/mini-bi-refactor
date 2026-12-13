@@ -11,6 +11,7 @@ import {
   parseListMyRecruitmentPostsQuery,
   parseListRecruitmentPostsQuery,
   parseNoQueryParams,
+  parseRecruitmentPostContextQuery,
   parseUpdateRecruitmentPostBody,
   parseUuidParam,
   parseWithdrawRecruitmentPostBody,
@@ -496,6 +497,50 @@ test("parseWithdrawRecruitmentPostBody, parseIdempotencyKeyHeader, parseUuidPara
     parseNoQueryParams(new URL("https://app.test/api/x?foo=1")),
     { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" },
   );
+
+  assert.deepEqual(
+    parseRecruitmentPostContextQuery(
+      new URL("https://app.test/api/recruitment-posts/context"),
+    ),
+    { ok: true, value: { include_actor_phone: false } },
+  );
+  for (const truthy of ["true", "1"]) {
+    assert.deepEqual(
+      parseRecruitmentPostContextQuery(
+        new URL(
+          `https://app.test/api/recruitment-posts/context?include_actor_phone=${truthy}`,
+        ),
+      ),
+      { ok: true, value: { include_actor_phone: true } },
+    );
+  }
+  for (const falsy of ["false", "0"]) {
+    assert.deepEqual(
+      parseRecruitmentPostContextQuery(
+        new URL(
+          `https://app.test/api/recruitment-posts/context?include_actor_phone=${falsy}`,
+        ),
+      ),
+      { ok: true, value: { include_actor_phone: false } },
+    );
+  }
+  for (const badQuery of [
+    "?foo=1",
+    "?include_actor_phone=true&foo=1",
+    "?include_actor_phone=true&include_actor_phone=false",
+    "?include_actor_phone=",
+    "?include_actor_phone=yes",
+    "?include_actor_phone=TRUE",
+    "?include_actor_phone=2",
+  ]) {
+    assert.deepEqual(
+      parseRecruitmentPostContextQuery(
+        new URL(`https://app.test/api/recruitment-posts/context${badQuery}`),
+      ),
+      { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" },
+      badQuery,
+    );
+  }
 });
 
 test("parseListRecruitmentPostsQuery validates filters and 18-digit bounded S1/C1 snapshot & cursor tokens", () => {

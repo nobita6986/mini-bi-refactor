@@ -499,22 +499,110 @@ test("portrait preview streams private bytes only for an authorized current clea
   assert.equal(stale.log.storage.some(([name]) => name === "readFinal"), false);
 });
 
-test("portrait cannot be downloaded through the generic signed-document URL", async () => {
-  const d = deps({
+test("P1 #047: WORKER_PORTRAIT download delegates to same-origin portrait preview and NEVER issues a presigned R2 URL", async () => {
+  const portrait = new Uint8Array(await sharp({
+    create: { width: 8, height: 8, channels: 3, background: { r: 20, g: 30, b: 40 } },
+  }).png().toBuffer());
+  const portraitKey = `p1.6/c2000000-0000-4000-8000-000000000001/WORKER_PORTRAIT/1/${documentId}`;
+
+  // 1) Real SQL behavior: purpose="download" raises P0002 (not-found) for WORKER_PORTRAIT; purpose="preview" succeeds
+  const sqlLikeCalls = [];
+  const sqlLike = deps({
+    bytes: portrait,
     repo: {
-      async getDocumentContext() {
+      async getDocumentContext(input) {
+        sqlLikeCalls.push(input.purpose);
+        if (input.purpose === "download") {
+          return { ok: false, kind: "not-found" };
+        }
         return {
           ok: true,
           data: {
-            document_id: documentId, document_type: "WORKER_PORTRAIT", version: 1,
-            entry_version: 3, size_bytes: 20, mime_type: "image/png",
-            storage_key: `p1.6/c2000000-0000-4000-8000-000000000001/WORKER_PORTRAIT/1/${documentId}`,
-            checksum_sha256: "a".repeat(64), ...ready,
+            document_id: documentId,
+            document_type: "WORKER_PORTRAIT",
+            version: 1,
+            entry_version: 3,
+            size_bytes: portrait.byteLength,
+            mime_type: "image/png",
+            storage_key: portraitKey,
+            checksum_sha256: sha256Hex(portrait),
+            ...ready,
           },
         };
       },
     },
   });
-  assert.equal((await downloadDirectEntryDocument(downloadReq(), entryId, documentId, "true", d)).status, 404);
-  assert.equal(d.log.storage.some(([name]) => name === "download"), false);
+  const sqlRes = await downloadDirectEntryDocument(downloadReq(), entryId, documentId, "true", sqlLike);
+  assert.equal(sqlRes.status, 200);
+  assert.equal(sqlRes.headers.get("content-type"), "image/png");
+  assert.equal(sqlRes.headers.get("content-disposition"), "inline");
+  assert.equal(sqlRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(sqlRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(sqlRes.headers.get("location"), null);
+  assert.deepEqual(new Uint8Array(await sqlRes.arrayBuffer()), portrait);
+  assert.deepEqual(sqlLikeCalls, ["download", "preview"]);
+  assert.equal(sqlLike.log.storage.some(([name]) => name === "download"), false);
+  assert.deepEqual(sqlLike.log.storage.map(([name]) => name), ["readFinal"]);
+  assert.equal(sqlLike.log.sessions, 1);
+
+  // 2) Direct WORKER_PORTRAIT context returned on download also delegates to same-origin inline stream without createDownloadUrl
+  const directMock = deps({
+    bytes: portrait,
+    repo: {
+      async getDocumentContext(input) {
+        directMock.log.db.push(["context", input]);
+        return {
+          ok: true,
+          data: {
+            document_id: documentId,
+            document_type: "WORKER_PORTRAIT",
+            version: 1,
+            entry_version: 3,
+            size_bytes: portrait.byteLength,
+            mime_type: "image/png",
+            storage_key: portraitKey,
+            checksum_sha256: sha256Hex(portrait),
+            ...ready,
+          },
+        };
+      },
+    },
+  });
+  const directRes = await downloadDirectEntryDocument(downloadReq(), entryId, documentId, "true", directMock);
+  assert.equal(directRes.status, 200);
+  assert.equal(directRes.headers.get("location"), null);
+  assert.deepEqual(new Uint8Array(await directRes.arrayBuffer()), portrait);
+  assert.equal(directMock.log.storage.some(([name]) => name === "download"), false);
+
+  // 3) Integrity mismatch fails closed with 503 and never falls back to presigned URL
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    const corrupt = deps({
+      bytes: portrait,
+      repo: {
+        async getDocumentContext() {
+          return {
+            ok: true,
+            data: {
+              document_id: documentId,
+              document_type: "WORKER_PORTRAIT",
+              version: 1,
+              entry_version: 3,
+              size_bytes: portrait.byteLength,
+              mime_type: "image/png",
+              storage_key: portraitKey,
+              checksum_sha256: "a".repeat(64),
+              ...ready,
+            },
+          };
+        },
+      },
+    });
+    const corruptRes = await downloadDirectEntryDocument(downloadReq(), entryId, documentId, "true", corrupt);
+    assert.equal(corruptRes.status, 503);
+    assert.equal(corrupt.log.storage.some(([name]) => name === "download"), false);
+  } finally {
+    console.error = origError;
+  }
 });

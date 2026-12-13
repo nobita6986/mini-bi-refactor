@@ -338,6 +338,20 @@ test("query and parameter parsers validate inputs strictly", () => {
     assert.equal(listQuery.value.evidence_review_state, "PENDING_REVIEW");
   }
 
+  for (const allToken of ["ALL", "all", "  All  "]) {
+    const allFilterQuery = parseListSalaryAdvanceRequestsQuery(
+      new URL(
+        `https://bi.local/api/salary-advance/requests?queue=PM&project_id=${encodeURIComponent(allToken)}&request_state=${encodeURIComponent(allToken)}&evidence_review_state=${encodeURIComponent(allToken)}`,
+      ),
+    );
+    assert.equal(allFilterQuery.ok, true);
+    if (allFilterQuery.ok) {
+      assert.equal(allFilterQuery.value.project_id, null);
+      assert.equal(allFilterQuery.value.request_state, null);
+      assert.equal(allFilterQuery.value.evidence_review_state, null);
+    }
+  }
+
   const exportQuery = parseExportSalaryAdvanceRequestsQuery(
     new URL(
       `https://bi.local/api/salary-advance/requests/export?project_id=PRJ_01&request_state=approved&evidence_review_state=pending_review&search=NV001`,

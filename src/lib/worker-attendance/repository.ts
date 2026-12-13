@@ -113,6 +113,44 @@ const KNOWN_BUSINESS_CODES = new Set([
   "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
 ]);
 
+const EXACT_UTC_MILLIS_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const PARSEABLE_ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+export function normalizeWorkerAttendanceTimestampIso(value: string): string {
+  const trimmed = value.trim();
+  if (EXACT_UTC_MILLIS_ISO_RE.test(trimmed)) return trimmed;
+  if (!PARSEABLE_ISO_TIMESTAMP_RE.test(trimmed)) return value;
+  const canonical = trimmed
+    .replace(" ", "T")
+    .replace(/(\.\d{3})\d+/, "$1")
+    .replace(/([+-]\d{2})$/, "$1:00");
+  const parsedMs = Date.parse(canonical);
+  if (!Number.isFinite(parsedMs)) return value;
+  return new Date(parsedMs).toISOString();
+}
+
+export function normalizeWorkerAttendanceHistoryPayload(
+  data: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!Array.isArray(data.items)) return data;
+  return {
+    ...data,
+    items: data.items.map((item) => {
+      if (!isRecord(item)) return item;
+      return {
+        ...item,
+        ...(typeof item.recorded_at === "string"
+          ? { recorded_at: normalizeWorkerAttendanceTimestampIso(item.recorded_at) }
+          : {}),
+        ...(typeof item.checkout_at === "string"
+          ? { checkout_at: normalizeWorkerAttendanceTimestampIso(item.checkout_at) }
+          : {}),
+      };
+    }),
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -367,12 +405,17 @@ export function createWorkerAttendanceRepository(
       );
     },
     listHistory(input) {
-      return callRpc(rpc, "worker_attendance_list_history", {
-        p_auth_subject: input.auth_subject,
-        p_app_user_id: input.app_user_id,
-        p_session_id: input.session_id,
-        p_page: input.page,
-      }, (data) => isRecord(data) ? data : null);
+      return callRpc(
+        rpc,
+        "worker_attendance_list_history",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_session_id: input.session_id,
+          p_page: input.page,
+        },
+        (data) => (isRecord(data) ? normalizeWorkerAttendanceHistoryPayload(data) : null),
+      );
     },
     getPhoto(input) {
       return callRpc(rpc, "worker_attendance_get_photo", {

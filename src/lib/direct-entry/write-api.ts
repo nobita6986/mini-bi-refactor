@@ -287,6 +287,7 @@ const ENTRY_KEYS = new Set([
   "assignment_kind", "loan_home_entry_id", "loan_home_project_name",
   "counts_for_recruitment_kpi", "active_loan_out_project_name",
   "pending_loan_target_entry_id", "pending_loan_target_project_name",
+  "allowed_actions",
 ]);
 const WORKER_PROJECTION_KEYS = new Set([
   "display_name", "gender", "date_of_birth", "national_id", "national_id_issued_at",
@@ -365,6 +366,12 @@ function isPaymentReadProjection(value: unknown): boolean {
   return value === null || projectPaymentProjection(value) !== null;
 }
 
+function isEntryAllowedActionsProjection(value: unknown): value is { direct_edit: boolean } {
+  return isRecord(value) &&
+    hasExactKeys(value, ["direct_edit"]) &&
+    typeof value.direct_edit === "boolean";
+}
+
 export function projectEntry(value: unknown): Record<string, unknown> | null {
   if (!isRecord(value) || Object.keys(value).some((key) => !ENTRY_KEYS.has(key)) ||
       !ENTRY_UUID.test(String(value.entry_id)) || !ENTRY_UUID.test(String(value.submission_id)) ||
@@ -412,6 +419,8 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
         (typeof value.pending_loan_target_entry_id !== "string" || !ENTRY_UUID.test(value.pending_loan_target_entry_id))) ||
       (Object.hasOwn(value, "pending_loan_target_project_name") && value.pending_loan_target_project_name !== null &&
         typeof value.pending_loan_target_project_name !== "string") ||
+      (Object.hasOwn(value, "allowed_actions") &&
+        !isEntryAllowedActionsProjection(value.allowed_actions)) ||
       typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||
       (value.scope_kind !== "own" && value.scope_kind !== "team" &&
         value.scope_kind !== "all" && value.scope_kind !== "project" &&

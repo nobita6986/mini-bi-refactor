@@ -371,6 +371,32 @@ test("read validates UUID before session and keeps the restricted projection", a
     null,
   );
 
+  // P1 #048: allowed_actions: { direct_edit: boolean } passes strictly and rejects malformed shapes
+  for (const directEdit of [false, true]) {
+    deps.repository.readEntry = async () => ({
+      ok: true,
+      data: { ...projection, allowed_actions: { direct_edit: directEdit } },
+    });
+    const allowedActionsRes = await getDirectEntryEntry(entryId, "true", deps);
+    assert.equal(allowedActionsRes.status, 200);
+    assert.deepEqual((await allowedActionsRes.json()).entry.allowed_actions, {
+      direct_edit: directEdit,
+    });
+  }
+  for (const malformedAllowedActions of [
+    null,
+    {},
+    { direct_edit: "false" },
+    { direct_edit: 1 },
+    { direct_edit: true, extra: true },
+  ]) {
+    assert.equal(
+      projectEntry({ ...projection, allowed_actions: malformedAllowedActions }),
+      null,
+      JSON.stringify(malformedAllowedActions),
+    );
+  }
+
   deps.repository.readEntry = async () => ({
     ok: true,
     data: {

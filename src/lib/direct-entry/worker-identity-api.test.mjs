@@ -8,6 +8,8 @@ import {
   normalizeWorkerCccd12,
   parseAttachProjectRequest,
   parseCreateWorkerProfileRequest,
+  parseIntakeUpdateProfileRequest,
+  parsePrivilegedEditProfileRequest,
   parseWorkerSearchRequest,
   workerIdentityHttpStatusForError,
 } from "./worker-identity-contract.ts";
@@ -2146,4 +2148,70 @@ test("15. 0-KPI loan lock: vendor/CTV home attribution allowed only for 0-KPI lo
   );
   assert.equal(lockedRes.status, 400);
   assert.deepEqual(await lockedRes.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
+});
+
+test("16. P1 #065: PATCH /worker-profiles/[workerId] forwards masked '*', empty/null, and 3-4 digit stub phones to SQL without 400 rejection", async () => {
+  for (const [rawPhone, expectedForwarded] of [
+    ["098***123", "098***123"],
+    ["***1234", "***1234"],
+    ["09****3456", "09****3456"],
+    ["****", "****"],
+    ["", null],
+    ["   ", null],
+    [null, null],
+    ["098", "098"],
+    ["1234", "1234"],
+  ]) {
+    const parsed = parseIntakeUpdateProfileRequest({
+      expected_version: 1,
+      patch: { display_name: "Nguyễn Văn An", phone: rawPhone },
+    });
+    assert.equal(parsed.ok, true, JSON.stringify(rawPhone));
+    assert.equal(parsed.value.patch.phone, expectedForwarded, JSON.stringify(rawPhone));
+
+    const deps = makeDeps(async () => ({
+      data: {
+        worker_id: WORKER_ID,
+        version: 2,
+        changed_fields: ["display_name"],
+        replayed: false,
+        profile: makeProfileSummary({ version: 2, phone: "09****3456", phone_masked: true }),
+      },
+      error: null,
+    }));
+    const res = await patchWorkerProfileIntake(
+      makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}`, {
+        method: "PATCH",
+        body: { expected_version: 1, patch: { display_name: "Nguyễn Văn An", phone: rawPhone } },
+        headers: { "idempotency-key": `mask-phone-${String(rawPhone)}` },
+      }),
+      WORKER_ID,
+      "true",
+      deps,
+    );
+    assert.equal(res.status, 200, JSON.stringify(rawPhone));
+    assert.equal(deps.calls.length, 1);
+    assert.equal(deps.calls[0].args.p_patch.phone, expectedForwarded);
+  }
+
+  // Invalid phone types / oversized / control chars still fail closed with 400 WORKER_PHONE_INVALID
+  for (const invalidPhone of [12345, "9".repeat(65), "090\u0000123"]) {
+    assert.deepEqual(
+      parseIntakeUpdateProfileRequest({
+        expected_version: 1,
+        patch: { phone: invalidPhone },
+      }),
+      { ok: false, code: "WORKER_PHONE_INVALID" },
+    );
+  }
+
+  // Privileged edit continues rejecting '*' in phone with WORKER_PHONE_INVALID
+  assert.deepEqual(
+    parsePrivilegedEditProfileRequest({
+      expected_version: 1,
+      patch: { phone: "098***123" },
+      reason: "Cập nhật SĐT",
+    }),
+    { ok: false, code: "WORKER_PHONE_INVALID" },
+  );
 });

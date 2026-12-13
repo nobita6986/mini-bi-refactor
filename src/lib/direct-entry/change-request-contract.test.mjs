@@ -362,3 +362,112 @@ test("S03B4A: worker_details OptionalValue duoc chap nhan, authority long ben tr
   assert.equal(injected.ok, false);
   assert.equal(injected.code, "CLIENT_AUTHORITY_FIELD_FORBIDDEN");
 });
+
+test("P1 #036: PAYMENT proposal ignores optional redundant bank_name with valid bank_id and rejects invalid bank_name types", () => {
+  for (const bankName of ["Vietcombank", "", null, undefined]) {
+    const proposalInput = {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      account_holder_name: "NGUYEN VAN A",
+      ...(bankName !== undefined ? { bank_name: bankName } : { bank_name: undefined }),
+    };
+    const projected = projectChangeRequestCreate(
+      createBody({
+        items: [item({ target_kind: "PAYMENT", proposal: proposalInput })],
+      }),
+    );
+    assert.equal(projected.ok, true, String(bankName));
+    assert.deepEqual(projected.value.items[0].proposal, {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      account_holder_name: "NGUYEN VAN A",
+    });
+    assert.equal(Object.hasOwn(projected.value.items[0].proposal, "bank_name"), false);
+  }
+
+  // Non-provided state accepts bank_name: null / undefined and strips it, but rejects string bank_name
+  const blankWithNullBankName = projectChangeRequestCreate(
+    createBody({
+      items: [
+        item({
+          target_kind: "PAYMENT",
+          proposal: {
+            state: "intentionally_blank",
+            account_number: null,
+            bank_id: null,
+            bank_name: null,
+            account_holder_name: null,
+          },
+        }),
+      ],
+    }),
+  );
+  assert.equal(blankWithNullBankName.ok, true);
+  assert.deepEqual(blankWithNullBankName.value.items[0].proposal, {
+    state: "intentionally_blank",
+    account_number: null,
+    bank_id: null,
+    account_holder_name: null,
+  });
+
+  for (const invalidProposal of [
+    {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: null,
+      bank_name: "Custom Bank",
+      account_holder_name: "NGUYEN VAN A",
+    },
+    {
+      state: "intentionally_blank",
+      account_number: null,
+      bank_id: null,
+      bank_name: "Vietcombank",
+      account_holder_name: null,
+    },
+    {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      bank_name: 123,
+      account_holder_name: "NGUYEN VAN A",
+    },
+    {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      bank_name: true,
+      account_holder_name: "NGUYEN VAN A",
+    },
+    {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      bank_name: {},
+      account_holder_name: "NGUYEN VAN A",
+    },
+    {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      bank_name: "x".repeat(257),
+      account_holder_name: "NGUYEN VAN A",
+    },
+    {
+      state: "provided",
+      account_number: "000012340056",
+      bank_id: "VCB",
+      bank_name: "VCB\u0000",
+      account_holder_name: "NGUYEN VAN A",
+    },
+  ]) {
+    const res = projectChangeRequestCreate(
+      createBody({
+        items: [item({ target_kind: "PAYMENT", proposal: invalidProposal })],
+      }),
+    );
+    assert.deepEqual(res, { ok: false, code: "CHANGE_REQUEST_INVALID" }, JSON.stringify(invalidProposal));
+  }
+});

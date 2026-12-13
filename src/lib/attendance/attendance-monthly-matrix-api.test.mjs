@@ -1463,8 +1463,8 @@ test("Wave 2 Attendance Explanation contracts, fingerprints, and API handlers en
             ],
           },
           pagination: {
-            limit: 50,
-            offset: 0,
+            limit: args.p_limit ?? 50,
+            offset: args.p_offset ?? 0,
             total_rows: 1,
           },
           items: [sampleExplanationItem],
@@ -1493,8 +1493,8 @@ test("Wave 2 Attendance Explanation contracts, fingerprints, and API handlers en
             is_bod: false,
           },
           pagination: {
-            limit: 50,
-            offset: 0,
+            limit: args.p_limit ?? 50,
+            offset: args.p_offset ?? 0,
             total_rows: 1,
             pending_count: 1,
           },
@@ -1600,6 +1600,8 @@ test("Wave 2 Attendance Explanation contracts, fingerprints, and API handlers en
     p_actor_auth_subject: AUTH_SUBJECT,
     p_actor_app_user_id: APP_USER_ID,
     p_business_date: "2026-10-07",
+    p_limit: 50,
+    p_offset: 0,
   });
   assert.equal("p_auth_subject" in rpcCalls[0].args, false);
   assert.equal("p_app_user_id" in rpcCalls[0].args, false);
@@ -1622,6 +1624,8 @@ test("Wave 2 Attendance Explanation contracts, fingerprints, and API handlers en
     p_actor_auth_subject: AUTH_SUBJECT,
     p_actor_app_user_id: APP_USER_ID,
     p_status_filter: "PENDING",
+    p_limit: 50,
+    p_offset: 0,
   });
   assert.equal("p_auth_subject" in rpcCalls[2].args, false);
   assert.equal("p_app_user_id" in rpcCalls[2].args, false);
@@ -1639,6 +1643,63 @@ test("Wave 2 Attendance Explanation contracts, fingerprints, and API handlers en
   });
   assert.equal("p_auth_subject" in rpcCalls[3].args, false);
   assert.equal("p_app_user_id" in rpcCalls[3].args, false);
+
+  // Explicit limit & offset query params forwarded end-to-end to RPCs
+  rpcCalls.length = 0;
+  const pagedOverviewRes = await getMyAttendanceExplanations(
+    new Request(
+      "https://bi.example.com/api/attendance/explanations?business_date=2026-10-07&limit=15&offset=30",
+    ),
+    {
+      resolveSession: async () => makeSessionOk(STAFF_CAPS, ALL_SCOPE),
+      repository: rpcBackedRepository,
+    },
+  );
+  assert.equal(pagedOverviewRes.status, 200);
+  assert.deepEqual((await pagedOverviewRes.json()).pagination, {
+    limit: 15,
+    offset: 30,
+    total_rows: 1,
+  });
+
+  const pagedInboxRes = await getAttendanceExplanationApprovalInbox(
+    new Request(
+      "https://bi.example.com/api/attendance/explanations/approvals?status=ALL&limit=25&offset=50",
+    ),
+    {
+      resolveSession: async () => makeSessionOk(FULL_ADMIN_CAPS, ALL_SCOPE),
+      repository: rpcBackedRepository,
+    },
+  );
+  assert.equal(pagedInboxRes.status, 200);
+  assert.deepEqual((await pagedInboxRes.json()).pagination, {
+    limit: 25,
+    offset: 50,
+    total_rows: 1,
+    pending_count: 1,
+  });
+
+  assert.equal(rpcCalls.length, 2);
+  assert.deepEqual(rpcCalls[0], {
+    name: "attendance_get_my_explanations_overview",
+    args: {
+      p_actor_auth_subject: AUTH_SUBJECT,
+      p_actor_app_user_id: APP_USER_ID,
+      p_business_date: "2026-10-07",
+      p_limit: 15,
+      p_offset: 30,
+    },
+  });
+  assert.deepEqual(rpcCalls[1], {
+    name: "attendance_list_explanation_approval_inbox",
+    args: {
+      p_actor_auth_subject: AUTH_SUBJECT,
+      p_actor_app_user_id: APP_USER_ID,
+      p_status_filter: "ALL",
+      p_limit: 25,
+      p_offset: 50,
+    },
+  });
 });
 
 test("Multi-Profile Slot Policy Admin contracts, API handlers, and repository RPC calls enforce Full Admin, reject future dates, and support profile CRUD + employee assignment/unassign", async () => {

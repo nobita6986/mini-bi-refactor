@@ -101,6 +101,34 @@ test("parseListCareCyclesQuery supports Gói 2 tag_ids (CSV + repeated) and sche
     assert.equal(openQueue.data.queue_state, "OPEN");
     assert.equal(openQueue.data.stage, "PENDING_INTAKE");
   }
+
+  // JSON-array string tag_ids shim for mobile clients
+  const jsonTagArray = parseListCareCyclesQuery(
+    new URLSearchParams({ tag_ids: `  ${JSON.stringify([TAG_A, TAG_B, TAG_A])}  ` }),
+  );
+  assert.equal(jsonTagArray.ok, true);
+  if (jsonTagArray.ok) {
+    assert.deepEqual(jsonTagArray.data.tag_ids, [TAG_A, TAG_B]);
+  }
+  const emptyJsonTagArray = parseListCareCyclesQuery(new URLSearchParams({ tag_ids: " [ ] " }));
+  assert.equal(emptyJsonTagArray.ok, true);
+  if (emptyJsonTagArray.ok) {
+    assert.equal(emptyJsonTagArray.data.tag_ids, null);
+  }
+  for (const invalidJsonTags of [
+    "[invalid-json]",
+    '["not-a-uuid"]',
+    '[""]',
+    "[123]",
+    "[null]",
+    '{"tag":1}',
+  ]) {
+    assert.deepEqual(
+      parseListCareCyclesQuery(new URLSearchParams({ tag_ids: invalidJsonTags })),
+      { ok: false, code: "INVALID_QUERY" },
+      invalidJsonTags,
+    );
+  }
 });
 
 test("parsePhoneCheckBody normalizes phone and rejects invalid or extra keys", () => {

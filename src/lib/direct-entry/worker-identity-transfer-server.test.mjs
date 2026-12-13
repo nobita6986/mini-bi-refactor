@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  TEMPORARY_LOAN_LEGACY_MOBILE_WARNING,
+  getWorkerTransferNotifications,
   listActorTransferNotifications,
   markActorTransferNotificationRead,
   postTemporaryLoanDecision,
@@ -462,4 +464,107 @@ test("postTemporaryLoanDecision validates input, maps RPC errors, and projects a
   });
   assert.equal(conflictRes.status, 409);
   assert.equal((await conflictRes.json()).code, "LOAN_ALREADY_CONFIRMED");
+});
+
+test("P1 #066: TEMPORARY_LOAN notifications include explicit legacy-mobile warning without duplicating or altering PERMANENT_TRANSFER", async () => {
+  const baseLoanSummary =
+    "NLĐ Nguyễn Văn An được dự án Dự án B đề nghị đi làm tăng cường (giữ nguyên biên chế tại dự án Dự án A). Vui lòng xác nhận cho tăng cường hoặc từ chối.";
+  const actorSession = {
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: "91000000-0000-4000-8000-000000000001",
+        app_user_id: ACTOR_ID,
+        enabled: true,
+      },
+    },
+  };
+
+  const res = await getWorkerTransferNotifications(
+    new Request("https://bi.example.test/api/direct-entry/worker-profiles/notifications"),
+    "true",
+    {
+      resolveSession: async () => actorSession,
+      rpc: async () => ({
+        data: {
+          unread_count: 3,
+          items: [
+            {
+              notification_id: NOTIF_ID_1,
+              event_key: `transfer:${SOURCE_ENTRY_ID}:${TARGET_ENTRY_ID}`,
+              notification_kind: "TEMPORARY_LOAN",
+              worker_id: WORKER_ID,
+              worker_display_name: "Nguyễn Văn An",
+              source_entry_id: SOURCE_ENTRY_ID,
+              source_project_id: "proj_a",
+              source_project_name: "Dự án A",
+              target_entry_id: TARGET_ENTRY_ID,
+              target_project_id: "proj_b",
+              target_project_name: "Dự án B",
+              action_summary: baseLoanSummary,
+              deep_link_path: `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${SOURCE_ENTRY_ID}`,
+              channel_state: "IN_APP_READY",
+              read_at: null,
+              resolved_at: null,
+              resolution_reason: null,
+              created_at: "2026-12-13T01:00:00Z",
+            },
+            {
+              notification_id: NOTIF_ID_2,
+              event_key: `transfer:${SOURCE_ENTRY_ID}:${TARGET_ENTRY_ID}:already`,
+              notification_kind: "TEMPORARY_LOAN",
+              worker_id: WORKER_ID,
+              worker_display_name: "Nguyễn Văn An",
+              source_entry_id: SOURCE_ENTRY_ID,
+              source_project_id: "proj_a",
+              source_project_name: "Dự án A",
+              target_entry_id: TARGET_ENTRY_ID,
+              target_project_id: "proj_b",
+              action_summary: `${baseLoanSummary} ${TEMPORARY_LOAN_LEGACY_MOBILE_WARNING}`,
+              deep_link_path: `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${SOURCE_ENTRY_ID}`,
+              channel_state: "IN_APP_READY",
+              read_at: null,
+              resolved_at: null,
+              resolution_reason: null,
+              created_at: "2026-12-13T01:00:00Z",
+            },
+            {
+              notification_id: "d1000000-0000-4000-8000-000000000003",
+              event_key: `transfer:${SOURCE_ENTRY_ID}:${TARGET_ENTRY_ID}:perm`,
+              notification_kind: "PERMANENT_TRANSFER",
+              worker_id: WORKER_ID,
+              worker_display_name: "Nguyễn Văn Bình",
+              source_entry_id: SOURCE_ENTRY_ID,
+              source_project_id: "proj_a",
+              source_project_name: "Dự án A",
+              target_entry_id: TARGET_ENTRY_ID,
+              target_project_id: "proj_b",
+              action_summary: "NLĐ Nguyễn Văn Bình đã chuyển sang dự án mới. Vui lòng cập nhật trạng thái Nghỉ tại dự án Dự án A.",
+              deep_link_path: `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${SOURCE_ENTRY_ID}`,
+              channel_state: "IN_APP_READY",
+              read_at: null,
+              resolved_at: null,
+              resolution_reason: null,
+              created_at: "2026-12-13T01:00:00Z",
+            },
+          ],
+        },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(
+    body.items[0].action_summary,
+    `${baseLoanSummary} ${TEMPORARY_LOAN_LEGACY_MOBILE_WARNING}`,
+  );
+  assert.equal(
+    body.items[1].action_summary,
+    `${baseLoanSummary} ${TEMPORARY_LOAN_LEGACY_MOBILE_WARNING}`,
+  );
+  assert.equal(
+    body.items[2].action_summary.includes(TEMPORARY_LOAN_LEGACY_MOBILE_WARNING),
+    false,
+  );
 });

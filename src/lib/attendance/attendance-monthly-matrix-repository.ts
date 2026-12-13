@@ -205,6 +205,8 @@ export type GetMyAttendanceExplanationsOverviewInput = {
   auth_subject: string;
   app_user_id: string;
   business_date: string | null;
+  limit?: number;
+  offset?: number;
 };
 
 export type GetMyAttendanceExplanationsOverviewResult =
@@ -229,6 +231,8 @@ export type ListAttendanceExplanationApprovalInboxInput = {
   auth_subject: string;
   app_user_id: string;
   status_filter: AttendanceExplanationStatus | "ALL";
+  limit?: number;
+  offset?: number;
 };
 
 export type ListAttendanceExplanationApprovalInboxResult =
@@ -960,6 +964,8 @@ export function createServiceAttendanceMonthlyMatrixRepository(
           p_actor_auth_subject: input.auth_subject,
           p_actor_app_user_id: input.app_user_id,
           p_business_date: input.business_date,
+          p_limit: input.limit ?? 50,
+          p_offset: input.offset ?? 0,
         });
 
         if (result.error) {
@@ -1020,6 +1026,8 @@ export function createServiceAttendanceMonthlyMatrixRepository(
           p_actor_auth_subject: input.auth_subject,
           p_actor_app_user_id: input.app_user_id,
           p_status_filter: input.status_filter,
+          p_limit: input.limit ?? 50,
+          p_offset: input.offset ?? 0,
         });
 
         if (result.error) {

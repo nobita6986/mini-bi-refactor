@@ -1875,6 +1875,26 @@ function parseTagIdsQuery(params: URLSearchParams): string[] | null | "invalid" 
   const out: string[] = [];
   const seen = new Set<string>();
   for (const item of rawValues) {
+    const trimmedItem = item.trim();
+    if (trimmedItem.startsWith("[") && trimmedItem.endsWith("]")) {
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(trimmedItem);
+      } catch {
+        return "invalid";
+      }
+      if (!Array.isArray(parsedJson)) return "invalid";
+      for (const element of parsedJson) {
+        if (typeof element !== "string") return "invalid";
+        const parsed = crmUuidSchema.safeParse(element.trim());
+        if (!parsed.success) return "invalid";
+        if (!seen.has(parsed.data)) {
+          seen.add(parsed.data);
+          out.push(parsed.data);
+        }
+      }
+      continue;
+    }
     for (const part of item.split(",")) {
       const trimmed = part.trim();
       if (!trimmed) continue;

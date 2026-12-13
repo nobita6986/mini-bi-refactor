@@ -1531,6 +1531,8 @@ export async function getMyAttendanceExplanations(
     auth_subject: actorResult.auth_subject,
     app_user_id: actorResult.app_user_id,
     business_date: parsedQuery.value.business_date,
+    limit: parsedQuery.value.limit,
+    offset: parsedQuery.value.offset,
   });
 
   if (!result.ok) {
@@ -1660,6 +1662,8 @@ export async function getAttendanceExplanationApprovalInbox(
     auth_subject: actorResult.auth_subject,
     app_user_id: actorResult.app_user_id,
     status_filter: parsedQuery.value.status_filter ?? "PENDING",
+    limit: parsedQuery.value.limit,
+    offset: parsedQuery.value.offset,
   });
 
   if (!result.ok) {

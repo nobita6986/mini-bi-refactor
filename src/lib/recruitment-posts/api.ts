@@ -11,6 +11,7 @@ import {
   parseListMyRecruitmentPostsQuery,
   parseListRecruitmentPostsQuery,
   parseNoQueryParams,
+  parseRecruitmentPostContextQuery,
   parseUpdateRecruitmentPostBody,
   parseUuidParam,
   parseWithdrawRecruitmentPostBody,
@@ -225,8 +226,12 @@ export async function handleRecruitmentPostContext(
   }
 
   const url = parseRequestUrl(request);
-  if (!url || !parseNoQueryParams(url).ok) {
+  if (!url) {
     return recruitmentPostError("RECRUITMENT_POST_INPUT_INVALID");
+  }
+  const parsedQuery = parseRecruitmentPostContextQuery(url);
+  if (!parsedQuery.ok) {
+    return recruitmentPostError(parsedQuery.code);
   }
 
   const actor = await resolveRecruitmentPostActor(dependencies);
@@ -238,7 +243,31 @@ export async function handleRecruitmentPostContext(
       app_user_id: actor.app_user_id,
     });
     if (!result.ok) return recruitmentPostError(result.code);
-    return recruitmentPostOk(result.data, 200);
+    if (!parsedQuery.value.include_actor_phone) {
+      return recruitmentPostOk(
+        {
+          can_create: result.data.can_create,
+          managed_projects: result.data.managed_projects,
+          filter_projects: result.data.filter_projects,
+          provinces: result.data.provinces,
+          industrial_parks: result.data.industrial_parks,
+          labor_types: result.data.labor_types,
+        },
+        200,
+      );
+    }
+    return recruitmentPostOk(
+      {
+        can_create: result.data.can_create,
+        actor_phone: result.data.actor_phone ?? null,
+        managed_projects: result.data.managed_projects,
+        filter_projects: result.data.filter_projects,
+        provinces: result.data.provinces,
+        industrial_parks: result.data.industrial_parks,
+        labor_types: result.data.labor_types,
+      },
+      200,
+    );
   } catch {
     console.error("[recruitment-posts] getContext failed");
     return recruitmentPostError("RECRUITMENT_POST_UNAVAILABLE");

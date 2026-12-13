@@ -691,6 +691,31 @@ export function parseNoQueryParams(
   return { ok: true, value: {} };
 }
 
+export type RecruitmentPostContextQuery = {
+  include_actor_phone: boolean;
+};
+
+export function parseRecruitmentPostContextQuery(
+  url: URL,
+): RecruitmentPostParseResult<RecruitmentPostContextQuery> {
+  let include_actor_phone = false;
+  let seen = false;
+  for (const [key, value] of url.searchParams.entries()) {
+    if (key !== "include_actor_phone" || seen) {
+      return { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" };
+    }
+    seen = true;
+    if (value === "true" || value === "1") {
+      include_actor_phone = true;
+    } else if (value === "false" || value === "0") {
+      include_actor_phone = false;
+    } else {
+      return { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" };
+    }
+  }
+  return { ok: true, value: { include_actor_phone } };
+}
+
 export type ListRecruitmentPostsQuery = {
   project_id: string | null;
   province_id: string | null;

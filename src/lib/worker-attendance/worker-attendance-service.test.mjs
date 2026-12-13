@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
   handleWorkerAttendanceGetContext,
+  handleWorkerAttendanceHistory,
   handleWorkerAttendancePhoto,
   handleWorkerAttendancePunch,
   handleWorkerAttendanceReconciliationExport,
@@ -22,7 +23,10 @@ import {
   formatWorkerShiftStatusLabel,
   formatWorkerShiftTimeVi,
 } from "./reconciliation-contract.ts";
-import { createWorkerAttendanceRepository } from "./repository.ts";
+import {
+  createWorkerAttendanceRepository,
+  normalizeWorkerAttendanceTimestampIso,
+} from "./repository.ts";
 import {
   activePhotoObjectKey, createWorkerAttendanceStorage, loadWorkerAttendanceStorageConfig, verifyAttendancePhotoBytes,
 } from "./storage.ts";
@@ -925,4 +929,68 @@ test("reconciliation export handles single-snapshot RPC, 422 limit, and 409 fall
   );
   assert.equal(dupRes.status, 409);
   assert.equal((await dupRes.json()).code, "WORKER_ATTENDANCE_EXPORT_SNAPSHOT_CHANGED");
+});
+
+test("worker attendance history normalizes recorded_at and checkout_at to exact 3-digit millisecond UTC ISO (.SSSZ)", async () => {
+  assert.equal(
+    normalizeWorkerAttendanceTimestampIso("2026-12-03T01:05:00.999999Z"),
+    "2026-12-03T01:05:00.999Z",
+  );
+  assert.equal(
+    normalizeWorkerAttendanceTimestampIso("2026-12-03 08:05:00.123456+07"),
+    "2026-12-03T01:05:00.123Z",
+  );
+  assert.equal(
+    normalizeWorkerAttendanceTimestampIso("2026-12-03T01:05:00Z"),
+    "2026-12-03T01:05:00.000Z",
+  );
+
+  const repo = createWorkerAttendanceRepository(async (name, args) => {
+    assert.equal(name, "worker_attendance_list_history");
+    assert.equal(args.p_page, 1);
+    return {
+      data: {
+        items: [
+          {
+            event_id: EVENT_1,
+            recorded_at: "2026-12-03T01:05:00.999999+00:00",
+            checkout_at: "2026-12-03 10:30:00.045678+00",
+            project: "Dự án Alpha",
+            checkin_photo_state: "AVAILABLE",
+            checkout_photo_state: "AVAILABLE",
+            checkout_event_id: "88888888-8888-4888-8888-888888888888",
+            status: "COMPLETED",
+          },
+          {
+            event_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            recorded_at: "2026-12-03T14:00:00Z",
+            checkout_at: null,
+            project: "Dự án Beta",
+            checkin_photo_state: "NONE",
+            checkout_photo_state: "NONE",
+            checkout_event_id: null,
+            status: "OPEN",
+          },
+        ],
+        has_more: false,
+      },
+      error: null,
+    };
+  });
+
+  const historyRes = await handleWorkerAttendanceHistory(
+    new Request("https://app.local/api/worker/attendance/history?page=1"),
+    flags,
+    { resolveSession: workerSession(), repository: repo },
+  );
+  assert.equal(historyRes.status, 200);
+  const historyBody = await historyRes.json();
+  assert.equal(historyBody.ok, true);
+  assert.equal(historyBody.items[0].recorded_at, "2026-12-03T01:05:00.999Z");
+  assert.equal(historyBody.items[0].checkout_at, "2026-12-03T10:30:00.045Z");
+  assert.equal(historyBody.items[1].recorded_at, "2026-12-03T14:00:00.000Z");
+  assert.equal(historyBody.items[1].checkout_at, null);
+  for (const item of historyBody.items) {
+    assert.match(item.recorded_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  }
 });
