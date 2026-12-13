@@ -54,6 +54,8 @@ jobs:
         run: pnpm secrets:check
       - name: Check documentation examples
         run: pnpm docs:check
+      - name: Check mobile satellite API compatibility guardrail
+        run: pnpm satellite:check
 
   tests:
     name: PGlite tests (shard ${{ matrix.shard }}/10)
