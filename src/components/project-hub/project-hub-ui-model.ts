@@ -27,12 +27,18 @@ import {
   type ProjectHubTimelineEventKind,
   type UpdateProjectLocationBody,
 } from "@/lib/project-hub/project-hub-contract";
+import {
+  PROJECT_MEDIA_ERROR_CODES,
+  projectMediaErrorMessage,
+  type ProjectMediaErrorCode,
+} from "@/lib/project-hub/project-hub-media-contract";
 
 export const PROJECT_HUB_PAGE_SIZE = 25;
 export const PROJECT_HUB_TIMELINE_PAGE_SIZE = PROJECT_HUB_DEFAULT_TIMELINE_LIMIT;
 
 export type ProjectHubDetailTabId =
   | "overview"
+  | "media"
   | "organization"
   | "workforce"
   | "recruitment"
@@ -51,6 +57,7 @@ export type ProjectHubTabDefinition = {
  */
 export const PROJECT_HUB_DETAIL_TABS: readonly ProjectHubTabDefinition[] = [
   { id: "overview", label: "Tổng quan" },
+  { id: "media", label: "Thư viện ảnh" },
   { id: "organization", label: "Tổ chức & Phân công" },
   { id: "workforce", label: "Nhân sự" },
   { id: "recruitment", label: "Tuyển dụng & CRM" },
@@ -273,6 +280,7 @@ export type ProjectHubApiFailure = {
 };
 
 const KNOWN_ERROR_CODE_SET = new Set<string>(PROJECT_HUB_ERROR_CODES);
+const KNOWN_MEDIA_ERROR_CODE_SET = new Set<string>(PROJECT_MEDIA_ERROR_CODES);
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v)
@@ -297,10 +305,13 @@ export function classifyProjectHubApiFailure(
   const rawCode = typeof rec?.code === "string" ? rec.code : null;
   const serverMessage =
     typeof rec?.message === "string" && rec.message.trim() !== "" ? rec.message.trim() : null;
-  const knownMessage =
-    rawCode && KNOWN_ERROR_CODE_SET.has(rawCode)
+  const knownMessage = rawCode
+    ? KNOWN_ERROR_CODE_SET.has(rawCode)
       ? projectHubErrorMessage(rawCode as ProjectHubErrorCode)
-      : null;
+      : KNOWN_MEDIA_ERROR_CODE_SET.has(rawCode)
+        ? projectMediaErrorMessage(rawCode as ProjectMediaErrorCode)
+        : null
+    : null;
 
   if (status === 401 || rawCode === "UNAUTHENTICATED") {
     return {

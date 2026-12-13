@@ -1047,6 +1047,24 @@ export const PROJECT_HUB_360_INTERNAL_SIGNATURES = Object.freeze([
   "public.project_hub__internal_resolve_display_name(uuid, text)",
   "public.project_hub__internal_resolve_permissions(uuid, uuid, text)",
 ]);
+export const PROJECT_HUB_360_MEDIA_MIGRATION_NAME =
+  "20261213173000_project_hub_360_media_albums.sql";
+export const PROJECT_HUB_360_MEDIA_RPC_SIGNATURES = Object.freeze([
+  "public.project_hub_list_media_v1(uuid, uuid, text)",
+  "public.project_hub_create_media_album_v1(uuid, uuid, text, text, text, boolean, integer)",
+  "public.project_hub_update_media_album_v1(uuid, uuid, text, uuid, integer, jsonb)",
+  "public.project_hub_delete_media_album_v1(uuid, uuid, text, uuid, integer, text, uuid)",
+  "public.project_hub_register_media_photo_v1(uuid, uuid, text, uuid, uuid, text, boolean, text, text, integer, integer, integer, text, text, boolean)",
+  "public.project_hub_update_media_photo_v1(uuid, uuid, text, uuid, jsonb)",
+  "public.project_hub_delete_media_photo_v1(uuid, uuid, text, uuid)",
+  "public.project_hub_get_media_photo_meta_v1(uuid, uuid, text, uuid)",
+  "public.public_jobs_get_project_media_by_slug_v1(text)",
+  "public.public_jobs_get_public_photo_meta_v1(uuid)",
+]);
+export const PROJECT_HUB_360_MEDIA_INTERNAL_SIGNATURES = Object.freeze([
+  "public.project_hub__internal_resolve_permissions(uuid, uuid, text)",
+  "public.project_hub__internal_assert_manage_media(uuid, uuid, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1105,7 +1123,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|project_hub_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1470,6 +1488,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
       PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_MIGRATION_NAME,
     ),
     projectHub360Applied: has(PROJECT_HUB_360_MIGRATION_NAME),
+    projectHub360MediaApplied: has(PROJECT_HUB_360_MEDIA_MIGRATION_NAME),
   };
 }
 
@@ -1584,6 +1603,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmDisputeQldaAndResolverApplied = false,
     pendingIntakeCancelAndBatchViewApplied = false,
     projectHub360Applied = false,
+    projectHub360MediaApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1805,6 +1825,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       ? PENDING_INTAKE_CANCEL_AND_BATCH_VIEW_RPC_SIGNATURES
       : []),
     ...(projectHub360Applied ? PROJECT_HUB_360_RPC_SIGNATURES : []),
+    ...(projectHub360MediaApplied ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -1926,7 +1947,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|project_hub_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|project_hub_|public_jobs_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

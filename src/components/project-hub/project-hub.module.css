@@ -23,7 +23,8 @@
   box-shadow: var(--glass-highlight, none), var(--glass-shadow, var(--shadow-card));
 }
 
-:global(html[data-theme="hrpartner-glass"]) .mutedPanel {
+:global(html[data-theme="hrpartner-glass"]) .mutedPanel,
+:global(html[data-theme="hrpartner-glass"]) .mediaDropzone {
   background-color: var(--glass-tile, var(--surface-muted));
   border-color: var(--glass-line, var(--border));
 }
@@ -149,9 +150,35 @@
   font-variant-numeric: tabular-nums;
 }
 
+.mediaDropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1.25rem 1rem;
+  border-radius: 1rem;
+  border: 1.5px dashed color-mix(in srgb, var(--primary) 35%, var(--border) 65%);
+  background: var(--surface-muted);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.mediaDropzone:hover,
+.mediaDropzone[data-dragging="true"] {
+  border-color: var(--primary);
+  background: var(--selected-bg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kpiCard,
-  .tabButton {
+  .tabButton,
+  .mediaDropzone {
     transition: none;
   }
 

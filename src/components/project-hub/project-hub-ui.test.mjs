@@ -113,8 +113,11 @@ const Dialog = {
 
 const { ProjectHubListWorkspace } = await import("./project-hub-list-workspace.tsx");
 const { ProjectHubDetailWorkspace } = await import("./project-hub-detail-workspace.tsx");
+const { ProjectMediaGalleryViewer } = await import("./project-media-gallery-viewer.tsx");
+const { ProjectMediaLightbox } = await import("./project-media-lightbox.tsx");
 const {
   EMPTY_PROJECT_HUB_FILTERS,
+  PROJECT_HUB_DETAIL_TABS,
   buildCreateProjectPayload,
   buildProjectHubListUrl,
   buildUpdateLocationPayload,
@@ -136,6 +139,7 @@ const PERMS_FULL = {
   can_view_workforce_stats: true,
   can_view_finance_summary: true,
   can_create_recruitment_brief: true,
+  can_manage_media: true,
 };
 
 const PERMS_RESTRICTED = {
@@ -148,6 +152,7 @@ const PERMS_RESTRICTED = {
   can_view_workforce_stats: false,
   can_view_finance_summary: false,
   can_create_recruitment_brief: false,
+  can_manage_media: false,
 };
 
 const SAMPLE_CATALOGS = {
@@ -467,6 +472,80 @@ const SAMPLE_TIMELINE = {
   ],
 };
 
+const SAMPLE_MEDIA = {
+  project_id: "PRJ_SAMSUNG_BN",
+  project_name: "Samsung Electronics Bắc Ninh",
+  can_manage_media: true,
+  total_photo_count: 2,
+  cover_photo_id: "99991111-1111-4111-8111-111111111111",
+  albums: [
+    {
+      album_id: "88881111-1111-4111-8111-111111111111",
+      project_id: "PRJ_SAMSUNG_BN",
+      title: "Khu vực sản xuất",
+      description: "Hình ảnh dây chuyền sạch",
+      is_public: true,
+      sort_order: 0,
+      version: 1,
+      photo_count: 1,
+      cover_photo_id: "99991111-1111-4111-8111-111111111111",
+      created_at: "2026-12-13T05:00:00.000Z",
+      updated_at: "2026-12-13T05:00:00.000Z",
+      photos: [
+        {
+          photo_id: "99991111-1111-4111-8111-111111111111",
+          project_id: "PRJ_SAMSUNG_BN",
+          album_id: "88881111-1111-4111-8111-111111111111",
+          mime_type: "image/webp",
+          byte_size: 120000,
+          width: 1280,
+          height: 960,
+          sha256: "a".repeat(64),
+          caption: "Xưởng lắp ráp A1",
+          is_cover: true,
+          sort_order: 0,
+          uploaded_by_user_id: "55555555-5555-4555-8555-555555555555",
+          uploaded_by_display_name: "Nguyễn Văn A",
+          created_at: "2026-12-13T05:00:00.000Z",
+          updated_at: "2026-12-13T05:00:00.000Z",
+        },
+      ],
+    },
+    {
+      album_id: "88882222-2222-4222-8222-222222222222",
+      project_id: "PRJ_SAMSUNG_BN",
+      title: "Hồ sơ nội bộ cổng bảo vệ",
+      description: null,
+      is_public: false,
+      sort_order: 1,
+      version: 2,
+      photo_count: 1,
+      cover_photo_id: null,
+      created_at: "2026-12-13T05:10:00.000Z",
+      updated_at: "2026-12-13T05:10:00.000Z",
+      photos: [
+        {
+          photo_id: "99992222-2222-4222-8222-222222222222",
+          project_id: "PRJ_SAMSUNG_BN",
+          album_id: "88882222-2222-4222-8222-222222222222",
+          mime_type: "image/webp",
+          byte_size: 98000,
+          width: 1280,
+          height: 960,
+          sha256: "b".repeat(64),
+          caption: "Lối vào kiểm tra an ninh",
+          is_cover: false,
+          sort_order: 0,
+          uploaded_by_user_id: "55555555-5555-4555-8555-555555555555",
+          uploaded_by_display_name: "Nguyễn Văn A",
+          created_at: "2026-12-13T05:10:00.000Z",
+          updated_at: "2026-12-13T05:10:00.000Z",
+        },
+      ],
+    },
+  ],
+};
+
 describe("Project Hub 360 UI & Model", () => {
   it("renders list workspace with 4 interactive KPI cards, filter card, 5-col table, and gated create button", () => {
     const htmlAllowed = renderToStaticMarkup(
@@ -511,10 +590,16 @@ describe("Project Hub 360 UI & Model", () => {
     assert.doesNotMatch(htmlDenied, /data-testid="project-hub-filter-create-btn"/);
   });
 
-  it("renders all 6 tabs cleanly when full permissions are granted", () => {
+  it("renders all 7 tabs cleanly when full permissions are granted", () => {
+    assert.equal(PROJECT_HUB_DETAIL_TABS[0]?.id, "overview");
+    assert.equal(PROJECT_HUB_DETAIL_TABS[1]?.id, "media");
+    assert.equal(PROJECT_HUB_DETAIL_TABS[1]?.label, "Thư viện ảnh");
+    assert.equal(resolveProjectHubDetailTab("media", false).tab, "media");
+
     const detail = makeDetail();
     const tabsToCheck = [
       { tab: "overview", marker: 'data-testid="project-hub-tab-overview"' },
+      { tab: "media", marker: 'data-testid="project-hub-tab-media"' },
       { tab: "organization", marker: 'data-testid="project-hub-tab-organization"' },
       { tab: "workforce", marker: 'data-testid="project-hub-tab-workforce"' },
       { tab: "recruitment", marker: 'data-testid="project-hub-tab-recruitment"' },
@@ -532,6 +617,7 @@ describe("Project Hub 360 UI & Model", () => {
             catalogs: SAMPLE_CATALOGS,
             initialTab: tab,
             initialTimeline: SAMPLE_TIMELINE,
+            initialMedia: SAMPLE_MEDIA,
           },
         }),
       );
@@ -827,5 +913,153 @@ describe("Project Hub 360 UI & Model", () => {
     assert.match(detailPageSrc, /params:\s*Promise<\{\s*projectId:\s*string\s*\}>/);
     assert.match(layoutSrc, /<AppShell actor=\{actor\}>/);
     assert.match(cssSrc, /:global\(html\[data-theme="hrpartner-glass"\]\)/);
+    assert.match(cssSrc, /\.mediaDropzone/);
+  });
+
+  it("renders media tab manager controls vs non-manager read-only viewer with internal privacy badges", () => {
+    const managerHtml = renderToStaticMarkup(
+      createElement(ProjectHubDetailWorkspace, {
+        projectId: "PRJ_SAMSUNG_BN",
+        initialTab: "media",
+        initialTestState: {
+          detail: makeDetail(),
+          catalogs: SAMPLE_CATALOGS,
+          initialTab: "media",
+          initialMedia: SAMPLE_MEDIA,
+        },
+      }),
+    );
+    assert.match(managerHtml, /data-testid="project-hub-media-tab"/);
+    assert.match(managerHtml, /data-testid="project-media-upload-btn"/);
+    assert.match(managerHtml, /data-testid="project-media-create-album-btn"/);
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-album-public-switch-88882222-2222-4222-8222-222222222222"/,
+    );
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-edit-album-88881111-1111-4111-8111-111111111111"/,
+    );
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-delete-album-88881111-1111-4111-8111-111111111111"/,
+    );
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-set-cover-99992222-2222-4222-8222-222222222222"/,
+    );
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-edit-caption-99991111-1111-4111-8111-111111111111"/,
+    );
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-move-photo-99991111-1111-4111-8111-111111111111"/,
+    );
+    assert.match(
+      managerHtml,
+      /data-testid="project-media-delete-photo-99991111-1111-4111-8111-111111111111"/,
+    );
+    assert.match(managerHtml, /Chỉ nội bộ/);
+
+    const viewerHtml = renderToStaticMarkup(
+      createElement(ProjectHubDetailWorkspace, {
+        projectId: "PRJ_SAMSUNG_BN",
+        initialTab: "media",
+        initialTestState: {
+          detail: makeDetail({
+            permissions: PERMS_RESTRICTED,
+            workforce_summary: null,
+            finance_summary: null,
+          }),
+          catalogs: SAMPLE_CATALOGS,
+          initialTab: "media",
+          initialMedia: { ...SAMPLE_MEDIA, can_manage_media: false },
+        },
+      }),
+    );
+    assert.match(viewerHtml, /data-testid="project-hub-media-gallery-viewer"/);
+    assert.match(viewerHtml, /Tất cả \(2\)/);
+    assert.match(viewerHtml, /Khu vực sản xuất \(1\)/);
+    assert.match(viewerHtml, /Hồ sơ nội bộ cổng bảo vệ \(1\)/);
+    assert.match(viewerHtml, /Nội bộ/);
+    assert.match(viewerHtml, /Chỉ nội bộ/);
+    assert.doesNotMatch(viewerHtml, /data-testid="project-media-upload-btn"/);
+    assert.doesNotMatch(viewerHtml, /data-testid="project-media-create-album-btn"/);
+    assert.doesNotMatch(viewerHtml, /data-testid="project-media-set-cover-/);
+    assert.doesNotMatch(viewerHtml, /data-testid="project-media-delete-photo-/);
+  });
+
+  it("renders ProjectMediaGalleryViewer for portal without cover/privacy badges and renders ProjectMediaLightbox", () => {
+    const portalHtml = renderToStaticMarkup(
+      createElement(ProjectMediaGalleryViewer, {
+        variant: "portal",
+        showPrivacyBadge: false,
+        dataTestIdPrefix: "portal-media",
+        albums: [
+          {
+            album_id: "88881111-1111-4111-8111-111111111111",
+            title: "Nhà xưởng",
+            description: null,
+            sort_order: 0,
+            photo_count: 1,
+            photos: [
+              {
+                photo_id: "99991111-1111-4111-8111-111111111111",
+                album_id: "88881111-1111-4111-8111-111111111111",
+                caption: "Cổng chính",
+                width: 1200,
+                height: 900,
+                is_cover: true,
+                sort_order: 0,
+                url: "/api/public/project-photos/99991111-1111-4111-8111-111111111111",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.match(portalHtml, /data-testid="portal-media-gallery-viewer"/);
+    assert.match(portalHtml, /\/api\/public\/project-photos\/99991111-1111-4111-8111-111111111111/);
+    assert.doesNotMatch(portalHtml, /Ảnh bìa/);
+    assert.doesNotMatch(portalHtml, /Chỉ nội bộ/);
+
+    const lightboxHtml = renderToStaticMarkup(
+      createElement(ProjectMediaLightbox, {
+        open: true,
+        currentIndex: 1,
+        onIndexChange: () => {},
+        onClose: () => {},
+        dataTestIdPrefix: "test-media",
+        items: [
+          {
+            photoId: "99991111-1111-4111-8111-111111111111",
+            url: "/api/projects/PRJ_SAMSUNG_BN/media/photos/99991111-1111-4111-8111-111111111111",
+            albumTitle: "Khu vực sản xuất",
+            caption: "Ảnh 1",
+            isPublic: true,
+          },
+          {
+            photoId: "99992222-2222-4222-8222-222222222222",
+            url: "/api/projects/PRJ_SAMSUNG_BN/media/photos/99992222-2222-4222-8222-222222222222",
+            albumTitle: "Hồ sơ nội bộ",
+            caption: "Ảnh nội bộ",
+            isPublic: false,
+          },
+        ],
+      }),
+    );
+    assert.match(lightboxHtml, /data-testid="test-media-lightbox"/);
+    assert.match(lightboxHtml, /pointer-events-auto/);
+    assert.match(lightboxHtml, /z-\[80\]/);
+    assert.match(lightboxHtml, /max-w-\[90vw\]/);
+    assert.match(lightboxHtml, /max-h-\[75dvh\]/);
+    assert.match(lightboxHtml, /Hồ sơ nội bộ/);
+    assert.match(lightboxHtml, /Chỉ nội bộ/);
+    assert.match(lightboxHtml, /Ảnh nội bộ/);
+    assert.match(lightboxHtml, /2 \/ 2/);
+    assert.match(lightboxHtml, /data-testid="test-media-lightbox-prev"/);
+    assert.match(lightboxHtml, /data-testid="test-media-lightbox-next"/);
+    assert.match(lightboxHtml, /data-testid="test-media-lightbox-close"/);
   });
 });

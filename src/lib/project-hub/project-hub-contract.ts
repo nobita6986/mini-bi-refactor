@@ -189,6 +189,7 @@ export type ProjectHubPermissions = {
   can_view_workforce_stats: boolean;
   can_view_finance_summary: boolean;
   can_create_recruitment_brief: boolean;
+  can_manage_media: boolean;
 };
 
 export type ProjectHubCatalogProvince = {
@@ -1346,6 +1347,7 @@ const PERMISSION_KEYS = [
   "can_view_workforce_stats",
   "can_view_finance_summary",
   "can_create_recruitment_brief",
+  "can_manage_media",
 ] as const;
 
 export function projectProjectHubPermissions(value: unknown): ProjectHubPermissions | null {

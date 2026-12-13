@@ -3,7 +3,12 @@
 import Link from "next/link";
 import { useRouter as readNextAppRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { ProjectMediaGalleryViewer } from "@/components/project-hub/project-media-gallery-viewer";
 import type { PublicJob, SafeWorkerApplicant } from "@/lib/portal/jobs-contract";
+import {
+  projectPublicJobProjectMedia,
+  type PublicJobProjectMedia,
+} from "@/lib/project-hub/project-hub-media-contract";
 import {
   DOCUMENT_CHECKLIST_FIELDS,
   ENVIRONMENT_TYPE_LABELS,
@@ -41,6 +46,32 @@ function renderVndOrFallback(value: string | null | undefined, fallback = "Chưa
   return formatRecruitmentPostVnd(value) || fallback;
 }
 
+export async function loadPublicJobProjectMedia(input: {
+  readonly slug: string;
+  readonly signal?: AbortSignal;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<PublicJobProjectMedia | null> {
+  const normalizedSlug = input.slug.trim();
+  if (!normalizedSlug) return null;
+  const doFetch = input.fetchImpl ?? fetch;
+  try {
+    const response = await doFetch(
+      `/api/public/jobs/${encodeURIComponent(normalizedSlug)}/media`,
+      {
+        method: "GET",
+        cache: "no-store",
+        signal: input.signal,
+      },
+    );
+    if (input.signal?.aborted || !response.ok) return null;
+    const payload: unknown = await response.json().catch(() => null);
+    if (input.signal?.aborted || !payload || typeof payload !== "object") return null;
+    return projectPublicJobProjectMedia((payload as Record<string, unknown>).data);
+  } catch {
+    return null;
+  }
+}
+
 export function JobDetailModal({
   job,
   mode,
@@ -50,6 +81,7 @@ export function JobDetailModal({
   closeHref,
   onApply,
   disableEscape = false,
+  initialMedia,
 }: {
   job: PublicJob;
   mode: JobDetailModalMode;
@@ -59,9 +91,23 @@ export function JobDetailModal({
   closeHref?: string;
   onApply: (job: PublicJob) => void;
   disableEscape?: boolean;
+  initialMedia?: PublicJobProjectMedia | null;
 }) {
   const router = getOptionalAppRouter();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [initialSlug] = useState(job.public_slug);
+  const [lightboxSlugOpen, setLightboxSlugOpen] = useState<string | null>(null);
+  const [fetchedMediaState, setFetchedMediaState] = useState<{
+    slug: string;
+    media: PublicJobProjectMedia | null;
+  } | null>(null);
+
+  const lightboxOpen = lightboxSlugOpen === job.public_slug;
+  const useSsrMedia =
+    initialMedia !== undefined &&
+    (initialMedia !== null
+      ? initialMedia.canonical_slug === job.public_slug
+      : initialSlug === job.public_slug);
 
   useEffect(() => {
     if (bodyRef.current) {
@@ -70,7 +116,31 @@ export function JobDetailModal({
   }, [job.public_slug, mode]);
 
   useEffect(() => {
-    if (disableEscape) return;
+    if (useSsrMedia) return;
+    const slug = job.public_slug;
+    const controller = new AbortController();
+
+    void loadPublicJobProjectMedia({
+      slug,
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted) return;
+      setFetchedMediaState({ slug, media: result });
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [job.public_slug, useSsrMedia]);
+
+  const media = useSsrMedia
+    ? initialMedia
+    : fetchedMediaState?.slug === job.public_slug
+      ? fetchedMediaState.media
+      : null;
+
+  useEffect(() => {
+    if (disableEscape || lightboxOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (onClose) {
@@ -81,7 +151,7 @@ export function JobDetailModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeHref, disableEscape, onClose, router]);
+  }, [closeHref, disableEscape, lightboxOpen, onClose, router]);
 
   const g = job.general;
   const c = job.candidate;
@@ -541,6 +611,35 @@ export function JobDetailModal({
               )}
             </>
           )}
+
+          {media && media.total_photo_count > 0 && (
+            <section
+              className="bi-detail-section"
+              data-testid="job-detail-media-section"
+            >
+              <div className="bi-section-header">
+                <h3 className="bi-section-title">
+                  <span className="bi-section-num" aria-hidden="true">
+                    Ảnh
+                  </span>
+                  <span>Hình ảnh thực tế nhà máy / dự án</span>
+                </h3>
+                <span className="tag-pill tag-plot">
+                  {media.total_photo_count} ảnh
+                </span>
+              </div>
+              <ProjectMediaGalleryViewer
+                key={job.public_slug}
+                albums={media.albums}
+                variant="portal"
+                showPrivacyBadge={false}
+                onLightboxOpenChange={(nextOpen) =>
+                  setLightboxSlugOpen(nextOpen ? job.public_slug : null)
+                }
+                dataTestIdPrefix="job-detail-media"
+              />
+            </section>
+          )}
         </div>
 
         <footer className="modal-footer">
@@ -574,10 +673,12 @@ export function JobDetailStandalonePopup({
   job,
   relatedItems,
   workerApplicant = null,
+  initialMedia,
 }: {
   job: PublicJob;
   relatedItems: PublicJob[];
   workerApplicant?: SafeWorkerApplicant | null;
+  initialMedia?: PublicJobProjectMedia | null;
 }) {
   const { themeId } = useTheme();
   const [applyJob, setApplyJob] = useState<PublicJob | null>(null);
@@ -595,6 +696,7 @@ export function JobDetailStandalonePopup({
         closeHref="/viec-lam"
         onApply={setApplyJob}
         disableEscape={Boolean(applyJob)}
+        initialMedia={initialMedia}
       />
       <QuickApplyModal
         job={applyJob}

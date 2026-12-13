@@ -33,6 +33,7 @@ import { Client } from "pg";
 import {
   buildS0T1CAppliedFlags,
   PROJECT_HUB_360_MIGRATION_NAME,
+  PROJECT_HUB_360_MEDIA_MIGRATION_NAME,
   runMigrationApply,
   S0_T1_C_MIGRATION_NAME,
   verifyS0T1CSecurityPostconditions,
@@ -1368,5 +1369,512 @@ describe("Project Hub 360 (#344, PG18)", () => {
     assert.ok(listRes.facets.active_count >= 1);
     assert.ok(listRes.facets.closed_count >= 1);
     assert.ok(listRes.facets.my_projects_count >= 1);
+  });
+
+  it("6. verifies #345 hygiene, S0-T1-C ACL, media RBAC matrix, cover uniqueness, album delete modes, and quick-create", async () => {
+    const sqlPath = path.join(MIGRATION_DIR, PROJECT_HUB_360_MEDIA_MIGRATION_NAME);
+    const sqlText = await readFile(sqlPath, "utf8");
+    assert.equal(sqlText.includes("\r"), false, "strict LF: zero CR bytes in #345");
+    assert.equal(sqlText.includes("@"), false, "zero '@' anywhere in #345");
+    assert.equal(/\bsavepoint\b/i.test(sqlText), false, "zero SAVEPOINT in #345");
+    assert.equal(/\balter\s+default\s+privileges\b/i.test(sqlText), false, "zero ALTER DEFAULT PRIVILEGES in #345");
+    assert.equal(/\bdrop\b[\s\S]{0,60}\bcascade\b/i.test(sqlText), false, "zero DROP ... CASCADE in #345");
+
+    const s0Sql = await readFile(path.join(MIGRATION_DIR, S0_T1_C_MIGRATION_NAME), "utf8");
+    const { rows: applied } = await setup.query("select version from public.schema_migrations");
+    const flags = buildS0T1CAppliedFlags(new Set(applied.map((r) => r.version)));
+    assert.equal(flags.projectHub360MediaApplied, true);
+    const post = await verifyS0T1CSecurityPostconditions(setup, s0Sql, flags);
+    assert.equal(post.ok, true, post.reason);
+
+    // RBAC matrix for can_manage_media on prj_prep_360 (TEAM_MAIN is in scope; PM_A is assigned PM)
+    const expectedCanManagePrep = [
+      [ADMIN, true, "ADMIN"],
+      [PM_A, true, "Assigned PM_A"],
+      [TL_A, true, "Team leader TL_A in scope"],
+      [PM_B, false, "Unassigned PM_B"],
+      [REC_REG, false, "Regular NVTD"],
+      [ACCT_A, false, "Accountant ACCT_A"],
+      [BOD_VIEWER, false, "BoD viewer"],
+    ];
+    for (const [actor, expected, label] of expectedCanManagePrep) {
+      const det = await serviceRpc(
+        "project_hub_get_project_detail_v1",
+        [actor.auth, actor.app, "prj_prep_360"],
+        ["uuid", "uuid", "text"],
+      );
+      assert.equal(det.permissions.can_manage_media, expected, `${label} can_manage_media=${expected}`);
+      const listMedia = await serviceRpc(
+        "project_hub_list_media_v1",
+        [actor.auth, actor.app, "prj_prep_360"],
+        ["uuid", "uuid", "text"],
+      );
+      assertAllTimestamps3Ms(listMedia, `listMedia_${label}`);
+      assert.equal(listMedia.can_manage_media, expected, `${label} list_media can_manage_media`);
+      if (!expected) {
+        await expectRpcError(
+          "project_hub_create_media_album_v1",
+          [actor.auth, actor.app, "prj_prep_360", `Denied ${seq}`, null, true, 0],
+          ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+          "PT403",
+          /PROJECT_MEDIA_DENIED/,
+        );
+      }
+    }
+
+    // TL_A out of scope on prj_active_b -> can_manage_media = false & PT403 PROJECT_MEDIA_DENIED
+    const tlOutOfScope = await serviceRpc(
+      "project_hub_list_media_v1",
+      [TL_A.auth, TL_A.app, "prj_active_b"],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(tlOutOfScope.can_manage_media, false);
+    await expectRpcError(
+      "project_hub_create_media_album_v1",
+      [TL_A.auth, TL_A.app, "prj_active_b", "TL Out Scope Album", null, true, 0],
+      ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+      "PT403",
+      /PROJECT_MEDIA_DENIED/,
+    );
+
+    // Worker / partner rejected with PT403 PROJECT_HUB_FORBIDDEN
+    for (const ext of [PARTNER_ACTOR, WORKER_ACTOR]) {
+      await expectRpcError(
+        "project_hub_list_media_v1",
+        [ext.auth, ext.app, "prj_prep_360"],
+        ["uuid", "uuid", "text"],
+        "PT403",
+        /PROJECT_HUB_FORBIDDEN/,
+      );
+      await expectRpcError(
+        "project_hub_get_media_photo_meta_v1",
+        [ext.auth, ext.app, "prj_prep_360", nextUuid()],
+        ["uuid", "uuid", "text", "uuid"],
+        "PT403",
+        /PROJECT_HUB_FORBIDDEN/,
+      );
+    }
+
+    // Create album by TL_A in scope + unique active title check (case-insensitive)
+    const album1 = await serviceRpc(
+      "project_hub_create_media_album_v1",
+      [TL_A.auth, TL_A.app, "prj_prep_360", "Khu vực sản xuất", "Mô tả\nnhiều dòng", true, 10],
+      ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+    );
+    assertAllTimestamps3Ms(album1, "album1");
+    assert.equal(album1.title, "Khu vực sản xuất");
+    assert.equal(album1.version, 1);
+
+    await expectRpcError(
+      "project_hub_create_media_album_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", "  khu vực sản xuất  ", null, true, 0],
+      ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+      "PT409",
+      /PROJECT_MEDIA_ALBUM_TITLE_EXISTS/,
+    );
+
+    // Update album with OCC conflict + success
+    await expectRpcError(
+      "project_hub_update_media_album_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", album1.album_id, 99, JSON.stringify({ sort_order: 5 })],
+      ["uuid", "uuid", "text", "uuid", "integer", "jsonb"],
+      "40001",
+      /VERSION_CONFLICT/,
+    );
+    const album1Updated = await serviceRpc(
+      "project_hub_update_media_album_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", album1.album_id, 1, JSON.stringify({ sort_order: 2 })],
+      ["uuid", "uuid", "text", "uuid", "integer", "jsonb"],
+    );
+    assertAllTimestamps3Ms(album1Updated, "album1Updated");
+    assert.equal(album1Updated.version, 2);
+    assert.equal(album1Updated.sort_order, 2);
+
+    // Register photo 1 as cover + photo 2 quick-creating a private album, then reuse same album by title
+    const p1Id = nextUuid();
+    const p1Key = `preview/project-media/prj_prep_360/${p1Id}.webp`;
+    const reg1 = await serviceRpc(
+      "project_hub_register_media_photo_v1",
+      [
+        PM_A.auth,
+        PM_A.app,
+        "prj_prep_360",
+        p1Id,
+        album1.album_id,
+        null,
+        true,
+        p1Key,
+        "image/webp",
+        12345,
+        1200,
+        800,
+        "a".repeat(64),
+        "Cổng chính nhà máy",
+        true,
+      ],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+    );
+    assertAllTimestamps3Ms(reg1, "reg1");
+    assert.equal(reg1.photo.is_cover, true);
+    assert.equal("storage_key" in reg1.photo, false, "storage_key never exposed in register photo response");
+    assert.equal(reg1.photo.uploaded_by_display_name, "Nguyễn Quản Lý A");
+
+    const p2Id = nextUuid();
+    const p2Key = `preview/project-media/prj_prep_360/${p2Id}.webp`;
+    const reg2 = await serviceRpc(
+      "project_hub_register_media_photo_v1",
+      [
+        TL_A.auth,
+        TL_A.app,
+        "prj_prep_360",
+        p2Id,
+        null,
+        "Tài liệu nội bộ",
+        false,
+        p2Key,
+        "image/webp",
+        23456,
+        1600,
+        900,
+        "b".repeat(64),
+        "Sơ đồ nội bộ",
+        true,
+      ],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+    );
+    assert.equal(reg2.album.title, "Tài liệu nội bộ");
+    assert.equal(reg2.album.is_public, false);
+    assert.equal(reg2.photo.is_cover, true);
+
+    // Quick-reuse same album title (case-insensitive)
+    const p3Id = nextUuid();
+    const p3Key = `preview/project-media/prj_prep_360/${p3Id}.webp`;
+    const reg3 = await serviceRpc(
+      "project_hub_register_media_photo_v1",
+      [
+        TL_A.auth,
+        TL_A.app,
+        "prj_prep_360",
+        p3Id,
+        null,
+        "  tài liệu nội bộ ",
+        true,
+        p3Key,
+        "image/webp",
+        34567,
+        800,
+        600,
+        "c".repeat(64),
+        null,
+        false,
+      ],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+    );
+    assert.equal(reg3.album.album_id, reg2.album.album_id, "quick-create reuses existing active album");
+
+    // Verify p1 is no longer cover (single cover per project)
+    const listAfterCover = await serviceRpc(
+      "project_hub_list_media_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360"],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(listAfterCover.cover_photo_id, p2Id);
+    assert.equal(listAfterCover.total_photo_count, 3);
+    const p1InList = listAfterCover.albums
+      .flatMap((a) => a.photos)
+      .find((p) => p.photo_id === p1Id);
+    assert.equal(p1InList.is_cover, false);
+    assert.equal("storage_key" in p1InList, false, "storage_key never exposed in list_media");
+
+    // EMPTY_ONLY blocked when active photos exist
+    await expectRpcError(
+      "project_hub_delete_media_album_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", reg2.album.album_id, 1, "EMPTY_ONLY", null],
+      ["uuid", "uuid", "text", "uuid", "integer", "text", "uuid"],
+      "PT409",
+      /PROJECT_MEDIA_ALBUM_NOT_EMPTY/,
+    );
+
+    // Create temp album, register 1 photo, MOVE_PHOTOS to album1, then create another and DELETE_WITH_PHOTOS
+    const tempAlbum = await serviceRpc(
+      "project_hub_create_media_album_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", "Album tạm", null, true, 5],
+      ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+    );
+    const p4Id = nextUuid();
+    const p4Key = `preview/project-media/prj_prep_360/${p4Id}.webp`;
+    await serviceRpc(
+      "project_hub_register_media_photo_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", p4Id, tempAlbum.album_id, null, true, p4Key, "image/webp", 5000, 640, 480, "d".repeat(64), "Ảnh chuyển", false],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+    );
+    const moveDelRes = await serviceRpc(
+      "project_hub_delete_media_album_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", tempAlbum.album_id, 1, "MOVE_PHOTOS", album1.album_id],
+      ["uuid", "uuid", "text", "uuid", "integer", "text", "uuid"],
+    );
+    assert.deepEqual(moveDelRes, {
+      album_id: tempAlbum.album_id,
+      deleted: true,
+      moved_photo_count: 1,
+      deleted_photo_count: 0,
+      deleted_storage_keys: [],
+    });
+
+    // Reuse title "Album tạm" after archive!
+    const tempAlbum2 = await serviceRpc(
+      "project_hub_create_media_album_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", "Album tạm", null, true, 6],
+      ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+    );
+    const p5Id = nextUuid();
+    const p5Key = `preview/project-media/prj_prep_360/${p5Id}.webp`;
+    await serviceRpc(
+      "project_hub_register_media_photo_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", p5Id, tempAlbum2.album_id, null, true, p5Key, "image/webp", 6000, 640, 480, "e".repeat(64), "Ảnh xóa kèm", true],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+    );
+    const delWithPhotosRes = await serviceRpc(
+      "project_hub_delete_media_album_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", tempAlbum2.album_id, 1, "DELETE_WITH_PHOTOS", null],
+      ["uuid", "uuid", "text", "uuid", "integer", "text", "uuid"],
+    );
+    assert.deepEqual(delWithPhotosRes, {
+      album_id: tempAlbum2.album_id,
+      deleted: true,
+      moved_photo_count: 0,
+      deleted_photo_count: 1,
+      deleted_storage_keys: [p5Key],
+    });
+    // Deleted photo meta returns null
+    const deletedMeta = await serviceRpc(
+      "project_hub_get_media_photo_meta_v1",
+      [REC_REG.auth, REC_REG.app, "prj_prep_360", p5Id],
+      ["uuid", "uuid", "text", "uuid"],
+    );
+    assert.equal(deletedMeta, null);
+
+    // Update p1 as cover via update_media_photo_v1 (so cover is now in public album1)
+    const p1Updated = await serviceRpc(
+      "project_hub_update_media_photo_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", p1Id, JSON.stringify({ is_cover: true, caption: "Ảnh bìa chính" })],
+      ["uuid", "uuid", "text", "uuid", "jsonb"],
+    );
+    assertAllTimestamps3Ms(p1Updated, "p1Updated");
+    assert.equal(p1Updated.is_cover, true);
+    assert.equal(p1Updated.caption, "Ảnh bìa chính");
+    assert.equal("storage_key" in p1Updated, false);
+  });
+
+  it("7. enforces hard public isolation on public_jobs_get_project_media_by_slug_v1 & public_jobs_get_public_photo_meta_v1", async () => {
+    // List current photos on prj_prep_360: public album1 has p1 (cover) & p4; private album2 has p2 & p3.
+    const mediaList = await serviceRpc(
+      "project_hub_list_media_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360"],
+      ["uuid", "uuid", "text"],
+    );
+    const pubAlbum = mediaList.albums.find((a) => a.is_public === true);
+    const privAlbum = mediaList.albums.find((a) => a.is_public === false);
+    assert.ok(pubAlbum && privAlbum);
+    const pubPhoto = pubAlbum.photos.find((p) => p.is_cover === true);
+    const privPhoto = privAlbum.photos[0];
+    assert.ok(pubPhoto && privPhoto);
+
+    // Also create an empty public album (must NOT appear on public portal)
+    await serviceRpc(
+      "project_hub_create_media_album_v1",
+      [ADMIN.auth, ADMIN.app, "prj_prep_360", "Album rỗng công khai", null, true, 99],
+      ["uuid", "uuid", "text", "text", "text", "boolean", "integer"],
+    );
+
+    // 1. Create a brief via canonical RPC and withdraw it -> both public RPCs MUST return null
+    const {
+      rows: [ltRow],
+    } = await setup.query(
+      "select labor_type_key from public.direct_entry_labor_types where active = true order by sort_order asc limit 1",
+    );
+    assert.ok(ltRow, "Expected active labor type");
+    const briefPayload = {
+      project_id: "prj_prep_360",
+      industrial_park_id: PARK_1,
+      general: {
+        customer_name: "Khách Hàng Alpha",
+        investment_origin: "Nhật Bản",
+        manufacturing_industry: "Điện tử",
+        job_description: "Lắp ráp linh kiện phòng sạch",
+        environment_types: ["CLEAN_ROOM"],
+        work_postures: ["SITTING"],
+        shift_pattern: "TWO_SHIFTS",
+        shift_details: null,
+        manager_name: "PM Brief Contact",
+        manager_phone: "0900000001",
+        labor_type_keys: [ltRow.labor_type_key],
+        supply_schedule_text: null,
+        expected_headcount: 50,
+      },
+      candidate: {
+        age_min: 18,
+        age_max: 40,
+        gender_requirement: "ANY",
+        education_requirement: "NONE",
+        experience_required: false,
+        experience_details: null,
+        accept_former_customer_workers: true,
+        entry_assessment_text: null,
+        other_requirements_text: null,
+      },
+      compensation: {
+        base_salary_vnd: "6500000",
+        base_salary_conditions: null,
+        attendance_bonus_vnd: null,
+        attendance_bonus_conditions: null,
+        living_allowance_vnd: null,
+        living_allowance_conditions: null,
+        seniority_allowance_vnd: null,
+        seniority_allowance_conditions: null,
+        eyesight_allowance_vnd: null,
+        eyesight_allowance_conditions: null,
+        other_allowance_text: null,
+        average_income_min_vnd: "9000000",
+        average_income_max_vnd: "12000000",
+        salary_payment_schedule: null,
+        salary_advance_available: true,
+        salary_advance_amount_vnd: "2000000",
+        salary_advance_schedule: null,
+        weekly_salary_available: false,
+        weekly_salary_payment_schedule: null,
+        day_shift_8h_vnd: null,
+        day_shift_11h_vnd: null,
+        night_shift_8h_vnd: null,
+        night_shift_11h_vnd: null,
+        sunday_day_11h_vnd: null,
+        sunday_night_11h_vnd: null,
+        holiday_day_11h_vnd: null,
+        holiday_night_11h_vnd: null,
+        ppe_provided: false,
+        ppe_details: null,
+        other_benefits: null,
+      },
+      documents: {
+        require_original_cccd_and_copy: true,
+        require_certified_resume: false,
+        require_health_certificate_within_6_months: false,
+        require_photo_3x4: true,
+        require_degree_or_certificate: false,
+        require_social_insurance_book: false,
+        require_other_documents: false,
+        other_documents_text: null,
+      },
+    };
+
+    const createdToWithdraw = await serviceRpc(
+      "recruitment_post_create",
+      [PM_A.auth, PM_A.app, JSON.stringify(briefPayload), nextUuid()],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const withdrawnBriefId = createdToWithdraw.post.brief_id;
+    await serviceRpc(
+      "recruitment_post_withdraw",
+      [PM_A.auth, PM_A.app, withdrawnBriefId, createdToWithdraw.post.version, nextUuid()],
+      ["uuid", "uuid", "uuid", "integer", "text"],
+    );
+
+    const withdrawnMedia = await serviceRpc(
+      "public_jobs_get_project_media_by_slug_v1",
+      [withdrawnBriefId],
+      ["text"],
+    );
+    assert.equal(withdrawnMedia, null, "WITHDRAWN brief returns null");
+    const withdrawnPhotoMeta = await serviceRpc(
+      "public_jobs_get_public_photo_meta_v1",
+      [pubPhoto.photo_id],
+      ["uuid"],
+    );
+    assert.equal(withdrawnPhotoMeta, null, "No PUBLISHED brief -> public_photo_meta returns null");
+
+    // 2. Create a PUBLISHED brief via canonical RPC + alias slug
+    const createdPublished = await serviceRpc(
+      "recruitment_post_create",
+      [PM_A.auth, PM_A.app, JSON.stringify(briefPayload), nextUuid()],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const publishedBriefId = createdPublished.post.brief_id;
+    const {
+      rows: [canonRow],
+    } = await setup.query(
+      "select alias_slug from public.recruitment_project_brief_slug_aliases where brief_id = $1::uuid and is_canonical = true",
+      [publishedBriefId],
+    );
+    const aliasSlug = "legacy-alpha-slug";
+    await setup.query(
+      `insert into public.recruitment_project_brief_slug_aliases (alias_slug, brief_id, is_canonical)
+       values ($1, $2::uuid, false)`,
+      [aliasSlug, publishedBriefId],
+    );
+
+    // Resolve via canonical, alias, raw UUID, and bi-UUID
+    for (const lookup of [canonRow.alias_slug, aliasSlug, publishedBriefId, `bi-${publishedBriefId}`]) {
+      const pubRes = await serviceRpc("public_jobs_get_project_media_by_slug_v1", [lookup], ["text"]);
+      assert.ok(pubRes !== null, `Lookup ${lookup} resolves`);
+      assert.equal(pubRes.canonical_slug, canonRow.alias_slug);
+      assert.equal(pubRes.total_photo_count, 2, "only photos from non-empty public albums counted");
+      assert.equal(pubRes.cover_photo_id, pubPhoto.photo_id);
+      assert.equal(pubRes.albums.length, 1, "private album and empty album excluded");
+      assert.equal(pubRes.albums[0].album_id, pubAlbum.album_id);
+      for (const ph of pubRes.albums[0].photos) {
+        assert.equal(ph.url, `/api/public/project-photos/${ph.photo_id}`);
+        assert.equal("storage_key" in ph, false);
+        assert.equal("uploaded_by_user_id" in ph, false);
+        assert.equal("uploaded_by_display_name" in ph, false);
+        assert.equal("project_id" in ph, false);
+      }
+      assert.equal(JSON.stringify(pubRes).includes("Nguyễn Quản Lý A"), false, "0 PII in public media");
+      assert.equal(JSON.stringify(pubRes).includes("preview/project-media"), false, "0 storage_key in public media");
+    }
+
+    // Public photo meta: allowed for public album photo, DENIED (null) for private album photo
+    const pubMetaOk = await serviceRpc(
+      "public_jobs_get_public_photo_meta_v1",
+      [pubPhoto.photo_id],
+      ["uuid"],
+    );
+    assert.ok(pubMetaOk !== null);
+    assert.equal(pubMetaOk.photo_id, pubPhoto.photo_id);
+    assert.match(pubMetaOk.storage_key, /^preview\/project-media\/prj_prep_360\//);
+
+    const privMetaBlocked = await serviceRpc(
+      "public_jobs_get_public_photo_meta_v1",
+      [privPhoto.photo_id],
+      ["uuid"],
+    );
+    assert.equal(privMetaBlocked, null, "is_public=false album photo MUST return null on public meta RPC");
+
+    // If cover is moved to private album, public cover_photo_id MUST become null
+    await serviceRpc(
+      "project_hub_update_media_photo_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", privPhoto.photo_id, JSON.stringify({ is_cover: true })],
+      ["uuid", "uuid", "text", "uuid", "jsonb"],
+    );
+    const pubAfterPrivateCover = await serviceRpc(
+      "public_jobs_get_project_media_by_slug_v1",
+      [canonRow.alias_slug],
+      ["text"],
+    );
+    assert.equal(pubAfterPrivateCover.cover_photo_id, null, "private cover photo_id must not leak to public");
+
+    // Soft-delete public photo -> public_jobs_get_public_photo_meta_v1 immediately returns null
+    const delPubPhoto = await serviceRpc(
+      "project_hub_delete_media_photo_v1",
+      [PM_A.auth, PM_A.app, "prj_prep_360", pubPhoto.photo_id],
+      ["uuid", "uuid", "text", "uuid"],
+    );
+    assert.equal(delPubPhoto.deleted, true);
+    assert.ok(delPubPhoto.storage_key.includes(pubPhoto.photo_id));
+    const afterDeletePublicMeta = await serviceRpc(
+      "public_jobs_get_public_photo_meta_v1",
+      [pubPhoto.photo_id],
+      ["uuid"],
+    );
+    assert.equal(afterDeletePublicMeta, null);
   });
 });

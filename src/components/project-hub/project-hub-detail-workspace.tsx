@@ -52,6 +52,7 @@ import {
   type ProjectHubRehirePolicy,
   type ProjectHubTimelineResult,
 } from "@/lib/project-hub/project-hub-contract";
+import type { ProjectHubMediaOverview } from "@/lib/project-hub/project-hub-media-contract";
 import { cn } from "@/lib/utils";
 
 import styles from "./project-hub.module.css";
@@ -62,6 +63,7 @@ import {
   ProjectHubRecruitmentTab,
   ProjectHubWorkforceTab,
 } from "./project-hub-detail-tabs";
+import { ProjectHubMediaTab } from "./project-hub-media-tab";
 import { ProjectHubOrganizationTab } from "./project-hub-organization-tab";
 import {
   buildUpdateLocationPayload,
@@ -111,6 +113,7 @@ export type ProjectHubDetailInitialTestState = {
   readonly catalogs?: ProjectHubFilterCatalogs | null;
   readonly initialTab?: string | null;
   readonly initialTimeline?: ProjectHubTimelineResult | null;
+  readonly initialMedia?: ProjectHubMediaOverview | null;
   readonly loading?: boolean;
   readonly error?: string | null;
   readonly accessLoss?: "unauthenticated" | "forbidden" | "not_found" | "account_unavailable" | null;
@@ -149,6 +152,14 @@ export function ProjectHubDetailWorkspace({
     initialTestState?.conflictMessage ?? null,
   );
   const [reloadBusy, setReloadBusy] = useState(false);
+  const [cachedMediaState, setCachedMediaState] = useState<{
+    projectId: string;
+    data: ProjectHubMediaOverview | null;
+  } | null>(() =>
+    initialTestState?.initialMedia !== undefined
+      ? { projectId, data: initialTestState.initialMedia }
+      : null,
+  );
 
   const rawUrlTab = searchParams?.get("tab") ?? null;
   const [localTab, setLocalTab] = useState<string | null>(
@@ -320,6 +331,13 @@ export function ProjectHubDetailWorkspace({
     setConflictMessage(null);
     setReloadBusy(false);
   }, [fetchDetail]);
+
+  const handleMediaUpdated = useCallback(
+    (next: ProjectHubMediaOverview) => {
+      setCachedMediaState({ projectId: next.project_id, data: next });
+    },
+    [],
+  );
 
   const canViewFinance =
     detail?.permissions.can_view_finance_summary === true &&
@@ -735,7 +753,7 @@ export function ProjectHubDetailWorkspace({
         </StatusBanner>
       ) : null}
 
-      {/* Clean 6-Tab Bar */}
+      {/* Clean 7-Tab Bar */}
       <nav
         aria-label="Các phân hệ hồ sơ dự án"
         role="tablist"
@@ -781,6 +799,23 @@ export function ProjectHubDetailWorkspace({
             permissions={permissions}
             actionsDisabled={actionsDisabled}
             onOpenGpsDialog={openGpsDialog}
+          />
+        ) : null}
+
+        {activeTab === "media" ? (
+          <ProjectHubMediaTab
+            key={profile.project_id}
+            projectId={profile.project_id}
+            projectName={profile.display_name}
+            canManageMedia={permissions.can_manage_media}
+            initialMedia={
+              initialTestState?.initialMedia !== undefined
+                ? initialTestState.initialMedia
+                : cachedMediaState?.projectId === profile.project_id
+                  ? cachedMediaState.data
+                  : undefined
+            }
+            onMediaUpdated={handleMediaUpdated}
           />
         ) : null}
 

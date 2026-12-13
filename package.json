@@ -273,7 +273,7 @@
     "test:pending-intake-cancel-db": "node --test scripts/pending-intake-cancel-and-batch-view-db.test.mjs",
     "test:mobile-satellite-compat-db": "node --test scripts/mobile-satellite-compat-db.test.mjs",
     "test:satellite-compat": "node --conditions=react-server --experimental-strip-types --test scripts/check-satellite-compat.test.mjs",
-    "test:project-hub-api": "node --conditions=react-server --experimental-strip-types --test src/lib/project-hub/project-hub-api.test.mjs",
+    "test:project-hub-api": "node --conditions=react-server --experimental-strip-types --test src/lib/project-hub/project-hub-api.test.mjs src/lib/project-hub/project-hub-media-api.test.mjs",
     "test:project-hub-ui": "node --test src/components/project-hub/project-hub-ui.test.mjs",
     "test:project-hub-360-db": "node --test scripts/project-hub-360-db.test.mjs"
   },

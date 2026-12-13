@@ -51,6 +51,7 @@ function makePermissions(overrides = {}) {
     can_view_workforce_stats: false,
     can_view_finance_summary: false,
     can_create_recruitment_brief: true,
+    can_manage_media: true,
     ...overrides,
   };
 }

@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { notFound, permanentRedirect } from "next/navigation";
-import { getPublicJob } from "@/lib/portal/jobs-reader";
+import { getPublicJob, getPublicJobProjectMedia } from "@/lib/portal/jobs-reader";
 import { resolveCanonicalPublicJobOrigin } from "@/lib/portal/host";
 import { resolveSafeWorkerApplicant } from "@/lib/portal/worker-nav";
 import { JobDetailStandalonePopup } from "@/components/portal/job-detail-modal";
@@ -46,7 +46,10 @@ export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/
   }
   if(!d)notFound();
   if(d.match_status==="FOUND_ALIAS"||slug!==d.canonical_slug)permanentRedirect("/viec-lam/"+d.canonical_slug);
-  const workerApplicant = await resolveSafeWorkerApplicant();
+  const [workerApplicant, initialMedia] = await Promise.all([
+    resolveSafeWorkerApplicant(),
+    getPublicJobProjectMedia(d.canonical_slug).catch(() => null),
+  ]);
   const j = d.item;
   const { general: g } = j;
   const posting = {
@@ -81,6 +84,7 @@ export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/
         job={j}
         relatedItems={d.related_items}
         workerApplicant={workerApplicant}
+        initialMedia={initialMedia}
       />
     </main>
   );
