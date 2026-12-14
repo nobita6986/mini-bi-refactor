@@ -3026,4 +3026,20 @@ test("SEC-07 & SEC-08: partner provisioning generates distinct cryptographic ran
     "utf8",
   );
   assert.match(routeSrc, /\binvalidateAuthSessions\b/);
+
+  // SEC-08 UX polish: partner provisioning UI drops obsolete "mật khẩu mặc định" copy and offers immediate reset-password CTA
+  const partnerControlsSrc = readFileSync(
+    new URL("../../components/admin/partner-account-admin-controls.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(partnerControlsSrc, /mật khẩu mặc định/i);
+  assert.match(partnerControlsSrc, /Đặt lại mật khẩu ngay/);
+  assert.match(
+    partnerControlsSrc,
+    /dialog\?\.kind === "provisioned"[\s\S]*setDialog\(\{ kind: "reset-password" \}\)[\s\S]*Đặt lại mật khẩu ngay/,
+  );
+  assert.match(
+    partnerControlsSrc,
+    /dialog\?\.kind === "provisioned"[\s\S]*variant="secondary" onClick=\{closeDialog\}>[\s\S]*Đóng/,
+  );
 });

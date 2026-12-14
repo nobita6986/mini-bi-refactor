@@ -675,6 +675,8 @@ test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng
   assert.match(renderedText, /Đã tạo tài khoản Cổng NLĐ thành công/);
   assert.match(renderedText, /\/login/);
   assert.match(renderedText, /NLĐ/);
+  assert.match(renderedText, /sinh ngẫu nhiên/);
+  assert.match(renderedText, /Đặt lại mật khẩu/);
   assert.match(renderedText, /12 số CCCD/);
   assert.match(renderedText, /số\s*0\s*đầu/i);
   assert.match(renderedText, /Tài khoản/);

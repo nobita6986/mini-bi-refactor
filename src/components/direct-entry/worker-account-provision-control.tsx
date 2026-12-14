@@ -1088,8 +1088,21 @@ export function WorkerAccountProvisionControl({
               chọn mục <strong>NLĐ</strong>.
             </li>
             <li>
-              Nhập đủ <strong>12 số CCCD</strong> (giữ nguyên số <span className="font-mono">0</span>{" "}
-              đầu) và mật khẩu bàn giao nội bộ; hệ thống không hiển thị mật khẩu tại đây.
+              {notice.result.mode === "PROVISION_AUTH" ? (
+                <>
+                  Mật khẩu khởi tạo được hệ thống sinh ngẫu nhiên (không dùng mật khẩu mặc
+                  định và không hiển thị tại đây). Hãy bấm{" "}
+                  <strong>Đặt lại mật khẩu</strong> để thiết lập mật khẩu bàn giao cho NLĐ
+                  trước khi đăng nhập bằng đủ <strong>12 số CCCD</strong> (giữ nguyên số{" "}
+                  <span className="font-mono">0</span> đầu).
+                </>
+              ) : (
+                <>
+                  Nhập đủ <strong>12 số CCCD</strong> (giữ nguyên số{" "}
+                  <span className="font-mono">0</span> đầu) và mật khẩu bàn giao nội bộ; hệ
+                  thống không hiển thị mật khẩu tại đây.
+                </>
+              )}
             </li>
             <li>
               Nhắc NLĐ vào mục <strong>Tài khoản</strong> để chủ động đổi mật khẩu riêng khi sử
