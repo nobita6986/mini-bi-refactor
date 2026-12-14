@@ -82,13 +82,13 @@ jobs:
         run: node scripts/run-ci-test-shard.mjs ${{ matrix.shard }}
 
   postgres:
-    name: Real PostgreSQL concurrency (shard ${{ matrix.shard }}/2)
+    name: Real PostgreSQL concurrency (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
