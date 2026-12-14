@@ -1070,6 +1070,52 @@ $function$;
 revoke all on function bot_reporting._norm_compact(text)
   from public, anon, authenticated, service_role, n8n_bi_reader;
 
+create or replace function bot_reporting._fuzzy_match_norm(
+  p_haystack text,
+  p_needle_nw text,
+  p_needle_nc text
+)
+returns boolean
+language plpgsql
+immutable
+set search_path = pg_catalog
+as $function$
+declare
+  v_hw text;
+  v_hc text;
+begin
+  if p_needle_nw is null or p_needle_nw = '' then
+    return false;
+  end if;
+  if p_haystack is null or pg_catalog.btrim(p_haystack) = '' then
+    return false;
+  end if;
+
+  v_hw := bot_reporting._norm_words(p_haystack);
+  if v_hw is null or v_hw = '' then
+    return false;
+  end if;
+
+  if p_needle_nw ~ '[0-9]' then
+    return pg_catalog.strpos(' ' || v_hw || ' ', ' ' || p_needle_nw || ' ') > 0;
+  end if;
+
+  if pg_catalog.strpos(v_hw, p_needle_nw) > 0 then
+    return true;
+  end if;
+
+  if p_needle_nc is not null and pg_catalog.length(p_needle_nc) >= 3 then
+    v_hc := pg_catalog.replace(pg_catalog.replace(v_hw, ' ', ''), 'wisum', 'wesum');
+    return pg_catalog.strpos(v_hc, p_needle_nc) > 0;
+  end if;
+
+  return false;
+end;
+$function$;
+
+revoke all on function bot_reporting._fuzzy_match_norm(text, text, text)
+  from public, anon, authenticated, service_role, n8n_bi_reader;
+
 create or replace function bot_reporting._fuzzy_match(
   p_haystack text,
   p_needle text
@@ -1082,26 +1128,10 @@ as $function$
   select case
     when p_needle is null or pg_catalog.btrim(p_needle) = '' then true
     when p_haystack is null or pg_catalog.btrim(p_haystack) = '' then false
-    else (
-      with norm as (
-        select bot_reporting._norm_words(p_haystack) as hw,
-               bot_reporting._norm_words(p_needle) as nw,
-               bot_reporting._norm_compact(p_haystack) as hc,
-               bot_reporting._norm_compact(p_needle) as nc
-      )
-      select case
-        when norm.nw is null or norm.nw = '' then false
-        when norm.hw is null or norm.hw = '' then false
-        when norm.nw ~ '[0-9]' then
-          pg_catalog.strpos(' ' || norm.hw || ' ', ' ' || norm.nw || ' ') > 0
-        else
-          pg_catalog.strpos(norm.hw, norm.nw) > 0
-          or (
-            pg_catalog.length(norm.nc) >= 3
-            and pg_catalog.strpos(norm.hc, norm.nc) > 0
-          )
-      end
-      from norm
+    else bot_reporting._fuzzy_match_norm(
+      p_haystack,
+      bot_reporting._norm_words(p_needle),
+      bot_reporting._norm_compact(p_needle)
     )
   end;
 $function$;
@@ -1347,6 +1377,8 @@ declare
   v_default_limit integer := 25;
   v_limit integer;
   v_search text := null;
+  v_search_nw text := null;
+  v_search_nc text := null;
   v_from_date date := null;
   v_to_date date := null;
   v_date date := null;
@@ -1452,6 +1484,10 @@ begin
     if v_search is not null and pg_catalog.char_length(v_search) > 120 then
       raise exception 'BOT_INVALID_SEARCH' using errcode = '22023';
     end if;
+    if v_search is not null then
+      v_search_nw := bot_reporting._norm_words(v_search);
+      v_search_nc := pg_catalog.replace(pg_catalog.replace(v_search_nw, ' ', ''), 'wisum', 'wesum');
+    end if;
   end if;
 
   v_limit := v_default_limit;
@@ -1550,26 +1586,59 @@ begin
     v_prev_from := v_from_date - v_period_days;
     v_prev_to := v_from_date - 1;
 
-    with kpi_entries as (
+    with matching_projects as materialized (
+      select p.project_id
+        from public.direct_entry_projects p
+       where v_search is not null
+         and (
+           bot_reporting._fuzzy_match_norm(p.project_id, v_search_nw, v_search_nc)
+           or bot_reporting._fuzzy_match_norm(p.display_name, v_search_nw, v_search_nc)
+           or bot_reporting._fuzzy_match_norm(p.customer_name, v_search_nw, v_search_nc)
+         )
+    ),
+    matching_teams as materialized (
+      select t.team_id
+        from public.teams t
+       where v_search is not null
+         and (
+           bot_reporting._fuzzy_match_norm(t.code, v_search_nw, v_search_nc)
+           or bot_reporting._fuzzy_match_norm(t.display_name, v_search_nw, v_search_nc)
+         )
+    ),
+    matching_recruiters as materialized (
+      select r.recruiter_id
+        from public.recruiters r
+       where v_search is not null
+         and (
+           bot_reporting._fuzzy_match_norm(r.display_name, v_search_nw, v_search_nc)
+           or bot_reporting._fuzzy_match_norm(r.personnel_code, v_search_nw, v_search_nc)
+         )
+    ),
+    matching_vendors as materialized (
+      select vnd.vendor_id
+        from public.vendors vnd
+       where v_search is not null
+         and vnd.vendor_id <> '__system_vendor__'
+         and bot_reporting._fuzzy_match_norm(vnd.display_name, v_search_nw, v_search_nc)
+    ),
+    matching_collaborators as materialized (
+      select ctv.collaborator_id
+        from public.collaborators ctv
+       where v_search is not null
+         and ctv.collaborator_id <> '__system_vendor__'
+         and bot_reporting._fuzzy_match_norm(ctv.display_name, v_search_nw, v_search_nc)
+    ),
+    kpi_entries as materialized (
       select
         e.entry_id,
         coalesce((e.intake_confirmed_at at time zone 'Asia/Ho_Chi_Minh')::date, e.first_work_date) as eff_date,
         e.project_id,
-        p.display_name as project_name,
-        p.customer_name as project_customer_name,
         e.team_id,
-        t.code as team_code,
-        t.display_name as team_name,
         e.recruiter_id,
-        r.display_name as recruiter_name,
-        r.personnel_code as recruiter_code,
         e.provider_type,
         e.vendor_id,
-        vnd.display_name as vendor_name,
         e.collaborator_id,
-        ctv.display_name as collaborator_name,
         e.labor_type,
-        coalesce(lt.display_name, e.labor_type) as labor_type_name,
         e.assignment_kind,
         coalesce(e.is_ads_lead, false) as is_ads_lead,
         e.ads_source_channel,
@@ -1582,10 +1651,6 @@ begin
       join public.direct_entry_submissions s on s.submission_id = e.submission_id
       join public.direct_entry_projects p on p.project_id = e.project_id
       join public.recruiters r on r.recruiter_id = e.recruiter_id
-      left join public.teams t on t.team_id = e.team_id
-      left join public.vendors vnd on vnd.vendor_id = e.vendor_id and vnd.vendor_id <> '__system_vendor__'
-      left join public.collaborators ctv on ctv.collaborator_id = e.collaborator_id and ctv.collaborator_id <> '__system_vendor__'
-      left join public.direct_entry_labor_types lt on lt.labor_type_key = e.labor_type
       where s.state = 'SUBMITTED'
         and e.deleted_at is null
         and e.voided_at is null
@@ -1602,34 +1667,43 @@ begin
         )
         and (
           v_search is null
-          or bot_reporting._fuzzy_match(e.project_id, v_search)
-          or bot_reporting._fuzzy_match(p.display_name, v_search)
-          or bot_reporting._fuzzy_match(p.customer_name, v_search)
-          or bot_reporting._fuzzy_match(t.code, v_search)
-          or bot_reporting._fuzzy_match(t.display_name, v_search)
-          or bot_reporting._fuzzy_match(r.display_name, v_search)
-          or bot_reporting._fuzzy_match(r.personnel_code, v_search)
-          or bot_reporting._fuzzy_match(vnd.display_name, v_search)
-          or bot_reporting._fuzzy_match(ctv.display_name, v_search)
+          or e.project_id in (select mp.project_id from matching_projects mp)
+          or e.team_id in (select mt.team_id from matching_teams mt)
+          or e.recruiter_id in (select mr.recruiter_id from matching_recruiters mr)
+          or e.vendor_id in (select mv.vendor_id from matching_vendors mv)
+          or e.collaborator_id in (select mc.collaborator_id from matching_collaborators mc)
         )
     ),
-    cur_rows as (
+    cur_rows as materialized (
       select * from kpi_entries ke where ke.eff_date between v_from_date and v_to_date
     ),
-    prev_rows as (
+    prev_rows as materialized (
       select * from kpi_entries ke where v_compare_prev and ke.eff_date between v_prev_from and v_prev_to
     ),
-    daily_counts as (
+    daily_counts as materialized (
       select cr.eff_date as hire_date, pg_catalog.count(*)::integer as day_count
         from cur_rows cr
        group by cr.eff_date
     ),
+    cur_agg as materialized (
+      select
+        pg_catalog.count(*)::integer as total_hired,
+        pg_catalog.count(*) filter (where cr.assignment_kind = 'TEMPORARY_LOAN')::integer as temporary_loan_hired_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct')::integer as hrp_direct_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and not cr.is_ads_lead)::integer as hrp_direct_self_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and cr.is_ads_lead)::integer as hrp_direct_ads_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and cr.is_ads_lead and cr.ads_source_channel = 'ZALO_OA')::integer as ads_zalo_oa_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and cr.is_ads_lead and cr.ads_source_channel = 'FACEBOOK')::integer as ads_facebook_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'hrp_ctv')::integer as hrp_ctv_count,
+        pg_catalog.count(*) filter (where cr.channel_key = 'vendor')::integer as vendor_count
+      from cur_rows cr
+    ),
     summary_stats as (
       select
-        (select pg_catalog.count(*)::integer from cur_rows) as total_hired,
+        ca.total_hired,
         (select pg_catalog.count(*)::integer from daily_counts) as active_days_count,
         pg_catalog.round(
-          ((select pg_catalog.count(*)::numeric from cur_rows) / v_period_days::numeric),
+          (ca.total_hired::numeric / v_period_days::numeric),
           2
         )::double precision as avg_daily_count,
         coalesce((select pg_catalog.max(dc.day_count) from daily_counts dc), 0)::integer as peak_daily_count,
@@ -1639,17 +1713,18 @@ begin
            order by dc.day_count desc, dc.hire_date asc
            limit 1
         ) as peak_date,
-        (select pg_catalog.count(*) filter (where cr.assignment_kind = 'TEMPORARY_LOAN')::integer from cur_rows cr) as temporary_loan_hired_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct')::integer from cur_rows cr) as hrp_direct_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and not cr.is_ads_lead)::integer from cur_rows cr) as hrp_direct_self_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and cr.is_ads_lead)::integer from cur_rows cr) as hrp_direct_ads_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and cr.is_ads_lead and cr.ads_source_channel = 'ZALO_OA')::integer from cur_rows cr) as ads_zalo_oa_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'hrp_direct' and cr.is_ads_lead and cr.ads_source_channel = 'FACEBOOK')::integer from cur_rows cr) as ads_facebook_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'hrp_ctv')::integer from cur_rows cr) as hrp_ctv_count,
-        (select pg_catalog.count(*) filter (where cr.channel_key = 'vendor')::integer from cur_rows cr) as vendor_count,
+        ca.temporary_loan_hired_count,
+        ca.hrp_direct_count,
+        ca.hrp_direct_self_count,
+        ca.hrp_direct_ads_count,
+        ca.ads_zalo_oa_count,
+        ca.ads_facebook_count,
+        ca.hrp_ctv_count,
+        ca.vendor_count,
         (select pg_catalog.count(*)::integer from prev_rows) as prev_total_hired
+      from cur_agg ca
     ),
-    grouped_universe as (
+    grouped_universe as materialized (
       -- Date grouping
       select
         pg_catalog.to_char(dc.hire_date, 'YYYY-MM-DD') as code,
@@ -1688,9 +1763,7 @@ begin
             and p.active = true
             and (
               v_search is null
-              or bot_reporting._fuzzy_match(p.project_id, v_search)
-              or bot_reporting._fuzzy_match(p.display_name, v_search)
-              or bot_reporting._fuzzy_match(p.customer_name, v_search)
+              or p.project_id in (select mp.project_id from matching_projects mp)
             )
           )
         )
@@ -1724,8 +1797,7 @@ begin
             and t.active = true
             and (
               v_search is null
-              or bot_reporting._fuzzy_match(t.code, v_search)
-              or bot_reporting._fuzzy_match(t.display_name, v_search)
+              or t.team_id in (select mt.team_id from matching_teams mt)
             )
           )
         )
@@ -1743,7 +1815,7 @@ begin
       left join public.organization_persons op
         on op.recruiter_id = r.recruiter_id
       left join lateral (
-        select tm.display_name as team_name, tm.code as team_code
+        select tm.team_id, tm.display_name as team_name, tm.code as team_code
           from public.recruiter_team_memberships rtm
           join public.teams tm on tm.team_id = rtm.team_id and tm.code <> '__system_vendor__'
          where rtm.recruiter_id = r.recruiter_id
@@ -1780,11 +1852,9 @@ begin
             )
             and (
               v_search is null
-              or bot_reporting._fuzzy_match(r.display_name, v_search)
-              or bot_reporting._fuzzy_match(r.personnel_code, v_search)
-              or bot_reporting._fuzzy_match(op.employee_code, v_search)
-              or bot_reporting._fuzzy_match(tm_cur.team_name, v_search)
-              or bot_reporting._fuzzy_match(tm_cur.team_code, v_search)
+              or r.recruiter_id in (select mr.recruiter_id from matching_recruiters mr)
+              or bot_reporting._fuzzy_match_norm(op.employee_code, v_search_nw, v_search_nc)
+              or tm_cur.team_id in (select mt.team_id from matching_teams mt)
             )
           )
         )
@@ -1820,8 +1890,8 @@ begin
             and v.active = true
             and (
               v_search is null
-              or bot_reporting._fuzzy_match(v.vendor_id, v_search)
-              or bot_reporting._fuzzy_match(v.display_name, v_search)
+              or v.vendor_id in (select mv.vendor_id from matching_vendors mv)
+              or bot_reporting._fuzzy_match_norm(v.vendor_id, v_search_nw, v_search_nc)
             )
           )
         )
@@ -2013,13 +2083,58 @@ begin
       raise exception 'BOT_INVALID_GROUP_BY' using errcode = '22023';
     end if;
 
-    with latest_ev as (
+    with matching_projects as materialized (
+      select
+        p.project_id,
+        (
+          v_search is null
+          or bot_reporting._fuzzy_match_norm(p.project_id, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(p.display_name, v_search_nw, v_search_nc)
+        ) as matches_id_or_name
+      from public.direct_entry_projects p
+      where v_search is null
+         or bot_reporting._fuzzy_match_norm(p.project_id, v_search_nw, v_search_nc)
+         or bot_reporting._fuzzy_match_norm(p.display_name, v_search_nw, v_search_nc)
+         or bot_reporting._fuzzy_match_norm(p.customer_name, v_search_nw, v_search_nc)
+    ),
+    matching_all_teams as materialized (
+      select t.team_id, t.code as team_code, t.display_name as team_name, t.active
+        from public.teams t
+       where v_search is null
+          or bot_reporting._fuzzy_match_norm(t.code, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(t.display_name, v_search_nw, v_search_nc)
+    ),
+    matching_teams as materialized (
+      select mat.team_id, mat.team_code, mat.team_name, mat.active
+        from matching_all_teams mat
+       where mat.team_code <> '__system_vendor__'
+    ),
+    team_scoped_projects as materialized (
+      select distinct mt.team_id, p_id.project_id
+        from matching_teams mt
+        join (
+          select s.team_id, s.project_id
+            from public.direct_entry_project_team_scopes s
+           where s.is_current = true
+             and s.revoked_at is null
+             and s.valid_to is null
+          union
+          select rtm.team_id, pma.project_id
+            from public.direct_entry_project_manager_assignments pma
+            join public.recruiter_team_memberships rtm
+              on rtm.recruiter_id = pma.manager_recruiter_id
+             and rtm.is_current = true
+           where pma.is_current = true
+             and pma.revoked_at is null
+        ) p_id on p_id.team_id = mt.team_id
+    ),
+    latest_ev as materialized (
       select distinct on (ev.entry_id)
         ev.entry_id,
         ev.status,
         ev.effective_date,
         ev.leave_date,
-        bot_reporting._classify_leave_reason(ev.leave_reason_text) as leave_reason_category
+        ev.leave_reason_text
       from public.direct_entry_employment_status_events ev
       where ev.effective_date <= v_as_of_date
         and not exists (
@@ -2029,16 +2144,13 @@ begin
         )
       order by ev.entry_id, ev.effective_date desc, ev.version desc
     ),
-    episodes as (
+    episodes as materialized (
       select
         e.entry_id,
         e.project_id,
         p.display_name as project_name,
-        p.customer_name as project_customer_name,
         p.lifecycle_status as project_lifecycle_status,
         e.team_id,
-        t.code as team_code,
-        t.display_name as team_name,
         e.recruiter_id,
         e.provider_type,
         e.vendor_id,
@@ -2066,13 +2178,12 @@ begin
         end as is_off_in_period,
         case
           when e.first_work_date <= v_as_of_date and le.status = 'OFF'
-            then coalesce(le.leave_reason_category, 'missing_or_unknown')
+            then le.leave_reason_text
           else null
-        end as off_reason_category
+        end as off_leave_reason_text
       from public.direct_entries e
       join public.direct_entry_submissions s on s.submission_id = e.submission_id
       join public.direct_entry_projects p on p.project_id = e.project_id
-      left join public.teams t on t.team_id = e.team_id
       left join public.worker_profiles wp on wp.worker_id = e.worker_id
       left join latest_ev le on le.entry_id = e.entry_id
       where s.state = 'SUBMITTED'
@@ -2080,47 +2191,15 @@ begin
         and e.voided_at is null
         and e.loan_rejected_at is null
     ),
-    matching_teams as (
-      select t.team_id, t.code as team_code, t.display_name as team_name, t.active
-        from public.teams t
-       where t.code <> '__system_vendor__'
-         and (
-           v_search is null
-           or bot_reporting._fuzzy_match(t.code, v_search)
-           or bot_reporting._fuzzy_match(t.display_name, v_search)
-         )
-    ),
-    team_scoped_projects as (
-      select distinct mt.team_id, p_id.project_id
-        from matching_teams mt
-        join (
-          select s.team_id, s.project_id
-            from public.direct_entry_project_team_scopes s
-           where s.is_current = true
-             and s.revoked_at is null
-             and s.valid_to is null
-          union
-          select rtm.team_id, pma.project_id
-            from public.direct_entry_project_manager_assignments pma
-            join public.recruiter_team_memberships rtm
-              on rtm.recruiter_id = pma.manager_recruiter_id
-             and rtm.is_current = true
-           where pma.is_current = true
-             and pma.revoked_at is null
-        ) p_id on p_id.team_id = mt.team_id
-    ),
-    filtered_episodes as (
+    filtered_episodes as materialized (
       select ep.*
         from episodes ep
        where v_search is null
           or (
             v_group_by <> 'team'
             and (
-              bot_reporting._fuzzy_match(ep.project_id, v_search)
-              or bot_reporting._fuzzy_match(ep.project_name, v_search)
-              or bot_reporting._fuzzy_match(ep.project_customer_name, v_search)
-              or bot_reporting._fuzzy_match(ep.team_code, v_search)
-              or bot_reporting._fuzzy_match(ep.team_name, v_search)
+              ep.project_id in (select mp.project_id from matching_projects mp)
+              or ep.team_id in (select mat.team_id from matching_all_teams mat)
             )
           )
           or (
@@ -2149,13 +2228,15 @@ begin
         '{}'::jsonb
       ) as in_period_reasons
       from (
-        select fe.off_reason_category as cat, pg_catalog.count(*)::integer as cnt
-          from filtered_episodes fe
-         where fe.is_off_in_period and fe.off_reason_category is not null
-         group by fe.off_reason_category
+        select
+          coalesce(bot_reporting._classify_leave_reason(fe.off_leave_reason_text), 'missing_or_unknown') as cat,
+          pg_catalog.count(*)::integer as cnt
+        from filtered_episodes fe
+        where fe.is_off_in_period
+        group by coalesce(bot_reporting._classify_leave_reason(fe.off_leave_reason_text), 'missing_or_unknown')
       ) lr
     ),
-    multi_workers as (
+    multi_workers as materialized (
       select
         cwp.worker_code,
         pg_catalog.count(distinct ep.project_id)::integer as active_projects_count,
@@ -2172,10 +2253,13 @@ begin
       having pg_catalog.count(distinct ep.project_id) >= 2
          and (
            v_search is null
-           or bot_reporting._fuzzy_match(cwp.worker_code, v_search)
+           or bot_reporting._fuzzy_match_norm(cwp.worker_code, v_search_nw, v_search_nc)
            or pg_catalog.bool_or(
-             bot_reporting._fuzzy_match(ep.project_id, v_search)
-             or bot_reporting._fuzzy_match(ep.project_name, v_search)
+             ep.project_id in (
+               select mp.project_id
+                 from matching_projects mp
+                where mp.matches_id_or_name
+             )
            )
          )
     )
@@ -2230,11 +2314,7 @@ begin
                 left join filtered_episodes fe on fe.project_id = p.project_id
                 where (
                   v_search is not null
-                  and (
-                    bot_reporting._fuzzy_match(p.project_id, v_search)
-                    or bot_reporting._fuzzy_match(p.display_name, v_search)
-                    or bot_reporting._fuzzy_match(p.customer_name, v_search)
-                  )
+                  and p.project_id in (select mp.project_id from matching_projects mp)
                 ) or (
                   v_search is null and fe.entry_id is not null
                 )
@@ -2405,7 +2485,7 @@ begin
       raise exception 'BOT_INVALID_TOPIC' using errcode = '22023';
     end if;
 
-    with latest_ev as (
+    with latest_ev as materialized (
       select distinct on (ev.entry_id)
         ev.entry_id,
         ev.status,
@@ -2420,7 +2500,7 @@ begin
         )
       order by ev.entry_id, ev.effective_date desc, ev.version desc
     ),
-    ep_stats as (
+    ep_stats as materialized (
       select
         e.entry_id,
         e.project_id,
@@ -2450,7 +2530,7 @@ begin
         and e.voided_at is null
         and e.loan_rejected_at is null
     ),
-    proj_agg as (
+    proj_agg as materialized (
       select
         es.project_id,
         pg_catalog.count(*) filter (where es.is_working_on)::integer as working_on_count,
@@ -2459,7 +2539,7 @@ begin
       from ep_stats es
       group by es.project_id
     ),
-    rec_agg as (
+    rec_agg as materialized (
       select
         es.recruiter_id,
         pg_catalog.count(*) filter (where es.is_working_on)::integer as working_on_count,
@@ -2467,7 +2547,16 @@ begin
       from ep_stats es
       group by es.recruiter_id
     ),
-    vnd_agg as (
+    team_agg as materialized (
+      select
+        es.team_id,
+        pg_catalog.count(*) filter (where es.is_working_on)::integer as working_on_count,
+        pg_catalog.count(*) filter (where es.is_hired_in_period)::integer as period_hired_count
+      from ep_stats es
+      where es.team_id is not null
+      group by es.team_id
+    ),
+    vnd_agg as materialized (
       select
         es.vendor_id,
         pg_catalog.count(*) filter (where es.is_working_on)::integer as working_on_count,
@@ -2595,11 +2684,11 @@ begin
                 left join public.industrial_parks ip on ip.industrial_park_id = p.default_industrial_park_id
                 left join proj_agg pa on pa.project_id = p.project_id
                 where v_search is null
-                   or bot_reporting._fuzzy_match(p.project_id, v_search)
-                   or bot_reporting._fuzzy_match(p.display_name, v_search)
-                   or bot_reporting._fuzzy_match(p.customer_name, v_search)
-                   or bot_reporting._fuzzy_match(ap.display_name, v_search)
-                   or bot_reporting._fuzzy_match(ip.display_name, v_search)
+                   or bot_reporting._fuzzy_match_norm(p.project_id, v_search_nw, v_search_nc)
+                   or bot_reporting._fuzzy_match_norm(p.display_name, v_search_nw, v_search_nc)
+                   or bot_reporting._fuzzy_match_norm(p.customer_name, v_search_nw, v_search_nc)
+                   or bot_reporting._fuzzy_match_norm(ap.display_name, v_search_nw, v_search_nc)
+                   or bot_reporting._fuzzy_match_norm(ip.display_name, v_search_nw, v_search_nc)
                    or exists (
                      select 1
                        from public.direct_entry_project_manager_assignments pma2
@@ -2609,9 +2698,9 @@ begin
                         and pma2.is_current = true
                         and pma2.revoked_at is null
                         and (
-                          bot_reporting._fuzzy_match(r2.display_name, v_search)
-                          or bot_reporting._fuzzy_match(op2.full_name, v_search)
-                          or bot_reporting._fuzzy_match(op2.employee_code, v_search)
+                          bot_reporting._fuzzy_match_norm(r2.display_name, v_search_nw, v_search_nc)
+                          or bot_reporting._fuzzy_match_norm(op2.full_name, v_search_nw, v_search_nc)
+                          or bot_reporting._fuzzy_match_norm(op2.employee_code, v_search_nw, v_search_nc)
                         )
                    )
                 order by p.active desc, coalesce(pa.working_on_count, 0) desc, p.display_name asc
@@ -2663,13 +2752,13 @@ begin
                   and pma.revoked_at is null
                   and (
                     v_search is null
-                    or bot_reporting._fuzzy_match(r.display_name, v_search)
-                    or bot_reporting._fuzzy_match(r.personnel_code, v_search)
-                    or bot_reporting._fuzzy_match(op.full_name, v_search)
-                    or bot_reporting._fuzzy_match(op.employee_code, v_search)
-                    or bot_reporting._fuzzy_match(p.project_id, v_search)
-                    or bot_reporting._fuzzy_match(p.display_name, v_search)
-                    or bot_reporting._fuzzy_match(p.customer_name, v_search)
+                    or bot_reporting._fuzzy_match_norm(r.display_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(r.personnel_code, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(op.full_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(op.employee_code, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(p.project_id, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(p.display_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(p.customer_name, v_search_nw, v_search_nc)
                   )
                 group by r.recruiter_id, r.display_name, r.personnel_code, op.full_name, op.employee_code
                 order by
@@ -2722,16 +2811,8 @@ begin
                        and pts.revoked_at is null
                        and pts.valid_to is null
                   ),
-                  'team_working_on_count', (
-                    select pg_catalog.count(*)::integer
-                      from ep_stats es
-                     where es.team_id = t.team_id and es.is_working_on
-                  ),
-                  'team_period_hired_count', (
-                    select pg_catalog.count(*)::integer
-                      from ep_stats es
-                     where es.team_id = t.team_id and es.is_hired_in_period
-                  ),
+                  'team_working_on_count', coalesce(ta.working_on_count, 0),
+                  'team_period_hired_count', coalesce(ta.period_hired_count, 0),
                   'members', coalesce(
                     (
                       select pg_catalog.jsonb_agg(
@@ -2772,11 +2853,12 @@ begin
                   )
                 ) as item
                 from public.teams t
+                left join team_agg ta on ta.team_id = t.team_id
                 where t.code <> '__system_vendor__'
                   and (
                     v_search is null
-                    or bot_reporting._fuzzy_match(t.code, v_search)
-                    or bot_reporting._fuzzy_match(t.display_name, v_search)
+                    or bot_reporting._fuzzy_match_norm(t.code, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(t.display_name, v_search_nw, v_search_nc)
                     or exists (
                       select 1
                         from public.recruiter_team_memberships rtm_s
@@ -2785,8 +2867,8 @@ begin
                        where rtm_s.team_id = t.team_id
                          and rtm_s.is_current = true
                          and (
-                           bot_reporting._fuzzy_match(r_s.display_name, v_search)
-                           or bot_reporting._fuzzy_match(op_s.full_name, v_search)
+                           bot_reporting._fuzzy_match_norm(r_s.display_name, v_search_nw, v_search_nc)
+                           or bot_reporting._fuzzy_match_norm(op_s.full_name, v_search_nw, v_search_nc)
                          )
                     )
                   )
@@ -2813,8 +2895,8 @@ begin
                 where v.vendor_id <> '__system_vendor__'
                   and (
                     v_search is null
-                    or bot_reporting._fuzzy_match(v.vendor_id, v_search)
-                    or bot_reporting._fuzzy_match(v.display_name, v_search)
+                    or bot_reporting._fuzzy_match_norm(v.vendor_id, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(v.display_name, v_search_nw, v_search_nc)
                   )
                 order by v.active desc, coalesce(va.working_on_count, 0) desc, v.display_name asc
                 limit v_limit
@@ -2851,11 +2933,11 @@ begin
                 where (v_search is not null or b.status = 'PUBLISHED')
                   and (
                     v_search is null
-                    or bot_reporting._fuzzy_match(b.project_id, v_search)
-                    or bot_reporting._fuzzy_match(p.display_name, v_search)
-                    or bot_reporting._fuzzy_match(b.customer_name, v_search)
-                    or bot_reporting._fuzzy_match(ip.display_name, v_search)
-                    or bot_reporting._fuzzy_match(ap.display_name, v_search)
+                    or bot_reporting._fuzzy_match_norm(b.project_id, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(p.display_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(b.customer_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(ip.display_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(ap.display_name, v_search_nw, v_search_nc)
                   )
                 order by (b.status = 'PUBLISHED') desc, b.updated_at desc, b.published_at desc
                 limit v_limit
@@ -2896,7 +2978,7 @@ begin
       v_include_leave := (p_params->>'include_leave')::boolean;
     end if;
 
-    with staff_directory as (
+    with staff_directory as materialized (
       select
         u.app_user_id,
         u.display_name as login_display_name,
@@ -2955,7 +3037,7 @@ begin
         limit 1
       ) r_link on true
     ),
-    day_checkins as (
+    day_checkins as materialized (
       select
         c.app_user_id,
         pg_catalog.count(*)::integer as checkin_count,
@@ -2977,7 +3059,7 @@ begin
       where c.business_date = v_date
       group by c.app_user_id
     ),
-    day_leaves as (
+    day_leaves as materialized (
       select
         d.app_user_id,
         (pg_catalog.array_agg(lr.status order by (lr.status = 'APPROVED') desc, lr.submitted_at desc))[1] as top_status,
@@ -2991,7 +3073,7 @@ begin
         and lr.status in ('APPROVED', 'PENDING')
       group by d.app_user_id
     ),
-    combined_day as (
+    combined_day as materialized (
       select
         sd.app_user_id,
         sd.staff_name,
@@ -3020,12 +3102,12 @@ begin
       where (sd.is_active_hrp_staff or dc.app_user_id is not null or dl.app_user_id is not null)
         and (
           v_search is null
-          or bot_reporting._fuzzy_match(sd.staff_name, v_search)
-          or bot_reporting._fuzzy_match(sd.login_display_name, v_search)
-          or bot_reporting._fuzzy_match(sd.employee_code, v_search)
-          or bot_reporting._fuzzy_match(sd.department_name, v_search)
-          or bot_reporting._fuzzy_match(sd.team_name, v_search)
-          or bot_reporting._fuzzy_match(dc.first_location_name, v_search)
+          or bot_reporting._fuzzy_match_norm(sd.staff_name, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(sd.login_display_name, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(sd.employee_code, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(sd.department_name, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(sd.team_name, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(dc.first_location_name, v_search_nw, v_search_nc)
         )
     )
     select pg_catalog.jsonb_build_object(
@@ -3194,9 +3276,9 @@ begin
                 ) lc on true
                 where (sd.is_active_hrp_staff or lc.checkin_id is not null)
                   and (
-                    bot_reporting._fuzzy_match(sd.staff_name, v_search)
-                    or bot_reporting._fuzzy_match(sd.login_display_name, v_search)
-                    or bot_reporting._fuzzy_match(sd.employee_code, v_search)
+                    bot_reporting._fuzzy_match_norm(sd.staff_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(sd.login_display_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(sd.employee_code, v_search_nw, v_search_nc)
                   )
                 order by lc.captured_at desc nulls last, sd.staff_name asc
                 limit v_limit
@@ -3260,9 +3342,9 @@ begin
                 where lr.status = 'PENDING'
                   and (
                     v_search is null
-                    or bot_reporting._fuzzy_match(sd.staff_name, v_search)
-                    or bot_reporting._fuzzy_match(sd.login_display_name, v_search)
-                    or bot_reporting._fuzzy_match(sd.employee_code, v_search)
+                    or bot_reporting._fuzzy_match_norm(sd.staff_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(sd.login_display_name, v_search_nw, v_search_nc)
+                    or bot_reporting._fuzzy_match_norm(sd.employee_code, v_search_nw, v_search_nc)
                   )
                 order by lr.submitted_at desc
                 limit v_limit
@@ -3326,12 +3408,20 @@ begin
       raise exception 'BOT_DATE_RANGE_EXCEEDED' using errcode = '22023';
     end if;
 
-    with staff_info as (
+    with staff_info as materialized (
       select
         u.app_user_id,
         u.display_name as account_display_name,
         coalesce(op.full_name, r.display_name, u.display_name) as staff_name,
-        coalesce(op.employee_code, r.personnel_code) as employee_code
+        coalesce(op.employee_code, r.personnel_code) as employee_code,
+        (
+          v_search is not null
+          and (
+            bot_reporting._fuzzy_match_norm(coalesce(op.full_name, r.display_name, u.display_name), v_search_nw, v_search_nc)
+            or bot_reporting._fuzzy_match_norm(u.display_name, v_search_nw, v_search_nc)
+            or bot_reporting._fuzzy_match_norm(coalesce(op.employee_code, r.personnel_code), v_search_nw, v_search_nc)
+          )
+        ) as matches_staff_search
       from public.direct_entry_app_users u
       left join lateral (
         select opl.person_id
@@ -3354,7 +3444,27 @@ begin
          limit 1
       ) r on true
     ),
-    scoped_obligations as (
+    templates_dim as materialized (
+      select
+        t.template_id,
+        t.display_name,
+        (
+          v_search is not null
+          and bot_reporting._fuzzy_match_norm(t.display_name, v_search_nw, v_search_nc)
+        ) as matches_template_search
+      from public.work_report_templates t
+    ),
+    teams_dim as materialized (
+      select
+        tm.team_id,
+        tm.display_name,
+        (
+          v_search is not null
+          and bot_reporting._fuzzy_match_norm(tm.display_name, v_search_nw, v_search_nc)
+        ) as matches_team_search
+      from public.teams tm
+    ),
+    scoped_obligations as materialized (
       select
         o.obligation_id,
         o.template_id,
@@ -3386,19 +3496,31 @@ begin
           and coalesce(o.reopened_until < v_now, true)
         ) as is_overdue_missing
       from public.work_report_obligations o
-      join public.work_report_templates t on t.template_id = o.template_id
+      join templates_dim t on t.template_id = o.template_id
       join staff_info si on si.app_user_id = o.assignee_app_user_id
-      left join public.teams tm on tm.team_id = o.snapshot_team_id
+      left join teams_dim tm on tm.team_id = o.snapshot_team_id
       left join public.work_report_submissions s on s.obligation_id = o.obligation_id
       where o.obligation_status = 'ACTIVE'
         and o.period_start_date between v_from_date and v_to_date
         and (
           v_search is null
-          or bot_reporting._fuzzy_match(si.staff_name, v_search)
-          or bot_reporting._fuzzy_match(si.account_display_name, v_search)
-          or bot_reporting._fuzzy_match(si.employee_code, v_search)
-          or bot_reporting._fuzzy_match(coalesce(o.snapshot_team_display_name, tm.display_name), v_search)
-          or bot_reporting._fuzzy_match(t.display_name, v_search)
+          or si.matches_staff_search
+          or t.matches_template_search
+          or (
+            o.snapshot_team_display_name is null
+            and coalesce(tm.matches_team_search, false)
+          )
+          or (
+            o.snapshot_team_display_name is not null
+            and tm.display_name is not null
+            and o.snapshot_team_display_name = tm.display_name
+            and tm.matches_team_search
+          )
+          or (
+            o.snapshot_team_display_name is not null
+            and (tm.display_name is null or o.snapshot_team_display_name <> tm.display_name)
+            and bot_reporting._fuzzy_match_norm(o.snapshot_team_display_name, v_search_nw, v_search_nc)
+          )
         )
     )
     select pg_catalog.jsonb_build_object(
@@ -3476,27 +3598,42 @@ begin
       'staff_reports', case
         when v_mode = 'staff_detail' then coalesce(
           (
-            select pg_catalog.jsonb_agg(sub_dt.item)
+            select pg_catalog.jsonb_agg(sub_dt.item order by sub_dt.ord asc)
               from (
-                select pg_catalog.jsonb_build_object(
-                  'staff_name', so.staff_name,
-                  'employee_code', so.employee_code,
-                  'account_display_name', so.account_display_name,
-                  'team_name', so.team_name,
-                  'template_name', so.template_name,
-                  'period_key', so.period_key,
-                  'period_start_date', pg_catalog.to_char(so.period_start_date, 'YYYY-MM-DD'),
-                  'state', so.submission_state,
-                  'is_late', so.is_late,
-                  'submitted_at_vn', pg_catalog.to_char(so.latest_submitted_at at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD HH24:MI'),
-                  'summary_snippet', bot_reporting._format_work_report_snippet(tv.schema_json, rev.payload_json)
-                ) as item
-                from scoped_obligations so
-                join public.work_report_submission_revisions rev on rev.revision_id = so.current_revision_id
+                select
+                  top_so.ord,
+                  pg_catalog.jsonb_build_object(
+                    'staff_name', top_so.staff_name,
+                    'employee_code', top_so.employee_code,
+                    'account_display_name', top_so.account_display_name,
+                    'team_name', top_so.team_name,
+                    'template_name', top_so.template_name,
+                    'period_key', top_so.period_key,
+                    'period_start_date', pg_catalog.to_char(top_so.period_start_date, 'YYYY-MM-DD'),
+                    'state', top_so.submission_state,
+                    'is_late', top_so.is_late,
+                    'submitted_at_vn', pg_catalog.to_char(top_so.latest_submitted_at at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD HH24:MI'),
+                    'summary_snippet', bot_reporting._format_work_report_snippet(tv.schema_json, rev.payload_json)
+                  ) as item
+                from (
+                  select
+                    so.*,
+                    pg_catalog.row_number() over (
+                      order by so.latest_submitted_at desc nulls last, so.period_start_date desc
+                    ) as ord
+                  from scoped_obligations so
+                  where so.is_submitted
+                    and exists (
+                      select 1
+                        from public.work_report_submission_revisions rev0
+                        join public.work_report_template_versions tv0 on tv0.version_id = rev0.template_version_id
+                       where rev0.revision_id = so.current_revision_id
+                    )
+                  order by so.latest_submitted_at desc nulls last, so.period_start_date desc
+                  limit v_limit
+                ) top_so
+                join public.work_report_submission_revisions rev on rev.revision_id = top_so.current_revision_id
                 join public.work_report_template_versions tv on tv.version_id = rev.template_version_id
-                where so.is_submitted
-                order by so.latest_submitted_at desc nulls last, so.period_start_date desc
-                limit v_limit
               ) sub_dt
           ),
           '[]'::jsonb
@@ -3543,13 +3680,22 @@ begin
       raise exception 'BOT_INVALID_SOURCE_CHANNEL' using errcode = '22023';
     end if;
 
-    with staff_lookup as (
+    with staff_lookup as materialized (
       select
         u.app_user_id,
         coalesce(op.full_name, r.display_name, u.display_name) as staff_name,
         coalesce(op.employee_code, r.personnel_code) as employee_code,
         r.team_code,
-        r.team_name
+        r.team_name,
+        (
+          v_search is not null
+          and (
+            bot_reporting._fuzzy_match_norm(coalesce(op.full_name, r.display_name, u.display_name), v_search_nw, v_search_nc)
+            or bot_reporting._fuzzy_match_norm(coalesce(op.employee_code, r.personnel_code), v_search_nw, v_search_nc)
+            or bot_reporting._fuzzy_match_norm(r.team_code, v_search_nw, v_search_nc)
+            or bot_reporting._fuzzy_match_norm(r.team_name, v_search_nw, v_search_nc)
+          )
+        ) as matches_staff_search
       from public.direct_entry_app_users u
       left join lateral (
         select opl.person_id
@@ -3585,7 +3731,26 @@ begin
         limit 1
       ) r on true
     ),
-    cycles_enriched as (
+    projects_lookup as materialized (
+      select
+        prj.project_id,
+        prj.display_name,
+        (
+          v_search is not null
+          and (
+            bot_reporting._fuzzy_match_norm(prj.project_id, v_search_nw, v_search_nc)
+            or bot_reporting._fuzzy_match_norm(prj.display_name, v_search_nw, v_search_nc)
+          )
+        ) as matches_project_search
+      from public.direct_entry_projects prj
+    ),
+    confirmed_conversions as materialized (
+      select distinct cv.care_cycle_id
+        from public.crm_conversions cv
+       where cv.status = 'CONFIRMED'
+         and cv.care_cycle_id is not null
+    ),
+    cycles_enriched as materialized (
       select
         c.care_cycle_id,
         c.queue_state,
@@ -3606,16 +3771,12 @@ begin
         (c.created_at at time zone 'Asia/Ho_Chi_Minh')::date as created_date_vn,
         (
           c.stage = 'CONVERTED'
-          or exists (
-            select 1
-              from public.crm_conversions cv
-             where cv.care_cycle_id = c.care_cycle_id
-               and cv.status = 'CONFIRMED'
-          )
+          or cc.care_cycle_id is not null
         ) as is_converted
       from public.crm_care_cycles c
       left join staff_lookup sl on sl.app_user_id = c.assigned_app_user_id
-      left join public.direct_entry_projects prj on prj.project_id = c.target_project_id
+      left join projects_lookup prj on prj.project_id = c.target_project_id
+      left join confirmed_conversions cc on cc.care_cycle_id = c.care_cycle_id
       where (
         v_source_channel = 'all'
         or (v_source_channel <> 'OTHER' and coalesce(c.acquisition_source_channel, c.latest_source_channel, 'OTHER') = v_source_channel)
@@ -3623,17 +3784,19 @@ begin
       )
       and (
         v_search is null
-        or bot_reporting._fuzzy_match(sl.staff_name, v_search)
-        or bot_reporting._fuzzy_match(sl.employee_code, v_search)
-        or bot_reporting._fuzzy_match(sl.team_code, v_search)
-        or bot_reporting._fuzzy_match(sl.team_name, v_search)
-        or bot_reporting._fuzzy_match(c.target_project_id, v_search)
-        or bot_reporting._fuzzy_match(prj.display_name, v_search)
+        or coalesce(sl.matches_staff_search, false)
+        or coalesce(prj.matches_project_search, false)
       )
     ),
-    period_sources as (
+    period_sources_agg as materialized (
       select
-        ls.source_channel
+        pg_catalog.count(*)::integer as total_cnt,
+        pg_catalog.count(*) filter (where ls.source_channel = 'FACEBOOK')::integer as facebook_cnt,
+        pg_catalog.count(*) filter (where ls.source_channel = 'ZALO_OA')::integer as zalo_oa_cnt,
+        pg_catalog.count(*) filter (where ls.source_channel = 'WEB_PORTAL')::integer as web_portal_cnt,
+        pg_catalog.count(*) filter (where ls.source_channel = 'OFFBOARDING')::integer as offboarding_cnt,
+        pg_catalog.count(*) filter (where ls.source_channel = 'MANUAL')::integer as manual_cnt,
+        pg_catalog.count(*) filter (where ls.source_channel = 'OTHER')::integer as other_cnt
       from public.crm_lead_sources ls
       where (ls.captured_at at time zone 'Asia/Ho_Chi_Minh')::date between v_from_date and v_to_date
         and (
@@ -3642,7 +3805,7 @@ begin
           or (v_source_channel = 'OTHER' and ls.source_channel in ('OTHER', 'MANUAL'))
         )
     ),
-    period_cycles as (
+    period_cycles as materialized (
       select * from cycles_enriched ce where ce.created_date_vn between v_from_date and v_to_date
     )
     select pg_catalog.jsonb_build_object(
@@ -3657,17 +3820,20 @@ begin
         'search', v_search,
         'limit', v_limit
       ),
-      'new_leads_in_period', pg_catalog.jsonb_build_object(
-        'lead_sources_captured_total', (select pg_catalog.count(*)::integer from period_sources),
-        'new_care_cycles_total', (select pg_catalog.count(*)::integer from period_cycles),
-        'by_source_channel', pg_catalog.jsonb_build_object(
-          'FACEBOOK', (select pg_catalog.count(*) filter (where ps.source_channel = 'FACEBOOK')::integer from period_sources ps),
-          'ZALO_OA', (select pg_catalog.count(*) filter (where ps.source_channel = 'ZALO_OA')::integer from period_sources ps),
-          'WEB_PORTAL', (select pg_catalog.count(*) filter (where ps.source_channel = 'WEB_PORTAL')::integer from period_sources ps),
-          'OFFBOARDING', (select pg_catalog.count(*) filter (where ps.source_channel = 'OFFBOARDING')::integer from period_sources ps),
-          'MANUAL', (select pg_catalog.count(*) filter (where ps.source_channel = 'MANUAL')::integer from period_sources ps),
-          'OTHER', (select pg_catalog.count(*) filter (where ps.source_channel = 'OTHER')::integer from period_sources ps)
+      'new_leads_in_period', (
+        select pg_catalog.jsonb_build_object(
+          'lead_sources_captured_total', psa.total_cnt,
+          'new_care_cycles_total', (select pg_catalog.count(*)::integer from period_cycles),
+          'by_source_channel', pg_catalog.jsonb_build_object(
+            'FACEBOOK', psa.facebook_cnt,
+            'ZALO_OA', psa.zalo_oa_cnt,
+            'WEB_PORTAL', psa.web_portal_cnt,
+            'OFFBOARDING', psa.offboarding_cnt,
+            'MANUAL', psa.manual_cnt,
+            'OTHER', psa.other_cnt
+          )
         )
+        from period_sources_agg psa
       ),
       'pool_and_queue_live', (
         select pg_catalog.jsonb_build_object(
@@ -3855,16 +4021,67 @@ begin
     raise exception 'BOT_INVALID_TOPIC' using errcode = '22023';
   end if;
 
-  with partner_cat as (
-    select 'VENDOR'::text as partner_kind, v.vendor_id as partner_id, v.display_name
-      from public.vendors v
-     where v.vendor_id <> '__system_vendor__'
-    union all
-    select 'COLLABORATOR'::text as partner_kind, c.collaborator_id as partner_id, c.display_name
-      from public.collaborators c
-     where c.collaborator_id <> '__system_vendor__'
+  with partner_cat as materialized (
+    select
+      p_raw.partner_kind,
+      p_raw.partner_id,
+      p_raw.display_name,
+      (
+        v_search is not null
+        and (
+          bot_reporting._fuzzy_match_norm(p_raw.partner_id, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(p_raw.display_name, v_search_nw, v_search_nc)
+        )
+      ) as matches_partner_search
+    from (
+      select 'VENDOR'::text as partner_kind, v.vendor_id as partner_id, v.display_name
+        from public.vendors v
+       where v.vendor_id <> '__system_vendor__'
+      union all
+      select 'COLLABORATOR'::text as partner_kind, c.collaborator_id as partner_id, c.display_name
+        from public.collaborators c
+       where c.collaborator_id <> '__system_vendor__'
+    ) p_raw
   ),
-  active_vfin_entries as (
+  projects_fin as materialized (
+    select
+      prj.project_id,
+      prj.display_name,
+      (
+        v_search is not null
+        and (
+          bot_reporting._fuzzy_match_norm(prj.project_id, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(prj.display_name, v_search_nw, v_search_nc)
+        )
+      ) as matches_vfin_project,
+      (
+        v_search is not null
+        and (
+          bot_reporting._fuzzy_match_norm(prj.project_id, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(prj.display_name, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(prj.customer_name, v_search_nw, v_search_nc)
+        )
+      ) as matches_sa_project
+    from public.direct_entry_projects prj
+  ),
+  periods_fin as materialized (
+    select
+      ap.period_id,
+      ap.period_code,
+      ap.label,
+      ap.start_date,
+      ap.end_date,
+      ap.status,
+      (
+        v_search is not null
+        and (
+          bot_reporting._fuzzy_match_norm(ap.period_code, v_search_nw, v_search_nc)
+          or bot_reporting._fuzzy_match_norm(ap.label, v_search_nw, v_search_nc)
+        )
+      ) as matches_period_search
+    from public.finance_accounting_periods ap
+  ),
+  active_vfin_entries as materialized (
     select
       e.entry_id,
       e.partner_kind,
@@ -3887,8 +4104,8 @@ begin
     left join partner_cat pc
       on pc.partner_kind = e.partner_kind
      and pc.partner_id = coalesce(e.vendor_id, e.collaborator_id)
-    left join public.direct_entry_projects prj on prj.project_id = e.project_id
-    left join public.finance_accounting_periods ap on ap.period_id = e.period_id
+    left join projects_fin prj on prj.project_id = e.project_id
+    left join periods_fin ap on ap.period_id = e.period_id
     where e.effective_date <= v_today_vn
       and e.entry_type <> 'REVERSAL'
       and not exists (
@@ -3899,15 +4116,15 @@ begin
       )
       and (
         v_search is null
-        or bot_reporting._fuzzy_match(coalesce(e.vendor_id, e.collaborator_id), v_search)
-        or bot_reporting._fuzzy_match(pc.display_name, v_search)
-        or bot_reporting._fuzzy_match(e.project_id, v_search)
-        or bot_reporting._fuzzy_match(prj.display_name, v_search)
-        or bot_reporting._fuzzy_match(ap.period_code, v_search)
-        or bot_reporting._fuzzy_match(ap.label, v_search)
+        or coalesce(
+          pc.matches_partner_search,
+          bot_reporting._fuzzy_match_norm(coalesce(e.vendor_id, e.collaborator_id), v_search_nw, v_search_nc)
+        )
+        or coalesce(prj.matches_vfin_project, false)
+        or coalesce(ap.matches_period_search, false)
       )
   ),
-  sub_red as (
+  sub_red as materialized (
     select
       ae.partner_kind,
       ae.partner_id,
@@ -3953,7 +4170,7 @@ begin
      and sr.contract_type = ae.contract_type
     where ae.balance_delta_minor > 0
   ),
-  sub_due as (
+  sub_due as materialized (
     select
       f.partner_kind,
       f.partner_id,
@@ -3972,7 +4189,7 @@ begin
     from fifo f
     group by f.partner_kind, f.partner_id, f.ledger_scope, f.project_id, f.accountant_ref, f.contract_type
   ),
-  sub_balances as (
+  sub_balances as materialized (
     select
       ae.partner_kind,
       ae.partner_id,
@@ -3986,7 +4203,7 @@ begin
     from active_vfin_entries ae
     group by ae.partner_kind, ae.partner_id, ae.ledger_scope, ae.project_id, ae.accountant_ref, ae.contract_type
   ),
-  sa_scoped as (
+  sa_scoped as materialized (
     select
       r.request_id,
       r.project_id,
@@ -3998,11 +4215,9 @@ begin
       (coalesce(r.decided_at, r.handled_externally_at) at time zone 'Asia/Ho_Chi_Minh')::date as decided_date_vn,
       (r.evidence_reviewed_at at time zone 'Asia/Ho_Chi_Minh')::date as reviewed_date_vn
     from public.salary_advance_requests r
-    join public.direct_entry_projects prj on prj.project_id = r.project_id
+    join projects_fin prj on prj.project_id = r.project_id
     where v_search is null
-       or bot_reporting._fuzzy_match(r.project_id, v_search)
-       or bot_reporting._fuzzy_match(prj.display_name, v_search)
-       or bot_reporting._fuzzy_match(prj.customer_name, v_search)
+       or prj.matches_sa_project
   )
   select pg_catalog.jsonb_build_object(
     'schema_version', 'bot_reporting.executive_query.v1',
@@ -4051,8 +4266,10 @@ begin
                       on pc2.partner_kind = m.partner_kind
                      and pc2.partner_id = coalesce(m.vendor_id, m.collaborator_id)
                    where v_search is null
-                      or bot_reporting._fuzzy_match(coalesce(m.vendor_id, m.collaborator_id), v_search)
-                      or bot_reporting._fuzzy_match(pc2.display_name, v_search)
+                      or coalesce(
+                        pc2.matches_partner_search,
+                        bot_reporting._fuzzy_match_norm(coalesce(m.vendor_id, m.collaborator_id), v_search_nw, v_search_nc)
+                      )
                    order by m.partner_kind, coalesce(m.vendor_id, m.collaborator_id), m.vendor_advance_sequence desc
                 ) lat
             ),
@@ -4124,12 +4341,11 @@ begin
                   'paid_or_reduced_vnd', coalesce(pg_catalog.sum(pg_catalog.abs(ae.balance_delta_minor)) filter (where ae.balance_delta_minor < 0), 0)::bigint,
                   'net_delta_vnd', coalesce(pg_catalog.sum(ae.balance_delta_minor), 0)::bigint
                 ) as item
-                from public.finance_accounting_periods ap
+                from periods_fin ap
                 left join active_vfin_entries ae on ae.period_id = ap.period_id
                 where v_search is null
                    or ae.entry_id is not null
-                   or bot_reporting._fuzzy_match(ap.period_code, v_search)
-                   or bot_reporting._fuzzy_match(ap.label, v_search)
+                   or ap.matches_period_search
                 group by ap.period_id, ap.period_code, ap.label, ap.start_date, ap.end_date, ap.status
                 order by ap.start_date desc, ap.period_code desc
                 limit v_limit

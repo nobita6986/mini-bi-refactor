@@ -31,6 +31,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { after, before, describe, it } from "node:test";
 import { Client } from "pg";
 
@@ -1400,6 +1401,7 @@ describe("Bot Telegram BI-Auto 7-Domain Executive Suite (#348, Option B2, PG18)"
       "select * from public.salary_advance_requests limit 1",
       "select bot_reporting._norm_words('compal')",
       "select bot_reporting._fuzzy_match('We Sum', 'wisum')",
+      "select bot_reporting._fuzzy_match_norm('We Sum', 'wesum', 'wesum')",
       "set role bot_reporting_owner",
     ];
     for (const sql of denied42501) {
@@ -1409,5 +1411,249 @@ describe("Bot Telegram BI-Auto 7-Domain Executive Suite (#348, Option B2, PG18)"
         `n8n_bi_reader must receive 42501 on: ${sql}`,
       );
     }
+  });
+
+  it("9. UAT-scale performance benchmark (5,000+ entries, 7,500+ status events, 2,000+ CRM/work-report rows): all 7 domains & fuzzy searches < 500 ms", async (t) => {
+    await db.query("begin");
+    try {
+      await db.query("alter table public.direct_entries disable trigger user");
+      await db.query("alter table public.direct_entry_submissions disable trigger user");
+      await db.query("alter table public.direct_entry_employment_status_events disable trigger user");
+      await db.query("alter table public.work_report_obligations disable trigger user");
+      await db.query("alter table public.crm_contacts disable trigger user");
+      await db.query("alter table public.crm_care_cycles disable trigger user");
+
+      await db.query(
+        `with batch as (
+           select
+             g,
+             pg_catalog.gen_random_uuid() as entry_id,
+             pg_catalog.gen_random_uuid() as sub_id,
+             pg_catalog.gen_random_uuid() as cand_id,
+             pg_catalog.gen_random_uuid() as ev_on_id,
+             pg_catalog.gen_random_uuid() as ev_off_id,
+             case
+               when g % 3 = 0 then $1::text
+               when g % 3 = 1 then $2::text
+               else $3::text
+             end as project_id,
+             case when g % 2 = 0 then $4::uuid else $5::uuid end as rec_id,
+             case when g % 2 = 0 then $6::uuid else $7::uuid end as team_id,
+             ('2026-01-01'::date + (g % 340)) as work_date
+           from pg_catalog.generate_series(1, 5000) as g
+         ),
+         ins_cand as (
+           insert into public.direct_entry_candidates (candidate_id)
+           select b.cand_id from batch b
+         ),
+         ins_sub as (
+           insert into public.direct_entry_submissions (
+             submission_id, created_by_user_id, state, submitted_at, version
+           )
+           select b.sub_id, $8::uuid, 'SUBMITTED', now(), 1
+           from batch b
+         ),
+         ins_entries as (
+           insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
+             employee_code, worker_details, recruiter_id, team_id, provider_type,
+             labor_type, intake_confirmation_status, assignment_kind,
+             counts_for_recruitment_kpi, loan_counts_for_recruitment_kpi
+           )
+           select
+             b.entry_id,
+             b.sub_id,
+             b.cand_id,
+             $8::uuid,
+             b.project_id,
+             b.work_date,
+             'hrp-2026-' || pg_catalog.lpad((900000 + b.g)::text, 6, '0'),
+             '{"display_name":"PerfWorker","date_of_birth":{"state":"unknown"},"national_id":{"state":"unknown"},"address":{"state":"unknown"},"phone":{"state":"unknown"}}'::jsonb,
+             b.rec_id,
+             b.team_id,
+             'hrp',
+             'TEMPORARY',
+             'CONFIRMED',
+             'STANDARD',
+             true,
+             true
+           from batch b
+         ),
+         ins_ev_on as (
+           insert into public.direct_entry_employment_status_events (
+             event_id, entry_id, status, effective_date, version, actor_user_id
+           )
+           select b.ev_on_id, b.entry_id, 'ON', b.work_date, 1, $8::uuid
+           from batch b
+         )
+         insert into public.direct_entry_employment_status_events (
+           event_id, entry_id, status, effective_date, leave_date, leave_reason_text, version, actor_user_id
+         )
+         select
+           b.ev_off_id,
+           b.entry_id,
+           'OFF',
+           b.work_date + 5,
+           b.work_date + 5,
+           'Về quê việc gia đình',
+           2,
+           $8::uuid
+         from batch b
+         where b.g % 2 = 0`,
+        [PRJ_COMPAL, PRJ_WESUM, PRJ_INNO, REC_HUY, REC_SAM, TEAM_1, TEAM_5, ACTOR_ADMIN.app],
+      );
+
+      await db.query(
+        `with crm_batch as (
+           select
+             g,
+             pg_catalog.gen_random_uuid() as contact_id,
+             pg_catalog.gen_random_uuid() as cycle_id
+           from pg_catalog.generate_series(1, 2000) as g
+         ),
+         ins_contacts as (
+           insert into public.crm_contacts (
+             contact_id, full_name, full_name_norm, full_name_folded, desired_project_id, do_not_contact
+           )
+           select
+             cb.contact_id,
+             'Perf Candidate ' || cb.g,
+             'perf candidate ' || cb.g,
+             'perf candidate ' || cb.g,
+             case when cb.g % 2 = 0 then $1::text else $2::text end,
+             false
+           from crm_batch cb
+         )
+         insert into public.crm_care_cycles (
+           care_cycle_id, contact_id, queue_state, stage, assigned_app_user_id, assigned_person_id,
+           latest_source_channel, acquisition_source_channel, target_project_id, archived_to_stop_care, created_at
+         )
+         select
+           cb.cycle_id,
+           cb.contact_id,
+           case when cb.g % 3 = 0 then 'QUEUED' else 'ASSIGNED' end,
+           'NEW',
+           case when cb.g % 3 = 0 then null else $3::uuid end,
+           case when cb.g % 3 = 0 then null else $4::uuid end,
+           case when cb.g % 2 = 0 then 'FACEBOOK' else 'ZALO_OA' end,
+           case when cb.g % 2 = 0 then 'FACEBOOK' else 'ZALO_OA' end,
+           case when cb.g % 2 = 0 then $1::text else $2::text end,
+           false,
+           '2026-12-05T02:00:00Z'::timestamptz
+         from crm_batch cb`,
+        [PRJ_COMPAL, PRJ_WESUM, USER_SAM.app, USER_SAM.personId],
+      );
+
+      const {
+        rows: [wrRef],
+      } = await db.query(
+        "select template_id, template_version_id, assignment_id from public.work_report_obligations limit 1",
+      );
+      await db.query(
+        `insert into public.work_report_obligations (
+           obligation_id, template_id, template_version_id, assignment_id, assignee_app_user_id,
+           snapshot_team_id, snapshot_team_code, snapshot_team_display_name,
+           period_type, period_key, period_start_date, period_end_date, due_at, is_mandatory, obligation_status
+         )
+         select
+           pg_catalog.gen_random_uuid(),
+           $1::uuid,
+           $2::uuid,
+           $3::uuid,
+           case when g % 2 = 0 then $4::uuid else $5::uuid end,
+           $6::uuid,
+           'TEAM_5',
+           'Team 5',
+           'DAILY',
+           '2026-perf-' || g::text,
+           ('2026-01-01'::date + (g % 340)),
+           ('2026-01-01'::date + (g % 340)),
+           '2026-12-14T11:00:00Z'::timestamptz,
+           true,
+           'ACTIVE'
+         from pg_catalog.generate_series(1, 2100) as g`,
+        [wrRef.template_id, wrRef.template_version_id, wrRef.assignment_id, USER_NOBITA.app, USER_SAM.app, TEAM_5],
+      );
+
+      await db.query("alter table public.direct_entries enable trigger user");
+      await db.query("alter table public.direct_entry_submissions enable trigger user");
+      await db.query("alter table public.direct_entry_employment_status_events enable trigger user");
+      await db.query("alter table public.work_report_obligations enable trigger user");
+      await db.query("alter table public.crm_contacts enable trigger user");
+      await db.query("alter table public.crm_care_cycles enable trigger user");
+      await db.query("commit");
+    } catch (err) {
+      await db.query("rollback").catch(() => {});
+      throw err;
+    }
+
+    await db.query(
+      "analyze public.direct_entries, public.direct_entry_submissions, public.direct_entry_employment_status_events, public.work_report_obligations, public.crm_contacts, public.crm_care_cycles",
+    );
+
+    // Warm PL/pgSQL plan cache on botClient
+    await execQuery("workforce_snapshot", { group_by: "project" });
+
+    const benchmarkProbes = [
+      {
+        label: "workforce_snapshot(project, search='compal') [UAT #117 blocker 1]",
+        domain: "workforce_snapshot",
+        params: { group_by: "project", search: "compal" },
+      },
+      {
+        label: "recruitment_analytics(project, 2026 YTD, search='compal') [UAT #117 blocker 2]",
+        domain: "recruitment_analytics",
+        params: { from_date: "2026-01-01", to_date: "2026-12-14", group_by: "project", search: "compal" },
+      },
+      {
+        label: "recruitment_analytics(team, 2026 YTD, search='tem 5') [UAT #117 blocker 3]",
+        domain: "recruitment_analytics",
+        params: { from_date: "2026-01-01", to_date: "2026-12-14", group_by: "team", search: "tem 5" },
+      },
+      {
+        label: "workforce_snapshot(project, no search)",
+        domain: "workforce_snapshot",
+        params: { group_by: "project", from_date: "2026-01-01", to_date: "2026-12-14" },
+      },
+      {
+        label: "org_and_project_directory(projects, search='wisum')",
+        domain: "org_and_project_directory",
+        params: { topic: "projects", search: "wisum", from_date: "2026-01-01", to_date: "2026-12-14" },
+      },
+      {
+        label: "hrp_attendance_and_leave(search='sampt.td')",
+        domain: "hrp_attendance_and_leave",
+        params: { date: "2026-12-14", search: "sampt.td" },
+      },
+      {
+        label: "work_reports_digest(2026 YTD, search='nobita6986', staff_detail)",
+        domain: "work_reports_digest",
+        params: { from_date: "2026-01-01", to_date: "2026-12-14", search: "nobita6986", mode: "staff_detail" },
+      },
+      {
+        label: "crm_funnel_summary(2026 YTD, search='compal')",
+        domain: "crm_funnel_summary",
+        params: { from_date: "2026-01-01", to_date: "2026-12-14", search: "compal" },
+      },
+      {
+        label: "finance_executive_summary(all, search='compal')",
+        domain: "finance_executive_summary",
+        params: { topic: "all", from_date: "2026-01-01", to_date: "2026-12-14", search: "compal" },
+      },
+    ];
+
+    const timings = [];
+    for (const probe of benchmarkProbes) {
+      const t0 = performance.now();
+      const res = await execQuery(probe.domain, probe.params);
+      const elapsedMs = Math.round((performance.now() - t0) * 10) / 10;
+      assert.equal(res.schema_version, "bot_reporting.executive_query.v1");
+      assert.ok(
+        elapsedMs < 500,
+        `[${probe.label}] must finish in < 500 ms at UAT scale, took ${elapsedMs} ms`,
+      );
+      timings.push(`${probe.label}: ${elapsedMs} ms`);
+    }
+    t.diagnostic(`UAT-scale timings -> ${timings.join(" | ")}`);
   });
 });
