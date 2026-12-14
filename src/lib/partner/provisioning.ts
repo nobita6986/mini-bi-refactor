@@ -3,6 +3,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import type { AccountOperationAuth } from "../admin/account-operation-auth.ts";
 import type { PartnerAccountState, PartnerKind } from "../auth/direct-entry-v2.ts";
+import { generateInitialAccountPassword } from "../auth/initial-password.ts";
 import {
   isForbiddenInitialPartnerPassword,
   isValidPartnerPasswordLength,
@@ -10,11 +11,7 @@ import {
 } from "./contract.ts";
 import type { PartnerRepository } from "./repository.ts";
 
-/**
- * Initial password for newly provisioned Vendor and CTV partner accounts.
- * Server-only: NEVER log, audit, persist in DB, or return in any HTTP response.
- */
-export const PARTNER_INITIAL_PASSWORD = "hrp@123";
+export { generateInitialAccountPassword };
 
 export const PARTNER_ACTIVATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -35,6 +32,7 @@ export type PartnerProvisioningDeps = {
   repository: PartnerRepository;
   auth: PartnerProvisionAuth;
   generateActivationCode?: () => string;
+  generateInitialPassword?: () => string;
   nowMs?: () => number;
   activationTtlMs?: number;
 };
@@ -90,9 +88,12 @@ export async function provisionPartnerAccount(
   }
 
   if (createdAuthSubject === null) {
+    const initialPassword = (
+      deps.generateInitialPassword ?? generateInitialAccountPassword
+    )();
     const created = await deps.auth.createAuthAccount({
       login_id: beginData.canonical_code,
-      password: PARTNER_INITIAL_PASSWORD,
+      password: initialPassword,
       intent_token: beginData.intent_token,
     });
 

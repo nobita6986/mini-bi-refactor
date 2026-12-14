@@ -7,6 +7,7 @@ import {
   GetObjectCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
+import sharp from "sharp";
 import {
   DOCUMENT_BUCKETS,
   type DocumentEnvironment,
@@ -23,6 +24,7 @@ import {
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 
 export const WORKER_ATTENDANCE_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const WORKER_ATTENDANCE_PHOTO_MAX_INPUT_PIXELS = 40_000_000;
 
 export const WORKER_ATTENDANCE_PHOTO_MIME_TYPES = [
   "image/jpeg",
@@ -161,6 +163,86 @@ export function verifyAttendancePhotoBytes(input: {
   }
 
   return { ok: true, size_bytes: bytes.byteLength, sha256 };
+}
+
+export async function sanitizeWorkerAttendancePhoto(input: {
+  bytes: Uint8Array;
+  mime_type: WorkerAttendancePhotoMimeType;
+  expected_size_bytes?: number;
+  expected_sha256?: string;
+}): Promise<
+  | {
+      ok: true;
+      bytes: Uint8Array;
+      size_bytes: number;
+      sha256: string;
+      mime_type: WorkerAttendancePhotoMimeType;
+    }
+  | {
+      ok: false;
+      code:
+        | "WORKER_ATTENDANCE_PHOTO_SIZE_MISMATCH"
+        | "WORKER_ATTENDANCE_PHOTO_SHA256_MISMATCH"
+        | "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID";
+    }
+> {
+  const verified = verifyAttendancePhotoBytes(input);
+  if (!verified.ok) return verified;
+
+  const expectedSharpFormat =
+    input.mime_type === "image/jpeg"
+      ? "jpeg"
+      : input.mime_type === "image/png"
+        ? "png"
+        : "webp";
+
+  const buf = Buffer.isBuffer(input.bytes) ? input.bytes : Buffer.from(input.bytes);
+  try {
+    const metadata = await sharp(buf, {
+      failOn: "error",
+      limitInputPixels: WORKER_ATTENDANCE_PHOTO_MAX_INPUT_PIXELS,
+    }).metadata();
+
+    if (
+      metadata.format !== expectedSharpFormat ||
+      typeof metadata.width !== "number" ||
+      !Number.isSafeInteger(metadata.width) ||
+      metadata.width < 1 ||
+      typeof metadata.height !== "number" ||
+      !Number.isSafeInteger(metadata.height) ||
+      metadata.height < 1
+    ) {
+      return { ok: false, code: "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID" };
+    }
+
+    const pipeline = sharp(buf, {
+      failOn: "error",
+      limitInputPixels: WORKER_ATTENDANCE_PHOTO_MAX_INPUT_PIXELS,
+    }).rotate();
+
+    const encoded =
+      input.mime_type === "image/jpeg"
+        ? await pipeline.jpeg({ quality: 85 }).toBuffer()
+        : input.mime_type === "image/png"
+          ? await pipeline.png().toBuffer()
+          : await pipeline.webp({ quality: 85 }).toBuffer();
+
+    if (encoded.byteLength < 1 || encoded.byteLength > WORKER_ATTENDANCE_PHOTO_MAX_BYTES) {
+      return { ok: false, code: "WORKER_ATTENDANCE_PHOTO_SIZE_MISMATCH" };
+    }
+
+    const sanitizedBytes = new Uint8Array(encoded);
+    const sha256 = createHash("sha256").update(sanitizedBytes).digest("hex");
+    return {
+      ok: true,
+      bytes: sanitizedBytes,
+      size_bytes: sanitizedBytes.byteLength,
+      sha256,
+      mime_type: input.mime_type,
+    };
+  } catch {
+    return { ok: false, code: "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID" };
+  }
 }
 
 export function loadWorkerAttendanceStorageConfig(

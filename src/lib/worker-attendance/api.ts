@@ -31,6 +31,7 @@ import {
 } from "./reconciliation-contract.ts";
 import {
   activePhotoObjectKey,
+  sanitizeWorkerAttendancePhoto,
   verifyAttendancePhotoBytes,
   WORKER_ATTENDANCE_PHOTO_MAX_BYTES,
   WORKER_ATTENDANCE_PHOTO_MIME_TYPES,
@@ -42,6 +43,7 @@ const WORKER_ATTENDANCE_SECURITY_HEADERS = {
   "Cache-Control": "private, no-store",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "default-src 'none'; sandbox",
 } as const;
 
 const DISALLOWED_AUTHORITY_HEADERS = [
@@ -328,15 +330,18 @@ export async function handleWorkerAttendancePunch(
     if (!isPhotoMime(file.type) || file.size < 1 || file.size > WORKER_ATTENDANCE_PHOTO_MAX_BYTES) {
       return attFail("WORKER_ATTENDANCE_PHOTO_METADATA_INVALID", 400);
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const verified = verifyAttendancePhotoBytes({
-      bytes, mime_type: file.type, expected_size_bytes: file.size, expected_sha256: sha256,
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const sanitized = await sanitizeWorkerAttendancePhoto({
+      bytes: rawBytes,
+      mime_type: file.type,
+      expected_size_bytes: file.size,
     });
-    if (!verified.ok) return attFail(verified.code, 400);
+    if (!sanitized.ok) return attFail(sanitized.code, 400);
     photo = {
-      bytes, mimeType: file.type, sha256,
-      key: activePhotoObjectKey(env, auth.worker.worker_account_id, randomUUID(), file.type),
+      bytes: sanitized.bytes,
+      mimeType: sanitized.mime_type,
+      sha256: sanitized.sha256,
+      key: activePhotoObjectKey(env, auth.worker.worker_account_id, randomUUID(), sanitized.mime_type),
     };
   }
 
@@ -448,6 +453,27 @@ export async function handleWorkerAttendancePhoto(
   try {
     const photo = await deps.storage.readObject(out.data.storage_key);
     if (!photo) return attFail("NOT_FOUND", 404);
+    const expectedSha256 =
+      typeof out.data.sha256 === "string"
+        ? out.data.sha256
+        : typeof out.data.photo_sha256 === "string"
+          ? out.data.photo_sha256
+          : undefined;
+    const expectedSizeBytes =
+      typeof out.data.size_bytes === "number"
+        ? out.data.size_bytes
+        : typeof out.data.photo_size_bytes === "number"
+          ? out.data.photo_size_bytes
+          : undefined;
+    const verifiedOnRead = verifyAttendancePhotoBytes({
+      bytes: photo,
+      mime_type: out.data.mime_type,
+      ...(expectedSizeBytes !== undefined ? { expected_size_bytes: expectedSizeBytes } : {}),
+      ...(expectedSha256 !== undefined ? { expected_sha256: expectedSha256 } : {}),
+    });
+    if (!verifiedOnRead.ok) {
+      return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
+    }
     return new Response(Buffer.from(photo), {
       headers: { ...WORKER_ATTENDANCE_SECURITY_HEADERS, "Content-Type": out.data.mime_type },
     });

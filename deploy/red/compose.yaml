@@ -14,6 +14,7 @@ services:
       - "127.0.0.1:3000:3000"
     restart: unless-stopped
     init: true
+    read_only: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -24,6 +25,7 @@ services:
     cpus: 1.5
     tmpfs:
       - /tmp:size=128m,mode=1777
+      - /app/.next/cache:size=128m,mode=1777
     healthcheck:
       test:
         - CMD

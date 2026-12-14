@@ -11,6 +11,7 @@ import {
   parseFacebookWebhookPayload,
   parseZaloOaWebhookPayload,
   refreshZaloOaToken,
+  resolveVerifiedWebhookTrackingRef,
   sendChannelMessage,
   verifyMetaWebhookChallenge,
   verifyMetaWebhookSignature,
@@ -50,6 +51,8 @@ export const MAX_CRM_INBOX_JSON_BYTES = 32_768;
 export const MAX_CRM_WEBHOOK_BODY_BYTES = 65_536;
 export const MAX_CRM_CRON_BODY_BYTES = 4_096;
 export const DEFAULT_ZALO_TOKEN_EXPIRING_MINUTES = 240;
+export const CRM_WEBHOOK_MAX_AGE_MS = 10 * 60 * 1000;
+export const CRM_WEBHOOK_MAX_FUTURE_SKEW_MS = 2 * 60 * 1000;
 
 const DISALLOWED_AUTHORITY_HEADERS = [
   "x-app-user-id",
@@ -75,6 +78,7 @@ export type CrmInboxApiDependencies = {
 export type CrmWebhookApiDependencies = {
   repository: CrmInboxRepository;
   env?: NodeJS.ProcessEnv;
+  now?: () => Date;
 };
 
 export type CrmChannelTokensCronDependencies = {
@@ -653,8 +657,10 @@ export async function handlePostCrmInboxConversationMessage(
 
   const thread = threadRes.data;
   if (!thread.conversation) return crmInboxError("CONVERSATION_NOT_FOUND");
-  // Fail-closed before external send: phone_masked === true iff agent does not own an active ASSIGNED cycle.
-  if (thread.phone_masked) return crmInboxError("CRM_FORBIDDEN");
+  // SEC-03: Fail-closed before external send: require unmasked ownership AND an active ASSIGNED cycle.
+  if (thread.phone_masked || thread.cycle?.queue_state !== "ASSIGNED") {
+    return crmInboxError("CRM_FORBIDDEN");
+  }
 
   const expectedFingerprint = buildOutboundMessageFingerprint({
     conversation_id: parsed.data.conversation_id,
@@ -911,7 +917,14 @@ export async function handlePostCrmInboxZnsInvite(
   if (!threadRes.ok) return crmInboxError(threadRes.code);
 
   const thread = threadRes.data;
-  if (thread.phone_masked) return crmInboxError("CRM_FORBIDDEN");
+  // SEC-03: Require active ASSIGNED cycle and non-DNC contact before calling paid ZNS transport.
+  if (
+    thread.phone_masked ||
+    thread.cycle?.queue_state !== "ASSIGNED" ||
+    thread.contact?.do_not_contact === true
+  ) {
+    return crmInboxError("CRM_FORBIDDEN");
+  }
 
   const authorizedPhones = new Set<string>();
   if (thread.contact.primary_phone) {
@@ -1116,11 +1129,13 @@ export function handleGetCrmInboxQuickReplies(
 async function ingestParsedWebhookEvents(
   events: readonly ParsedWebhookEvent[],
   repository: CrmInboxRepository,
+  options?: { env?: NodeJS.ProcessEnv; now?: Date },
 ): Promise<{ ok: true; processed: number; deduplicated: number } | { ok: false; code: CrmInboxErrorCode }> {
   let processed = 0;
   let deduplicated = 0;
 
   for (const event of events) {
+    const verifiedTrackingRef = resolveVerifiedWebhookTrackingRef(event.tracking_ref, options);
     const res = await repository.ingestWebhookEvent({
       channel_kind: event.channel_kind,
       external_account_id: event.external_account_id,
@@ -1133,7 +1148,7 @@ async function ingestParsedWebhookEvents(
       external_display_name: event.external_display_name,
       external_avatar_url: event.external_avatar_url,
       explicit_phone: event.explicit_phone,
-      tracking_ref: event.tracking_ref,
+      tracking_ref: verifiedTrackingRef,
       echo_app_id: event.echo_app_id,
       event_at: event.event_at,
     });
@@ -1159,6 +1174,58 @@ function readStringOrNumberField(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return "";
+}
+
+function parseWebhookEpochMs(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric) && numeric > 0) {
+        return numeric < 1e12 ? numeric * 1000 : numeric;
+      }
+    }
+    if (trimmed.length > 0) {
+      const parsed = Date.parse(trimmed);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
+function isWebhookTimestampFresh(epochMs: number | null, nowMs: number): boolean {
+  if (epochMs === null) return false;
+  return (
+    nowMs - epochMs <= CRM_WEBHOOK_MAX_AGE_MS &&
+    epochMs - nowMs <= CRM_WEBHOOK_MAX_FUTURE_SKEW_MS
+  );
+}
+
+function areFacebookPayloadTimestampsFresh(payload: unknown, nowMs: number): boolean {
+  if (!isRecord(payload) || !Array.isArray(payload.entry)) return true;
+  for (const entry of payload.entry) {
+    if (!isRecord(entry)) continue;
+    const entryTimeMs = parseWebhookEpochMs(entry.time);
+    let checkedEventItem = false;
+    if (Array.isArray(entry.messaging)) {
+      for (const item of entry.messaging) {
+        if (!isRecord(item)) continue;
+        if (!isRecord(item.message) && !isRecord(item.postback)) continue;
+        checkedEventItem = true;
+        const itemTimeMs = parseWebhookEpochMs(item.timestamp) ?? entryTimeMs;
+        if (!isWebhookTimestampFresh(itemTimeMs, nowMs)) {
+          return false;
+        }
+      }
+    }
+    if (!checkedEventItem && entry.time !== undefined && !isWebhookTimestampFresh(entryTimeMs, nowMs)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function handlePostZaloOaWebhook(
@@ -1200,8 +1267,13 @@ export async function handlePostZaloOaWebhook(
     return crmInboxError("WEBHOOK_SIGNATURE_INVALID");
   }
 
+  const now = dependencies.now?.() ?? new Date();
+  if (!isWebhookTimestampFresh(parseWebhookEpochMs(payload.timestamp), now.getTime())) {
+    return crmInboxError("WEBHOOK_TIMESTAMP_STALE");
+  }
+
   const events = parseZaloOaWebhookPayload(payload);
-  const summary = await ingestParsedWebhookEvents(events, dependencies.repository);
+  const summary = await ingestParsedWebhookEvents(events, dependencies.repository, { env, now });
   if (!summary.ok) return crmInboxError(summary.code);
 
   return crmInboxOk(
@@ -1272,8 +1344,13 @@ export async function handlePostFacebookWebhook(
     return crmInboxError("INVALID_JSON");
   }
 
+  const now = dependencies.now?.() ?? new Date();
+  if (!areFacebookPayloadTimestampsFresh(payload, now.getTime())) {
+    return crmInboxError("WEBHOOK_TIMESTAMP_STALE");
+  }
+
   const events = parseFacebookWebhookPayload(payload);
-  const summary = await ingestParsedWebhookEvents(events, dependencies.repository);
+  const summary = await ingestParsedWebhookEvents(events, dependencies.repository, { env, now });
   if (!summary.ok) return crmInboxError(summary.code);
 
   return crmInboxOk(

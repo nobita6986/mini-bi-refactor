@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Client } from "pg";
+import sharp from "sharp";
 
 import {
   handleWorkerAttendanceGetContext,
@@ -43,10 +44,11 @@ const ALPHA_LON = 105.804817;
 const BETA_LAT = 10.776889;
 const BETA_LON = 106.700806;
 
-const VALID_JPEG = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01,
-  0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9,
-]);
+const VALID_JPEG = await sharp({
+  create: { width: 8, height: 8, channels: 3, background: { r: 22, g: 118, b: 196 } },
+})
+  .jpeg({ quality: 80 })
+  .toBuffer();
 const VALID_JPEG_SHA = createHash("sha256").update(VALID_JPEG).digest("hex");
 
 let seq = 1;
@@ -1530,7 +1532,19 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       new Request(origin + "/api/worker/attendance/photos/" + first.event_id), first.event_id, flags, deps,
     );
     assert.equal(fetched.status, 200);
-    assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), VALID_JPEG);
+    assert.equal(fetched.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    const fetchedBuf = Buffer.from(await fetched.arrayBuffer());
+    const storedBytes = [...objects.values()][0];
+    assert.deepEqual(fetchedBuf, Buffer.from(storedBytes));
+    const fetchedMeta = await sharp(fetchedBuf).metadata();
+    assert.equal(fetchedMeta.format, "jpeg");
+    assert.equal(fetchedMeta.width, 8);
+    assert.equal(fetchedMeta.height, 8);
+    const { rows: [evPhotoRow] } = await setup.query(
+      "select sha256 from public.worker_attendance_photos where event_id = $1::uuid",
+      [first.event_id],
+    );
+    assert.equal(evPhotoRow.sha256, createHash("sha256").update(fetchedBuf).digest("hex"));
   });
 
   it("Suite 8: Reconciliation report v2 scopes, dedup, unlinked entries, revocation, historical project, filters & ACL", async () => {

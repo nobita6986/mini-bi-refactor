@@ -54,7 +54,7 @@ const PARTNER_ADMIN_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.fr
     "Tài khoản đối tác đang trong quá trình kích hoạt trên hệ thống xác thực. Vui lòng đợi lượt này hoàn tất rồi thử lại.",
   PARTNER_NOT_PROVISIONED: "Đối tác chưa có tài khoản đăng nhập để đặt lại mật khẩu.",
   PARTNER_PROVISION_INDETERMINATE: "Chưa xác định được kết quả cấp tài khoản trên hệ thống xác thực. Vui lòng thử bấm cấp lại để đối chiếu an toàn.",
-  PARTNER_PASSWORD_INVALID: "Mật khẩu mới không hợp lệ (tối thiểu 8 ký tự, tối đa 1024 byte) hoặc trùng mật khẩu khởi tạo mặc định.",
+  PARTNER_PASSWORD_INVALID: "Mật khẩu mới không hợp lệ (tối thiểu 8 ký tự, tối đa 1024 byte) hoặc mật khẩu quá yếu.",
   PARTNER_INVALID: "Thông tin gửi lên không hợp lệ. Vui lòng kiểm tra lại.",
   CSRF_REJECTED: "Phiên làm việc không hợp lệ. Vui lòng tải lại trang.",
 });
@@ -555,10 +555,11 @@ export function PartnerAccountCatalogCell({
       >
         {dialog?.kind === "provisioned" ? (
           <div className="space-y-4">
-            <Alert tone="info" title="Tài khoản đã kích hoạt và sẵn sàng đăng nhập">
+            <Alert tone="info" title="Tài khoản đã được tạo với mật khẩu ngẫu nhiên bảo mật">
               <p>
-                Đối tác có thể đăng nhập ngay tại màn hình đăng nhập bằng cách chọn nút{" "}
-                <span className="font-semibold">Vendor/CTV</span>, nhập mã đăng nhập dưới đây và mật khẩu mặc định ban đầu.
+                Hệ thống tự sinh mật khẩu ban đầu ngẫu nhiên (không dùng mật khẩu cố định và không cần mã kích hoạt).
+                Vui lòng bấm <span className="font-semibold">Đặt lại mật khẩu ngay</span> để thiết lập mật khẩu bàn giao
+                cho đối tác đăng nhập tại mục <span className="font-semibold">Vendor/CTV</span> cùng mã đăng nhập dưới đây.
               </p>
             </Alert>
 
@@ -586,9 +587,25 @@ export function PartnerAccountCatalogCell({
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-border pt-3">
-              <Button type="button" variant="primary" onClick={closeDialog}>
+            <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
+              <Button type="button" variant="secondary" onClick={closeDialog}>
                 Đóng
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  setError(null);
+                  setReason("");
+                  setNewPassword("");
+                  setConfirmPassword("");
+                  setShowNew(false);
+                  setShowConfirm(false);
+                  setDialog({ kind: "reset-password" });
+                }}
+              >
+                <KeyRound aria-hidden className="h-3.5 w-3.5" />
+                Đặt lại mật khẩu ngay
               </Button>
             </div>
           </div>
@@ -649,7 +666,7 @@ export function PartnerAccountCatalogCell({
           >
             <p className="text-sm text-muted">
               {dialog.kind === "provision"
-                ? "Hệ thống sẽ tạo và liên kết tài khoản đăng nhập cho đối tác ở trạng thái đang hoạt động để đối tác đăng nhập trực tiếp bằng mã đối tác và mật khẩu mặc định."
+                ? "Hệ thống sẽ tạo và liên kết tài khoản đăng nhập cho đối tác ở trạng thái đang hoạt động với mật khẩu khởi tạo ngẫu nhiên bảo mật (không cần mã kích hoạt). Sau khi cấp xong, hãy bấm Đặt lại mật khẩu ngay để thiết lập mật khẩu bàn giao cho đối tác."
                 : "Mã kích hoạt cũ sẽ bị thu hồi ngay lập tức và thay thế bằng mã kích hoạt một lần mới."}
             </p>
             <label className="flex flex-col gap-1 text-sm font-medium">
@@ -687,7 +704,7 @@ export function PartnerAccountCatalogCell({
                 Mật khẩu mới
               </label>
               <p className="text-xs text-muted">
-                Tối thiểu 8 ký tự, khác mật khẩu khởi tạo mặc định.
+                Tối thiểu 8 ký tự, không dùng mật khẩu yếu phổ biến.
               </p>
               <div className="relative">
                 <input

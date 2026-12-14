@@ -846,3 +846,46 @@ test("change-password hostScope isolates public-jobs (worker+partner) vs bi (hrp
     200,
   );
 });
+
+test("SEC-19: change-password revokes other active sessions via signOut({ scope: 'others' }) after updateUser succeeds", async () => {
+  const signOutCalls = [];
+  const { client } = clientRecorder();
+  client.auth.signOut = async (opts) => {
+    signOutCalls.push(opts);
+    return { error: null };
+  };
+
+  const okRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => client,
+    now: () => "2026-12-14T10:00:00.000Z",
+  });
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(signOutCalls, [{ scope: "others" }]);
+
+  // Must NOT revoke sessions when updateUser fails
+  const failedSignOutCalls = [];
+  const { client: failClient } = clientRecorder({
+    update: async () => ({ data: { user: null }, error: { status: 422 } }),
+  });
+  failClient.auth.signOut = async (opts) => {
+    failedSignOutCalls.push(opts);
+    return { error: null };
+  };
+  const failRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => failClient,
+    now: () => "2026-12-14T10:00:00.000Z",
+  });
+  assert.equal(failRes.status, 422);
+  assert.equal(failedSignOutCalls.length, 0);
+
+  // Must remain 200 if signOut({ scope: 'others' }) rejects (best-effort)
+  const { client: throwingSignOutClient } = clientRecorder();
+  throwingSignOutClient.auth.signOut = async () => {
+    throw new Error("network hiccup");
+  };
+  const bestEffortRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => throwingSignOutClient,
+    now: () => "2026-12-14T10:00:00.000Z",
+  });
+  assert.equal(bestEffortRes.status, 200);
+});

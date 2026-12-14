@@ -5099,3 +5099,78 @@ test("Finance v2 UAT R2: has_entries filter, group_by=project XLSX export & Exce
   assert.equal(replayJson.data.tax_type, null);
 });
 
+test("SEC-20 & SEC-21: vendor finance export neutralizes standalone tab/CR, preserves negative canonical minor strings, and caps monthly export rows at 10_000", async () => {
+  const bytes = await buildVendorFinanceExportXlsx([
+    {
+      vendor_id: "\tVND_TAB_ONLY",
+      display_name: "\rVendor CR Only",
+      active: true,
+      sub_ledger_count: 1,
+      payable_total_minor: "-500000",
+      shared_advance_balance_minor: "-9007199254740993",
+      overdue_payable_minor: "0",
+      overdue_entry_count: 0,
+      last_effective_date: "2026-10-24",
+      sub_ledgers: [],
+      latest_reconciliation: null,
+    },
+  ]);
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(bytes));
+  const sheet = wb.getWorksheet(VENDOR_FINANCE_EXPORT_WORKSHEET_NAME);
+  assert.ok(sheet);
+  const row2 = sheet.getRow(2);
+  assert.equal(row2.getCell(3).value, "'\tVND_TAB_ONLY");
+  // Leading \r is neutralized with ' (XML 1.0 normalizes bare \r to \n on XLSX reload)
+  assert.equal(row2.getCell(4).value, "'\nVendor CR Only");
+  assert.equal(row2.getCell(8).value, "-500000");
+  assert.equal(row2.getCell(9).value, "-9007199254740993");
+
+  // SEC-21: Monthly export must reject > 10_000 rows with 422 VENDOR_FINANCE_EXPORT_ROW_CAP_EXCEEDED
+  let buildCalled = false;
+  const mock = makeMockRepository();
+  const oversizedRows = new Array(10_001).fill({});
+  const oversizedRes = await handleGetExportVendorFinanceMonthlyReport(
+    new Request(`${ORIGIN}/api/vendor-finance/reports/monthly/export?month=2026-11`),
+    "true",
+    {
+      resolveSession: async () => makeSession(),
+      repository: {
+        ...mock.repository,
+        async getMonthlyReport() {
+          return {
+            ok: true,
+            data: {
+              authorization_date: "2026-11-26",
+              filters: { month: "2026-11", group_by: "project" },
+              project_accountant_summaries: [],
+              rows: oversizedRows,
+              legacy_unallocated_rows: [],
+              totals: {
+                obligations_in_month_minor: "0",
+                paid_in_month_minor: "0",
+                advanced_in_month_minor: "0",
+                advance_offset_in_month_minor: "0",
+                paid_and_advanced_in_month_minor: "0",
+                closing_payable_minor: "0",
+                closing_advance_minor: "0",
+              },
+            },
+          };
+        },
+      },
+      async buildMonthlyReportExportXlsx() {
+        buildCalled = true;
+        return new Uint8Array();
+      },
+    },
+  );
+  assert.equal(oversizedRes.status, 422);
+  assert.deepEqual(await oversizedRes.json(), {
+    ok: false,
+    code: "VENDOR_FINANCE_EXPORT_ROW_CAP_EXCEEDED",
+  });
+  assert.equal(buildCalled, false);
+});
+

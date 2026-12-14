@@ -1,3 +1,4 @@
+import { neutralizeSpreadsheetCell } from "../export/spreadsheet-security.ts";
 import { formatVnDateOrEmpty } from "../vn-date-format.ts";
 
 export const LEAVE_EXPORT_XLSX_CONTENT_TYPE =
@@ -108,13 +109,17 @@ function formatHalfDayUnitsAsDays(units: unknown): string {
   return Number.isInteger(days) ? String(days) : days.toFixed(1);
 }
 
-function safeText(value: unknown): string {
+function rawText(value: unknown): string {
   if (value === null || value === undefined) return "";
   return String(value);
 }
 
+function safeText(value: unknown): string {
+  return neutralizeSpreadsheetCell(value);
+}
+
 export function formatExportLeaveTypeLabel(value: unknown): string {
-  const code = safeText(value).trim().toUpperCase();
+  const code = rawText(value).trim().toUpperCase();
   switch (code) {
     case "ANNUAL":
       return "Phép năm";
@@ -127,12 +132,12 @@ export function formatExportLeaveTypeLabel(value: unknown): string {
     case "UNPAID":
       return "Nghỉ không lương";
     default:
-      return code;
+      return safeText(code);
   }
 }
 
 export function formatExportSessionLabel(value: unknown): string {
-  const code = safeText(value).trim().toUpperCase();
+  const code = rawText(value).trim().toUpperCase();
   switch (code) {
     case "FULL":
       return "Cả ngày";
@@ -141,21 +146,21 @@ export function formatExportSessionLabel(value: unknown): string {
     case "PM":
       return "Buổi chiều";
     default:
-      return code;
+      return safeText(code);
   }
 }
 
 function extractAttendanceDates(row: Record<string, unknown>): string[] {
   if (Array.isArray(row.attendance_dates)) {
     return row.attendance_dates
-      .map((item) => safeText(item).trim())
+      .map((item) => rawText(item).trim())
       .filter((item) => item.length > 0);
   }
   if (Array.isArray(row.attendance_days)) {
     return row.attendance_days
       .map((item) =>
         item && typeof item === "object"
-          ? safeText((item as Record<string, unknown>).business_date).trim()
+          ? rawText((item as Record<string, unknown>).business_date).trim()
           : "",
       )
       .filter((item) => item.length > 0);
@@ -176,9 +181,9 @@ function extractLeaveDayEntries(rawList: unknown): NormalizedLeaveDayEntry[] {
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
-    const leaveDate = safeText(rec.leave_date).trim();
-    const sessionCode = safeText(rec.session_code).trim().toUpperCase();
-    const leaveType = safeText(rec.leave_type || "ANNUAL")
+    const leaveDate = rawText(rec.leave_date).trim();
+    const sessionCode = rawText(rec.session_code).trim().toUpperCase();
+    const leaveType = rawText(rec.leave_type || "ANNUAL")
       .trim()
       .toUpperCase();
     const units = Number(
@@ -199,12 +204,14 @@ export function formatLeaveDaysSummaryText(
   entries: readonly NormalizedLeaveDayEntry[],
 ): string {
   if (entries.length === 0) return "";
-  return entries
-    .map(
-      (entry) =>
-        `${formatVnDateOrEmpty(entry.leave_date)}: ${formatExportLeaveTypeLabel(entry.leave_type)} (${formatExportSessionLabel(entry.session_code)})`,
-    )
-    .join("; ");
+  return safeText(
+    entries
+      .map(
+        (entry) =>
+          `${formatVnDateOrEmpty(entry.leave_date)}: ${formatExportLeaveTypeLabel(entry.leave_type)} (${formatExportSessionLabel(entry.session_code)})`,
+      )
+      .join("; "),
+  );
 }
 
 export function leaveMonthlyReportFilename(yearMonth: string): string {
@@ -222,7 +229,10 @@ export async function buildLeaveMonthlyReportXlsx(
   const workbook = new excel.Workbook();
   workbook.creator = "Mini BI - Leave Management";
 
-  const yearMonth = safeText(reportPayload.year_month || "");
+  const rawYearMonth = rawText(reportPayload.year_month || "").trim();
+  const yearMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawYearMonth)
+    ? rawYearMonth
+    : "";
   const sheet = workbook.addWorksheet(`Nghỉ phép ${yearMonth || "Tháng"}`);
   sheet.addRow(LEAVE_EXPORT_COLUMNS.map((c) => c.header));
   sheet.views = [{ state: "frozen", ySplit: 1 }];
@@ -230,6 +240,7 @@ export async function buildLeaveMonthlyReportXlsx(
   for (let i = 1; i <= LEAVE_EXPORT_COLUMNS.length; i += 1) {
     sheet.getColumn(i).width = LEAVE_EXPORT_COLUMNS[i - 1].width;
     sheet.getRow(1).getCell(i).font = { bold: true };
+    sheet.getRow(1).getCell(i).numFmt = "@";
   }
 
   const detailSheet = workbook.addWorksheet("Chi tiết ngày công & nghỉ");
@@ -239,6 +250,7 @@ export async function buildLeaveMonthlyReportXlsx(
   for (let i = 1; i <= LEAVE_EXPORT_DETAIL_COLUMNS.length; i += 1) {
     detailSheet.getColumn(i).width = LEAVE_EXPORT_DETAIL_COLUMNS[i - 1].width;
     detailSheet.getRow(1).getCell(i).font = { bold: true };
+    detailSheet.getRow(1).getCell(i).numFmt = "@";
   }
 
   const rawRows = Array.isArray(reportPayload.rows) ? reportPayload.rows : [];
@@ -274,10 +286,11 @@ export async function buildLeaveMonthlyReportXlsx(
     const personnelCode = safeText(account.personnel_code);
     const displayName = safeText(account.display_name);
     const loginId = safeText(account.login_id);
-    const unitKind =
-      safeText(orgDept?.department_name).trim() ||
-      safeText(orgDept?.department_code).trim() ||
-      safeText(row.unit_kind);
+    const unitKind = safeText(
+      rawText(orgDept?.department_name).trim() ||
+        rawText(orgDept?.department_code).trim() ||
+        rawText(row.unit_kind),
+    );
     const teamName = safeText(routing.team_name ?? routing.team_code);
 
     const values = [
@@ -287,10 +300,10 @@ export async function buildLeaveMonthlyReportXlsx(
       unitKind,
       teamName,
       safeText(row.employment_status),
-      formatVnDateOrEmpty(safeText(row.work_start_date)),
-      formatVnDateOrEmpty(safeText(row.official_effective_date)),
+      safeText(formatVnDateOrEmpty(rawText(row.work_start_date))),
+      safeText(formatVnDateOrEmpty(rawText(row.official_effective_date))),
       String(Number.isFinite(attendanceCount) ? attendanceCount : 0),
-      attendanceDates.map((d) => formatVnDateOrEmpty(d)).join(", "),
+      safeText(attendanceDates.map((d) => formatVnDateOrEmpty(d)).join(", ")),
       formatLeaveDaysSummaryText(approvedLeaveDays),
       formatHalfDayUnitsAsDays(row.month_annual_leave_units),
       formatHalfDayUnitsAsDays(row.month_bereavement_leave_units),
@@ -317,7 +330,7 @@ export async function buildLeaveMonthlyReportXlsx(
       for (const attItem of row.attendance_days) {
         if (!attItem || typeof attItem !== "object") continue;
         const attRec = attItem as Record<string, unknown>;
-        const d = safeText(attRec.business_date).trim();
+        const d = rawText(attRec.business_date).trim();
         const c = Number(attRec.checkin_count ?? 1);
         if (d) {
           checkinCountByDate.set(d, Number.isFinite(c) && c > 0 ? c : 1);
@@ -340,7 +353,7 @@ export async function buildLeaveMonthlyReportXlsx(
         loginId,
         unitKind,
         teamName,
-        formatVnDateOrEmpty(leaveEntry.leave_date),
+        safeText(formatVnDateOrEmpty(leaveEntry.leave_date)),
         hasAtt ? "Có chấm công" : "",
         hasAtt ? String(checkinCountByDate.get(leaveEntry.leave_date) ?? 1) : "0",
         formatExportLeaveTypeLabel(leaveEntry.leave_type),
@@ -363,7 +376,7 @@ export async function buildLeaveMonthlyReportXlsx(
         loginId,
         unitKind,
         teamName,
-        formatVnDateOrEmpty(pendingEntry.leave_date),
+        safeText(formatVnDateOrEmpty(pendingEntry.leave_date)),
         hasAtt ? "Có chấm công" : "",
         hasAtt ? String(checkinCountByDate.get(pendingEntry.leave_date) ?? 1) : "0",
         formatExportLeaveTypeLabel(pendingEntry.leave_type),
@@ -385,7 +398,7 @@ export async function buildLeaveMonthlyReportXlsx(
         loginId,
         unitKind,
         teamName,
-        formatVnDateOrEmpty(attDate),
+        safeText(formatVnDateOrEmpty(attDate)),
         "Có chấm công",
         String(checkinCountByDate.get(attDate) ?? 1),
         "",
@@ -400,6 +413,6 @@ export async function buildLeaveMonthlyReportXlsx(
     }
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }

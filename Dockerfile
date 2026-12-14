@@ -1,3 +1,5 @@
+# Release builds should pin the base image to an immutable digest, e.g.:
+# FROM node:22-bookworm-slim@sha256:<verified-digest> AS base
 FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -26,20 +28,22 @@ ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 WORKDIR /app
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
-COPY --from=builder --chown=node:node /app/public ./public
+COPY --from=builder --chown=root:node /app/.next/standalone ./
+COPY --from=builder --chown=root:node /app/.next/static ./.next/static
+COPY --from=builder --chown=root:node /app/public ./public
+RUN mkdir -p /app/.next/cache && chown root:node /app/.next/cache && chmod 0755 /app/.next/cache
 USER node
 EXPOSE 3000
 CMD ["node", "--max-http-header-size=32768", "server.js"]
 
 FROM deps AS migrations
 ENV NODE_ENV=production
-COPY scripts/apply-migrations.mjs ./scripts/apply-migrations.mjs
-COPY scripts/lib/load-supabase-config.mjs ./scripts/lib/load-supabase-config.mjs
-COPY scripts/lib/migration-validation.mjs ./scripts/lib/migration-validation.mjs
-COPY scripts/lib/supabase-tls.mjs ./scripts/lib/supabase-tls.mjs
-COPY scripts/lib/wp10-7-3d-legacy-grants-archive.mjs ./scripts/lib/wp10-7-3d-legacy-grants-archive.mjs
-COPY supabase/migrations ./supabase/migrations
-COPY supabase/certs ./supabase/certs
+COPY --chown=root:node scripts/apply-migrations.mjs ./scripts/apply-migrations.mjs
+COPY --chown=root:node scripts/lib/load-supabase-config.mjs ./scripts/lib/load-supabase-config.mjs
+COPY --chown=root:node scripts/lib/migration-validation.mjs ./scripts/lib/migration-validation.mjs
+COPY --chown=root:node scripts/lib/supabase-tls.mjs ./scripts/lib/supabase-tls.mjs
+COPY --chown=root:node scripts/lib/wp10-7-3d-legacy-grants-archive.mjs ./scripts/lib/wp10-7-3d-legacy-grants-archive.mjs
+COPY --chown=root:node supabase/migrations ./supabase/migrations
+COPY --chown=root:node supabase/certs ./supabase/certs
+USER node
 ENTRYPOINT ["node", "scripts/apply-migrations.mjs"]

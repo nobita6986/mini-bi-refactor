@@ -331,7 +331,7 @@ export function createProjectMediaStorage(
             Body: Buffer.from(input.bytes),
             ContentType: input.mimeType ?? "image/webp",
             ContentLength: input.bytes.byteLength,
-            CacheControl: "public, max-age=31536000, immutable",
+            CacheControl: "private, no-store",
           }),
         );
       } catch {

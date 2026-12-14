@@ -1,6 +1,7 @@
 import "server-only";
 
 import type ExcelJS from "exceljs";
+import { neutralizeSpreadsheetCell } from "../export/spreadsheet-security.ts";
 import type {
   VendorFinanceBalanceDirection,
   VendorFinanceContractType,
@@ -146,8 +147,8 @@ export const VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS = [
 ] as const;
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
-const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@]/;
 const CANONICAL_SIGNED_MINOR_RE = /^(?:0|-?[1-9][0-9]{0,18})$/;
+const SIGNED_INTEGER_MINOR_RE = /^-?\d{1,38}$/;
 const CANONICAL_EXACT_INTEGER_RE = /^(?:0|-?[1-9][0-9]*)$/;
 const MAX_EXCEL_EXACT_INT_NUMBER = 999_999_999_999_999;
 const MIN_EXCEL_EXACT_INT_NUMBER = -999_999_999_999_999;
@@ -189,14 +190,13 @@ function assignmentStatusLabel(isCurrentlyAssigned: boolean): string {
 }
 
 function sanitizeExportText(value: string | null | undefined): string {
-  if (value === null || value === undefined) return "";
-  const cleaned = value.replace(CONTROL_CHARS_RE, "");
-  return FORMULA_TRIGGER_RE.test(cleaned) ? `'${cleaned}` : cleaned;
+  return neutralizeSpreadsheetCell(value);
 }
 
 function sanitizeCanonicalMinorString(value: string | null | undefined): string {
-  const cleaned = sanitizeExportText(value).trim();
-  if (!CANONICAL_SIGNED_MINOR_RE.test(cleaned)) {
+  if (value === null || value === undefined) return "0";
+  const cleaned = value.replace(CONTROL_CHARS_RE, "").trim();
+  if (!SIGNED_INTEGER_MINOR_RE.test(cleaned)) {
     return "0";
   }
   return BigInt(cleaned).toString();
@@ -404,7 +404,7 @@ async function buildSingleSheetTextExportXlsx(
     }
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }
 
@@ -610,7 +610,7 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
     populateNonProjectAndReconciliationSheet(nonProjectSheet, report);
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }
 

@@ -808,7 +808,7 @@ describe(
         [
           "ZALO_OA", "zalo_oa_ads_01", "z_prot_101", "INBOUND_CUSTOMER",
           "TEXT", `zmsg_${nextUuid()}`, "Số em 0983000101 ạ", {},
-          "Lê Văn Tự Tuyển Bảo Vệ", null, null, null, null, null,
+          "Lê Văn Tự Tuyển Bảo Vệ", null, "0983000101", null, null, null,
         ],
         CASTS.ingestWebhook,
       );

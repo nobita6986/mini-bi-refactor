@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Client, Pool } from "pg";
+import sharp from "sharp";
 
 import { getWorkerEditHistory } from "../src/lib/admin/worker-edit-history-api.ts";
 import { createWorkerEditHistoryRepository } from "../src/lib/admin/worker-edit-history-repository.ts";
@@ -92,10 +93,11 @@ const SITE_A = { lat: 21.028511, lon: 105.804817 };
 const SITE_B = { lat: 10.776889, lon: 106.700806 };
 const SITE_C = { lat: 16.047079, lon: 108.20623 };
 
-const VALID_JPEG = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01,
-  0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9,
-]);
+const VALID_JPEG = await sharp({
+  create: { width: 8, height: 8, channels: 3, background: { r: 22, g: 118, b: 196 } },
+})
+  .jpeg({ quality: 80 })
+  .toBuffer();
 const VALID_PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n", "latin1");
 const ALLOWED_MOBILE_TABS = new Set(["managed", "recruited", "team", "uploader", "all"]);
 const ALLOWED_EMP_STATUSES = new Set(["ON", "OFF", "UNCONFIRMED"]);
@@ -1114,7 +1116,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     const roleCccd = "002095000202";
     const w = await httpCreateProfile({ actor: PM_A, cccd: roleCccd, displayName: "Phạm Ma Trận Quyền" });
 
-    // VIEWER before any TEAM_MAIN episode -> 403 WORKER_PROFILE_ACCESS_DENIED (zero PII leak)
+    // SEC-27: VIEWER before any TEAM_MAIN episode -> uniform 200 NOT_FOUND (zero existence oracle & zero PII leak)
     const viewerPre = await readJsonResponse(
       await postWorkerProfileLookup(
         jsonReq("/api/direct-entry/worker-profiles/lookup", { national_id: roleCccd }),
@@ -1122,9 +1124,12 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
         identityDeps(VIEWER),
       ),
     );
-    assert.equal(viewerPre.status, 403);
-    assert.equal(viewerPre.body.code, "WORKER_PROFILE_ACCESS_DENIED");
+    assert.equal(viewerPre.status, 200);
+    assert.equal(viewerPre.body.status, "NOT_FOUND");
+    assert.equal(viewerPre.body.profile, null);
+    assert.equal(viewerPre.body.national_id, null);
     assert.equal(JSON.stringify(viewerPre.body).includes(roleCccd), false);
+    assert.equal(JSON.stringify(viewerPre.body).includes("Phạm Ma Trận Quyền"), false);
 
     // VIEWER cannot create, intake-edit, or attach
     assert.equal(

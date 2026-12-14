@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { projectApplicationExportEnvelope } from "./applications-contract.ts";
 import {
   APPLICATION_EXPORT_COLUMNS,
   applicationExportFilename,
@@ -17,7 +18,7 @@ function sampleRow(overrides = {}) {
     applicant_name: "Nguyễn Văn A",
     applicant_phone: "0912345678",
     submitted_at: "2026-11-28T15:30:45.123456Z",
-    read_at: null,
+    read_at: "2026-11-28T16:00:00.000000Z",
     ...overrides,
   };
 }
@@ -29,12 +30,22 @@ async function reload(bytes) {
   return { excel, sheet: workbook.getWorksheet("Đơn ứng tuyển") };
 }
 
-test("applications export XLSX has exact 5 columns in order and preserves leading zeros as text", async () => {
+test("applications export XLSX has exact 5 columns in order, preserves leading zeros for read rows, and masks unread rows (SEC-22)", async () => {
   const bytes = await buildApplicationsExportXlsx([
-    sampleRow({ read_at: null }),
+    sampleRow({
+      applicant_name: null,
+      applicant_phone: null,
+      read_at: null,
+    }),
     sampleRow({
       applicant_phone: "01234567890",
       read_at: "2026-11-28T16:00:00.000000Z",
+    }),
+    // Defense-in-depth: even if caller passed non-null PII on an unread row, XLSX must leave it blank
+    sampleRow({
+      applicant_name: "Leaked Unread Name",
+      applicant_phone: "0988777666",
+      read_at: null,
     }),
   ]);
   const { sheet } = await reload(bytes);
@@ -53,17 +64,23 @@ test("applications export XLSX has exact 5 columns in order and preserves leadin
 
   const row1 = sheet.getRow(2);
   assert.equal(row1.getCell(1).value, "Công ty Điện tử ABC - KCN Bá Thiện 2 (Vĩnh Phúc)");
-  assert.equal(row1.getCell(2).value, "Nguyễn Văn A");
-  assert.equal(row1.getCell(3).value, "0912345678");
-  assert.equal(typeof row1.getCell(3).value, "string");
+  assert.ok(row1.getCell(2).value === "" || row1.getCell(2).value === null);
+  assert.ok(row1.getCell(3).value === "" || row1.getCell(3).value === null);
   assert.equal(row1.getCell(4).value, "28/11/2026 22:30:45");
   assert.equal(row1.getCell(5).value, "Chưa đọc");
 
   const row2 = sheet.getRow(3);
+  assert.equal(row2.getCell(2).value, "Nguyễn Văn A");
   assert.equal(row2.getCell(3).value, "01234567890");
+  assert.equal(typeof row2.getCell(3).value, "string");
   assert.equal(row2.getCell(5).value, "Đã đọc");
 
-  for (const r of [1, 2, 3]) {
+  const row3 = sheet.getRow(4);
+  assert.ok(row3.getCell(2).value === "" || row3.getCell(2).value === null);
+  assert.ok(row3.getCell(3).value === "" || row3.getCell(3).value === null);
+  assert.equal(row3.getCell(5).value, "Chưa đọc");
+
+  for (const r of [1, 2, 3, 4]) {
     for (let c = 1; c <= 5; c += 1) {
       assert.equal(sheet.getRow(r).getCell(c).numFmt, "@", `row ${r} col ${c} numFmt`);
     }
@@ -117,5 +134,55 @@ test("empty applications export yields header-only workbook and non-PII filename
   assert.match(
     applicationExportFilename("bad-name"),
     /^don-ung-tuyen-\d{4}-\d{2}-\d{2}\.xlsx$/,
+  );
+});
+
+test("SEC-22: projectApplicationExportEnvelope accepts null PII for unread rows and enforces non-null PII for read rows", () => {
+  const unreadMasked = sampleRow({
+    applicant_name: null,
+    applicant_phone: null,
+    read_at: null,
+  });
+  const readRow = sampleRow();
+
+  const projected = projectApplicationExportEnvelope({
+    status: "ok",
+    rows: [unreadMasked, readRow],
+  });
+  assert.deepEqual(projected, {
+    status: "ok",
+    rows: [unreadMasked, readRow],
+  });
+
+  // Unread row leaking applicant PII MUST fail closed (matching list_v1)
+  assert.equal(
+    projectApplicationExportEnvelope({
+      status: "ok",
+      rows: [sampleRow({ read_at: null })],
+    }),
+    null,
+  );
+  assert.equal(
+    projectApplicationExportEnvelope({
+      status: "ok",
+      rows: [sampleRow({ applicant_name: null, read_at: null })],
+    }),
+    null,
+  );
+
+  // Read row missing applicant_name or applicant_phone MUST still fail closed
+  assert.equal(
+    projectApplicationExportEnvelope({
+      status: "ok",
+      rows: [sampleRow({ applicant_name: null })],
+    }),
+    null,
+  );
+  assert.equal(
+    projectApplicationExportEnvelope({
+      status: "ok",
+      rows: [sampleRow({ applicant_phone: null })],
+    }),
+    null,
   );
 });

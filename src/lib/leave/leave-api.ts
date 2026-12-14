@@ -573,7 +573,9 @@ export async function handleExportMonthlyLeaveReport(
     headers: {
       "Content-Type": LEAVE_EXPORT_XLSX_CONTENT_TYPE,
       "Content-Disposition": `attachment; filename="${filename}"`,
-      "Cache-Control": "no-store",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
     },
   });
 }

@@ -241,6 +241,11 @@ export type PublicProjectPhotoMeta = {
   sha256: string;
 };
 
+export type ProjectMediaManageAssertion = {
+  project_id: string;
+  can_manage_media: true;
+};
+
 // ---------------------------------------------------------------------------
 // Request Types & Validators
 // ---------------------------------------------------------------------------
@@ -333,7 +338,7 @@ export function parseCreateMediaAlbumBody(
   const description = parseAlbumDescriptionText(body.description);
   const is_public =
     body.is_public === undefined
-      ? true
+      ? false
       : typeof body.is_public === "boolean"
         ? body.is_public
         : null;

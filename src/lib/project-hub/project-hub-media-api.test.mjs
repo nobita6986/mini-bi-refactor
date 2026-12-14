@@ -73,6 +73,7 @@ function makeInMemoryS3Client() {
             bytes: Buffer.from(command.input.Body),
             contentType: command.input.ContentType,
             contentLength: command.input.ContentLength,
+            cacheControl: command.input.CacheControl,
           });
           return {};
         }
@@ -231,6 +232,10 @@ function makeDeps(repoOverrides = {}, options = {}) {
       },
       storage: options.storage,
       repository: {
+        assertManageMedia: async (i) => {
+          calls.repo.push(["assertManageMedia", i]);
+          return { ok: true, data: { project_id: i.project_id, can_manage_media: true } };
+        },
         listMedia: async (i) => {
           calls.repo.push(["listMedia", i]);
           return {
@@ -342,7 +347,7 @@ test("media contract validators, URL builders, and projectors", () => {
 
   assert.deepEqual(parseCreateMediaAlbumBody({ title: "  Ký túc xá  " }), {
     ok: true,
-    value: { title: "Ký túc xá", description: null, is_public: true, sort_order: 0 },
+    value: { title: "Ký túc xá", description: null, is_public: false, sort_order: 0 },
   });
   assert.equal(parseCreateMediaAlbumBody({ title: "   " }).ok, false);
   assert.equal(parseCreateMediaAlbumBody({ title: "A".repeat(121) }).ok, false);
@@ -689,10 +694,13 @@ test("internal & public photo serving: auth, fail-closed 404, ETag/304, security
     internalDeps,
   );
   assert.equal(internalOk.status, 200);
-  assert.equal(internalOk.headers.get("cache-control"), "private, max-age=3600, must-revalidate");
+  assert.equal(internalOk.headers.get("cache-control"), "private, no-cache, must-revalidate");
+  assert.equal(internalOk.headers.get("vary"), "Cookie");
+  assert.equal(internalOk.headers.get("referrer-policy"), "no-referrer");
   assert.equal(internalOk.headers.get("etag"), `"${sanitized.sha256}"`);
   assert.equal(internalOk.headers.get("x-content-type-options"), "nosniff");
   assert.equal(internalOk.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+  assert.equal(s3.objects.get(key).cacheControl, "private, no-store");
 
   const internal304 = await handleGetInternalMediaPhoto(
     new Request(`https://bi.hrpartner.vn/api/projects/${PROJECT_ID}/media/photos/${PHOTO_ID}`, {
@@ -740,7 +748,8 @@ test("internal & public photo serving: auth, fail-closed 404, ETag/304, security
     publicDeps,
   );
   assert.equal(pubOk.status, 200);
-  assert.equal(pubOk.headers.get("cache-control"), "public, max-age=300, stale-while-revalidate=60");
+  assert.equal(pubOk.headers.get("cache-control"), "public, max-age=0, s-maxage=0, must-revalidate");
+  assert.equal(pubOk.headers.get("referrer-policy"), "no-referrer");
   assert.equal(pubOk.headers.get("etag"), `"${sanitized.sha256}"`);
   assert.equal(pubOk.headers.get("x-content-type-options"), "nosniff");
   assert.equal(pubOk.headers.get("content-security-policy"), "default-src 'none'; sandbox");
@@ -767,6 +776,8 @@ test("repository invokes all 10 media RPCs with exact names and classifies error
   const repo = createProjectHubMediaRepository(async (name, args) => {
     rpcCalls.push([name, args]);
     switch (name) {
+      case "project_hub_assert_manage_media_v1":
+        return { data: { project_id: PROJECT_ID, can_manage_media: true }, error: null };
       case "project_hub_list_media_v1":
         return {
           data: {
@@ -858,6 +869,7 @@ test("repository invokes all 10 media RPCs with exact names and classifies error
       "project_hub_create_media_album_v1",
       "project_hub_update_media_album_v1",
       "project_hub_delete_media_album_v1",
+      "project_hub_assert_manage_media_v1",
       "project_hub_register_media_photo_v1",
       "project_hub_update_media_photo_v1",
       "project_hub_delete_media_photo_v1",
@@ -915,4 +927,65 @@ test("portal host allowlist & source safety invariants", () => {
     assert.match(src, /export const dynamic = "force-dynamic"/, routeFile);
     assert.doesNotMatch(src, /\.from\s*\(/, routeFile);
   }
+});
+
+test("SEC-15 & SEC-16: upload preflight blocks unauthorized caller before body/sharp/R2 and defaults new_album_is_public to false", async () => {
+  const s3 = makeInMemoryS3Client();
+  const storage = makeStorage(s3);
+
+  // 1. assertManageMedia denial stops BEFORE reading multipart body or touching R2
+  let getReaderCalled = false;
+  const unreadStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("------test--\r\n"));
+      controller.close();
+    },
+  });
+  const origGetReader = unreadStream.getReader.bind(unreadStream);
+  unreadStream.getReader = (...args) => {
+    getReaderCalled = true;
+    return origGetReader(...args);
+  };
+  const unauthReq = new Request(`https://bi.hrpartner.vn/api/projects/${PROJECT_ID}/media/photos`, {
+    method: "POST",
+    headers: {
+      origin: "https://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      "sec-fetch-site": "same-origin",
+      "content-type": "multipart/form-data; boundary=----test",
+    },
+    body: unreadStream,
+    duplex: "half",
+  });
+  const deniedDeps = makeDeps(
+    {
+      assertManageMedia: async () => ({ ok: false, code: "PROJECT_MEDIA_DENIED" }),
+    },
+    { storage },
+  );
+  const deniedRes = await handleUploadMediaPhotos(unauthReq, PROJECT_ID, deniedDeps.dependencies);
+  assert.equal(deniedRes.status, 403);
+  assert.equal((await deniedRes.json()).code, "PROJECT_MEDIA_DENIED");
+  assert.equal(unauthReq.bodyUsed, false, "must reject before reading multipart stream");
+  assert.equal(getReaderCalled, false, "must not open body reader when unauthorized");
+  assert.equal(s3.objects.size, 0);
+
+  // 2. Omitted new_album_is_public defaults to false (private by default)
+  const png = await makePng(120, 90);
+  const defaultPrivForm = new FormData();
+  defaultPrivForm.set("new_album_title", "Nội bộ xưởng");
+  defaultPrivForm.set("file", new File([png], "priv.png", { type: "image/png" }));
+  const dPriv = makeDeps({}, { storage });
+  const privRes = await handleUploadMediaPhotos(
+    multipartUploadRequest(
+      `https://bi.hrpartner.vn/api/projects/${PROJECT_ID}/media/photos`,
+      defaultPrivForm,
+    ),
+    PROJECT_ID,
+    dPriv.dependencies,
+  );
+  assert.equal(privRes.status, 201);
+  const regCall = dPriv.calls.repo.find(([n]) => n === "registerPhoto");
+  assert.ok(regCall);
+  assert.equal(regCall[1].new_album_is_public, false);
 });

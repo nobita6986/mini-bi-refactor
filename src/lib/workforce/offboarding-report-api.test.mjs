@@ -8,6 +8,7 @@ import {
   hideOffboardingWorker,
   listOffboardingReport,
 } from "./offboarding-report-api.ts";
+import { buildOffboardingExcel, offboardingExportFilename } from "./offboarding-export.ts";
 import { createOffboardingReportRepository } from "./offboarding-report-repository.ts";
 
 const AUTH_SUBJECT = "19100000-0000-4000-8000-000000000001";
@@ -677,4 +678,65 @@ test("Offboarding UI panel, Dashboard tab, standalone page, and route handler sa
   );
   assert.match(hideRouteSource, /export async function POST\(request:\s*Request\)/);
   assert.match(hideRouteSource, /hideOffboardingWorker\(/);
+});
+
+test("SEC-20: offboarding Excel export neutralizes formulas, sets text numFmt, validates filename date, and emits strict headers", async () => {
+  assert.equal(
+    offboardingExportFilename("2026-10-24"),
+    "bao-cao-nld-nghi-viec-2026-10-24.xlsx",
+  );
+  assert.match(
+    offboardingExportFilename('2026-10-24"\r\nX-Injected: 1'),
+    /^bao-cao-nld-nghi-viec-\d{4}-\d{2}-\d{2}\.xlsx$/,
+  );
+
+  const response = await buildOffboardingExcel({
+    authorization_date: "2026-10-24",
+    items: [
+      {
+        employee_code: "  +hrp-2026-000010",
+        display_name: "=cmd|'/c calc'!A0",
+        project_id: "proj-01",
+        project_display: "-Dự án A",
+        recruiter_id: RECRUITER_ID,
+        recruiter_display: "@Tuyển dụng A",
+        off_effective_date: "2026-10-19",
+        days_since_off: 5,
+        phone: "\t0912345678",
+      },
+      {
+        employee_code: "\rhrp-2026-000011",
+        display_name: "\u0000=SUM(A1)",
+        project_id: "proj-02",
+        project_display: "Dự án B",
+        recruiter_id: RECRUITER_ID,
+        recruiter_display: "Tuyển dụng B",
+        off_effective_date: "2026-10-20",
+        days_since_off: 4,
+        phone: null,
+      },
+    ],
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await response.arrayBuffer());
+  const sheet = workbook.worksheets[0];
+  assert.equal(sheet.getRow(2).getCell(1).value, "'=cmd|'/c calc'!A0");
+  assert.equal(sheet.getRow(2).getCell(2).value, "'  +hrp-2026-000010");
+  assert.equal(sheet.getRow(2).getCell(3).value, "'-Dự án A");
+  assert.equal(sheet.getRow(2).getCell(4).value, "'@Tuyển dụng A");
+  assert.equal(sheet.getRow(2).getCell(6).value, 5);
+  assert.equal(sheet.getRow(2).getCell(7).value, "'\t0912345678");
+  assert.equal(sheet.getRow(3).getCell(1).value, "'=SUM(A1)");
+  // Leading \r is neutralized with ' (XML 1.0 normalizes bare \r to \n on XLSX reload)
+  assert.equal(sheet.getRow(3).getCell(2).value, "'\nhrp-2026-000011");
+
+  for (const colIdx of [1, 2, 3, 4, 5, 7]) {
+    assert.equal(sheet.getRow(2).getCell(colIdx).numFmt, "@", `col ${colIdx} numFmt`);
+  }
 });

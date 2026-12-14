@@ -26,6 +26,7 @@ const BI_MAINTENANCE_API_PREFIXES = [
   "/api/crm",
   "/api/home",
   "/api/hrp-profiles",
+  "/api/projects",
 ] as const;
 
 const BI_MAINTENANCE_PAGE_PREFIXES = [
@@ -43,6 +44,7 @@ const BI_MAINTENANCE_PAGE_PREFIXES = [
   "/bulletins",
   "/workforce",
   "/pipeline-check",
+  "/projects",
   "/admin",
 ] as const;
 
@@ -132,7 +134,7 @@ export function resolveMaintenanceScopeForPath(
     return "portal";
   }
 
-  if (hostRole === "legacy-redirect") {
+  if (hostRole === "legacy-redirect" || hostRole === "deny") {
     return null;
   }
 

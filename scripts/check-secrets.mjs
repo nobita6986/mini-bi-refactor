@@ -27,6 +27,47 @@ const SCAN_TARGETS = [
 
 const SCAN_ROOT_FILES = [".env.example", "README.md", "package.json", "next.config.ts"];
 
+const EXTRA_SERVER_SECRET_ENV_KEYS = [
+  "ATTENDANCE_TIME_TOKEN_SECRET",
+  "R2_SECRET_ACCESS_KEY",
+  "VPSTTT_STORAGE_SECRET_ACCESS_KEY",
+  "CRON_SECRET",
+  "CRM_TOKEN_ENCRYPTION_KEY",
+  "ZALO_OA_SECRET_KEY",
+  "META_APP_SECRET",
+  "META_WEBHOOK_VERIFY_TOKEN",
+  "CRM_N8N_INGEST_API_KEY",
+  "HRP_TRANSFER_NOTIFY_API_KEY",
+];
+
+const PLACEHOLDER_SECRET_RE = /^<[^>]+>$/;
+const MIN_EXTRA_SECRET_LENGTH = 8;
+
+async function readKeyValueFileSafe(filePath) {
+  let raw;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch {
+    return {};
+  }
+  const values = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const eqIndex = trimmed.indexOf("=");
+    const colonIndex = trimmed.indexOf(":");
+    const sepIndex =
+      eqIndex >= 0 && colonIndex >= 0
+        ? Math.min(eqIndex, colonIndex)
+        : Math.max(eqIndex, colonIndex);
+    if (sepIndex <= 0) continue;
+    const key = trimmed.slice(0, sepIndex).trim();
+    const value = trimmed.slice(sepIndex + 1).trim().replace(/^["']|["']$/g, "");
+    if (key && value) values[key] = value;
+  }
+  return values;
+}
+
 async function collectFiles(target, out) {
   let entries;
   try {
@@ -57,6 +98,23 @@ async function main() {
   ];
   const dbPassword = decodeURIComponent(new URL(config.databaseUrl).password);
   if (dbPassword) secrets.push({ label: "DB password", value: dbPassword });
+
+  const localEnvValues = await readKeyValueFileSafe(path.join(ROOT, ".env.local"));
+  const configFileValues = config.configFile ? await readKeyValueFileSafe(config.configFile) : {};
+  const seenSecretValues = new Set(secrets.map((entry) => entry.value).filter(Boolean));
+
+  for (const key of EXTRA_SERVER_SECRET_ENV_KEYS) {
+    const rawValue = process.env[key] ?? localEnvValues[key] ?? configFileValues[key] ?? "";
+    const value = typeof rawValue === "string" ? rawValue.trim() : "";
+    if (
+      value.length >= MIN_EXTRA_SECRET_LENGTH &&
+      !PLACEHOLDER_SECRET_RE.test(value) &&
+      !seenSecretValues.has(value)
+    ) {
+      seenSecretValues.add(value);
+      secrets.push({ label: key, value });
+    }
+  }
 
   const files = [];
   for (const target of SCAN_TARGETS) await collectFiles(target, files);

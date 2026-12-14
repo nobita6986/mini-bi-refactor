@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import sharp from "sharp";
 import {
   handleWorkerAttendanceGetContext,
   handleWorkerAttendanceHistory,
@@ -28,7 +29,11 @@ import {
   normalizeWorkerAttendanceTimestampIso,
 } from "./repository.ts";
 import {
-  activePhotoObjectKey, createWorkerAttendanceStorage, loadWorkerAttendanceStorageConfig, verifyAttendancePhotoBytes,
+  activePhotoObjectKey,
+  createWorkerAttendanceStorage,
+  loadWorkerAttendanceStorageConfig,
+  sanitizeWorkerAttendancePhoto,
+  verifyAttendancePhotoBytes,
 } from "./storage.ts";
 
 const AUTH_W = "11111111-1111-4111-8111-111111111111";
@@ -39,11 +44,20 @@ const REQ_1 = "66666666-6666-4666-8666-666666666666";
 const EVENT_1 = "77777777-7777-4777-8777-777777777777";
 const ENTRY_1 = "99999999-9999-4999-8999-999999999999";
 
-const SAMPLE_JPEG = Uint8Array.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff,
-  0xd9,
-]);
+const SAMPLE_JPEG = new Uint8Array(
+  await sharp({
+    create: { width: 32, height: 24, channels: 3, background: { r: 20, g: 120, b: 200 } },
+  })
+    .jpeg({ quality: 85 })
+    .toBuffer(),
+);
 const SAMPLE_SHA = createHash("sha256").update(SAMPLE_JPEG).digest("hex");
+const SANITIZED_SAMPLE = await sanitizeWorkerAttendancePhoto({
+  bytes: SAMPLE_JPEG,
+  mime_type: "image/jpeg",
+});
+assert.equal(SANITIZED_SAMPLE.ok, true);
+const SANITIZED_SAMPLE_SHA = SANITIZED_SAMPLE.ok ? SANITIZED_SAMPLE.sha256 : "";
 
 function workerSession(withSessionId = true) {
   return async () => ({
@@ -296,7 +310,7 @@ test("duplicate concurrent requests and a retry retain only the winner's photo",
         return { ok: true, data: ready };
       }
       assert.equal(input.expected_project_version, 1);
-      assert.equal(input.photo_sha256, SAMPLE_SHA);
+      assert.equal(input.photo_sha256, SANITIZED_SAMPLE_SHA);
       winner = {
         action: "CONFIRMED", event_id: EVENT_1, recorded_at: "2026-12-01T10:00:00Z",
         punch_type: "CHECK_IN", committed_photo_storage_key: input.photo_storage_key,
@@ -356,6 +370,106 @@ test("expired photo returns 410 before a storage method is called", async () => 
   );
   assert.equal(result.status, 410);
   assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.equal(result.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+});
+
+test("SEC-25: attendance photo re-encodes via sharp (strips EXIF/polyglots), verifies sha256 on read, and sets CSP sandbox", async () => {
+  // 1. Non-decodable fake magic-bytes JPEG stub is rejected
+  const fakeMagicStub = Uint8Array.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+  ]);
+  const badRes = await sanitizeWorkerAttendancePhoto({
+    bytes: fakeMagicStub,
+    mime_type: "image/jpeg",
+  });
+  assert.deepEqual(badRes, { ok: false, code: "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID" });
+
+  // 2. Real JPEG with EXIF + trailing polyglot bytes is decoded and re-encoded cleanly without EXIF/payload
+  const jpegWithExif = await sharp({
+    create: { width: 48, height: 32, channels: 3, background: { r: 200, g: 50, b: 30 } },
+  })
+    .withMetadata({ exif: { IFD0: { ImageDescription: "Secret Attendance EXIF" } } })
+    .jpeg({ quality: 90 })
+    .toBuffer();
+  const polyglotJpeg = Buffer.concat([jpegWithExif, Buffer.from("<script>alert(1)</script>", "latin1")]);
+  const sanitized = await sanitizeWorkerAttendancePhoto({
+    bytes: polyglotJpeg,
+    mime_type: "image/jpeg",
+  });
+  assert.equal(sanitized.ok, true);
+  if (sanitized.ok) {
+    const outStr = Buffer.from(sanitized.bytes).toString("latin1");
+    assert.equal(outStr.includes("Secret Attendance EXIF"), false);
+    assert.equal(outStr.includes("<script>"), false);
+    const meta = await sharp(sanitized.bytes).metadata();
+    assert.equal(meta.format, "jpeg");
+    assert.equal(meta.exif, undefined);
+  }
+
+  // 3. Read verifies sha256 mismatch -> 503, and valid read returns CSP sandbox header
+  const key = activePhotoObjectKey("preview", WA_ID, REQ_1, "image/jpeg");
+  const storage = {
+    bucket: () => bucket,
+    environment: () => "preview",
+    async putPhoto() {},
+    async deleteObject() {},
+    async readObject() {
+      return SAMPLE_JPEG;
+    },
+  };
+  const tamperedRes = await handleWorkerAttendancePhoto(
+    new Request("https://app.local/api/worker/attendance/photos/" + EVENT_1),
+    EVENT_1,
+    flags,
+    {
+      resolveSession: workerSession(),
+      repository: {
+        async getPhoto() {
+          return {
+            ok: true,
+            data: {
+              state: "AVAILABLE",
+              storage_key: key,
+              storage_bucket: bucket,
+              mime_type: "image/jpeg",
+              sha256: "f".repeat(64),
+            },
+          };
+        },
+      },
+      storage,
+    },
+  );
+  assert.equal(tamperedRes.status, 503);
+
+  const okPhotoRes = await handleWorkerAttendancePhoto(
+    new Request("https://app.local/api/worker/attendance/photos/" + EVENT_1),
+    EVENT_1,
+    flags,
+    {
+      resolveSession: workerSession(),
+      repository: {
+        async getPhoto() {
+          return {
+            ok: true,
+            data: {
+              state: "AVAILABLE",
+              storage_key: key,
+              storage_bucket: bucket,
+              mime_type: "image/jpeg",
+              sha256: SAMPLE_SHA,
+            },
+          };
+        },
+      },
+      storage,
+    },
+  );
+  assert.equal(okPhotoRes.status, 200);
+  assert.equal(okPhotoRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+  assert.equal(okPhotoRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(okPhotoRes.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(okPhotoRes.headers.get("cache-control"), "private, no-store");
 });
 
 test("gates location, session, and origin before accepting a punch", async () => {

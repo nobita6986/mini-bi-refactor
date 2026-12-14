@@ -646,3 +646,58 @@ test("delegation create draft preserves Idempotency-Key and payload across lost-
     });
   }
 });
+
+test("SEC-26: review and delegation APIs reject partner and worker actors with 403 while accepting null portal fields", async () => {
+  let reviewCalls = 0;
+  const reviewRepo = createReviewRepository(async () => {
+    reviewCalls += 1;
+    return { data: SAMPLE_PENDING_LIST, error: null };
+  });
+  let delegationCalls = 0;
+  const delegationRepo = createDelegationRepository(async () => {
+    delegationCalls += 1;
+    return { data: SAMPLE_DELEGATIONS_PAYLOAD, error: null };
+  });
+
+  for (const portalActor of [
+    { auth_subject: AUTH, app_user_id: APP, partner_account: { partner_account_id: TEAM_A }, worker_account: null },
+    { auth_subject: AUTH, app_user_id: APP, partner_account: null, worker_account: { worker_account_id: DELEGATE_APP } },
+  ]) {
+    const reviewRes = await listPendingWorkReportReviews(
+      new Request("https://bi.local/api/work-reports/reviews"),
+      "true",
+      { resolveSession: async () => ({ actor: { ok: true, actor: portalActor } }), repository: reviewRepo },
+    );
+    assert.equal(reviewRes.status, 403);
+    assert.deepEqual(await reviewRes.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+
+    const delRes = await listWorkReportDelegations(
+      new Request("https://bi.local/api/work-reports/delegations"),
+      "true",
+      { resolveSession: async () => ({ actor: { ok: true, actor: portalActor } }), repository: delegationRepo },
+    );
+    assert.equal(delRes.status, 403);
+    assert.deepEqual(await delRes.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+  }
+  assert.equal(reviewCalls, 0);
+  assert.equal(delegationCalls, 0);
+
+  const staffSession = async () => ({
+    actor: { ok: true, actor: { auth_subject: AUTH, app_user_id: APP, partner_account: null, worker_account: null } },
+  });
+  const okReview = await listPendingWorkReportReviews(
+    new Request("https://bi.local/api/work-reports/reviews"),
+    "true",
+    { resolveSession: staffSession, repository: reviewRepo },
+  );
+  assert.equal(okReview.status, 200);
+  assert.equal(reviewCalls, 1);
+
+  const okDel = await listWorkReportDelegations(
+    new Request("https://bi.local/api/work-reports/delegations"),
+    "true",
+    { resolveSession: staffSession, repository: delegationRepo },
+  );
+  assert.equal(okDel.status, 200);
+  assert.equal(delegationCalls, 1);
+});

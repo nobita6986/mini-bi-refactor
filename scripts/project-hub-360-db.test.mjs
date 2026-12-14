@@ -1546,10 +1546,10 @@ describe("Project Hub 360 (#344, PG18)", () => {
     assert.equal(reg2.album.is_public, false);
     assert.equal(reg2.photo.is_cover, true);
 
-    // Quick-reuse same album title (case-insensitive)
+    // SEC-05: Duplicate new_album_title (case-insensitive) fails closed with PT409 PROJECT_MEDIA_ALBUM_TITLE_EXISTS
     const p3Id = nextUuid();
     const p3Key = `preview/project-media/prj_prep_360/${p3Id}.webp`;
-    const reg3 = await serviceRpc(
+    await expectRpcError(
       "project_hub_register_media_photo_v1",
       [
         TL_A.auth,
@@ -1569,8 +1569,32 @@ describe("Project Hub 360 (#344, PG18)", () => {
         false,
       ],
       ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+      "PT409",
+      /PROJECT_MEDIA_ALBUM_TITLE_EXISTS/,
     );
-    assert.equal(reg3.album.album_id, reg2.album.album_id, "quick-create reuses existing active album");
+    // Register p3 explicitly into the existing album by p_album_id
+    const reg3 = await serviceRpc(
+      "project_hub_register_media_photo_v1",
+      [
+        TL_A.auth,
+        TL_A.app,
+        "prj_prep_360",
+        p3Id,
+        reg2.album.album_id,
+        null,
+        null,
+        p3Key,
+        "image/webp",
+        34567,
+        800,
+        600,
+        "c".repeat(64),
+        null,
+        false,
+      ],
+      ["uuid", "uuid", "text", "uuid", "uuid", "text", "boolean", "text", "text", "integer", "integer", "integer", "text", "text", "boolean"],
+    );
+    assert.equal(reg3.album.album_id, reg2.album.album_id, "explicit album_id registers into existing active album");
 
     // Verify p1 is no longer cover (single cover per project)
     const listAfterCover = await serviceRpc(

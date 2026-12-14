@@ -450,3 +450,38 @@ test("Route files and detail endpoint /api/work-reports/submissions/[obligationI
   assert.equal(detailBody.data.revisions.length, 1);
   assert.ok(detailBody.data.template.schema_json);
 });
+
+test("SEC-26: report reader API rejects partner and worker actors with 403 while accepting null portal fields", async () => {
+  let rpcCalled = 0;
+  const repo = createReportReaderRepository(async () => {
+    rpcCalled += 1;
+    return { data: SAMPLE_READER_PAYLOAD, error: null };
+  });
+
+  for (const portalActor of [
+    { auth_subject: AUTH, app_user_id: APP, partner_account: { partner_account_id: TEAM_A }, worker_account: null },
+    { auth_subject: AUTH, app_user_id: APP, partner_account: null, worker_account: { worker_account_id: TEAM_B } },
+  ]) {
+    const res = await listReadableWorkReportSubmissions(
+      new Request("https://bi.local/api/work-reports/submissions"),
+      "true",
+      { resolveSession: async () => ({ actor: { ok: true, actor: portalActor } }), repository: repo },
+    );
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+  }
+  assert.equal(rpcCalled, 0);
+
+  const staffRes = await listReadableWorkReportSubmissions(
+    new Request("https://bi.local/api/work-reports/submissions"),
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: true, actor: { auth_subject: AUTH, app_user_id: APP, partner_account: null, worker_account: null } },
+      }),
+      repository: repo,
+    },
+  );
+  assert.equal(staffRes.status, 200);
+  assert.equal(rpcCalled, 1);
+});

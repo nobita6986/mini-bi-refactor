@@ -11,3 +11,16 @@ docs
 *.tsbuildinfo
 *.xlsx
 supabase-bi.txt
+# Exclude key/archive/local artifacts and non-runtime directories from build context.
+# Keep supabase/certs/*.pem available for the migrations stage.
+*.key
+*.p12
+*.pfx
+*.jks
+*.log
+*.bak
+*.sqlite
+*.db
+deploy/
+.github/
+automation/

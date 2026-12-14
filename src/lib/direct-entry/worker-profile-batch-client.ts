@@ -67,6 +67,8 @@ export const WORKER_BATCH_TEMPLATE_CONTRACT = "worker-profile-batch-xlsx/2";
 export const WORKER_BATCH_TEMPLATE_FILENAME = "mau-nhap-danh-sach-nld.xlsx";
 export const WORKER_BATCH_XLSX_MAX_BYTES = 4 * 1024 * 1024;
 export const WORKER_BATCH_MAX_ROWS = WORKER_IDENTITY_BATCH_MAX_ROWS;
+export const WORKER_BATCH_MAX_SCAN_COLUMNS = 64;
+const WORKER_BATCH_MAX_SCANNED_ROWS = 2_000;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const LEGACY_EMPLOYEE_CODE_PATTERN = /^hrp-[0-9]{4}-[0-9]{6}$/i;
@@ -651,7 +653,8 @@ export async function parseWorkerBatchXlsxBuffer(
 
     const headerRow = sheet.getRow(1);
     const rawHeaders: string[] = [];
-    for (let col = 1; col <= headerRow.cellCount; col += 1) {
+    const maxHeaderCols = Math.min(headerRow.cellCount, WORKER_BATCH_MAX_SCAN_COLUMNS);
+    for (let col = 1; col <= maxHeaderCols; col += 1) {
       const cell = headerRow.getCell(col);
       if (
         cell.type === excel.ValueType.Formula ||
@@ -685,49 +688,77 @@ export async function parseWorkerBatchXlsxBuffer(
     }
 
     const rows: WorkerBatchDraftRow[] = [];
-    for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
-      const row = sheet.getRow(rowNumber);
-      const cells: string[] = [];
-      let hasValue = false;
-      let numericNationalId = false;
+    const maxDataCols = Math.min(headers.byIndex.length, WORKER_BATCH_MAX_SCAN_COLUMNS);
+    const earlyAbortToken = Symbol("worker-batch-early-abort");
+    let abortResult: WorkerBatchParseResult | null = null;
+    let scannedDataRows = 0;
 
-      for (let col = 1; col <= headers.byIndex.length; col += 1) {
-        const cell = row.getCell(col);
-        if (
-          cell.type === excel.ValueType.Formula ||
-          cell.type === excel.ValueType.Hyperlink ||
-          cell.type === excel.ValueType.Error
-        ) {
-          return {
+    try {
+      sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+        if (rowNumber < 2) return;
+        scannedDataRows += 1;
+        if (scannedDataRows > WORKER_BATCH_MAX_SCANNED_ROWS) {
+          abortResult = {
             ok: false,
-            code: "XLSX_CELL_UNSUPPORTED",
-            message: parseErrorMessage("XLSX_CELL_UNSUPPORTED"),
+            code: "PARSE_ROW_LIMIT_EXCEEDED",
+            message: parseErrorMessage("PARSE_ROW_LIMIT_EXCEEDED"),
           };
+          throw earlyAbortToken;
         }
-        const parsed = readExcelCellText(cell.value);
-        if (!parsed.ok) {
-          return {
-            ok: false,
-            code: "XLSX_CELL_UNSUPPORTED",
-            message: parseErrorMessage("XLSX_CELL_UNSUPPORTED"),
-          };
-        }
-        if (headers.byIndex[col - 1] === "national_id" && parsed.isNumber) {
-          numericNationalId = true;
-        }
-        if (parsed.text !== "") hasValue = true;
-        cells.push(parsed.text);
-      }
 
-      if (!hasValue) continue;
-      if (rows.length >= WORKER_BATCH_MAX_ROWS) {
-        return {
-          ok: false,
-          code: "PARSE_ROW_LIMIT_EXCEEDED",
-          message: parseErrorMessage("PARSE_ROW_LIMIT_EXCEEDED"),
-        };
+        const cells: string[] = [];
+        let hasValue = false;
+        let numericNationalId = false;
+
+        for (let col = 1; col <= maxDataCols; col += 1) {
+          const cell = row.getCell(col);
+          if (
+            cell.type === excel.ValueType.Formula ||
+            cell.type === excel.ValueType.Hyperlink ||
+            cell.type === excel.ValueType.Error
+          ) {
+            abortResult = {
+              ok: false,
+              code: "XLSX_CELL_UNSUPPORTED",
+              message: parseErrorMessage("XLSX_CELL_UNSUPPORTED"),
+            };
+            throw earlyAbortToken;
+          }
+          const parsed = readExcelCellText(cell.value);
+          if (!parsed.ok) {
+            abortResult = {
+              ok: false,
+              code: "XLSX_CELL_UNSUPPORTED",
+              message: parseErrorMessage("XLSX_CELL_UNSUPPORTED"),
+            };
+            throw earlyAbortToken;
+          }
+          if (headers.byIndex[col - 1] === "national_id" && parsed.isNumber) {
+            numericNationalId = true;
+          }
+          if (parsed.text !== "") hasValue = true;
+          cells.push(parsed.text);
+        }
+
+        if (!hasValue) return;
+        if (rows.length >= WORKER_BATCH_MAX_ROWS) {
+          abortResult = {
+            ok: false,
+            code: "PARSE_ROW_LIMIT_EXCEEDED",
+            message: parseErrorMessage("PARSE_ROW_LIMIT_EXCEEDED"),
+          };
+          throw earlyAbortToken;
+        }
+        rows.push(buildDraftRow(rows.length, rowNumber, cells, headers, numericNationalId));
+      });
+    } catch (error) {
+      if (error !== earlyAbortToken) {
+        throw error;
       }
-      rows.push(buildDraftRow(rows.length, rowNumber, cells, headers, numericNationalId));
+    }
+
+    if (abortResult) {
+      return abortResult;
     }
 
     if (rows.length === 0) {

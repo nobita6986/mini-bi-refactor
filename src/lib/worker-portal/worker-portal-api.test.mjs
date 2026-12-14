@@ -620,7 +620,13 @@ test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeed
     },
   );
   assert.equal(provRes.status, 200);
-  assert.equal(createdWithPassword, WORKER_INITIAL_PASSWORD);
+  assert.equal(typeof createdWithPassword, "string");
+  assert.ok(createdWithPassword.length >= 14, "SEC-08: initial password must be >= 14 chars");
+  assert.notEqual(createdWithPassword, WORKER_INITIAL_PASSWORD, "SEC-08: must not use static hrp12345");
+  assert.match(createdWithPassword, /[A-Z]/);
+  assert.match(createdWithPassword, /[a-z]/);
+  assert.match(createdWithPassword, /[0-9]/);
+  assert.match(createdWithPassword, /[!@#$%^&*\-_]/);
   assert.equal(createdWithLoginId, SECRET_LOGIN_CODE);
   const provJson = await provRes.json();
   assert.equal(provJson.ok, true);
@@ -1664,7 +1670,13 @@ test("9. R3 root-profile worker account status, provisioning API, repository RPC
   assert.equal(provOk.status, 200);
   assertSecurityHeaders(provOk);
   assert.equal(createdLoginId, SECRET_LOGIN_CODE);
-  assert.equal(createdPw, WORKER_INITIAL_PASSWORD);
+  assert.equal(typeof createdPw, "string");
+  assert.ok(createdPw.length >= 14, "SEC-08: initial password must be >= 14 chars");
+  assert.notEqual(createdPw, WORKER_INITIAL_PASSWORD, "SEC-08: must not use static hrp12345");
+  assert.match(createdPw, /[A-Z]/);
+  assert.match(createdPw, /[a-z]/);
+  assert.match(createdPw, /[0-9]/);
+  assert.match(createdPw, /[!@#$%^&*\-_]/);
   const provJson = await provOk.json();
   assert.equal(provJson.provision.mode, "PROVISION_AUTH");
   assert.equal(provJson.provision.worker_id, UUID_WORKER_PROFILE);
@@ -1844,4 +1856,40 @@ test("9. R3 root-profile worker account status, provisioning API, repository RPC
       "worker_account_provision_profile_finalize",
     ],
   );
+});
+
+test("SEC-08: consecutive worker provisions generate distinct strong random initial passwords (never hrp12345)", async () => {
+  const generated = [];
+  for (let i = 0; i < 2; i += 1) {
+    const out = await provisionWorkerAccount(
+      {
+        auth_subject: UUID_ADMIN_AUTH,
+        actor_app_user_id: UUID_ADMIN_APP,
+        entry_id: UUID_ENTRY,
+        expected_entry_version: 2,
+        reason: null,
+        idempotency_key: `idem-sec08-worker-${i}`,
+      },
+      {
+        repository: makeStubRepo(),
+        auth: makeStubAuth({
+          createAuthAccount: async ({ password }) => {
+            generated.push(password);
+            return { kind: "created", auth_subject: UUID_WORKER_AUTH };
+          },
+        }),
+      },
+    );
+    assert.equal(out.ok, true);
+  }
+  assert.equal(generated.length, 2);
+  assert.notEqual(generated[0], generated[1]);
+  for (const pw of generated) {
+    assert.ok(pw.length >= 14);
+    assert.notEqual(pw.toLowerCase(), "hrp12345");
+    assert.match(pw, /[A-Z]/);
+    assert.match(pw, /[a-z]/);
+    assert.match(pw, /[0-9]/);
+    assert.match(pw, /[!@#$%^&*\-_]/);
+  }
 });

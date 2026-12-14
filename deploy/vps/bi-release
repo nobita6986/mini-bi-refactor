@@ -28,7 +28,8 @@ unset token
 docker pull "$app_image"
 docker pull "$migration_image"
 
-status=$(docker run --rm --network "$EDGE_NETWORK" --env-file "$MIGRATION_ENV" \
+status=$(docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+  --tmpfs /tmp:size=64m --network "$EDGE_NETWORK" --env-file "$MIGRATION_ENV" \
   -v "$MIGRATION_ENV:/etc/bi/migration.env:ro" \
   -e SUPABASE_CONFIG_FILE=/etc/bi/migration.env \
   "$migration_image" --dry-run 2>&1) || { printf '%s\n' "$status" >&2; exit 1; }

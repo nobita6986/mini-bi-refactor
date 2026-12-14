@@ -66,6 +66,7 @@ import {
   parseUpdatePartnerTaxTypeBody,
   parseUuidParam,
   parseVendorIdParam,
+  VENDOR_FINANCE_EXPORT_ROW_CAP,
   vendorFinanceHttpStatusForError,
   type VendorFinanceErrorCode,
   type VendorFinanceEvidenceDownloadResponse,
@@ -1267,6 +1268,17 @@ export async function handleGetExportVendorFinanceMonthlyReport(
 ): Promise<Response> {
   const fetched = await fetchVendorFinanceMonthlyReport(request, enabledFlag, dependencies);
   if (!fetched.ok) return fetched.response;
+
+  if (
+    fetched.data.rows.length > VENDOR_FINANCE_EXPORT_ROW_CAP ||
+    fetched.data.project_accountant_summaries.length > VENDOR_FINANCE_EXPORT_ROW_CAP ||
+    (fetched.data.project_summaries?.length ?? 0) > VENDOR_FINANCE_EXPORT_ROW_CAP ||
+    (fetched.data.partner_summaries?.length ?? 0) > VENDOR_FINANCE_EXPORT_ROW_CAP ||
+    (fetched.data.shared_advance_rows?.length ?? 0) > VENDOR_FINANCE_EXPORT_ROW_CAP ||
+    fetched.data.legacy_unallocated_rows.length > VENDOR_FINANCE_EXPORT_ROW_CAP
+  ) {
+    return vfinError("VENDOR_FINANCE_EXPORT_ROW_CAP_EXCEEDED");
+  }
 
   const buildXlsx =
     dependencies.buildMonthlyReportExportXlsx ?? buildVendorFinanceMonthlyReportExportXlsx;

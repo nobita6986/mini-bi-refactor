@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { evaluateProxyMaintenance } from "./lib/maintenance/maintenance-guard";
 import { getServerMaintenanceState } from "./lib/maintenance/server-maintenance";
 import {
+  isDirectLoopbackProxyRequest,
   resolvePortalHostRole,
   resolvePortalProxyDecision,
 } from "./lib/portal/host";
@@ -9,11 +10,13 @@ import {
 export async function proxy(request: NextRequest) {
   const host = request.headers.get("host");
   const pathname = request.nextUrl.pathname;
+  const allowLoopback = isDirectLoopbackProxyRequest(request.headers);
   const hostOptions = {
     preview: process.env.PUBLIC_JOBS_PREVIEW_HOST,
     canonicalHost: process.env.PUBLIC_JOBS_CANONICAL_HOST,
     redirectHosts: process.env.PUBLIC_JOBS_LEGACY_REDIRECT_HOSTS,
     biHosts: process.env.BI_INTERNAL_HOSTS,
+    allowLoopback,
   };
 
   const decision = resolvePortalProxyDecision({

@@ -452,4 +452,47 @@ test("analytics filter options endpoint enforces feature gate, zero-param allowl
   assert.match(optionsRoute, /process\.env\.WORK_REPORTS_API_ENABLED !== "true"/);
 });
 
+test("SEC-26: analytics API rejects partner and worker actors with 403 while accepting null portal fields", async () => {
+  let rpcCalled = 0;
+  const repo = createAnalyticsRepository(async () => {
+    rpcCalled += 1;
+    return {
+      data: {
+        effective_scope: { kind: "team", label: "Team Tuyển Dụng A" },
+        templates: [],
+        teams: [],
+        assignees: [],
+      },
+      error: null,
+    };
+  });
+
+  for (const portalActor of [
+    { auth_subject: AUTH, app_user_id: APP, partner_account: { partner_account_id: TEAM_A }, worker_account: null },
+    { auth_subject: AUTH, app_user_id: APP, partner_account: null, worker_account: { worker_account_id: TEAM_B } },
+  ]) {
+    const res = await getWorkReportAnalyticsOptions(
+      new Request("https://bi.local/api/work-reports/analytics/options"),
+      "true",
+      { resolveSession: async () => ({ actor: { ok: true, actor: portalActor } }), repository: repo },
+    );
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+  }
+  assert.equal(rpcCalled, 0);
+
+  const staffRes = await getWorkReportAnalyticsOptions(
+    new Request("https://bi.local/api/work-reports/analytics/options"),
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: true, actor: { auth_subject: AUTH, app_user_id: APP, partner_account: null, worker_account: null } },
+      }),
+      repository: repo,
+    },
+  );
+  assert.equal(staffRes.status, 200);
+  assert.equal(rpcCalled, 1);
+});
+
 import "./review-delegation-api.test.mjs";

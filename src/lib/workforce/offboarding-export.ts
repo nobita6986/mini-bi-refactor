@@ -1,12 +1,20 @@
 import ExcelJS from "exceljs";
+import {
+  buildStandardXlsxDownloadHeaders,
+  neutralizeSpreadsheetCell,
+} from "../export/spreadsheet-security.ts";
 import type { OffboardingReportExport } from "./offboarding-report-contract.ts";
 import { formatVnDateOrEmpty } from "../vn-date-format.ts";
 
-const CONTENT_TYPE =
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const STRING_COLUMN_INDICES = [1, 2, 3, 4, 5, 7] as const;
 
 export function offboardingExportFilename(authorizationDate: string): string {
-  return `bao-cao-nld-nghi-viec-${authorizationDate}.xlsx`;
+  const safeDate =
+    typeof authorizationDate === "string" && ISO_DATE_RE.test(authorizationDate)
+      ? authorizationDate
+      : new Date().toISOString().slice(0, 10);
+  return `bao-cao-nld-nghi-viec-${safeDate}.xlsx`;
 }
 
 /**
@@ -29,26 +37,33 @@ export async function buildOffboardingExcel(data: OffboardingReportExport): Prom
     { header: "Số điện thoại", key: "phone", width: 16 },
   ];
 
-  for (const item of data.items) {
-    sheet.addRow({
-      display_name: item.display_name,
-      employee_code: item.employee_code,
-      project_display: item.project_display,
-      recruiter_display: item.recruiter_display,
-      off_effective_date: formatVnDateOrEmpty(item.off_effective_date),
-      days_since_off: item.days_since_off,
-      phone: item.phone ?? "",
-    });
+  for (const colIdx of STRING_COLUMN_INDICES) {
+    sheet.getColumn(colIdx).numFmt = "@";
+  }
+  const headerRow = sheet.getRow(1);
+  for (let colIdx = 1; colIdx <= 7; colIdx += 1) {
+    headerRow.getCell(colIdx).numFmt = "@";
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  for (const item of data.items) {
+    const addedRow = sheet.addRow({
+      display_name: neutralizeSpreadsheetCell(item.display_name),
+      employee_code: neutralizeSpreadsheetCell(item.employee_code),
+      project_display: neutralizeSpreadsheetCell(item.project_display),
+      recruiter_display: neutralizeSpreadsheetCell(item.recruiter_display),
+      off_effective_date: neutralizeSpreadsheetCell(formatVnDateOrEmpty(item.off_effective_date)),
+      days_since_off: item.days_since_off,
+      phone: neutralizeSpreadsheetCell(item.phone ?? ""),
+    });
+    for (const colIdx of STRING_COLUMN_INDICES) {
+      addedRow.getCell(colIdx).numFmt = "@";
+    }
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   const body = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer as ArrayBuffer);
   return new Response(body, {
     status: 200,
-    headers: {
-      "Content-Type": CONTENT_TYPE,
-      "Content-Disposition": `attachment; filename="${offboardingExportFilename(data.authorization_date)}"`,
-      "Cache-Control": "private, no-store",
-    },
+    headers: buildStandardXlsxDownloadHeaders(offboardingExportFilename(data.authorization_date)),
   });
 }

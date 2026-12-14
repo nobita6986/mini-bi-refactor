@@ -90,6 +90,7 @@ export type CrmInboxErrorCode =
   | "CHANNEL_SEND_FAILED"
   | "WEBHOOK_NOT_CONFIGURED"
   | "WEBHOOK_SIGNATURE_INVALID"
+  | "WEBHOOK_TIMESTAMP_STALE"
   | "WEBHOOK_VERIFY_FAILED"
   | "CONTENT_TYPE_INVALID"
   | "CRON_NOT_CONFIGURED"
@@ -101,6 +102,7 @@ export function crmInboxHttpStatusForError(code: CrmInboxErrorCode): number {
   switch (code) {
     case "UNAUTHORIZED":
     case "WEBHOOK_SIGNATURE_INVALID":
+    case "WEBHOOK_TIMESTAMP_STALE":
       return 401;
     case "CRM_CONVERSATION_MESSAGE_IMMUTABLE":
     case "CRM_SELF_RECLAIM_FORBIDDEN":

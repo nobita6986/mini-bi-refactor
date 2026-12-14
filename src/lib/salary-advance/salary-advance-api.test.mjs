@@ -1809,3 +1809,88 @@ test("handleGetSalaryAdvanceProjectWorkers excludes Vendor-recruited workers and
   assert.equal(lastProjectHistCall.p_period_mode, "LAST_30_DAYS");
   assert.equal(lastProjectHistCall.p_page_size, 15);
 });
+
+test("SEC-20: salary-advance export neutralizes formula triggers and sends Referrer-Policy: no-referrer", async () => {
+  const repository = createSalaryAdvanceRepository(async (fn) => {
+    if (fn === "salary_advance_list_requests") {
+      return {
+        data: {
+          queue: "ACCOUNTANT",
+          requests: [
+            {
+              request_id: REQ_ID,
+              project_id: "=PRJ_1",
+              project_display_name: "+Dự án A",
+              worker_entry_id: WORKER_ID,
+              worker_employee_code: "-NV001",
+              worker_display_name: "@Nguyễn Văn A",
+              has_worker_portrait: true,
+              worker_portrait_document_id: PORTRAIT_DOC_ID,
+              worker_portrait_version: 1,
+              requested_amount_vnd: "1500000",
+              payment_method: "BANK_TRANSFER",
+              payment_destination_snapshot: {
+                bank_id: "VCB",
+                institution_name: "  =Vietcombank",
+                account_number: "0123456789",
+                account_number_masked: "******6789",
+                account_holder_name: "\tNGUYEN VAN A",
+              },
+              worker_eligibility_warning: null,
+              initial_content: "\rỨng lương",
+              request_state: "APPROVED",
+              evidence_review_state: "REVIEWED",
+              current_evidence_version: 1,
+              version: 2,
+              created_by_user_id: PM_USER_ID,
+              created_by_display_name: "=PM Evil",
+              current_project_accountant_user_id: ACCT_USER_ID,
+              current_project_accountant_display_name: "+KT Evil",
+              decided_by_display_name: "-Decider",
+              decision_note: "=HYPERLINK(\"https://evil.example\")",
+              decided_at: "2026-10-29T10:30:00Z",
+              handled_externally_at: null,
+              withdrawn_at: null,
+              last_activity_at: "2026-10-29T11:00:00Z",
+              created_at: "2026-10-29T09:00:00Z",
+              updated_at: "2026-10-29T11:00:00Z",
+            },
+          ],
+          next_cursor: null,
+          has_more: false,
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { message: "UNEXPECTED_RPC" } };
+  });
+
+  const res = await handleGetExportSalaryAdvanceRequests(
+    new Request(`${ORIGIN}/api/salary-advance/requests/export`),
+    "true",
+    {
+      resolveSession: makeActorSession(ACCT_USER_ID),
+      repository,
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+  const sheet = wb.getWorksheet("Đối soát ứng lương");
+  const row = sheet.getRow(2);
+  assert.equal(row.getCell(2).value, "'=PRJ_1");
+  assert.equal(row.getCell(3).value, "'+Dự án A");
+  assert.equal(row.getCell(4).value, "'-NV001");
+  assert.equal(row.getCell(5).value, "'@Nguyễn Văn A");
+  assert.equal(row.getCell(8).value, "'  =Vietcombank");
+  assert.equal(row.getCell(10).value, "'\tNGUYEN VAN A");
+  // Leading \r is neutralized with ' (XML 1.0 normalizes bare \r to \n on XLSX reload)
+  assert.equal(row.getCell(13).value, "'\nỨng lương");
+  assert.equal(row.getCell(14).value, "'=PM Evil");
+  assert.equal(row.getCell(17).value, "'-Decider");
+  assert.equal(row.getCell(19).value, "'=HYPERLINK(\"https://evil.example\")");
+});

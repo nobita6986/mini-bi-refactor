@@ -14,6 +14,7 @@ import {
 } from "./direct-entry-session-core";
 import { resolveActor, type ActorRepository } from "./direct-entry-v2";
 import {
+  getHardenedAuthCookieOptions,
   scopeAuthCookieStore,
   type AuthCookieWriteMode,
 } from "./supabase-cookie-adapter";
@@ -33,6 +34,7 @@ export async function getDirectEntryActor(
       createClient: (url, publishableKey, clientOptions) =>
         createServerClient(url, publishableKey, {
           ...clientOptions,
+          cookieOptions: getHardenedAuthCookieOptions(),
           global: {
             fetch: abortAwareFetch,
           },

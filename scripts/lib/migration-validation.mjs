@@ -1065,6 +1065,21 @@ export const PROJECT_HUB_360_MEDIA_INTERNAL_SIGNATURES = Object.freeze([
   "public.project_hub__internal_resolve_permissions(uuid, uuid, text)",
   "public.project_hub__internal_assert_manage_media(uuid, uuid, text)",
 ]);
+export const SECURITY_AUDIT_HARDENING_MIGRATION_NAME =
+  "20261214100000_security_audit_authz_and_pii_hardening.sql";
+export const SECURITY_AUDIT_HARDENING_RPC_SIGNATURES = Object.freeze([
+  "public.project_hub_assert_manage_media_v1(uuid, uuid, text)",
+]);
+export const SECURITY_AUDIT_HARDENING_INTERNAL_SIGNATURES = Object.freeze([
+  "public.crm__internal_filter_dispute_evidence(jsonb, uuid)",
+]);
+export const SECURITY_AUDIT_HARDENING_DROPPED_INTERNAL_SIGNATURES = Object.freeze([
+  "public.direct_entry_hf_replace_proc_source(regprocedure, text, text, integer)",
+]);
+export const BOT_REPORTING_RECRUITMENT_SUMMARY_MIGRATION_NAME =
+  "20261214110000_bot_reporting_recruitment_summary_v1.sql";
+export const BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME =
+  "20261214153000_bot_reporting_executive_suite_v1.sql";
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1489,6 +1504,13 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     ),
     projectHub360Applied: has(PROJECT_HUB_360_MIGRATION_NAME),
     projectHub360MediaApplied: has(PROJECT_HUB_360_MEDIA_MIGRATION_NAME),
+    securityAuditHardeningApplied: has(SECURITY_AUDIT_HARDENING_MIGRATION_NAME),
+    botReportingRecruitmentSummaryApplied: has(
+      BOT_REPORTING_RECRUITMENT_SUMMARY_MIGRATION_NAME,
+    ),
+    botReportingExecutiveSuiteApplied: has(
+      BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1604,6 +1626,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     pendingIntakeCancelAndBatchViewApplied = false,
     projectHub360Applied = false,
     projectHub360MediaApplied = false,
+    securityAuditHardeningApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1826,6 +1849,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(projectHub360Applied ? PROJECT_HUB_360_RPC_SIGNATURES : []),
     ...(projectHub360MediaApplied ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES : []),
+    ...(securityAuditHardeningApplied ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

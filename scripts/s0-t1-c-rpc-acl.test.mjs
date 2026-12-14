@@ -242,6 +242,10 @@ import {
   PROJECT_HUB_360_MEDIA_MIGRATION_NAME,
   PROJECT_HUB_360_MEDIA_RPC_SIGNATURES,
   PROJECT_HUB_360_MEDIA_INTERNAL_SIGNATURES,
+  SECURITY_AUDIT_HARDENING_MIGRATION_NAME,
+  SECURITY_AUDIT_HARDENING_RPC_SIGNATURES,
+  SECURITY_AUDIT_HARDENING_INTERNAL_SIGNATURES,
+  BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -475,7 +479,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       const defaultsBefore = await aclDefaultsSnapshot(client);
 
       await client.query(
-        "create role s0_t1c_runner nologin bypassrls;"
+        "create role s0_t1c_runner nologin createrole bypassrls;"
           + " grant postgres to s0_t1c_runner with admin false, inherit true, set false;"
           + " grant direct_entry_catalog_bootstrap_executor to s0_t1c_runner"
           + " with admin true, inherit false, set false;",
@@ -1370,6 +1374,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(PROJECT_HUB_360_MEDIA_MIGRATION_NAME)
           ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES
           : []),
+        ...(names.includes(SECURITY_AUDIT_HARDENING_MIGRATION_NAME)
+          ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1560,6 +1567,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(PROJECT_HUB_360_MEDIA_MIGRATION_NAME)
             ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES
+            : []),
+          ...(names.includes(SECURITY_AUDIT_HARDENING_MIGRATION_NAME)
+            ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -3468,7 +3478,28 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
              pg_catalog.pg_has_role(p.proowner, c.relowner, 'USAGE') as owner_has_table_owner_privs,
              c.relrowsecurity as status_rls_enabled,
              c.relforcerowsecurity as status_rls_forced,
-             (select count(*)::integer from pg_catalog.pg_policy pol where pol.polrelid = c.oid) as status_policy_count,
+             (
+               select count(*)::integer
+                 from pg_catalog.pg_policy pol
+                where pol.polrelid = c.oid
+                  and not (
+                    pol.polcmd = 'r'
+                    and exists (
+                      select 1
+                        from pg_catalog.pg_roles br
+                       where br.rolname = 'bot_reporting_owner'
+                         and pol.polroles = array[br.oid]
+                    )
+                  )
+             ) as status_non_bot_policy_count,
+             (
+               select count(*)::integer
+                 from pg_catalog.pg_policy pol
+                 join pg_catalog.pg_roles br on br.rolname = 'bot_reporting_owner'
+                where pol.polrelid = c.oid
+                  and pol.polcmd = 'r'
+                  and pol.polroles = array[br.oid]
+             ) as status_bot_select_policy_count,
              pg_catalog.has_table_privilege(p.proowner, c.oid, 'SELECT') as owner_status_select,
              pg_catalog.has_table_privilege('anon', c.oid, 'SELECT') as anon_status_select,
              pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT') as authenticated_status_select,
@@ -3505,7 +3536,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         assert.equal(row.owner_has_table_owner_privs, true, "RPC owner must hold table owner privileges");
         assert.equal(row.status_rls_enabled, true, "direct_entry_employment_status_events has RLS enabled");
         assert.equal(row.status_rls_forced, true, "direct_entry_employment_status_events has FORCE RLS enabled");
-        assert.equal(row.status_policy_count, 0, "direct_entry_employment_status_events is default-deny (0 permissive policies)");
+        assert.equal(row.status_non_bot_policy_count, 0, "direct_entry_employment_status_events is default-deny for all API/client roles");
+        assert.equal(
+          row.status_bot_select_policy_count,
+          names.includes(BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME) ? 1 : 0,
+          "direct_entry_employment_status_events allows only narrow bot_reporting_owner SELECT policy when #348 is applied",
+        );
         assert.equal(row.owner_status_select, true, "RPC owner has SELECT on direct_entry_employment_status_events");
         assert.equal(Boolean(row.owner_is_super || row.owner_bypassrls), true, "RPC owner bypasses FORCE RLS on direct_entry_employment_status_events");
         assert.equal(row.anon_status_select, false, "anon has no SELECT on direct_entry_employment_status_events");
@@ -3696,7 +3732,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       }
 
       // Verify owner alignment to `postgres` when the runner has SET on `postgres` (or connects as `postgres` per `load-supabase-config.mjs`):
-      await client.query(migrationSqlForTransaction(wf02Migration));
+      await client.query("begin");
+      try {
+        await client.query(
+          "drop policy if exists bot_reporting_owner_select_status_events on public.direct_entry_employment_status_events",
+        );
+        await client.query(migrationSqlForTransaction(wf02Migration));
+        if (names.includes(BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME)) {
+          await client.query(
+            "create policy bot_reporting_owner_select_status_events on public.direct_entry_employment_status_events for select to bot_reporting_owner using (entry_id is not null)",
+          );
+        }
+        await client.query("commit");
+      } catch (err) {
+        await client.query("rollback").catch(() => {});
+        throw err;
+      }
       await assertWf01CatalogInvariants("postgres");
       await assertWf01RuntimeReadUnderServiceRole();
 
@@ -4400,6 +4451,86 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(SECURITY_AUDIT_HARDENING_MIGRATION_NAME)) {
+          for (const sig of SECURITY_AUDIT_HARDENING_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of SECURITY_AUDIT_HARDENING_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            assert.equal(internalRow.secdef, true, `${internalSig} is SECURITY DEFINER`);
+            assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+          }
+        }
+
+        if (names.includes(BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME)) {
+          const { rows: [botExecRow] } = await client.query(
+            `select p.prosecdef as secdef,
+                    ('search_path=pg_catalog' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                    r.rolname as owner_name,
+                    pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                    pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                    pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                    pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                    pg_catalog.has_function_privilege('n8n_bi_reader', p.oid, 'EXECUTE') as reader_exec
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_roles r on r.oid = p.proowner
+              where p.oid = 'bot_reporting.executive_query_v1(text, jsonb)'::pg_catalog.regprocedure`,
+          );
+          assert.deepEqual(
+            botExecRow,
+            {
+              secdef: true,
+              search_path_ok: true,
+              owner_name: "bot_reporting_owner",
+              pub_exec: false,
+              anon_exec: false,
+              auth_exec: false,
+              svc_exec: false,
+              reader_exec: true,
+            },
+            "bot_reporting.executive_query_v1 must preserve Option B2 bot_reporting_owner ownership and n8n_bi_reader-only EXECUTE",
+          );
+        }
+
         if (names.includes(PR104_HF_UNIFY_MIGRATION_NAME)) {
           for (const sig of PR104_HF_UNIFY_UPDATED_RPC_SIGNATURES) {
             const { rows: [row] } = await client.query(
@@ -4767,11 +4898,40 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               ? ["crm_attribution_disputes", "crm_notifications"]
               : []),
           ];
+          const botReadOnlyCrmTables = new Set([
+            "crm_care_cycles",
+            "crm_channel_accounts",
+            "crm_contacts",
+            "crm_conversations",
+            "crm_conversions",
+            "crm_lead_sources",
+          ]);
           const { rows: crmTableRows } = await client.query(
             `select c.relname,
                     c.relrowsecurity,
                     c.relforcerowsecurity,
-                    (select count(*)::integer from pg_catalog.pg_policy pol where pol.polrelid = c.oid) as policy_count,
+                    (
+                      select count(*)::integer
+                        from pg_catalog.pg_policy pol
+                       where pol.polrelid = c.oid
+                         and not (
+                           pol.polcmd = 'r'
+                           and exists (
+                             select 1
+                               from pg_catalog.pg_roles br
+                              where br.rolname = 'bot_reporting_owner'
+                                and pol.polroles = array[br.oid]
+                           )
+                         )
+                    ) as non_bot_policy_count,
+                    (
+                      select count(*)::integer
+                        from pg_catalog.pg_policy pol
+                        join pg_catalog.pg_roles br on br.rolname = 'bot_reporting_owner'
+                       where pol.polrelid = c.oid
+                         and pol.polcmd = 'r'
+                         and pol.polroles = array[br.oid]
+                    ) as bot_select_policy_count,
                     pg_catalog.has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as pub_priv,
                     pg_catalog.has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as anon_priv,
                     pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as auth_priv,
@@ -4791,7 +4951,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           for (const row of crmTableRows) {
             assert.equal(row.relrowsecurity, true, `${row.relname} has RLS enabled`);
             assert.equal(row.relforcerowsecurity, true, `${row.relname} has FORCE RLS enabled`);
-            assert.equal(row.policy_count, 0, `${row.relname} has 0 policies (default deny)`);
+            assert.equal(row.non_bot_policy_count, 0, `${row.relname} has 0 API/client policies (default deny)`);
+            assert.equal(
+              row.bot_select_policy_count,
+              names.includes(BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME) && botReadOnlyCrmTables.has(row.relname) ? 1 : 0,
+              `${row.relname} bot_reporting_owner SELECT policy count mismatch`,
+            );
             assert.equal(row.pub_priv, false, `${row.relname} grants nothing to PUBLIC`);
             assert.equal(row.anon_priv, false, `${row.relname} grants nothing to anon`);
             assert.equal(row.auth_priv, false, `${row.relname} grants nothing to authenticated`);
@@ -5350,6 +5515,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of PROJECT_HUB_360_MEDIA_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse project hub media RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(SECURITY_AUDIT_HARDENING_MIGRATION_NAME)) {
+                for (const sig of SECURITY_AUDIT_HARDENING_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse security audit hardening RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

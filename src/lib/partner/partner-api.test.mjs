@@ -51,10 +51,14 @@ import {
   handlePatchPartnerProfile,
 } from "./api.ts";
 import {
+  FORBIDDEN_INITIAL_PARTNER_PASSWORD as PARTNER_INITIAL_PASSWORD,
   parsePartnerProfilePatchBody,
   projectPartnerProfile,
 } from "./contract.ts";
-import { PARTNER_INITIAL_PASSWORD } from "./provisioning.ts";
+import {
+  generateInitialAccountPassword,
+  provisionPartnerAccount,
+} from "./provisioning.ts";
 
 const UUID_ADMIN_AUTH = "11111111-1111-4111-8111-111111111111";
 const UUID_ADMIN_APP = "22222222-2222-4222-8222-222222222222";
@@ -2929,4 +2933,113 @@ test("partner profile sanitizes literal 'null' strings on PATCH & GET and expose
   assert.equal(patchBody.profile.partner_code, "V1");
   assert.equal(patchBody.profile.address, null);
   assert.equal(patchBody.profile.phone, null);
+});
+
+test("SEC-07 & SEC-08: partner provisioning generates distinct cryptographic random passwords (>=14 chars) and reset-password route wires invalidateAuthSessions", async () => {
+  const passwords = [];
+  for (let i = 0; i < 2; i += 1) {
+    const out = await provisionPartnerAccount(
+      {
+        auth_subject: UUID_ADMIN_AUTH,
+        actor_app_user_id: UUID_ADMIN_APP,
+        partner_kind: "VENDOR",
+        partner_id: `V${i + 10}`,
+        reason: "SEC-08 test",
+        idempotency_key: `idem-sec08-${i}`,
+      },
+      {
+        repository: {
+          async provisionBegin() {
+            return {
+              ok: true,
+              data: {
+                intent_id: UUID_INTENT,
+                intent_token: UUID_TOKEN,
+                state: "IN_FLIGHT",
+                resumed: false,
+                partner_account_id: UUID_VENDOR_PA,
+                partner_kind: "VENDOR",
+                partner_id: `V${i + 10}`,
+                canonical_code: `v${i + 10}`,
+                username: `v${i + 10}`,
+                auth_email: `v${i + 10}@hrpartner.vn`,
+                display_name: `Vendor ${i + 10}`,
+              },
+            };
+          },
+          async provisionFinalize() {
+            return {
+              ok: true,
+              data: {
+                partner_account_id: UUID_VENDOR_PA,
+                partner_kind: "VENDOR",
+                partner_id: `V${i + 10}`,
+                canonical_code: `v${i + 10}`,
+                username: `v${i + 10}`,
+                app_user_id: UUID_VENDOR_APP,
+                auth_subject: UUID_VENDOR_AUTH,
+                account_state: "ACTIVE",
+                activated_at: "2026-12-14T00:00:00.000Z",
+                activation_expires_at: null,
+                must_change_password: false,
+                version: 1,
+                revision_id: UUID_REV,
+                intent_id: UUID_INTENT,
+              },
+            };
+          },
+        },
+        auth: {
+          async createAuthAccount({ password }) {
+            passwords.push(password);
+            return { kind: "created", auth_subject: UUID_VENDOR_AUTH };
+          },
+          async findAuthUserByLoginId() {
+            return { kind: "missing" };
+          },
+          async readAuthUserProvenance() {
+            return { kind: "match", auth_subject: UUID_VENDOR_AUTH };
+          },
+        },
+      },
+    );
+    assert.equal(out.ok, true);
+  }
+  assert.equal(passwords.length, 2);
+  assert.notEqual(passwords[0], passwords[1]);
+  for (const pw of passwords) {
+    assert.ok(pw.length >= 14);
+    assert.notEqual(pw.toLowerCase(), "hrp@123");
+    assert.match(pw, /[A-Z]/);
+    assert.match(pw, /[a-z]/);
+    assert.match(pw, /[0-9]/);
+    assert.match(pw, /[!@#$%^&*\-_]/);
+  }
+  const directGen1 = generateInitialAccountPassword();
+  const directGen2 = generateInitialAccountPassword();
+  assert.notEqual(directGen1, directGen2);
+  assert.ok(directGen1.length >= 14);
+
+  // Verify partner reset-password route wires invalidateAuthSessions (SEC-07)
+  const routeSrc = readFileSync(
+    new URL("../../app/api/admin/partners/[kind]/[code]/reset-password/route.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(routeSrc, /\binvalidateAuthSessions\b/);
+
+  // SEC-08 UX polish: partner provisioning UI drops obsolete "mật khẩu mặc định" copy and offers immediate reset-password CTA
+  const partnerControlsSrc = readFileSync(
+    new URL("../../components/admin/partner-account-admin-controls.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(partnerControlsSrc, /mật khẩu mặc định/i);
+  assert.match(partnerControlsSrc, /Đặt lại mật khẩu ngay/);
+  assert.match(
+    partnerControlsSrc,
+    /dialog\?\.kind === "provisioned"[\s\S]*setDialog\(\{ kind: "reset-password" \}\)[\s\S]*Đặt lại mật khẩu ngay/,
+  );
+  assert.match(
+    partnerControlsSrc,
+    /dialog\?\.kind === "provisioned"[\s\S]*variant="secondary" onClick=\{closeDialog\}>[\s\S]*Đóng/,
+  );
 });

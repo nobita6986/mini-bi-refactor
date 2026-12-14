@@ -528,7 +528,25 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
       `select c.relname,
               c.relrowsecurity,
               c.relforcerowsecurity,
-              (select count(*)::integer from pg_catalog.pg_policy pol where pol.polrelid = c.oid) as policy_count,
+              (
+                select count(*)::integer
+                  from pg_catalog.pg_policy pol
+                 where pol.polrelid = c.oid
+                   and not (
+                     pol.polcmd = 'r'
+                     and exists (
+                       select 1
+                         from pg_catalog.pg_roles br
+                        where br.rolname = 'bot_reporting_owner'
+                          and pol.polroles = array[br.oid]
+                     )
+                   )
+              ) as non_bot_policy_count,
+              (
+                select count(*)::integer
+                  from pg_catalog.pg_policy pol
+                 where pol.polrelid = c.oid
+              ) as total_policy_count,
               pg_catalog.has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as pub_priv,
               pg_catalog.has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as anon_priv,
               pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as auth_priv,
@@ -544,7 +562,10 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     for (const row of tblRows) {
       assert.equal(row.relrowsecurity, true, `${row.relname} RLS enabled`);
       assert.equal(row.relforcerowsecurity, true, `${row.relname} FORCE RLS enabled`);
-      assert.equal(row.policy_count, 0, `${row.relname} 0 policies`);
+      assert.equal(row.non_bot_policy_count, 0, `${row.relname} 0 API/client policies`);
+      if (row.relname === "crm_conversation_messages") {
+        assert.equal(row.total_policy_count, 0, "crm_conversation_messages must have 0 policies total");
+      }
       assert.equal(row.pub_priv, false);
       assert.equal(row.anon_priv, false);
       assert.equal(row.auth_priv, false);
@@ -1224,13 +1245,27 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     assert.equal(socialIn1.has_phone, false);
     assert.notEqual(socialIn1.contact_id, existingLead.contact_id);
 
-    // Now customer messages their phone in chat -> auto-extracts & merges into Agent 1's contact & cycle!
+    // SEC-12: Unverified free-text phone matching an active ASSIGNED contact stays isolated & flags needs_human_attention
+    const socialInFreeText = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_automerge_01", "INBOUND_CUSTOMER", "TEXT", "z_am_2_ft",
+        "Số em là 0933.111.222 gọi em nhé", "{}", "Lê Thị Zalo", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.equal(socialInFreeText.merged_contact, false, "unverified free-text phone must NOT hijack active ASSIGNED contact");
+    assert.equal(socialInFreeText.phone_captured, false);
+    assert.notEqual(socialInFreeText.contact_id, existingLead.contact_id);
+
+    // Verified explicit phone widget (p_explicit_phone) auto-merges into Agent 1's contact & cycle!
     const socialIn2 = await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
       [
         "ZALO_OA", ZALO_EXT_ID, "zuser_automerge_01", "INBOUND_CUSTOMER", "TEXT", "z_am_2",
-        "Số em là 0933.111.222 gọi em nhé", "{}", "Lê Thị Zalo", null, null, null, null, null,
+        "Đã chia sẻ số điện thoại xác thực", "{}", "Lê Thị Zalo", null, "0933111222", null, null, null,
       ],
       CASTS.ingestWebhook,
     );
@@ -1408,10 +1443,18 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
       [actors.manager.auth, actors.manager.app, "ASSIGN", sharedSocial.conversation_id, actors.agent2.app, null, nextIdem("asg_sh")],
       CASTS.assignOrClaimConv,
     );
+    // SEC-10: Non-manager cannot set is_shared_phone=true across another contact's phone; Manager can
+    await expectRpcError(
+      db,
+      "crm_attach_phone_to_social_contact_v1",
+      [actors.agent2.auth, actors.agent2.app, sharedSocial.conversation_id, protPhone2, true, nextIdem("att_sh_deny")],
+      CASTS.attachPhone,
+      "PT403",
+    );
     const attShared = await rpcOn(
       db,
       "crm_attach_phone_to_social_contact_v1",
-      [actors.agent2.auth, actors.agent2.app, sharedSocial.conversation_id, protPhone2, true, nextIdem("att_sh")],
+      [actors.manager.auth, actors.manager.app, sharedSocial.conversation_id, protPhone2, true, nextIdem("att_sh")],
       CASTS.attachPhone,
     );
     assert.equal(attShared.merged_contact, false);
@@ -1815,12 +1858,24 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
       [actors.manager.auth, actors.manager.app, "ASSIGN", socialExp.conversation_id, actors.agent3.app, null, nextIdem("reg2b_asg")],
       CASTS.assignOrClaimConv,
     );
+    // SEC-12: Unverified free-text phone matching an ASSIGNED contact stays isolated
+    const merge2bUnverified = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_reg2b_01", "INBOUND_CUSTOMER", "TEXT", "z_r2b_2_ft",
+        `Alo gọi ${expiredWebhookPhone}`, "{}", "Ngô Văn Zalo 2B", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.equal(merge2bUnverified.merged_contact, false);
+    // Verified explicit phone widget transfers expired-protection cycle to active social Agent 3
     const merge2b = await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
       [
         "ZALO_OA", ZALO_EXT_ID, "zuser_reg2b_01", "INBOUND_CUSTOMER", "TEXT", "z_r2b_2",
-        `Alo gọi ${expiredWebhookPhone}`, "{}", "Ngô Văn Zalo 2B", null, null, null, null, null,
+        "Xác nhận chia sẻ SĐT", "{}", "Ngô Văn Zalo 2B", null, expiredWebhookPhone, null, null, null,
       ],
       CASTS.ingestWebhook,
     );

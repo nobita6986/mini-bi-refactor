@@ -1845,7 +1845,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       employmentStatus: "ON",
     });
 
-    // Out-of-scope intake operator (PM_B) looks up by CCCD -> phone is masked (03****2856), address stays unmasked, can_intake_edit=true
+    // Out-of-scope intake operator (PM_B) looks up by CCCD -> phone is masked (03****2856), address redacted (SEC-02), can_intake_edit=true
     const outLookup = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [PM_B.auth, PM_B.app, wMask.cccd],
@@ -1854,7 +1854,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     assert.equal(outLookup.status, "EXISTING_PROFILE");
     assert.equal(outLookup.profile.phone, "03****2856");
     assert.equal(outLookup.profile.phone_masked, true);
-    assert.equal(outLookup.profile.address, "Hà Nội");
+    assert.equal(outLookup.profile.address, null);
     assert.equal(outLookup.profile.allowed_actions.can_intake_edit, true);
 
     // Out-of-scope duplicate create replay -> EXISTING_PROFILE also masks phone
@@ -1943,7 +1943,8 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       /WORKER_PHONE_INVALID/,
     );
 
-    const updNameOnly = await serviceRpc(
+    // SEC-01: Out-of-scope PM_B cannot overwrite populated display_name or phone, but can fill a NULL field while preserving masked '***' phone
+    await expectRpcError(
       "worker_identity_update_profile_intake",
       [
         PM_B.auth,
@@ -1951,26 +1952,57 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
         wMask.workerId,
         1,
         JSON.stringify({ display_name: "Dương Trung Thành Mới", phone: "03****2856" }),
-        nextKey("hf1_upd_name"),
+        nextKey("hf1_upd_name_denied"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "42501",
+      /WORKER_PROFILE_ACCESS_DENIED/,
+    );
+    await expectRpcError(
+      "worker_identity_update_profile_intake",
+      [PM_B.auth, PM_B.app, wMask.workerId, 1, JSON.stringify({ phone: "0988777666" }), nextKey("hf1_upd_phone_denied")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "42501",
+      /WORKER_PROFILE_ACCESS_DENIED/,
+    );
+
+    const fillNullOnly = await serviceRpc(
+      "worker_identity_update_profile_intake",
+      [
+        PM_B.auth,
+        PM_B.app,
+        wMask.workerId,
+        1,
+        JSON.stringify({ national_id_issued_place: "Cục CSQLHC", phone: "03****2856" }),
+        nextKey("hf1_fill_null"),
       ],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
     );
-    assert.equal(updNameOnly.version, 2);
-    assert.deepEqual(updNameOnly.changed_fields, ["display_name"]);
-    assert.equal(updNameOnly.profile.phone, "03****2856");
-    assert.equal(updNameOnly.profile.phone_masked, true);
+    assert.equal(fillNullOnly.version, 2);
+    assert.deepEqual(fillNullOnly.changed_fields, ["national_id_issued_place"]);
+    assert.equal(fillNullOnly.profile.phone, "03****2856");
+    assert.equal(fillNullOnly.profile.phone_masked, true);
+    assert.equal(fillNullOnly.profile.national_id, null);
     const {
       rows: [wpPreserved],
     } = await setup.query(`select phone from public.worker_profiles where worker_id = $1::uuid`, [wMask.workerId]);
     assert.equal(wpPreserved.phone, "0395052856", "Echoing masked '***' phone must preserve real DB phone untouched");
 
+    // In-scope PM_A can update display_name and phone cleanly
     const updNewPhone = await serviceRpc(
       "worker_identity_update_profile_intake",
-      [PM_B.auth, PM_B.app, wMask.workerId, 2, JSON.stringify({ phone: "0988777666" }), nextKey("hf1_upd_phone")],
+      [
+        PM_A.auth,
+        PM_A.app,
+        wMask.workerId,
+        2,
+        JSON.stringify({ display_name: "Dương Trung Thành Mới", phone: "0988777666" }),
+        nextKey("hf1_upd_phone"),
+      ],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
     );
     assert.equal(updNewPhone.version, 3);
-    assert.deepEqual(updNewPhone.changed_fields, ["phone"]);
+    assert.deepEqual(updNewPhone.changed_fields, ["display_name", "phone"]);
     assert.equal(updNewPhone.profile.phone, "0988777666");
     assert.equal(updNewPhone.profile.phone_masked, false);
     const {

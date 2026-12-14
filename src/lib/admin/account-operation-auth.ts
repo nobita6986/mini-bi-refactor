@@ -12,7 +12,10 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { generateInitialAccountPassword } from "@/lib/auth/initial-password";
 import { createServiceSupabaseClient } from "@/lib/supabase/server";
+
+export { generateInitialAccountPassword };
 
 export type PartnerActivationClaimCheck =
   | { kind: "applied" }
@@ -23,12 +26,6 @@ export type WorkerPasswordResetTokenCheck =
   | { kind: "applied" }
   | { kind: "not_applied" }
   | { kind: "unknown" };
-
-/**
- * Initial password for newly provisioned Worker Portal accounts.
- * Server-only: NEVER log, audit, persist in DB, or return in any HTTP response.
- */
-export const WORKER_INITIAL_PASSWORD = "hrp12345";
 
 export type AuthSessionInvalidationResult =
   | { kind: "applied" }
@@ -219,7 +216,10 @@ export async function findAuthUserByLoginId(input: {
 }
 
 /**
- * Best-effort Auth session invalidation alongside authoritative DB `session_revoked_before`.
+ * Best-effort Auth session invalidation alongside authoritative DB `session_revoked_before`
+ * (which is enforced for HRP, Partner, and Worker accounts in PostgreSQL).
+ * When a user JWT is present, invokes GoTrue global signOut; otherwise stamps
+ * `app_metadata.session_revoked_at` via Admin API so Auth user metadata reflects revocation.
  * Never throws; caller relies on DB `session_revoked_before` for deterministic revocation.
  */
 export async function invalidateAuthSessions(input: {
@@ -229,6 +229,13 @@ export async function invalidateAuthSessions(input: {
   try {
     if (typeof input.jwt === "string" && input.jwt.trim().length > 0) {
       const { error } = await adminClient().signOut(input.jwt, "global");
+      if (error) return { kind: "unknown" };
+      return { kind: "applied" };
+    }
+    if (typeof input.auth_subject === "string" && input.auth_subject.trim().length > 0) {
+      const { error } = await adminClient().updateUserById(input.auth_subject, {
+        app_metadata: { session_revoked_at: new Date().toISOString() },
+      });
       if (error) return { kind: "unknown" };
       return { kind: "applied" };
     }

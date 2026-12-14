@@ -137,7 +137,10 @@ function resolveRpc(rpc?: WorkerIdentityTransferRpc): WorkerIdentityTransferRpc 
   return rpc ?? createServiceRoleRpc();
 }
 
-function parseWebhookUrl(raw: string | undefined): { configured: false } | { configured: true; url: string } {
+function parseWebhookUrl(
+  raw: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): { configured: false } | { configured: true; url: string } {
   const trimmed = (raw ?? "").trim();
   if (trimmed.length === 0) return { configured: false };
   let parsed: URL;
@@ -146,7 +149,15 @@ function parseWebhookUrl(raw: string | undefined): { configured: false } | { con
   } catch {
     throw new Error("WEBHOOK_URL_INVALID");
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error("WEBHOOK_URL_INVALID");
+  }
+  const isProduction = (env.NODE_ENV ?? process.env.NODE_ENV) === "production";
+  if (isProduction) {
+    if (parsed.protocol !== "https:") {
+      throw new Error("WEBHOOK_URL_INVALID");
+    }
+  } else if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("WEBHOOK_URL_INVALID");
   }
   return { configured: true, url: parsed.toString() };
@@ -308,7 +319,7 @@ export async function runWorkerIdentityTransferCron(
     throw new Error("INVALID_LIMIT");
   }
 
-  const webhook = parseWebhookUrl(env.HRP_TRANSFER_NOTIFY_WEBHOOK_URL);
+  const webhook = parseWebhookUrl(env.HRP_TRANSFER_NOTIFY_WEBHOOK_URL, env);
   const webhookApiKey = (env.HRP_TRANSFER_NOTIFY_API_KEY ?? "").trim();
 
   const activationRes = await rpc("worker_identity_activate_due_transfers", {
@@ -412,6 +423,7 @@ export async function runWorkerIdentityTransferCron(
         method: "POST",
         headers,
         body: JSON.stringify(payload),
+        redirect: "error",
         signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
       });
     } catch (caught) {

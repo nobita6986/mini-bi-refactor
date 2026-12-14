@@ -652,16 +652,20 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(intakeLookup.profile.national_id_masked, "001******123");
     assert.equal(intakeLookup.profile.cccd_ref, expectedRef);
 
-    // Out-of-scope view-only non-intake user BEFORE attaching TEAM_A episode -> 42501 WORKER_PROFILE_ACCESS_DENIED (0 PII leaked)
-    const viewerPreAttachErr = await expectRpcError(
+    // SEC-27: Out-of-scope view-only non-intake user BEFORE attaching TEAM_A episode -> uniform NOT_FOUND (zero existence oracle & 0 PII leaked)
+    const viewerPreAttachLookup = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [VIEWER.auth, VIEWER.app, cccd],
       ["uuid", "uuid", "text"],
-      "42501",
-      /WORKER_PROFILE_ACCESS_DENIED/,
     );
+    assert.equal(viewerPreAttachLookup.status, "NOT_FOUND");
+    assert.equal(viewerPreAttachLookup.profile, null);
+    assert.equal(viewerPreAttachLookup.national_id, null);
+    assert.equal(viewerPreAttachLookup.national_id_masked, "001******123");
+    assert.equal(viewerPreAttachLookup.cccd_ref, expectedRef);
+    const viewerPreAttachJson = JSON.stringify(viewerPreAttachLookup);
     for (const secret of ["Nguyễn Văn Một", "0901000123", "Hà Nội", "1995-01-15", shared.profile1Id]) {
-      assert.equal(viewerPreAttachErr.message.includes(secret), false, `Out-of-scope error must not leak ${secret}`);
+      assert.equal(viewerPreAttachJson.includes(secret), false, `Out-of-scope lookup must not leak ${secret}`);
     }
 
     // Attach a TEAM_A episode so team-scoped VIEWER is now in scope for lookup_by_cccd and get_profile
@@ -2898,20 +2902,14 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ["uuid", "uuid", "uuid", "jsonb", "text"],
     );
 
-    // OP_B (intake actor without view scope on PRJ_2): search_profiles_v2 supports exact normalized phone with masked PII & get_profile masks phone/CCCD/revisions and hides PRJ_2
+    // SEC-02: OP_B (intake actor without view scope on PRJ_2) CANNOT confirm phone of out-of-scope worker via search_profiles_v2,
+    // and get_profile masks phone/CCCD and hides address/DOB/revisions and PRJ_2 episodes.
     const opBPhoneSearch = await serviceRpc(
       "worker_identity_search_profiles_v2",
       [OP_B.auth, OP_B.app, "+84 909 100 001", null, null, 20, 0, false, null],
       ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
     );
-    assert.equal(opBPhoneSearch.total, 1);
-    assert.equal(opBPhoneSearch.items[0].worker_id, w9aId);
-    assert.equal(opBPhoneSearch.items[0].matched_via, "PHONE");
-    assert.equal(opBPhoneSearch.items[0].in_my_scope, false);
-    assert.equal(opBPhoneSearch.items[0].phone, "09****0001");
-    assert.equal(opBPhoneSearch.items[0].phone_masked, true);
-    assert.equal(opBPhoneSearch.items[0].national_id, null);
-    assert.equal(opBPhoneSearch.items[0].national_id_masked, "009******101");
+    assert.equal(opBPhoneSearch.total, 0, "SEC-02: out-of-scope phone search must not match hidden phone");
 
     const opBShortPhoneSearch = await serviceRpc(
       "worker_identity_search_profiles_v2",
@@ -2930,10 +2928,11 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(opB9aProfile.phone_masked, true);
     assert.equal(opB9aProfile.national_id, null);
     assert.equal(opB9aProfile.national_id_masked, "009******101");
+    assert.equal(opB9aProfile.address, null, "SEC-02: out-of-scope address must be null");
+    assert.equal(opB9aProfile.date_of_birth, null, "SEC-02: out-of-scope date_of_birth must be null");
     assert.equal(opB9aProfile.episode_count, 1, "Out-of-scope get_profile preserves true episode_count without leaking episode details");
     assert.equal(opB9aProfile.episodes.length, 0);
-    assert.equal(opB9aProfile.revisions[0].after_snapshot.phone, "09****0001");
-    assert.equal(opB9aProfile.revisions[0].after_snapshot.national_id_normalized, "009******101");
+    assert.equal(opB9aProfile.revisions.length, 0, "SEC-02: out-of-scope get_profile must hide revisions");
     const opB9aLookup = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [OP_B.auth, OP_B.app, cccd9a],
@@ -2945,8 +2944,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(opB9aLookup.profile.episode_count, 0);
     assert.equal(opB9aLookup.profile.active_episodes.length, 0);
 
-    // Pre-attach intake edit by OP_B succeeds & records INTAKE_UPDATE revision with actor + before/after
-    const opB9aEdit = await serviceRpc(
+    // SEC-01: Out-of-scope OP_B cannot overwrite populated demographic fields; in-scope OP_A records INTAKE_UPDATE revision
+    await expectRpcError(
       "worker_identity_update_profile_intake",
       [
         OP_B.auth,
@@ -2958,14 +2957,33 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
           phone: "0909200002",
           address: "Số 2 Dự Án B, TP.HCM",
         }),
-        nextKey("s9a_edit_b"),
+        nextKey("s9a_edit_b_denied"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "42501",
+      /WORKER_PROFILE_ACCESS_DENIED/,
+    );
+
+    const opA9aEdit = await serviceRpc(
+      "worker_identity_update_profile_intake",
+      [
+        OP_A.auth,
+        OP_A.app,
+        w9aId,
+        1,
+        JSON.stringify({
+          display_name: "Nguyễn Dự Án B Mới",
+          phone: "0909200002",
+          address: "Số 2 Dự Án B, TP.HCM",
+        }),
+        nextKey("s9a_edit_a"),
       ],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
     );
-    assert.equal(opB9aEdit.version, 2);
-    assert.equal(opB9aEdit.profile.display_name, "Nguyễn Dự Án B Mới");
-    assert.equal(opB9aEdit.profile.phone, "0909200002");
-    assert.equal(opB9aEdit.profile.address, "Số 2 Dự Án B, TP.HCM");
+    assert.equal(opA9aEdit.version, 2);
+    assert.equal(opA9aEdit.profile.display_name, "Nguyễn Dự Án B Mới");
+    assert.equal(opA9aEdit.profile.phone, "0909200002");
+    assert.equal(opA9aEdit.profile.address, "Số 2 Dự Án B, TP.HCM");
 
     const { rows: [rev9a] } = await setup.query(
       `select source_flow, actor_user_id::text, changed_fields, before_snapshot, after_snapshot
@@ -2974,7 +2992,7 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       [w9aId],
     );
     assert.equal(rev9a.source_flow, "INTAKE_UPDATE");
-    assert.equal(rev9a.actor_user_id, OP_B.app);
+    assert.equal(rev9a.actor_user_id, OP_A.app);
     assert.deepEqual([...rev9a.changed_fields].sort(), ["address", "display_name", "phone"]);
     assert.equal(rev9a.before_snapshot.display_name, "Nguyễn Dự Án A");
     assert.equal(rev9a.before_snapshot.phone, "0909100001");
@@ -3041,15 +3059,17 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     });
     await addGroupMember(grpViewerB, VIEWER_B.app);
 
-    const viewerBErr = await expectRpcError(
+    const viewerBLookup = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [VIEWER_B.auth, VIEWER_B.app, cccd9a],
       ["uuid", "uuid", "text"],
-      "42501",
-      /WORKER_PROFILE_ACCESS_DENIED/,
     );
+    assert.equal(viewerBLookup.status, "NOT_FOUND", "SEC-27: out-of-scope view-only lookup returns uniform NOT_FOUND");
+    assert.equal(viewerBLookup.profile, null);
+    assert.equal(viewerBLookup.national_id, null);
+    const viewerBJson = JSON.stringify(viewerBLookup);
     for (const secret of ["Nguyễn Dự Án B Mới", "0909200002", "TP.HCM", "1994-03-10", w9aId]) {
-      assert.equal(viewerBErr.message.includes(secret), false, `Out-of-scope lookup error must not leak ${secret}`);
+      assert.equal(viewerBJson.includes(secret), false, `Out-of-scope lookup must not leak ${secret}`);
     }
     const viewerInScope = await serviceRpc(
       "worker_identity_lookup_by_cccd",

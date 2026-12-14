@@ -318,6 +318,7 @@ test("POST /api/crm/inbox/conversations/[id]/messages enforces window/authz fail
               care_cycle_id: CYCLE_ID,
               last_customer_message_at: "2026-12-01T00:00:00.000Z",
             },
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED" },
             free_window_open: false,
             api_window_open: false,
             phone_masked: false,
@@ -402,6 +403,7 @@ test("POST /api/crm/inbox/conversations/[id]/messages enforces window/authz fail
               care_cycle_id: CYCLE_ID,
               last_customer_message_at: inbound48hAgo,
             },
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED" },
             free_window_open: false,
             api_window_open: true,
             phone_masked: false,
@@ -500,6 +502,7 @@ test("POST /api/crm/inbox/conversations/[id]/messages enforces window/authz fail
               care_cycle_id: CYCLE_ID,
               last_customer_message_at: inbound48hAgo,
             },
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED" },
             free_window_open: true,
             api_window_open: true,
             phone_masked: false,
@@ -579,6 +582,7 @@ test("POST /api/crm/inbox/zns-invite rejects arbitrary phone not owned by contac
             contact: {
               contact_id: CONTACT_ID,
               full_name: "Nguyễn Văn An",
+              do_not_contact: false,
               primary_phone: "0912345678",
               phones: [
                 {
@@ -597,7 +601,7 @@ test("POST /api/crm/inbox/zns-invite rejects arbitrary phone not owned by contac
                 },
               ],
             },
-            cycle: { care_cycle_id: CYCLE_ID, target_project_name: "KCN Bá Thiện" },
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED", target_project_name: "KCN Bá Thiện" },
             free_window_open: false,
             api_window_open: false,
             human_active: false,
@@ -697,11 +701,13 @@ test("POST /api/crm/inbox/conversations/[id]/assign supports SKIP LOCKED next-cl
             contact: {
               contact_id: CONTACT_ID,
               full_name: "Nguyễn Văn An",
+              do_not_contact: false,
               primary_phone: "0912345678",
               phones: [],
             },
             cycle: {
               care_cycle_id: CYCLE_ID,
+              queue_state: "ASSIGNED",
               target_project_name: "Dự án KCN Bá Thiện",
             },
             free_window_open: false,
@@ -927,6 +933,7 @@ test("Hạng mục 4.1: Pre-send Idempotency-Key replay check ensures /messages 
             },
             // Empty messages simulates >10 newer messages having pushed the original message out of the thread slice.
             messages: [],
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED" },
             free_window_open: windowOpen,
             api_window_open: windowOpen,
             phone_masked: false,
@@ -1141,6 +1148,7 @@ test("Hạng mục 4.1: Pre-send Idempotency-Key replay check ensures /zns-invit
             contact: {
               contact_id: CONTACT_ID,
               full_name: "Nguyễn Văn An",
+              do_not_contact: false,
               primary_phone: "0912345678",
               phones: [
                 {
@@ -1161,6 +1169,7 @@ test("Hạng mục 4.1: Pre-send Idempotency-Key replay check ensures /zns-invit
             },
             cycle: {
               care_cycle_id: args.p_care_cycle_id,
+              queue_state: "ASSIGNED",
               target_project_name: "KCN Bá Thiện",
             },
             free_window_open: false,
@@ -1337,4 +1346,123 @@ test("POST /api/crm/inbox/conversations/[id]/assign maps CRM_SELF_RECLAIM_FORBID
   );
   assert.equal(res.status, 403);
   assert.deepEqual(await res.json(), { ok: false, code: "CRM_SELF_RECLAIM_FORBIDDEN" });
+});
+
+test("SEC-03: /messages and /zns-invite deny CLOSED/POOL/missing cycles and do_not_contact contacts BEFORE any external channel call", async () => {
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  let fetchCalled = 0;
+
+  for (const badCycle of [
+    null,
+    { care_cycle_id: CYCLE_ID, queue_state: "CLOSED" },
+    { care_cycle_id: CYCLE_ID, queue_state: "POOL" },
+  ]) {
+    const setup = makeDeps(
+      async (fn) => {
+        if (fn === "crm_get_conversation_thread_v1") {
+          return {
+            data: {
+              conversation: {
+                conversation_id: CONVERSATION_ID,
+                channel_account_id: CHANNEL_ID,
+                channel_kind: "ZALO_OA",
+                external_user_id: "zuser_1",
+                contact_id: CONTACT_ID,
+                care_cycle_id: CYCLE_ID,
+                last_customer_message_at: now.toISOString(),
+              },
+              contact: {
+                contact_id: CONTACT_ID,
+                full_name: "Nguyễn Văn An",
+                do_not_contact: false,
+                primary_phone: "0912345678",
+                phones: [],
+              },
+              cycle: badCycle,
+              free_window_open: true,
+              api_window_open: true,
+              phone_masked: false,
+            },
+            error: null,
+          };
+        }
+        throw new Error(`unexpected rpc ${fn}`);
+      },
+      {
+        fetchImpl: async () => {
+          fetchCalled += 1;
+          return new Response("{}", { status: 200 });
+        },
+        now: () => now,
+      },
+    );
+
+    const msgRes = await handlePostCrmInboxConversationMessage(
+      makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+        method: "POST",
+        body: { body_text: "Tin nhắn trái phép" },
+      }),
+      CONVERSATION_ID,
+      "true",
+      setup.dependencies,
+    );
+    assert.equal(msgRes.status, 403);
+    assert.deepEqual(await msgRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+    const znsRes = await handlePostCrmInboxZnsInvite(
+      makeRequest("/api/crm/inbox/zns-invite", {
+        method: "POST",
+        body: { care_cycle_id: CYCLE_ID },
+      }),
+      "true",
+      setup.dependencies,
+    );
+    assert.equal(znsRes.status, 403);
+    assert.deepEqual(await znsRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+  }
+
+  // ZNS also rejects do_not_contact: true even when cycle is ASSIGNED
+  const dncSetup = makeDeps(
+    async (fn) => {
+      if (fn === "crm_get_conversation_thread_v1") {
+        return {
+          data: {
+            conversation: null,
+            messages: [],
+            contact: {
+              contact_id: CONTACT_ID,
+              full_name: "Nguyễn Văn DNC",
+              do_not_contact: true,
+              primary_phone: "0912345678",
+              phones: [],
+            },
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED" },
+            free_window_open: false,
+            api_window_open: false,
+            phone_masked: false,
+          },
+          error: null,
+        };
+      }
+      throw new Error(`unexpected rpc ${fn}`);
+    },
+    {
+      fetchImpl: async () => {
+        fetchCalled += 1;
+        return new Response("{}", { status: 200 });
+      },
+      now: () => now,
+    },
+  );
+  const dncRes = await handlePostCrmInboxZnsInvite(
+    makeRequest("/api/crm/inbox/zns-invite", {
+      method: "POST",
+      body: { care_cycle_id: CYCLE_ID },
+    }),
+    "true",
+    dncSetup.dependencies,
+  );
+  assert.equal(dncRes.status, 403);
+  assert.deepEqual(await dncRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+  assert.equal(fetchCalled, 0);
 });

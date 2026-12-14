@@ -13,6 +13,7 @@ import {
   createSupabaseCookieAdapter,
   filterAndDedupeAuthCookies,
   findStaleSupabaseCookieNames,
+  getHardenedAuthCookieOptions,
   pruneStaleSupabaseCookies,
   resolveSupabaseStorageKey,
   scopeAuthCookieStore,
@@ -330,5 +331,87 @@ test("scopeAuthCookieStore and createSupabaseCookieAdapter strip domain so auth 
     sameSite: "lax",
     secure: true,
   });
+});
+
+test("SEC-06: scopeAuthCookieStore hardens @supabase/ssr default { httpOnly: false } options to httpOnly: true and secure: true in production", () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = "production";
+    const writes = [];
+    const store = {
+      getAll: () => [{ name: "sb-proj-auth-token.2", value: "orphan" }],
+      set: (name, value, options) => writes.push({ name, value, options }),
+    };
+
+    const ssrDefaultOptions = {
+      path: "/",
+      sameSite: "lax",
+      httpOnly: false,
+      maxAge: 400 * 86400,
+    };
+
+    const scoped = scopeAuthCookieStore(store, "read-write", {
+      storageKey: "sb-proj-auth-token",
+    });
+    scoped.set("sb-proj-auth-token", "session-token", ssrDefaultOptions);
+
+    assert.equal(ssrDefaultOptions.httpOnly, false, "caller options must not be mutated");
+    assert.deepEqual(getHardenedAuthCookieOptions(), {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+    });
+
+    const staleWrite = writes.find((w) => w.name === "sb-proj-auth-token.2");
+    assert.ok(staleWrite, "orphaned stale cookie should be expired");
+    assert.equal(staleWrite.options.httpOnly, true);
+    assert.equal(staleWrite.options.secure, true);
+    assert.equal(staleWrite.options.sameSite, "lax");
+    assert.equal(staleWrite.options.path, "/");
+    assert.equal(staleWrite.options.maxAge, 0);
+    assert.equal(Object.hasOwn(staleWrite.options, "domain"), false);
+
+    const sessionWrite = writes.find((w) => w.name === "sb-proj-auth-token");
+    assert.ok(sessionWrite);
+    assert.equal(sessionWrite.options.httpOnly, true);
+    assert.equal(sessionWrite.options.secure, true);
+    assert.equal(sessionWrite.options.sameSite, "lax");
+    assert.equal(sessionWrite.options.path, "/");
+    assert.equal(sessionWrite.options.maxAge, 400 * 86400);
+    assert.equal(Object.hasOwn(sessionWrite.options, "domain"), false);
+
+    // Non-production dev preserves explicit secure: false for localhost HTTP while keeping httpOnly: true
+    process.env.NODE_ENV = "development";
+    const devWrites = [];
+    const devScoped = scopeAuthCookieStore(
+      {
+        getAll: () => [],
+        set: (name, value, options) => devWrites.push({ name, value, options }),
+      },
+      "read-write",
+      { storageKey: "sb-proj-auth-token" },
+    );
+    devScoped.set("sb-proj-auth-token", "dev-session", {
+      path: "/custom",
+      httpOnly: false,
+      sameSite: "none",
+      secure: false,
+      domain: ".localhost",
+    });
+    assert.equal(devWrites.length, 1);
+    assert.deepEqual(devWrites[0].options, {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+    });
+  } finally {
+    if (prevNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+  }
 });
 

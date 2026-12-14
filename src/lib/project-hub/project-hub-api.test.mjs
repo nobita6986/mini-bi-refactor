@@ -736,6 +736,64 @@ test("fail-closed finance_summary & workforce_summary null projection", async ()
     makeDeps(repoMalformed).dependencies,
   );
   assert.equal(resMalformed.status, 503);
+
+  // SEC-14: list projects projector accepts active_on_worker_count: null when can_view_workforce_stats is false
+  const repoNullCount = createProjectHubRepository(async () => ({
+    data: {
+      facets: {
+        total_count: 1,
+        active_count: 1,
+        preparing_count: 0,
+        paused_count: 0,
+        closed_count: 0,
+        inactive_or_closed_count: 0,
+        my_projects_count: 0,
+        missing_gps_count: 0,
+        filtered_count: 1,
+        limit: 50,
+        offset: 0,
+        has_more: false,
+      },
+      permissions: makePermissions({ can_view_workforce_stats: false }),
+      items: [
+        {
+          project_id: "proj-alpha",
+          display_name: "Alpha Factory",
+          active: true,
+          version: 1,
+          lifecycle_status: "ACTIVE",
+          priority_level: "NORMAL",
+          customer_name: null,
+          manufacturing_industry: null,
+          default_province_id: null,
+          default_province_name: null,
+          default_industrial_park_id: null,
+          default_industrial_park_name: null,
+          rehire_policy: "ALLOWED",
+          rehire_cooldown_days: null,
+          has_gps: false,
+          location_address: null,
+          location_radius_meters: null,
+          location_confirmed_at: null,
+          active_managers: [],
+          active_accountants: [],
+          active_team_count: 2,
+          active_on_worker_count: null,
+          published_brief_count: 0,
+          is_my_project: false,
+          updated_at: null,
+        },
+      ],
+    },
+    error: null,
+  }));
+  const listNullRes = await handleListProjects(
+    new Request("https://bi.hrpartner.vn/api/projects"),
+    makeDeps(repoNullCount).dependencies,
+  );
+  assert.equal(listNullRes.status, 200);
+  const listNullBody = await listNullRes.json();
+  assert.equal(listNullBody.data.items[0].active_on_worker_count, null);
 });
 
 test("repository invokes all 8 project_hub_*_v1 RPCs with exact parameter names", async () => {

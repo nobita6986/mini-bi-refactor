@@ -1,3 +1,17 @@
+# Strict hostname allowlist: bind only explicitly authorized production hostnames.
+# Never use a catch-all `:443` or wildcard host block that forwards arbitrary Host headers.
+# Add separate explicit site blocks for any additional authorized portal hostnames.
 bi.hrpartner.vn {
-    reverse_proxy bi-app:3000
+    request_body {
+        max_size 25MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    reverse_proxy bi-app:3000 {
+        header_up X-Forwarded-Proto {scheme}
+    }
 }

@@ -99,6 +99,9 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/pending-intake-cancel-and-batch-view-db.test.mjs",
   "scripts/mobile-satellite-compat-db.test.mjs",
   "scripts/project-hub-360-db.test.mjs",
+  "scripts/security-audit-hardening-db.test.mjs",
+  "scripts/bot-reporting-summary-db.test.mjs",
+  "scripts/bot-reporting-executive-suite-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -258,6 +261,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:p1.6-w04-s04c-s02a": 0.4,
   "test:p3-1-w04-a1-a2": 0.4,
   "test:satellite-compat": 0.4,
+  "test:spreadsheet-security": 0.4,
   "test:worker-identity-phase2": 0.4,
   "test:worker-identity-phase3": 0.4,
   "test:worker-identity-phase4": 0.4,
@@ -299,6 +303,7 @@ const PGLITE_TEST_WEIGHTS = {
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 241.1,
+  "test:security-audit-hardening-db": 42,
   "test:wp10-7-3c-retire-legacy-grant-mirror-and-fallback": 35.3,
   "test:wp10-7-1b-drop-leave-department-approvers": 29.6,
   "test:worker-identity-phase6": 26.9,
@@ -307,6 +312,8 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:wp10-5-actor-session-cutover": 20.8,
   "test:eliminate-duplicate-cccd": 17.9,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 17.2,
+  "test:bot-reporting-executive-suite-db": 22,
+  "test:bot-reporting-summary-db": 17,
   "test:wp10-7-3d-archive-restore": 16.5,
   "test:crm-v1-hotfix2": 15.8,
   "test:crm-qlda-handoff": 15.3,

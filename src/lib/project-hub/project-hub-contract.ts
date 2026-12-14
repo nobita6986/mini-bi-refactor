@@ -284,7 +284,7 @@ export type ProjectHubListItem = {
   active_managers: readonly ProjectHubListManagerSummary[];
   active_accountants: readonly ProjectHubListAccountantSummary[];
   active_team_count: number;
-  active_on_worker_count: number;
+  active_on_worker_count: number | null;
   published_brief_count: number;
   is_my_project: boolean;
   updated_at: string | null;
@@ -1625,7 +1625,7 @@ function projectListItem(value: unknown): ProjectHubListItem | null {
   const location_radius_meters = nullableNonNegInt(value.location_radius_meters);
   const location_confirmed_at = nullableStr(value.location_confirmed_at);
   const active_team_count = nonNegInt(value.active_team_count);
-  const active_on_worker_count = nonNegInt(value.active_on_worker_count);
+  const active_on_worker_count = nullableNonNegInt(value.active_on_worker_count);
   const published_brief_count = nonNegInt(value.published_brief_count);
   const is_my_project = bool(value.is_my_project);
   const updated_at = nullableStr(value.updated_at);
@@ -1671,7 +1671,7 @@ function projectListItem(value: unknown): ProjectHubListItem | null {
     !active_managers ||
     !active_accountants ||
     active_team_count === null ||
-    active_on_worker_count === null ||
+    active_on_worker_count === undefined ||
     published_brief_count === null ||
     is_my_project === null ||
     updated_at === undefined
