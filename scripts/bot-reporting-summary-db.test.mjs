@@ -305,9 +305,7 @@ describe("Bot Telegram BI-Auto DB Gate (Option B2, PG18 Integration)", () => {
     const passesEntryRls =
       deletedAt === null &&
       voidedAt === null &&
-      loanRejectedAt === null &&
-      intakeConfirmationStatus === "CONFIRMED" &&
-      countsForRecruitmentKpi === true;
+      loanRejectedAt === null;
     if (passesEntryRls) {
       seededIds.eligibleRlsEntryIds.push(entryId);
     } else {
@@ -1009,6 +1007,7 @@ describe("Bot Telegram BI-Auto DB Gate (Option B2, PG18 Integration)", () => {
        order by 1, 2
     `);
     assert.deepEqual(executableRoutines, [
+      { nspname: "bot_reporting", sig: "bot_reporting.executive_query_v1(text,jsonb)" },
       { nspname: "bot_reporting", sig: "bot_reporting.recruitment_summary_v1(date,date,text)" },
     ]);
 
@@ -1078,14 +1077,16 @@ describe("Bot Telegram BI-Auto DB Gate (Option B2, PG18 Integration)", () => {
       "select * from public.direct_entries limit 1",
       "select employee_code from public.direct_entries limit 1",
       "select general_note from public.direct_entries limit 1",
-      "select recruiter_id from public.direct_entries limit 1",
-      "select project_id from public.direct_entries limit 1",
-      "select team_id from public.direct_entries limit 1",
-      "select worker_id from public.direct_entries limit 1",
       "select * from public.direct_entry_submissions limit 1",
       "select created_by_user_id from public.direct_entry_submissions limit 1",
       "select * from public.direct_entry_app_users limit 1",
+      "select auth_subject from public.direct_entry_app_users limit 1",
       "select * from public.worker_profiles limit 1",
+      "select display_name from public.worker_profiles limit 1",
+      "select national_id_normalized from public.worker_profiles limit 1",
+      "select phone from public.worker_profiles limit 1",
+      "select address from public.worker_profiles limit 1",
+      "select date_of_birth from public.worker_profiles limit 1",
       "select * from public.direct_entry_payments limit 1",
       "select * from public.schema_migrations limit 1",
     ];

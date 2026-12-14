@@ -1,26 +1,28 @@
 # Operational Runbook — Bot Telegram BI-Auto PostgreSQL DB Gate (`Option B2`)
 
-> **Scope:** Operational activation, transport/firewall hardening, pre-activation privilege audit, emergency kill-switch, and n8n SQL integration contract for `bot_reporting.recruitment_summary_v1(date, date, text)`.
-> **Migration:** `supabase/migrations/20261214110000_bot_reporting_recruitment_summary_v1.sql`
+> **Scope:** Operational activation, transport/firewall hardening, pre-activation privilege & Zero-PII audit, emergency kill-switch, and n8n SQL integration contract for `bot_reporting.recruitment_summary_v1(date, date, text)` and `bot_reporting.executive_query_v1(text, jsonb)`.
+> **Migrations:**
+> - `#347`: `supabase/migrations/20261214110000_bot_reporting_recruitment_summary_v1.sql`
+> - `#348`: `supabase/migrations/20261214153000_bot_reporting_executive_suite_v1.sql`
 > **Security Rule:** NEVER commit passwords, private keys, certificates, or live host tokens to Git or shell history. Pass all credentials out-of-band via secret manager / `psql` variables.
 
 ---
 
-## 1. Architecture Summary (`Option B2`)
+## 1. Architecture Summary (`Option B2` — Zero Worker PII at Kernel Level)
 
-The DB gate isolates the Telegram BI-Auto reader from all PII and operational tables at the PostgreSQL kernel level:
+The DB gate isolates the Telegram BI-Auto reader from all worker/candidate PII, raw GPS coordinates, bank accounts, and operational write paths at the PostgreSQL kernel level:
 
-| Component | Configuration (Provisioned by Migration) | Security Boundary |
+| Component | Configuration (Provisioned by `#347` + `#348`) | Security Boundary |
 |---|---|---|
-| `bot_reporting_owner` | `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` | Owns schema `bot_reporting` and `bot_reporting.recruitment_summary_v1`. Granted strictly column-level `SELECT` on 11 non-PII columns of `public.direct_entries` and 2 columns of `public.direct_entry_submissions`, constrained by 2 narrow `FOR SELECT` RLS policies (`FORCE ROW LEVEL SECURITY` remains enforced). Physically cannot read `worker_details`, `general_note`, `employee_code`, `direct_entry_app_users`, `worker_profiles`, or finance tables. |
-| `n8n_bi_reader` | `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5` | Zero role memberships (`0` rows in `pg_auth_members`). Role GUCs pinned: `default_transaction_read_only = on`, `statement_timeout = '10s'`, `lock_timeout = '2s'`, `idle_in_transaction_session_timeout = '15s'`, `search_path = ''`, and `transaction_timeout = '15s'` (PG 17+). Granted ONLY `USAGE ON SCHEMA bot_reporting` and `EXECUTE ON FUNCTION bot_reporting.recruitment_summary_v1(date, date, text)`. |
-| `bot_reporting` schema | Owned by `bot_reporting_owner`; revoked from `PUBLIC`, `anon`, `authenticated`, `service_role` | **Do NOT add `bot_reporting` to `PGRST_DB_SCHEMAS`**. Remains invisible to PostgREST / Supabase HTTP APIs. |
-| `bot_reporting.recruitment_summary_v1` | `STABLE SECURITY DEFINER`, `SET search_path = pg_catalog`, `SET statement_timeout = '10s'`, `SET lock_timeout = '2s'` | Function-header GUCs cannot be bypassed by client-side `SET statement_timeout = '0'`. Pure aggregate JSON v1 matching `public.direct_entry_reporting_overview->'hiring_pace'` with zero PII, UUIDs, or staff/project/team names. |
+| `bot_reporting_owner` | `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` | Owns schema `bot_reporting`, `bot_reporting.recruitment_summary_v1`, `bot_reporting.executive_query_v1`, and private pure-SQL helpers (`bot_reporting._*`, `REVOKE ALL` from `PUBLIC`, API roles, and `n8n_bi_reader`). Granted strictly minimal column-level `SELECT` + explicit `FOR SELECT` RLS policies on `FORCE ROW LEVEL SECURITY` tables. Physically holds **`0` privileges** on `direct_entries.(worker_details, general_note, employee_code)`, `worker_profiles.(display_name*, national_id*, phone, address, date_of_birth)`, `direct_entry_payments`, `worker_accounts`, `salary_advance_requests.payment_destination_snapshot`, `crm_contacts.full_name*`, `crm_contact_phones`, `crm_conversation_messages`, `organization_persons.(phone, contact_email, address)`, raw GPS `latitude`/`longitude`, `recruitment_project_briefs.manager_phone`, and `recruitment_job_applications`. |
+| `n8n_bi_reader` | `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5` | Zero role memberships (`0` rows in `pg_auth_members`). Role GUCs pinned: `default_transaction_read_only = on`, `statement_timeout = '10s'`, `lock_timeout = '2s'`, `idle_in_transaction_session_timeout = '15s'`, `search_path = ''`, and `transaction_timeout = '15s'` (PG 17+). Granted **`0` table/view/sequence privileges**, `USAGE` ONLY on schema `bot_reporting`, and `EXECUTE` ONLY on `bot_reporting.executive_query_v1(text, jsonb)` and `bot_reporting.recruitment_summary_v1(date, date, text)`. |
+| `bot_reporting` schema | Owned by `bot_reporting_owner`; revoked from `PUBLIC`, `anon`, `authenticated`, `service_role` | **Do NOT add `bot_reporting` to `PGRST_DB_SCHEMAS`**. Remains invisible to PostgREST / Supabase HTTP APIs (`406 PGRST106`). |
+| `bot_reporting.executive_query_v1` | `STABLE SECURITY DEFINER`, `SET search_path = pg_catalog`, `SET statement_timeout = '10s'`, `SET lock_timeout = '2s'` | Zero dynamic SQL (`0` `EXECUTE` statements). Dispatches 100% static compiled queries across 7 allowlisted executive domains; rejects unknown domains, unexpected keys, invalid enums, or malformed date ranges with `SQLSTATE 22023` (`BOT_INVALID_*`). |
 
 Rollout MUST be staged in order:
-1. Apply migration & complete all hardening/audit checks on **TEST** first.
-2. Sign off KPI parity & negative ACL tests on **TEST** using real `n8n_bi_reader` login over WireGuard + TLS.
-3. Repeat network/TLS/audit hardening on **Production**; keep Production DB `LOGIN` activation as a separate gated step prior to publishing the n8n workflow.
+1. Apply migration & complete all hardening/audit checks on **UAT (`bi-green`)** first.
+2. Sign off 7-domain data parity & negative ACL tests (`42501` & `22023`) on **UAT** using real `n8n_bi_reader` login over WireGuard + `TLSv1.3 verify-full`.
+3. Repeat network/TLS/audit hardening on **Production** only after explicit Owner UAT sign-off.
 
 ---
 
@@ -30,13 +32,11 @@ Complete all 4 controls below BEFORE enabling `LOGIN` on `n8n_bi_reader`.
 
 ### 2.1 Dedicated WireGuard Tunnel per Environment
 
-- Provision **separate WireGuard interfaces, keypairs, and `PresharedKey`s** for TEST and Production (NEVER reuse keys or peer configs between TEST and Production).
+- Provision **separate WireGuard interfaces, keypairs, and `PresharedKey`s** for UAT and Production (NEVER reuse keys or peer configs between UAT and Production).
 - Restrict peer `AllowedIPs` on the BI VPS strictly to the single n8n WireGuard tunnel IP (e.g., `10.77.<env_octet>.140/32`), never a broad subnet.
 - On the n8n VPS, restrict routing/egress to the BI Postgres WireGuard endpoint strictly to the `hrp-n8n` stack; isolate other stacks (such as the OA bot stack `n8n-n8n-1`) so they cannot reach the BI Postgres tunnel port.
 
 ### 2.2 Docker Port Binding & `DOCKER-USER` Firewall
-
-Because Docker manipulates `iptables` directly and bypasses `UFW` for published container ports, enforce BOTH bind-address restriction and explicit `DOCKER-USER` filtering:
 
 1. Bind PostgreSQL ONLY to the host's WireGuard IP (NEVER `0.0.0.0`):
    ```yaml
@@ -45,18 +45,14 @@ Because Docker manipulates `iptables` directly and bypasses `UFW` for published 
    ```
 2. Add fail-closed `DOCKER-USER` rules on the BI VPS allowing TCP `5432` to the Postgres container ONLY from the dedicated WireGuard interface and exact n8n peer IP:
    ```bash
-   # Replace <WG_IFACE> (e.g. wg-bot-test / wg-bot-prod), <N8N_WG_IP>, and <PG_CONTAINER_IP>
    iptables -I DOCKER-USER 1 -d <PG_CONTAINER_IP>/32 -p tcp --dport 5432 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
    iptables -I DOCKER-USER 2 -i <WG_IFACE> -s <N8N_WG_IP>/32 -d <PG_CONTAINER_IP>/32 -p tcp --dport 5432 -j RETURN
    iptables -I DOCKER-USER 3 ! -i docker0 -d <PG_CONTAINER_IP>/32 -p tcp --dport 5432 -j DROP
    ```
-   Verify Docker-internal containers (`bi-app`, `bi-migrate`, Supabase services on the Compose bridge network) remain unaffected while external non-WireGuard probes to port `5433`/`5432` are dropped. Persist rules via `iptables-persistent` / systemd unit.
 
 ### 2.3 PostgreSQL TLS (`TLSv1.3`) & `scram-sha-256`
 
-Default Docker Postgres deployments may run without TLS. Enable strict TLS BEFORE enforcing `pg_hba.conf hostssl`:
-
-1. Mint a Private CA (offline root) and issue a server certificate with explicit **IP SAN** matching the WireGuard bind IP (e.g., `IP:10.77.<env_octet>.1`). Mount cert/key read-only into Postgres (`0600` owned by `postgres`).
+1. Mint a Private CA (offline root) and issue a server certificate with explicit **IP SAN** matching the WireGuard bind IP (`IP:10.77.<env_octet>.1`). Mount cert/key read-only into Postgres (`0600` owned by `postgres`).
 2. Configure `postgresql.conf`:
    ```ini
    ssl = on
@@ -66,39 +62,25 @@ Default Docker Postgres deployments may run without TLS. Enable strict TLS BEFOR
    ssl_min_protocol_version = 'TLSv1.3'
    password_encryption = 'scram-sha-256'
    ```
-3. Reload/restart Postgres and verify existing `bi-app` and `bi-migrate` health checks remain 100% green before proceeding.
 
-### 2.4 Verify `client_addr` (Docker MASQUERADE Check) & Lock `pg_hba.conf`
+### 2.4 Verify `client_addr` & Lock `pg_hba.conf`
 
-Docker userland proxy / NAT MASQUERADE may rewrite the source IP observed inside the Postgres container from `<N8N_WG_IP>` to the Docker bridge gateway (e.g., `172.x.x.1`). Always verify on TEST before locking `pg_hba.conf`:
-
-1. Open a test connection over the WireGuard tunnel and inspect:
-   ```sql
-   SELECT usename, client_addr, ssl, version AS tls_version, cipher
-     FROM pg_catalog.pg_stat_activity a
-     JOIN pg_catalog.pg_stat_ssl s ON s.pid = a.pid
-    WHERE usename = 'n8n_bi_reader';
-   ```
-   Confirm `ssl = true`, `tls_version = 'TLSv1.3'`, and record the verified `<VERIFIED_SRC_IP>/32` (prefer preserving the real WireGuard source IP via non-masqueraded routing / host network policy where supported).
-2. Add the following rules **ABOVE** all broad/default rules in `pg_hba.conf` (replace `<BI_DB_NAME>` and `<VERIFIED_SRC_IP>`):
+1. Verify `ssl = true` and `version = 'TLSv1.3'` in `pg_stat_activity` + `pg_stat_ssl`.
+2. Lock `pg_hba.conf` above broad rules:
    ```text
-   # Bot Telegram BI-Auto (fail-closed TLS + SCRAM-SHA-256 + explicit reject fallback)
    hostssl  <BI_DB_NAME>  n8n_bi_reader  <VERIFIED_SRC_IP>/32  scram-sha-256
    host     all           n8n_bi_reader  0.0.0.0/0             reject
    host     all           n8n_bi_reader  ::/0                  reject
    ```
-3. Reload config (`SELECT pg_catalog.pg_reload_conf();`) and confirm:
-   - Non-TLS connections (`sslmode=disable`) for `n8n_bi_reader` are rejected.
-   - Connections from any unauthorized IP or database name are rejected.
 
 ---
 
-## 3. Mandatory Live `PUBLIC` & Extension Privilege Audit (Pre-Activation Gate)
+## 3. Mandatory Live `PUBLIC`, Extension & Zero-PII Privilege Audit
 
-A newly activated `LOGIN` role inherits all privileges granted to `PUBLIC` (including Supabase extensions such as `pg_net`, `pg_stat_statements`, `vault`, `pgsodium`, `dblink`, or database `TEMP` privilege). Run **all 4 audit queries** below on **BOTH TEST and Production** BEFORE enabling `LOGIN` on `n8n_bi_reader`:
+Run **all 5 audit queries** below on **BOTH UAT and Production**:
 
 ```sql
--- 1. Effective relation privileges (MUST return 0 rows)
+-- 1. Effective relation privileges for n8n_bi_reader (MUST return 0 rows)
 SELECT n.nspname, c.relname, c.relkind
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -114,8 +96,10 @@ SELECT n.nspname, c.relname, c.relkind
    )
  ORDER BY 1, 2;
 
--- 2. Effective executable routines across ALL non-system schemas
---    (MUST return ONLY bot_reporting.recruitment_summary_v1(date,date,text))
+-- 2. Effective executable routines for n8n_bi_reader across ALL non-system schemas
+--    (MUST return ONLY 2 rows:
+--       bot_reporting.executive_query_v1(text,jsonb)
+--       bot_reporting.recruitment_summary_v1(date,date,text))
 SELECT n.nspname,
        p.oid::pg_catalog.regprocedure::text AS routine_signature,
        p.prosecdef
@@ -127,7 +111,7 @@ SELECT n.nspname,
    AND pg_catalog.has_function_privilege('n8n_bi_reader', p.oid, 'EXECUTE')
  ORDER BY 1, 2;
 
--- 3. Dangerous extension schemas / PUBLIC exposure check (pg_net, vault, pgsodium, dblink, pg_stat_statements)
+-- 3. Schema exposure check (reader_can_use_schema MUST be true ONLY on bot_reporting)
 SELECT n.nspname AS schema_name,
        pg_catalog.has_schema_privilege('n8n_bi_reader', n.oid, 'USAGE') AS reader_can_use_schema,
        pg_catalog.has_schema_privilege('public', n.oid, 'USAGE') AS public_can_use_schema
@@ -136,129 +120,91 @@ SELECT n.nspname AS schema_name,
  ORDER BY 1;
 
 -- 4. Database TEMP & role membership check
---    (reader_has_temp SHOULD be false; membership_count MUST be 0)
+--    (reader_has_temp MUST be false; membership_count MUST be 0)
 SELECT pg_catalog.current_database() AS db_name,
        pg_catalog.has_database_privilege('n8n_bi_reader', pg_catalog.current_database(), 'TEMP') AS reader_has_temp,
        (SELECT count(*) FROM pg_catalog.pg_auth_members WHERE member = 'n8n_bi_reader'::pg_catalog.regrole) AS membership_count;
+
+-- 5. Kernel Zero-PII column grant audit on bot_reporting_owner (MUST return 0 rows)
+SELECT table_schema, table_name, column_name, privilege_type
+  FROM information_schema.column_privileges
+ WHERE grantee = 'bot_reporting_owner'
+   AND (
+     (table_name = 'direct_entries' AND column_name IN ('worker_details', 'general_note', 'employee_code'))
+     OR (table_name = 'worker_profiles' AND column_name IN ('display_name', 'display_name_norm', 'national_id_normalized', 'national_id_kind', 'phone', 'address', 'date_of_birth'))
+     OR table_name IN ('direct_entry_payments', 'worker_accounts', 'crm_contact_phones', 'crm_conversation_messages', 'recruitment_job_applications')
+     OR (table_name = 'salary_advance_requests' AND column_name IN ('worker_entry_id', 'initial_content', 'payment_destination_snapshot'))
+     OR (table_name = 'crm_contacts' AND column_name IN ('full_name', 'full_name_norm', 'full_name_folded', 'birth_year', 'area_text', 'demand_note'))
+     OR (table_name = 'organization_persons' AND column_name IN ('phone', 'contact_email', 'address'))
+     OR (table_name IN ('attendance_checkins', 'attendance_branches') AND column_name IN ('latitude', 'longitude', 'address_hint', 'address'))
+     OR (table_name = 'direct_entry_projects' AND column_name IN ('location_latitude', 'location_longitude', 'operational_notes'))
+     OR (table_name = 'recruitment_project_briefs' AND column_name = 'manager_phone')
+   );
 ```
 
-### Remediation Before Activation (If Audit Finds Exposure)
-
-- If any dangerous extension schema (`net`, `vault`, `pgsodium`, etc.) or `PUBLIC` routine (e.g., `pg_net` HTTP SSRF functions, `pg_stat_statements`, `dblink`) is reachable by `PUBLIC` / `n8n_bi_reader`, revoke `PUBLIC` access explicitly (preserving existing app/Supabase service roles as required):
-  ```sql
-  -- Example: revoke PUBLIC usage on sensitive extension schemas and TEMP on database
-  REVOKE USAGE ON SCHEMA net FROM PUBLIC;
-  REVOKE USAGE ON SCHEMA vault FROM PUBLIC;
-  REVOKE USAGE ON SCHEMA pgsodium FROM PUBLIC;
-  REVOKE TEMP ON DATABASE <BI_DB_NAME> FROM PUBLIC;
-  ```
-- Re-run all 4 audit queries and archive the clean output in the release ticket before enabling `LOGIN`.
-
 ---
 
-## 4. Activation Procedure (Per Environment, Out-of-Band Secret)
+## 4. Activation & Emergency Kill-Switch
 
-1. Generate a unique, random 32+ character password in the password manager (distinct per environment; NEVER paste into Git, chat logs, or shell history).
-2. Connect to Postgres as DBA/owner and pass the secret via `psql` variable (using `HISTCONTROL=ignorespace` or secret file piped via stdin):
-   ```sql
-   -- Set :bot_password and :valid_until_iso (e.g. 90-day rotation window) via psql -v
-   ALTER ROLE n8n_bi_reader
-     LOGIN
-     PASSWORD :'bot_password'
-     VALID UNTIL :'valid_until_iso';
+### Activation (Per Environment, Out-of-Band Secret)
+```sql
+REVOKE TEMP ON DATABASE <BI_DB_NAME> FROM PUBLIC;
+ALTER ROLE n8n_bi_reader
+  LOGIN
+  PASSWORD :'bot_password'
+  VALID UNTIL :'valid_until_iso';
+GRANT CONNECT ON DATABASE <BI_DB_NAME> TO n8n_bi_reader;
+```
 
-   GRANT CONNECT ON DATABASE <BI_DB_NAME> TO n8n_bi_reader;
-   ```
-3. Verify login over WireGuard + TLS (`sslmode=verify-full`, pinned Private CA):
-   ```sql
-   SELECT bot_reporting.recruitment_summary_v1('2026-10-01'::date, '2026-10-20'::date, 'all') AS result;
-   ```
-4. Verify negative checks using the same `n8n_bi_reader` session:
-   - `SELECT * FROM public.direct_entries LIMIT 1;` -> `42501` (`permission denied`)
-   - `SELECT * FROM public.direct_entry_app_users LIMIT 1;` -> `42501`
-   - `CREATE TEMP TABLE probe(x int);` -> `25006` (`read-only transaction`) or `42501` (`permission denied`)
-   - `SELECT bot_reporting.recruitment_summary_v1('2026-10-20'::date, '2026-10-01'::date, 'all');` -> `22023` (`BOT_INVALID_DATE_RANGE`)
-5. Cross-check totals and daily counts against BI Dashboard (`direct_entry_reporting_overview`) for at least one active period and one empty period.
-
----
-
-## 5. Emergency Kill-Switch & Immediate Revocation (Zero BI App Impact)
-
-If credential leakage, prompt-injection abuse, or unexpected load occurs, disable the bot gate immediately without touching `service_role`, `bi-app`, or any operational schema:
-
+### Emergency Kill-Switch (Zero BI App Impact)
 ```sql
 ALTER ROLE n8n_bi_reader NOLOGIN;
 REVOKE CONNECT ON DATABASE <BI_DB_NAME> FROM n8n_bi_reader;
-
 SELECT pg_catalog.pg_terminate_backend(pid)
   FROM pg_catalog.pg_stat_activity
  WHERE usename = 'n8n_bi_reader'
    AND pid <> pg_catalog.pg_backend_pid();
 ```
 
-Post-revocation verification:
-```sql
-SELECT r.rolname,
-       r.rolcanlogin,
-       pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CONNECT') AS can_connect,
-       (SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usename = r.rolname) AS active_sessions
-  FROM pg_catalog.pg_roles r
- WHERE r.rolname = 'n8n_bi_reader';
-```
-Expected result: `rolcanlogin = false`, `can_connect = false`, `active_sessions = 0`. Confirm BI web/mobile health checks remain 100% green.
-
 ---
 
-## 6. n8n Workflow Integration & Prompt-Injection Guardrails (T1-n8n)
+## 5. n8n 7-Domain Executive Suite Contract (`bot_reporting.executive_query_v1`)
 
-Applies to workflow `lTBzU9L7COPPVQbT` (deploy ONLY after TEST sign-off):
+### 5.1 Static Parameterized SQL Bind Contract
+Workflow `lTBzU9L7COPPVQbT` executes ONLY:
+```sql
+SELECT bot_reporting.executive_query_v1($1::text, $2::jsonb) AS result;
+```
+(`sslmode=verify-full` with pinned Private CA, `maxConnections: 2`, `queryTimeout: 12000` ms; legacy `bot_reporting.recruitment_summary_v1(date, date, text)` remains intact for backward compatibility).
 
-1. **Telegram Allowlist & Rate Limit BEFORE LLM:**
-   - Enforce hardcoded allowlists on `message.from.id` and `message.chat.id` plus per-`chat_id` rate limiting (recommended `<= 10 requests / minute`) BEFORE invoking DeepSeek.
-2. **Local Static `get_catalog`:**
-   - Serve tool metadata from static JSON inside n8n; NEVER query `information_schema`, `pg_catalog`, or deprecated `/api/integrations/n8n/v1/*` routes.
-3. **Deterministic JS Validation Node BEFORE Postgres Node:**
-   - Reject any unexpected/extra keys.
-   - Validate `from_date` and `to_date` against `/^\d{4}-\d{2}-\d{2}$/` AND real calendar date round-trip.
-   - Validate `from_date <= to_date` and inclusive span `<= 366` days.
-   - Validate `provider` strictly against allowlist `["all", "hrp_direct", "hrp_ctv", "vendor"]` (default `"all"`).
-4. **Static Parameterized SQL Bind Contract (ONLY Permitted Query):**
-   ```sql
-   SELECT bot_reporting.recruitment_summary_v1($1::date, $2::date, $3::text) AS result;
-   ```
-   - Connection settings: `sslmode=verify-full` with pinned Private CA certificate, `maxConnections: 2`, `queryTimeout: 12000` (ms).
-5. **Output Contract (`bot_reporting.recruitment_summary.v1`):**
-   ```json
-   {
-     "schema_version": "bot_reporting.recruitment_summary.v1",
-     "period": {
-       "from_date": "2026-10-01",
-       "to_date": "2026-10-20",
-       "period_days": 20,
-       "timezone": "Asia/Ho_Chi_Minh",
-       "provider": "all"
-     },
-     "kpi_definition": {
-       "entity": "eligible_submitted_direct_entries",
-       "hired_rule": "confirmed_and_counts_for_recruitment_kpi_v2"
-     },
-     "summary": {
-       "total_hired": 7,
-       "active_days_count": 5,
-       "avg_daily_count": 0.35,
-       "peak_daily_count": 2,
-       "peak_date": "2026-10-05"
-     },
-     "daily_series": [
-       { "date": "2026-10-01", "count": 1 },
-       { "date": "2026-10-05", "count": 2 }
-     ]
-   }
-   ```
-   - Empty period returns `daily_series: []`, `total_hired: 0`, `active_days_count: 0`, `avg_daily_count: 0`, `peak_daily_count: 0`, `peak_date: null`.
-6. **Error Mapping & Audit Logging:**
-   - **NEVER** forward raw PostgreSQL error text, stack traces, or schema details to Telegram. Map strictly by `SQLSTATE`:
-     - `22023` (`BOT_INVALID_DATE_RANGE`, `BOT_DATE_RANGE_EXCEEDED`, `BOT_INVALID_PROVIDER`) -> user-friendly parameter validation message.
-     - `57014` (`query_canceled` / statement timeout) -> temporary timeout message asking user to narrow the date range.
-     - Any other code -> generic unavailable message.
-   - Log metadata ONLY: `ts`, `request_id`, `user_hash`, `from_date`, `to_date`, `provider`, `duration_ms`, `rows`, `outcome`, `sqlstate`. NEVER log passwords, DSNs, raw user prompts, or full response payloads.
+### 5.2 Allowlisted `p_domain` & `p_params` Schemas
+
+All dates use `YYYY-MM-DD` in `Asia/Ho_Chi_Minh` (`from_date <= to_date`, inclusive span `<= 366` days). Fuzzy `search` (`<= 120` chars, zero control chars) folds Vietnamese diacritics, separates letter/digit tokens (`"Team 1"` never false-matches `"Team 10"`), and canonicalizes common factory/team aliases (`"compal"` -> `"Compal"`, `"wisum"` / `"we sum"` / `"wesum"` -> `"We Sum"` / `"Wesum"`, `"tem 5"` / `"nhóm 5"` -> `"Team 5"`). Any unknown domain, unexpected parameter key, wrong value type, or out-of-range value raises `SQLSTATE = '22023'` (`BOT_INVALID_*` / `BOT_UNKNOWN_PARAM_KEY` / `BOT_DATE_RANGE_EXCEEDED`).
+
+1. **`recruitment_analytics`**
+   - Allowed keys: `from_date?`, `to_date?` (must be provided together if either is set; defaults to `[month_start_vn, today_vn]`), `provider?` (`'all'|'hrp_direct'|'hrp_ctv'|'vendor'`), `group_by?` (`'summary'|'date'|'project'|'team'|'recruiter'|'vendor'|'labor_type'`), `search?`, `include_zero?` (`bool`), `compare_previous_period?` (`bool`), `limit?` (`1..100`, default `25`).
+   - Returns: `summary` (`total_hired`, `active_days_count`, `avg_daily_count`, `peak_daily_count`, `peak_date`, `temporary_loan_hired_count`, `by_channel`, `entities_with_hires_count`, `zero_hire_entities_count`), `previous_period` (when `compare_previous_period = true`), `daily_series`, `items`, and `zero_hire_items` (when `include_zero = true`).
+
+2. **`workforce_snapshot`**
+   - Allowed keys: `search?`, `group_by?` (`'project'|'team'|'provider'|'multi_project_workers'`, default `'project'`), `from_date?`, `to_date?`, `limit?` (`1..100`, default `25`).
+   - Returns: `summary` (`working_on_total`, `working_on_confirmed`, `working_on_pending_confirmation`, `working_temporary_loan`, `unconfirmed_waiting`, `off_in_period`, `off_total_as_of`, `multi_project_workers_count`, `leave_reasons_in_period`), `items` (for `project`, `provider`, or `multi_project_workers` with `worker_code` `NLD-...` + project names only), plus BOTH `by_managed_or_scoped_projects` AND `by_team_recruiters` when `group_by = 'team'`.
+
+3. **`org_and_project_directory`**
+   - Allowed keys: `topic?` (`'projects'|'managers'|'teams'|'vendors'|'recruitment_posts'`, default `'projects'`), `search?`, `from_date?`, `to_date?`, `limit?` (`1..100`, default `25`).
+   - Returns: `summary` + `items` with PM assignments, managed project effectiveness (`working_on_count`, `period_hired_count`, `off_in_period_count`), team leaders & members with hire counts, active vendors, or open recruitment posts (zero `manager_phone` / applicant PII).
+
+4. **`hrp_attendance_and_leave`**
+   - Allowed keys: `date?` (`YYYY-MM-DD`, default `today_vn`), `late_after_hhmm?` (`HH:MM`, default `'08:00'`), `search?`, `include_leave?` (`bool`, default `true`), `limit?` (`1..100`, default `25`).
+   - Returns: `summary`, `checked_in_items`, `late_items`, `missing_checkin_items`, `staff_latest_checkins` (when `search` is provided — branch/HQ location & distance validation status, zero raw GPS coordinates), `leave_on_date_items`, and `pending_leave_requests`.
+
+5. **`work_reports_digest`**
+   - Allowed keys: `date?`, `from_date?`, `to_date?`, `search?`, `mode?` (`'overview'|'staff_detail'`, default `'overview'`), `limit?` (`1..50`, default `20`).
+   - Returns: `summary` (`total_obligations`, `submitted_total_count`, `submitted_on_time_count`, `submitted_late_count`, `missing_total_count`, `overdue_missing_count`, `pending_not_due_yet_count`), `submitted_items`, `missing_items`, and `staff_reports` (when `mode = 'staff_detail'`, with sanitized `summary_snippet <= 500` chars).
+
+6. **`crm_funnel_summary`**
+   - Allowed keys: `from_date?`, `to_date?`, `source_channel?` (`'all'|'FACEBOOK'|'ZALO_OA'|'WEB_PORTAL'|'OFFBOARDING'|'OTHER'`, default `'all'`), `search?`, `limit?` (`1..100`, default `20`).
+   - Returns: `new_leads_in_period` (`by_source_channel`), `pool_and_queue_live` (`common_pool_queued_count`, `vendor_pool_queued_count`, `overdue_care_count`), `funnel_in_period` (`ads_hired_in_period`), `omnichannel_inbox_in_period`, `by_staff`, and `by_team` (zero candidate PII).
+
+7. **`finance_executive_summary`**
+   - Allowed keys: `topic?` (`'all'|'vendor_finance'|'salary_advance'`, default `'all'`), `from_date?`, `to_date?`, `search?`, `limit?` (`1..50`, default `20`).
+   - Returns: `currency: "VND"`, `vendor_finance` (`summary`, `by_subledger`, `by_accounting_period`), and `salary_advance` (`live_queue_summary`, `period_summary`, `by_project`, `by_state_matrix`) with zero worker bank accounts or worker PII.

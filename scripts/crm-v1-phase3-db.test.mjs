@@ -528,7 +528,25 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
       `select c.relname,
               c.relrowsecurity,
               c.relforcerowsecurity,
-              (select count(*)::integer from pg_catalog.pg_policy pol where pol.polrelid = c.oid) as policy_count,
+              (
+                select count(*)::integer
+                  from pg_catalog.pg_policy pol
+                 where pol.polrelid = c.oid
+                   and not (
+                     pol.polcmd = 'r'
+                     and exists (
+                       select 1
+                         from pg_catalog.pg_roles br
+                        where br.rolname = 'bot_reporting_owner'
+                          and pol.polroles = array[br.oid]
+                     )
+                   )
+              ) as non_bot_policy_count,
+              (
+                select count(*)::integer
+                  from pg_catalog.pg_policy pol
+                 where pol.polrelid = c.oid
+              ) as total_policy_count,
               pg_catalog.has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as pub_priv,
               pg_catalog.has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as anon_priv,
               pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as auth_priv,
@@ -544,7 +562,10 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     for (const row of tblRows) {
       assert.equal(row.relrowsecurity, true, `${row.relname} RLS enabled`);
       assert.equal(row.relforcerowsecurity, true, `${row.relname} FORCE RLS enabled`);
-      assert.equal(row.policy_count, 0, `${row.relname} 0 policies`);
+      assert.equal(row.non_bot_policy_count, 0, `${row.relname} 0 API/client policies`);
+      if (row.relname === "crm_conversation_messages") {
+        assert.equal(row.total_policy_count, 0, "crm_conversation_messages must have 0 policies total");
+      }
       assert.equal(row.pub_priv, false);
       assert.equal(row.anon_priv, false);
       assert.equal(row.auth_priv, false);

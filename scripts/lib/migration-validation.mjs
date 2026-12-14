@@ -1078,6 +1078,8 @@ export const SECURITY_AUDIT_HARDENING_DROPPED_INTERNAL_SIGNATURES = Object.freez
 ]);
 export const BOT_REPORTING_RECRUITMENT_SUMMARY_MIGRATION_NAME =
   "20261214110000_bot_reporting_recruitment_summary_v1.sql";
+export const BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME =
+  "20261214153000_bot_reporting_executive_suite_v1.sql";
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1505,6 +1507,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     securityAuditHardeningApplied: has(SECURITY_AUDIT_HARDENING_MIGRATION_NAME),
     botReportingRecruitmentSummaryApplied: has(
       BOT_REPORTING_RECRUITMENT_SUMMARY_MIGRATION_NAME,
+    ),
+    botReportingExecutiveSuiteApplied: has(
+      BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME,
     ),
   };
 }

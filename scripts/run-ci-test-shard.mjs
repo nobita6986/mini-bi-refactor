@@ -101,6 +101,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/project-hub-360-db.test.mjs",
   "scripts/security-audit-hardening-db.test.mjs",
   "scripts/bot-reporting-summary-db.test.mjs",
+  "scripts/bot-reporting-executive-suite-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -311,6 +312,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:wp10-5-actor-session-cutover": 20.8,
   "test:eliminate-duplicate-cccd": 17.9,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 17.2,
+  "test:bot-reporting-executive-suite-db": 22,
   "test:bot-reporting-summary-db": 17,
   "test:wp10-7-3d-archive-restore": 16.5,
   "test:crm-v1-hotfix2": 15.8,
