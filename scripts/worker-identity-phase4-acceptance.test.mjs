@@ -1116,7 +1116,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     const roleCccd = "002095000202";
     const w = await httpCreateProfile({ actor: PM_A, cccd: roleCccd, displayName: "Phạm Ma Trận Quyền" });
 
-    // VIEWER before any TEAM_MAIN episode -> 403 WORKER_PROFILE_ACCESS_DENIED (zero PII leak)
+    // SEC-27: VIEWER before any TEAM_MAIN episode -> uniform 200 NOT_FOUND (zero existence oracle & zero PII leak)
     const viewerPre = await readJsonResponse(
       await postWorkerProfileLookup(
         jsonReq("/api/direct-entry/worker-profiles/lookup", { national_id: roleCccd }),
@@ -1124,9 +1124,12 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
         identityDeps(VIEWER),
       ),
     );
-    assert.equal(viewerPre.status, 403);
-    assert.equal(viewerPre.body.code, "WORKER_PROFILE_ACCESS_DENIED");
+    assert.equal(viewerPre.status, 200);
+    assert.equal(viewerPre.body.status, "NOT_FOUND");
+    assert.equal(viewerPre.body.profile, null);
+    assert.equal(viewerPre.body.national_id, null);
     assert.equal(JSON.stringify(viewerPre.body).includes(roleCccd), false);
+    assert.equal(JSON.stringify(viewerPre.body).includes("Phạm Ma Trận Quyền"), false);
 
     // VIEWER cannot create, intake-edit, or attach
     assert.equal(

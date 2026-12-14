@@ -1478,12 +1478,30 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       [actors.pm1.auth, actors.pm1.app, c1.care_cycle_id, null, null, "CALLBACK", "SCHEDULED", new Date(Date.now() + 24 * 3600_000).toISOString(), "PROJ_P4_1PM", parkId, null, "Hẹn gọi lại chốt lịch", nextIdem("recl_appt1")],
       CASTS.upsertAppt,
     );
+    // SEC-12: Unverified free-text phone matching active ASSIGNED cycle stays isolated & flags needs_human_attention
+    const unverifiedProbe = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_p4_recl_1_unverified", "INBOUND_CUSTOMER", "TEXT", "z_p4_in_unv",
+        `Em quan tâm công việc, số em là ${phone1}`, "{}", "Trần Quá Hạn Chưa Xác Thực", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.equal(unverifiedProbe.care_cycle_id, null);
+    const { rows: [unvConv] } = await db.query(
+      "select needs_human_attention from public.crm_conversations where conversation_id = $1::uuid",
+      [unverifiedProbe.conversation_id],
+    );
+    assert.equal(unvConv.needs_human_attention, true);
+
+    // Verified explicit phone widget links conversation to pm1's active cycle c1
     const inMsg = await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
       [
         "ZALO_OA", ZALO_EXT_ID, "zuser_p4_recl_1", "INBOUND_CUSTOMER", "TEXT", "z_p4_in_1",
-        `Em quan tâm công việc, số em là ${phone1}`, "{}", "Trần Quá Hạn Ưu Tiên Một", null, null, null, null, null,
+        `Em quan tâm công việc, số em là ${phone1}`, "{}", "Trần Quá Hạn Ưu Tiên Một", null, phone1, null, null, null,
       ],
       CASTS.ingestWebhook,
     );
@@ -1685,12 +1703,24 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       ],
       CASTS.ingestWebhook,
     );
+    // SEC-12: Unverified free-text phone must NOT hijack/requeue an active ASSIGNED cycle
+    const whUnverifiedRequeue = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_p4_requeue_3", "INBOUND_CUSTOMER", "TEXT", "z_p4_req_3b_ft",
+        `Em nhắn lại SĐT ${phone3}`, "{}", "Trần Webhook Hết Bảo Vệ", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.equal(whUnverifiedRequeue.care_cycle_id, null);
+    // Verified explicit phone share hits the expired-protection requeue branch cleanly
     const whRequeue = await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
       [
         "ZALO_OA", ZALO_EXT_ID, "zuser_p4_requeue_3", "INBOUND_CUSTOMER", "TEXT", "z_p4_req_3b",
-        `Em nhắn lại SĐT ${phone3}`, "{}", "Trần Webhook Hết Bảo Vệ", null, null, null, null, null,
+        `Xác nhận chia sẻ SĐT`, "{}", "Trần Webhook Hết Bảo Vệ", null, phone3, null, null, null,
       ],
       CASTS.ingestWebhook,
     );
