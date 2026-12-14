@@ -2,15 +2,17 @@ import "server-only";
 
 import type { AccountOperationAuth } from "../admin/account-operation-auth.ts";
 import type { WorkerAccountState } from "../auth/direct-entry-v2.ts";
+import { generateInitialAccountPassword } from "../auth/initial-password.ts";
 import type { WorkerIdentityStatus } from "../direct-entry/worker-identity-contract.ts";
 import {
-  WORKER_INITIAL_PASSWORD,
   type WorkerErrorDetails,
   type WorkerPortalErrorCode,
   type WorkerProvisionBeginData,
   type WorkerProvisionFinalizeData,
 } from "./contract.ts";
 import type { WorkerPortalRepoOutcome, WorkerPortalRepository } from "./repository.ts";
+
+export { generateInitialAccountPassword };
 
 export type WorkerProvisionAuth = Pick<
   AccountOperationAuth,
@@ -28,6 +30,7 @@ export type WorkerProvisioningDeps = {
     AccountOperationAuth,
     "createAuthAccount" | "findAuthUserByLoginId" | "readAuthUserProvenance"
   >;
+  generateInitialPassword?: () => string;
 };
 
 export type ProvisionWorkerSuccess = {
@@ -64,6 +67,7 @@ export type ProvisionWorkerOutcome =
 async function resolveOrCreateProvisionAuthSubject(
   beginData: WorkerProvisionBeginData,
   auth: WorkerProvisioningDeps["auth"],
+  generateInitialPassword: () => string = generateInitialAccountPassword,
 ): Promise<
   | { ok: true; authSubject: string }
   | { ok: false; code: WorkerPortalErrorCode }
@@ -88,9 +92,10 @@ async function resolveOrCreateProvisionAuthSubject(
   }
 
   if (createdAuthSubject === null) {
+    const initialPassword = generateInitialPassword();
     const created = await auth.createAuthAccount({
       login_id: beginData.internal_login_code,
-      password: WORKER_INITIAL_PASSWORD,
+      password: initialPassword,
       intent_token: beginData.intent_token,
     });
 
@@ -180,6 +185,7 @@ async function runProvisionSaga(
     requireEntryLink: boolean;
   },
   auth: WorkerProvisioningDeps["auth"],
+  generateInitialPassword?: () => string,
 ): Promise<ProvisionWorkerOutcome> {
   const began = await params.begin();
   if (!began.ok) {
@@ -215,7 +221,11 @@ async function runProvisionSaga(
     };
   }
 
-  const authResult = await resolveOrCreateProvisionAuthSubject(beginData, auth);
+  const authResult = await resolveOrCreateProvisionAuthSubject(
+    beginData,
+    auth,
+    generateInitialPassword,
+  );
   if (!authResult.ok) {
     return { ok: false, code: authResult.code };
   }
@@ -259,9 +269,10 @@ async function runProvisionSaga(
  * - If the worker account already exists in `ACTIVE` state for the normalized CCCD,
  *   `provisionBegin` links this episode immediately (`mode === "ALREADY_ACTIVE"`) and
  *   returns without calling Supabase Auth Admin.
- * - Otherwise creates the opaque `nld_<32hex>` Auth user with `WORKER_INITIAL_PASSWORD`
- *   (with safe resume when Auth succeeded before an interrupted finalize) and finalizes
- *   in PostgreSQL. Never logs or returns `internal_login_code`, raw CCCD, or passwords.
+ * - Otherwise creates the opaque `nld_<32hex>` Auth user with a cryptographically
+ *   random per-account initial password (with safe resume when Auth succeeded before
+ *   an interrupted finalize) and finalizes in PostgreSQL. Never logs or returns
+ *   `internal_login_code`, raw CCCD, or passwords.
  */
 export async function provisionWorkerAccount(
   input: {
@@ -291,6 +302,7 @@ export async function provisionWorkerAccount(
       requireEntryLink: true,
     },
     deps.auth,
+    deps.generateInitialPassword,
   );
 }
 
@@ -326,5 +338,6 @@ export async function provisionWorkerProfileAccount(
       requireEntryLink: false,
     },
     deps.auth,
+    deps.generateInitialPassword,
   );
 }

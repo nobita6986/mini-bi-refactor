@@ -243,6 +243,20 @@ test("inspectBulletinAttachment rejects HTML, SVG, embedded script, MIME/ext mis
     inspectBulletinAttachment({ bytes: taintedPng, fileName: "tainted.png", declaredMimeType: "image/png" }),
     (err) => err instanceof BulletinValidationError && err.code === "BULLETIN_ATTACHMENT_INVALID",
   );
+
+  // SEC-11: PDF active-content tokens beyond first 1024 bytes (and hex-escaped PDF names) must be rejected
+  const pad = " ".repeat(2048);
+  for (const token of ["/JavaScript", "/JS", "/OpenAction", "/AA", "/Launch", "/SubmitForm", "/XFA", "/Java#53cript"]) {
+    const activePdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n${pad}\n2 0 obj << ${token} (app.alert(1)) >> endobj\n%%EOF`,
+      "latin1",
+    );
+    await assert.rejects(
+      inspectBulletinAttachment({ bytes: activePdf, fileName: "active.pdf", declaredMimeType: "application/pdf" }),
+      (err) => err instanceof BulletinValidationError && err.code === "BULLETIN_ATTACHMENT_INVALID",
+      `PDF active token ${token} must be rejected`,
+    );
+  }
 });
 
 test("createBulletinStorage supports cloudflare_r2 and vpsttt configs with zero re-encoding and 503 unavailability", async () => {

@@ -40,19 +40,37 @@ const SUPABASE_MANAGED_COOKIE_PATTERN =
 const CHUNK_INDEX_PATTERN = /^(?:0|[1-9]\d*)$/;
 const FLOW_SLOT_BASE_SUFFIX_PATTERN = /^-flow-[a-z0-9_-]{8,64}-code-verifier$/i;
 
+function isProductionCookieEnvironment(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+
+export function getHardenedAuthCookieOptions(): CookieOptions {
+  return {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isProductionCookieEnvironment(),
+  };
+}
+
 const EXPIRE_STALE_COOKIE_OPTIONS: CookieOptions = {
   path: "/",
   maxAge: 0,
+  httpOnly: true,
   sameSite: "lax",
 };
 
 function toHostOnlyCookieOptions(options: CookieOptions): CookieOptions {
-  if (!options || typeof options !== "object" || !Object.hasOwn(options, "domain")) {
-    return options;
-  }
-  const hostOnly = { ...options };
+  const hostOnly: CookieOptions =
+    options && typeof options === "object" ? { ...options } : {};
   delete hostOnly.domain;
-  return hostOnly;
+  return {
+    ...hostOnly,
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isProductionCookieEnvironment() ? true : hostOnly.secure === true,
+  };
 }
 
 export function resolveSupabaseStorageKey(

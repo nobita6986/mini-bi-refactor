@@ -566,6 +566,49 @@ test("Admin upload/delete attachment unit guards: multipart validation, forbidde
     deps,
   );
   assert.equal(delQueryRes.status, 200);
+
+  // SEC-15: Unauthorized uploader is rejected by getDetail preflight BEFORE reading multipart stream
+  let readerOpened = false;
+  const unreadStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("------b--\r\n"));
+      controller.close();
+    },
+  });
+  const origGetReader = unreadStream.getReader.bind(unreadStream);
+  unreadStream.getReader = (...args) => {
+    readerOpened = true;
+    return origGetReader(...args);
+  };
+  const { deps: unauthUploadDeps } = makeMockDeps({
+    storage,
+    repository: {
+      async getDetail() {
+        return { ok: false, code: "BULLETIN_FORBIDDEN" };
+      },
+    },
+  });
+  const unauthReq = new Request(`${ORIGIN}/api/admin/bulletins/${BULLETIN_ID}/attachments`, {
+    method: "POST",
+    headers: {
+      host: "bi2.hrpartner.vn",
+      origin: ORIGIN,
+      "idempotency-key": "up-sec15",
+      "content-type": "multipart/form-data; boundary=----b",
+    },
+    body: unreadStream,
+    duplex: "half",
+  });
+  const unauthUploadRes = await handleAdminBulletinAttachmentUpload(
+    unauthReq,
+    BULLETIN_ID,
+    "true",
+    unauthUploadDeps,
+  );
+  assert.equal(unauthUploadRes.status, 403);
+  assert.equal((await unauthUploadRes.json()).code, "BULLETIN_FORBIDDEN");
+  assert.equal(unauthReq.bodyUsed, false);
+  assert.equal(readerOpened, false);
 });
 
 // =============================================================================
@@ -1173,13 +1216,30 @@ test("E2E PGlite + createServiceBulletinRepository: ALL 15 handlers, RBAC, /cont
     assert.equal(content200.headers.get("content-type"), "image/png");
     assert.equal(content200.headers.get("content-length"), String(rawPng.byteLength));
     assert.equal(content200.headers.get("etag"), `"${rawPngSha}"`);
-    assert.equal(content200.headers.get("cache-control"), "private, max-age=86400");
+    assert.equal(content200.headers.get("cache-control"), "private, no-cache, must-revalidate");
+    assert.equal(content200.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(content200.headers.get("referrer-policy"), "no-referrer");
     assert.equal(content200.headers.get("x-content-type-options"), "nosniff");
     assert.equal(content200.headers.get("vary"), "Cookie");
     assert.match(content200.headers.get("content-disposition") ?? "", /^inline; filename="lich-nghi-tet\.png"/);
     const downloadedPng = Buffer.from(await content200.arrayBuffer());
     assert.equal(sha256Hex(downloadedPng), rawPngSha);
     assert.equal(Buffer.compare(downloadedPng, rawPng), 0);
+
+    // SEC-11: PDF attachments are served as attachment + CSP sandbox + Referrer-Policy + no-cache
+    const pdfContent200 = await handleBulletinAttachmentContent(
+      makeRequest(`/api/bulletins/${createdId}/attachments/${pdfAttId}/content`),
+      createdId,
+      pdfAttId,
+      "true",
+      employeeDeps,
+    );
+    assert.equal(pdfContent200.status, 200);
+    assert.equal(pdfContent200.headers.get("content-type"), "application/pdf");
+    assert.equal(pdfContent200.headers.get("cache-control"), "private, no-cache, must-revalidate");
+    assert.equal(pdfContent200.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(pdfContent200.headers.get("referrer-policy"), "no-referrer");
+    assert.match(pdfContent200.headers.get("content-disposition") ?? "", /^attachment; filename="quyet-dinh\.pdf"/);
 
     const content304 = await handleBulletinAttachmentContent(
       makeRequest(`/api/bulletins/${createdId}/attachments/${pngAttId}/content`, {
@@ -1192,7 +1252,9 @@ test("E2E PGlite + createServiceBulletinRepository: ALL 15 handlers, RBAC, /cont
     );
     assert.equal(content304.status, 304);
     assert.equal(content304.headers.get("etag"), `"${rawPngSha}"`);
-    assert.equal(content304.headers.get("cache-control"), "private, max-age=86400");
+    assert.equal(content304.headers.get("cache-control"), "private, no-cache, must-revalidate");
+    assert.equal(content304.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(content304.headers.get("referrer-policy"), "no-referrer");
     assert.equal(content304.headers.get("x-content-type-options"), "nosniff");
 
     // 8. Mark read + Mark all read

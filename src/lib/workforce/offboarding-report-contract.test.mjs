@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  OFFBOARDING_EXPORT_MAX_ROWS,
   OFFBOARDING_HIDE_REASON_MAX_LENGTH,
   newOffboardingHideIntentKey,
   parseOffboardingHideRequest,
@@ -315,4 +316,16 @@ test("offboarding hide request and result parsers enforce trimmed reason bounds,
   });
   assert.equal(parseOffboardingHideResult({ ...validResult, cccd: "001099000123" }), null);
   assert.equal(parseOffboardingHideResult({ ...validResult, reason: "leaked" }), null);
+});
+
+test("SEC-21: parseOffboardingReportExport enforces OFFBOARDING_EXPORT_MAX_ROWS (10_000) cap", () => {
+  assert.equal(OFFBOARDING_EXPORT_MAX_ROWS, 10_000);
+  const oversized = Array.from({ length: OFFBOARDING_EXPORT_MAX_ROWS + 1 }, () => baseItem);
+  assert.equal(
+    parseOffboardingReportExport({
+      authorization_date: "2026-10-24",
+      items: oversized,
+    }),
+    null,
+  );
 });

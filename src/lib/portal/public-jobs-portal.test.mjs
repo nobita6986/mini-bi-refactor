@@ -61,6 +61,7 @@ registerHooks({
 import {
   PUBLIC_JOB_HOST,
   PUBLIC_JOB_ORIGIN,
+  isDirectLoopbackProxyRequest,
   isIndexablePublicJobHost,
   isPublicJobHost,
   normalizePortalHost,
@@ -296,7 +297,8 @@ test("portalRoute isolates public production/preview hosts from internal staff h
   assert.equal(portalRoute("other.example.com", "/viec-lam", previewEnv), "deny");
 
   // Internal staff host blocks all public portal, public API, worker portal, and partner portal/activation paths
-  for (const host of ["bi.hrpartner.vn", "bi.hrpvietnam.vn", "bi.x-ai.click", "localhost:3000", null]) {
+  const internalHostOptions = { preview: previewEnv, biHosts: "bi.x-ai.click" };
+  for (const host of ["bi.hrpartner.vn", "bi.hrpvietnam.vn", "bi.x-ai.click", "localhost:3000"]) {
     for (const p of [
       "/portal",
       "/portal/viec-lam",
@@ -330,7 +332,7 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/api/auth/activate-partner",
       "/api/auth/activate-partner/",
     ]) {
-      assert.equal(portalRoute(host, p, previewEnv), "deny", `internal ${host} ${p}`);
+      assert.equal(portalRoute(host, p, internalHostOptions), "deny", `internal ${host} ${p}`);
     }
     for (const p of [
       "/",
@@ -344,9 +346,117 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/api/recruitment-posts",
       "/api/vendor-finance",
     ]) {
-      assert.equal(portalRoute(host, p, previewEnv), "staff", `internal ${host} ${p}`);
+      assert.equal(portalRoute(host, p, internalHostOptions), "staff", `internal ${host} ${p}`);
     }
   }
+
+  // SEC-18: trailing DNS dot normalization & fail-closed on empty/unknown host (and loopback in production)
+  assert.equal(resolvePortalHostRole("hrpartner.vn."), "public-jobs");
+  assert.equal(resolvePortalHostRole("x-ai.click.", { canonicalHost: "x-ai.click" }), "public-jobs");
+  assert.equal(portalRoute("x-ai.click.", "/dashboard", { canonicalHost: "x-ai.click" }), "deny");
+  assert.equal(portalRoute("hrpartner.vn.:443", "/admin", undefined), "deny");
+  assert.equal(resolvePortalHostRole("bi.hrpartner.vn."), "bi");
+  assert.equal(resolvePortalHostRole("bi.hrpvietnam.com"), "bi");
+  assert.equal(resolvePortalHostRole("bi.hrpvietnam.com."), "bi");
+  assert.equal(resolvePortalHostRole(null), "deny");
+  assert.equal(resolvePortalHostRole(""), "deny");
+  assert.equal(resolvePortalHostRole("."), "deny");
+  assert.equal(resolvePortalHostRole("unknown.attacker.invalid"), "deny");
+  assert.equal(resolvePortalHostRole("localhost:3000", { nodeEnv: "production" }), "deny");
+  assert.equal(resolvePortalHostRole("127.0.0.1:3000", { nodeEnv: "production" }), "deny");
+  assert.equal(
+    resolvePortalHostRole("127.0.0.1:3000", { nodeEnv: "production", allowLoopback: true }),
+    "bi",
+  );
+  assert.equal(
+    resolvePortalHostRole("unknown.attacker.invalid", { nodeEnv: "production", allowLoopback: true }),
+    "deny",
+  );
+  assert.equal(resolvePortalHostRole("localhost:3000", { nodeEnv: "development" }), "bi");
+  for (const deniedHost of [null, "", "unknown.attacker.invalid", "localhost:3000"]) {
+    assert.deepEqual(
+      resolvePortalProxyDecision({
+        host: deniedHost,
+        path: "/dashboard",
+        method: "GET",
+        preview: undefined,
+        nodeEnv: "production",
+      }),
+      { kind: "deny", status: 404, headers: { "Cache-Control": "no-store" } },
+      `prod fail-closed ${String(deniedHost)}`,
+    );
+  }
+  assert.deepEqual(
+    resolvePortalProxyDecision({
+      host: "127.0.0.1:3000",
+      path: "/login",
+      method: "GET",
+      preview: undefined,
+      nodeEnv: "production",
+      allowLoopback: true,
+    }),
+    { kind: "staff" },
+    "direct unproxied loopback healthcheck allowed in production",
+  );
+  // Next.js 16 base-server auto-populates x-forwarded-* for local loopback sockets
+  assert.equal(
+    isDirectLoopbackProxyRequest(
+      new Headers({
+        host: "127.0.0.1:3000",
+        "x-forwarded-for": "127.0.0.1",
+        "x-forwarded-proto": "http",
+        "x-forwarded-host": "127.0.0.1:3000",
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isDirectLoopbackProxyRequest(
+      new Headers({
+        host: "127.0.0.1:3000",
+        "x-forwarded-for": "::ffff:127.0.0.1",
+        "x-forwarded-proto": "http",
+        "x-forwarded-host": "127.0.0.1:3000",
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isDirectLoopbackProxyRequest(new Headers({ host: "[::1]:3000", "x-forwarded-for": "::1" })),
+    true,
+  );
+  assert.equal(
+    isDirectLoopbackProxyRequest(new Headers({ host: "127.0.0.1:3000" })),
+    true,
+  );
+  // Any external IP, proxy chain, HTTPS proto, mismatched forwarded host, or non-loopback Host fails closed
+  for (const deniedHeaders of [
+    { host: "127.0.0.1:3000", "x-forwarded-for": "203.0.113.5", "x-forwarded-proto": "http" },
+    { host: "127.0.0.1:3000", "x-forwarded-for": "127.0.0.1, 203.0.113.5", "x-forwarded-proto": "http" },
+    { host: "127.0.0.1:3000", "x-forwarded-for": "127.0.0.1", "x-forwarded-proto": "https" },
+    {
+      host: "127.0.0.1:3000",
+      "x-forwarded-for": "127.0.0.1",
+      "x-forwarded-proto": "http",
+      "x-forwarded-host": "evil.example",
+    },
+    {
+      host: "127.0.0.1:3000",
+      "x-forwarded-for": "127.0.0.1",
+      "x-forwarded-proto": "http",
+      "x-forwarded-host": "127.0.0.1:3000, evil.example",
+    },
+    { host: "evil.example", "x-forwarded-for": "127.0.0.1", "x-forwarded-proto": "http" },
+  ]) {
+    assert.equal(
+      isDirectLoopbackProxyRequest(new Headers(deniedHeaders)),
+      false,
+      `proxied loopback denied: ${JSON.stringify(deniedHeaders)}`,
+    );
+  }
+  const proxySrc = source("../../proxy.ts");
+  assert.match(proxySrc, /isDirectLoopbackProxyRequest\(request\.headers\)/);
+  assert.match(proxySrc, /allowLoopback/);
 });
 
 test("resolvePortalProxyDecision enforces no-store, noindex on non-prod, rewrites, and 404 denies", () => {

@@ -1264,3 +1264,76 @@ test("WP10-3: repository patchAdminConfig UPSERT_EMPLOYEE_PROFILE passes p_unit_
   assert.equal(detailSheet.getRow(3).getCell(6).value, "12/11/2026");
   assert.equal(detailSheet.getRow(4).getCell(6).value, "09/07/2026");
 });
+
+test("SEC-20: leave monthly report XLSX export neutralizes formula triggers and emits strict download headers", async () => {
+  const deps = {
+    resolveSession: mockActiveSession(),
+    repository: createNoopRepo({
+      async getMonthlyReport() {
+        return {
+          ok: true,
+          data: {
+            year_month: "2026-03",
+            leave_year: 2026,
+            month: 3,
+            as_of_date: "2026-03-31",
+            unit_kind_filter: "ALL",
+            total: 1,
+            limit: 500,
+            offset: 0,
+            rows: [
+              {
+                app_user_id: TARGET_APP,
+                account: {
+                  personnel_code: "=NV01",
+                  display_name: "  +Nguyễn Formula",
+                  login_id: "-login1",
+                },
+                org_department: {
+                  department_name: "@Phòng A",
+                },
+                routing: {
+                  team_name: "\tTeam B",
+                },
+                employment_status: "\rOFFICIAL",
+                attendance_dates: ["2026-03-02"],
+                leave_days: [
+                  { leave_date: "2026-03-10", session_code: "FULL", leave_type: "=CUSTOM", half_day_units: 2 },
+                ],
+                balance: {},
+              },
+            ],
+          },
+        };
+      },
+    }),
+  };
+
+  const res = await handleExportMonthlyLeaveReport(
+    new Request("https://bi.example.com/api/leave/reports/monthly/export?month=2026-03"),
+    "true",
+    deps,
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+
+  const imported = await import("exceljs");
+  const wb = new imported.default.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+
+  const sheet = wb.getWorksheet("Nghỉ phép 2026-03");
+  assert.equal(sheet.getRow(2).getCell(1).value, "'=NV01");
+  assert.equal(sheet.getRow(2).getCell(2).value, "'  +Nguyễn Formula");
+  assert.equal(sheet.getRow(2).getCell(3).value, "'-login1");
+  assert.equal(sheet.getRow(2).getCell(4).value, "'@Phòng A");
+  assert.equal(sheet.getRow(2).getCell(5).value, "'\tTeam B");
+  // Leading \r is neutralized with ' (XML 1.0 normalizes bare \r to \n on XLSX reload)
+  assert.equal(sheet.getRow(2).getCell(6).value, "'\nOFFICIAL");
+
+  const detailSheet = wb.getWorksheet("Chi tiết ngày công & nghỉ");
+  assert.equal(detailSheet.getRow(2).getCell(1).value, "'=NV01");
+  assert.equal(detailSheet.getRow(2).getCell(2).value, "'  +Nguyễn Formula");
+  assert.equal(detailSheet.getRow(2).getCell(9).value, "'=CUSTOM");
+});

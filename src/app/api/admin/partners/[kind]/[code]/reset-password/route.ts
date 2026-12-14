@@ -3,6 +3,7 @@ import "server-only";
 import {
   createAuthAccount,
   findAuthUserByLoginId,
+  invalidateAuthSessions,
   readAuthUserProvenance,
   resetAuthPassword,
 } from "@/lib/admin/account-operation-auth";
@@ -35,6 +36,7 @@ export async function POST(
           resetAuthPassword,
           readAuthUserProvenance,
           findAuthUserByLoginId,
+          invalidateAuthSessions,
         },
       },
     },

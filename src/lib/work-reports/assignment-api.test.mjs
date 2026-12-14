@@ -423,3 +423,40 @@ test("assignment creation allows omitted or null dates, validates legacy date sh
   }
   assert.equal(repoCalled, false);
 });
+
+test("SEC-26: assignment API rejects partner and worker actors with 403 while accepting explicit null portal fields", async () => {
+  let repoCalls = 0;
+  const repo = {
+    listOptions: async () => {
+      repoCalls += 1;
+      return { ok: true, data: { templates: [], teams: [], users: [] } };
+    },
+  };
+
+  for (const portalActor of [
+    { ...actor, partner_account: { partner_account_id: "11111111-1111-4111-8111-111111111111" }, worker_account: null },
+    { ...actor, partner_account: null, worker_account: { worker_account_id: "22222222-2222-4222-8222-222222222222" } },
+  ]) {
+    const res = await listWorkReportAssignmentOptions(
+      getRequest("/api/work-reports/assignments"),
+      "true",
+      { resolveSession: async () => ({ actor: { ok: true, actor: portalActor } }), repository: repo },
+    );
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+  }
+  assert.equal(repoCalls, 0);
+
+  const staffRes = await listWorkReportAssignmentOptions(
+    getRequest("/api/work-reports/assignments"),
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: true, actor: { ...actor, partner_account: null, worker_account: null } },
+      }),
+      repository: repo,
+    },
+  );
+  assert.equal(staffRes.status, 200);
+  assert.equal(repoCalls, 1);
+});

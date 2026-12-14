@@ -1,4 +1,5 @@
 import type ExcelJS from "exceljs";
+import { neutralizeSpreadsheetCell } from "../export/spreadsheet-security.ts";
 import type {
   ClassifiedVendorFinanceContractType,
   FinanceAccountingPeriod,
@@ -15,6 +16,8 @@ export const VENDOR_FINANCE_BULK_TEMPLATE_SHEET_NAME = "Nhap_Cong_No";
 export const VENDOR_FINANCE_BULK_REFERENCE_SHEET_NAME = "Danh_Muc_Tham_Chieu";
 export const MAX_BULK_IMPORT_XLSX_BYTES = 5 * 1024 * 1024;
 export const MAX_BULK_IMPORT_ROWS = 500;
+export const MAX_BULK_IMPORT_SCAN_COLUMNS = 64;
+const MAX_BULK_IMPORT_SCANNED_ROWS = 2_000;
 
 export type BulkImportDateOrder = "DMY" | "MDY";
 
@@ -142,7 +145,7 @@ export function normalizeVietnameseMatchKey(value: string): string {
 }
 
 function escapeExcelFormulaCell(value: string): string {
-  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return neutralizeSpreadsheetCell(value);
 }
 
 function stripLeadingApostropheEscape(value: string): string {
@@ -586,7 +589,7 @@ function detectHeaderRow(sheet: ExcelJS.Worksheet): {
   const maxScanRow = Math.min(sheet.rowCount || 20, 20);
   for (let r = 1; r <= maxScanRow; r += 1) {
     const row = sheet.getRow(r);
-    const maxCol = Math.min(Math.max(row.cellCount, 20), 25);
+    const maxCol = Math.min(Math.max(row.cellCount, 20), MAX_BULK_IMPORT_SCAN_COLUMNS);
     const detected: Partial<ColumnMap> = {};
     let score = 0;
 
@@ -655,7 +658,10 @@ function detectSheetDefaultMetadata(
 
   for (let r = 1; r < headerRowNumber; r += 1) {
     const row = sheet.getRow(r);
-    const maxScanCol = Math.max(partnerCol + 8, row.cellCount || 12);
+    const maxScanCol = Math.min(
+      Math.max(partnerCol + 8, row.cellCount || 12),
+      MAX_BULK_IMPORT_SCAN_COLUMNS,
+    );
     for (let c = 1; c <= maxScanCol; c += 1) {
       const info = parseExcelCellRawText(row.getCell(c));
       if (!info.rawText || info.formula) continue;
@@ -900,7 +906,7 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     row.getCell(11).numFmt = "dd/mm/yyyy";
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
 }
 
@@ -948,9 +954,18 @@ export async function parseVendorFinanceBulkWorkbook(
   let negativeTotal = BigInt(0);
   let netDelta = BigInt(0);
 
-  const lastRow = sheet.rowCount || headerRowNumber;
-  for (let r = headerRowNumber + 1; r <= lastRow; r += 1) {
-    const row = sheet.getRow(r);
+  let scannedDataRows = 0;
+  sheet.eachRow({ includeEmpty: false }, (row, r) => {
+    if (r <= headerRowNumber) {
+      return;
+    }
+    scannedDataRows += 1;
+    if (scannedDataRows > MAX_BULK_IMPORT_SCANNED_ROWS) {
+      throw new Error(
+        `Tệp Excel vượt quá tối đa ${MAX_BULK_IMPORT_ROWS} dòng dữ liệu cho một lô import.`,
+      );
+    }
+
     const partnerInfo = parseExcelCellRawText(row.getCell(columns.partnerCol));
     const partnerKindInfo = columns.partnerKindCol
       ? parseExcelCellRawText(row.getCell(columns.partnerKindCol))
@@ -991,7 +1006,7 @@ export async function parseVendorFinanceBulkWorkbook(
         detectedExcelTotalMinor = BigInt(amountCellInfo.result).toString();
         detectedExcelTotalRowNumber = r;
       }
-      continue;
+      return;
     }
 
     const rowIsBlank =
@@ -1006,7 +1021,7 @@ export async function parseVendorFinanceBulkWorkbook(
       !(periodInfo?.rawText ?? "");
 
     if (rowIsBlank) {
-      continue;
+      return;
     }
 
     if (parsedRows.length >= MAX_BULK_IMPORT_ROWS) {
@@ -1121,7 +1136,7 @@ export async function parseVendorFinanceBulkWorkbook(
       reason: reasonText || null,
       parse_errors: errors,
     });
-  }
+  });
 
   if (parsedRows.length === 0) {
     throw new Error("Không tìm thấy dòng dữ liệu nào bên dưới hàng tiêu đề.");

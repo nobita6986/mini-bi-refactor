@@ -905,7 +905,9 @@ export function ProjectHubListWorkspace({
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-muted md:justify-start justify-end font-mono tabular-nums">
                           <span>{item.active_team_count} tổ đội</span>
-                          <span>· {item.active_on_worker_count} NLĐ ON</span>
+                          {item.active_on_worker_count !== null ? (
+                            <span>· {item.active_on_worker_count} NLĐ ON</span>
+                          ) : null}
                           {item.published_brief_count > 0 ? (
                             <span>· {item.published_brief_count} tin</span>
                           ) : null}

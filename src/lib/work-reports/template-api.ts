@@ -41,7 +41,13 @@ function actorFromSession(session: DirectEntrySessionResult):
       session.actor.reason === "UNAUTHENTICATED" ? 401 : 403),
   };
   const actor = session.actor.actor;
-  if (!id(actor?.auth_subject) || !id(actor?.app_user_id)) {
+  if (
+    !actor ||
+    actor.partner_account != null ||
+    actor.worker_account != null ||
+    !id(actor.auth_subject) ||
+    !id(actor.app_user_id)
+  ) {
     return { ok: false, response: fail("ACTOR_NOT_AVAILABLE", 403) };
   }
   return { ok: true, actor: { auth_subject: actor.auth_subject, app_user_id: actor.app_user_id } };

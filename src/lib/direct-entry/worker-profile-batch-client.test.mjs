@@ -682,3 +682,47 @@ test("parseWorkerBatchPasteText ignores exported Nguồn Ads and Kênh Ads colum
   assert.equal(parsed.rows.length, 1);
   assert.equal(parsed.rows[0].displayName, "Trần Văn Đạt");
 });
+
+test("SEC-32: parseWorkerBatchXlsxBuffer handles sparse high-row-index sheets, aborts early at 100 rows, and caps scanned columns at 64", async () => {
+  const excel = (await import("exceljs")).default;
+
+  // 1) Sparse sheet with 1 row at row 50,000 + stray column at col 200 (beyond 64-col cap)
+  const sparseWb = new excel.Workbook();
+  const sparseSheet = sparseWb.addWorksheet("Direct Entry");
+  sparseSheet.getRow(1).getCell(1).value = "CMT/CCCD";
+  sparseSheet.getRow(1).getCell(2).value = "Họ và tên";
+  sparseSheet.getRow(1).getCell(3).value = "Dự án";
+  sparseSheet.getRow(1).getCell(4).value = "Ngày bắt đầu làm việc";
+  sparseSheet.getRow(1).getCell(200).value = "Stray Far Column";
+  const farRow = sparseSheet.getRow(50_000);
+  farRow.getCell(1).value = "001234567890";
+  farRow.getCell(2).value = "Nguyễn Sparse";
+  farRow.getCell(3).value = "Dự án Alpha";
+  farRow.getCell(4).value = "2026-12-06";
+  const sparseBuf = new Uint8Array(await sparseWb.xlsx.writeBuffer({ useSharedStrings: true }));
+
+  const parsedSparse = await parseWorkerBatchXlsxBuffer(sparseBuf, "sparse.xlsx");
+  assert.equal(parsedSparse.ok, true);
+  assert.equal(parsedSparse.rows.length, 1);
+  assert.equal(parsedSparse.rows[0].sourceRow, 50_000);
+  assert.equal(parsedSparse.rows[0].displayName, "Nguyễn Sparse");
+  // Column 200 was ignored by the 64-column scan cap
+  assert.equal(parsedSparse.unknownHeaders.includes("Stray Far Column"), false);
+
+  // 2) Early abort at > 100 data rows returns PARSE_ROW_LIMIT_EXCEEDED
+  const overWb = new excel.Workbook();
+  const overSheet = overWb.addWorksheet("Direct Entry");
+  overSheet.addRow(["CMT/CCCD", "Họ và tên", "Dự án", "Ngày bắt đầu làm việc"]);
+  for (let i = 0; i < 101; i += 1) {
+    overSheet.addRow([
+      `001234567${String(i).padStart(3, "0")}`,
+      `NLĐ ${i + 1}`,
+      "Dự án Alpha",
+      "2026-12-06",
+    ]);
+  }
+  const overBuf = new Uint8Array(await overWb.xlsx.writeBuffer({ useSharedStrings: true }));
+  const parsedOver = await parseWorkerBatchXlsxBuffer(overBuf, "over-limit.xlsx");
+  assert.equal(parsedOver.ok, false);
+  assert.equal(parsedOver.code, "PARSE_ROW_LIMIT_EXCEEDED");
+});

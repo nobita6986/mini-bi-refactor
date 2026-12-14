@@ -1055,13 +1055,24 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
     assert.equal(repoCalled, 0);
   }
 
-  // 2) Missing worker CCCD -> 401 AUTH_INVALID_CREDENTIALS (never leaks existence)
+  // 2) Missing worker CCCD -> runs consistent dummy signInWithPassword path (SEC-29) & returns 401 AUTH_INVALID_CREDENTIALS
   let seenNormalizedCccd = null;
+  const dummySignInEmails = [];
   const missingRes = await createAuthLoginResponse(
     request("/api/auth/login", { email: `  ${leadingZeroCccd}  `, password: "hrp12345", login_mode: "worker" }),
     {
       ...baseDependencies(),
       workerPortalEnabled: true,
+      createClient: async () => ({
+        auth: {
+          signInWithPassword: async ({ email }) => {
+            dummySignInEmails.push(email);
+            return { data: { user: null }, error: { status: 400 } };
+          },
+          getUser: async () => ({ data: { user: null }, error: null }),
+          signOut: async () => ({ error: null }),
+        },
+      }),
       repository: {
         loadByAuthSubject: async () => null,
         resolveWorkerLoginIdentifier: async (cccd) => {
@@ -1072,6 +1083,8 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
     },
   );
   assert.equal(seenNormalizedCccd, leadingZeroCccd);
+  assert.equal(dummySignInEmails.length, 1);
+  assert.match(dummySignInEmails[0], /^nld_0+@hrpartner\.vn$/);
   assert.equal(missingRes.status, 401);
   assert.deepEqual(await missingRes.json(), { ok: false, code: "AUTH_INVALID_CREDENTIALS" });
 
@@ -1472,4 +1485,69 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
   const sessionRouteSrc = readFileSync(new URL("../../app/api/auth/session/route.ts", import.meta.url), "utf8");
   assert.match(sessionRouteSrc, /resolvePortalHostRole/);
   assert.match(sessionRouteSrc, /hostScope/);
+});
+
+test("SEC-29: worker login runs dummy signInWithPassword on PROVISIONING and NOT_FOUND, propagates 429, and never logs in dummy account", async () => {
+  const cccd = "001095009999";
+
+  // PROVISIONING state hits dummy signInWithPassword and returns 401 even if signInWithPassword returned a user
+  let dummySignInCount = 0;
+  let dummySignOutCount = 0;
+  const provRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: cccd, password: "StrongPassword!1", login_mode: "worker" }),
+    {
+      ...baseDependencies(),
+      workerPortalEnabled: true,
+      createClient: async () => ({
+        auth: {
+          signInWithPassword: async ({ email }) => {
+            dummySignInCount += 1;
+            assert.match(email, /^nld_0+@hrpartner\.vn$/);
+            return { data: { user: { id: "unexpected-dummy" } }, error: null };
+          },
+          getUser: async () => ({ data: { user: null }, error: null }),
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            dummySignOutCount += 1;
+            return { error: null };
+          },
+        },
+      }),
+      repository: {
+        loadByAuthSubject: async () => null,
+        resolveWorkerLoginIdentifier: async () => ({
+          ok: true,
+          internal_login_code: "nld_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          account_state: "PROVISIONING",
+          enabled: false,
+        }),
+      },
+    },
+  );
+  assert.equal(provRes.status, 401);
+  assert.deepEqual(await provRes.json(), { ok: false, code: "AUTH_INVALID_CREDENTIALS" });
+  assert.equal(dummySignInCount, 1);
+  assert.equal(dummySignOutCount, 1);
+
+  // NOT_FOUND propagates 429 rate-limit response consistently with real accounts
+  const rateRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: cccd, password: "StrongPassword!1", login_mode: "worker" }),
+    {
+      ...baseDependencies(),
+      workerPortalEnabled: true,
+      createClient: async () => ({
+        auth: {
+          signInWithPassword: async () => ({ data: { user: null }, error: { status: 429 } }),
+          getUser: async () => ({ data: { user: null }, error: null }),
+          signOut: async () => ({ error: null }),
+        },
+      }),
+      repository: {
+        loadByAuthSubject: async () => null,
+        resolveWorkerLoginIdentifier: async () => ({ ok: false, reason: "NOT_FOUND" }),
+      },
+    },
+  );
+  assert.equal(rateRes.status, 429);
+  assert.deepEqual(await rateRes.json(), { ok: false, code: "AUTH_RATE_LIMITED" });
 });

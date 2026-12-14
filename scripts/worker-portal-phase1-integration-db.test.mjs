@@ -1024,7 +1024,40 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       workerPortalEnabled: true,
     };
 
-    const loginRes = await createAuthLoginResponse(
+    const { rows: [waPhotoRow] } = await setup.query(
+      "select auth_subject::text from public.direct_entry_app_users where app_user_id = $1::uuid",
+      [resPhotoProvision.data.app_user_id],
+    );
+    assert.ok(waPhotoRow?.auth_subject);
+    const workerAuthEntry =
+      [...authStore.values()].find(
+        (r) => r.email.startsWith("nld_") && r.id === waPhotoRow.auth_subject,
+      ) ?? null;
+    assert.ok(workerAuthEntry);
+
+    // SEC-08: Provisioning generates distinct strong random passwords (never static WORKER_INITIAL_PASSWORD)
+    assert.equal(typeof workerAuthEntry.password, "string");
+    assert.ok(workerAuthEntry.password.length >= 14);
+    assert.notEqual(workerAuthEntry.password, WORKER_INITIAL_PASSWORD);
+    assert.equal(
+      JSON.stringify(resPhotoProvision.data).includes(workerAuthEntry.password),
+      false,
+    );
+
+    const { rows: [waNoPhotoRowCheck] } = await setup.query(
+      "select auth_subject::text from public.direct_entry_app_users where app_user_id = $1::uuid",
+      [resNoPhotoProvision.data.app_user_id],
+    );
+    const workerNoPhotoAuthEntry =
+      [...authStore.values()].find(
+        (r) => r.email.startsWith("nld_") && r.id === waNoPhotoRowCheck?.auth_subject,
+      ) ?? null;
+    assert.ok(workerNoPhotoAuthEntry);
+    assert.notEqual(workerNoPhotoAuthEntry.password, WORKER_INITIAL_PASSWORD);
+    assert.notEqual(workerNoPhotoAuthEntry.password, workerAuthEntry.password);
+
+    // Old static weak password must be rejected with 401
+    const staticPwRes = await createAuthLoginResponse(
       new Request("https://app.example/api/auth/login", {
         method: "POST",
         headers: {
@@ -1040,6 +1073,24 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       }),
       loginDeps,
     );
+    assert.equal(staticPwRes.status, 401);
+
+    const loginRes = await createAuthLoginResponse(
+      new Request("https://app.example/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://app.example",
+          Host: "app.example",
+        },
+        body: JSON.stringify({
+          email: CCCD_PHOTO,
+          password: workerAuthEntry.password,
+          login_mode: "worker",
+        }),
+      }),
+      loginDeps,
+    );
     assert.equal(loginRes.status, 200);
     const loginJson = await loginRes.json();
     assert.equal(loginJson.ok, true);
@@ -1050,15 +1101,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       "/worker/profile",
     );
 
-    const { rows: [waPhotoRow] } = await setup.query(
-      "select auth_subject::text from public.direct_entry_app_users where app_user_id = $1::uuid",
-      [resPhotoProvision.data.app_user_id],
-    );
-    assert.ok(waPhotoRow?.auth_subject);
-
     // Cross-mode login mismatch fails closed (worker using HRP tab -> 403 AUTH_LOGIN_MODE_MISMATCH)
-    const workerAuthEntry = [...authStore.values()].find((r) => r.email.startsWith("nld_") && r.id === waPhotoRow.auth_subject) ?? null;
-    assert.ok(workerAuthEntry);
     const wrongModeRes = await createAuthLoginResponse(
       new Request("https://app.example/api/auth/login", {
         method: "POST",
@@ -1069,7 +1112,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         },
         body: JSON.stringify({
           email: workerAuthEntry.email,
-          password: WORKER_INITIAL_PASSWORD,
+          password: workerAuthEntry.password,
           login_mode: "hrp",
         }),
       }),
@@ -1155,7 +1198,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         },
         body: JSON.stringify({
           email: CCCD_PHOTO,
-          password: WORKER_INITIAL_PASSWORD,
+          password: workerAuthEntry.password,
           login_mode: "worker",
         }),
       }),

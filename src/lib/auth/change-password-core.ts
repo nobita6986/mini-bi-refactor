@@ -59,6 +59,9 @@ export type PasswordChangeClient = {
       data: { user: User | null };
       error: unknown;
     }>;
+    signOut?(options?: { scope?: "global" | "local" | "others" }): Promise<{
+      error: unknown;
+    }>;
   };
 };
 
@@ -342,6 +345,15 @@ export async function createChangePasswordResponse(
       return isCredentialRejection(updated.error)
         ? failure("AUTH_INVALID_CURRENT_PASSWORD", 401)
         : failure("AUTH_UNAVAILABLE", 503);
+    }
+
+    // 4b) SEC-19: Revoke all other active sessions after a successful password change.
+    if (typeof client.auth.signOut === "function") {
+      try {
+        await client.auth.signOut({ scope: "others" });
+      } catch {
+        // Best-effort revocation of peer sessions; never mask a succeeded password change.
+      }
     }
 
     // 5) Partner/Worker accounts must mark password changed in DB.

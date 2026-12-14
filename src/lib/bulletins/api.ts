@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
+import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -100,7 +101,10 @@ function assertNoQueryParams(url: URL): void {
   }
 }
 
-function buildInlineContentDisposition(rawFileName: string): string {
+function buildContentDisposition(
+  rawFileName: string,
+  disposition: "inline" | "attachment",
+): string {
   const cleanUtf8 = rawFileName.replace(/[\x00-\x1f\x7f"\\/;]/g, "_").trim() || "attachment";
   const asciiFallback =
     cleanUtf8
@@ -111,13 +115,13 @@ function buildInlineContentDisposition(rawFileName: string): string {
       .replace(/[^\x20-\x7e]/g, "_")
       .trim() || "attachment";
   if (asciiFallback === cleanUtf8) {
-    return `inline; filename="${asciiFallback}"`;
+    return `${disposition}; filename="${asciiFallback}"`;
   }
   const encoded = encodeURIComponent(cleanUtf8).replace(
     /[!'()*]/g,
     (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `inline; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 function errorResponseFromCaught(error: unknown): Response {
@@ -467,16 +471,19 @@ export async function handleBulletinAttachmentContent(
 
     const meta = metaOutcome.data;
     const etag = `"${meta.sha256}"`;
+    const commonHeaders = {
+      ETag: etag,
+      "Cache-Control": "private, no-cache, must-revalidate",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Referrer-Policy": "no-referrer",
+      Vary: "Cookie",
+    };
 
     if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
       return new Response(null, {
         status: 304,
-        headers: {
-          ETag: etag,
-          "Cache-Control": "private, max-age=86400",
-          "X-Content-Type-Options": "nosniff",
-          Vary: "Cookie",
-        },
+        headers: commonHeaders,
       });
     }
 
@@ -496,16 +503,18 @@ export async function handleBulletinAttachmentContent(
       return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
     }
 
+    const disposition =
+      meta.mime_type === "application/pdf" || meta.kind === "PDF"
+        ? "attachment"
+        : "inline";
+
     return new Response(Buffer.from(stored.bytes), {
       status: 200,
       headers: {
+        ...commonHeaders,
         "Content-Type": meta.mime_type,
         "Content-Length": String(stored.bytes.byteLength),
-        ETag: etag,
-        "Cache-Control": "private, max-age=86400",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": buildInlineContentDisposition(meta.file_name),
-        Vary: "Cookie",
+        "Content-Disposition": buildContentDisposition(meta.file_name, disposition),
       },
     });
   } catch {
@@ -874,34 +883,50 @@ export async function handleAdminBulletinAttachmentUpload(
   const actorOutcome = await resolveBulletinActor(dependencies);
   if (!actorOutcome.ok) return actorOutcome.response;
 
-  if (!dependencies.storage || !dependencies.storage.available()) {
-    return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
-  }
+  const normalizedBulletinId = bulletinId.toLowerCase();
 
   try {
+    // SEC-15: Verify manage authority and bulletin existence BEFORE reading multipart body or touching storage.
+    const preflight = await dependencies.repository.getDetail({
+      ...actorOutcome.actor,
+      bulletin_id: normalizedBulletinId,
+      allow_non_published: true,
+    });
+    if (!preflight.ok) {
+      return bulletinError(preflight.code);
+    }
+
+    if (!dependencies.storage || !dependencies.storage.available()) {
+      return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
+    }
+
     const idempotencyKey = validateIdempotencyKeyHeader(
       request.headers.get("idempotency-key"),
     );
 
-    const contentType =
-      request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    const rawContentType = request.headers.get("content-type") ?? "";
+    const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
     if (contentType !== "multipart/form-data") {
       return bulletinError("BULLETIN_ATTACHMENT_INVALID");
     }
 
-    const declaredLength = request.headers.get("content-length");
-    if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
-      if (
-        Number(declaredLength.trim()) >
-        BULLETIN_MAX_ATTACHMENT_BYTES + MULTIPART_OVERHEAD_BYTES
-      ) {
-        return bulletinError("BULLETIN_ATTACHMENT_TOO_LARGE");
-      }
+    const boundedBody = await readBoundedMultipartBody(
+      request,
+      BULLETIN_MAX_ATTACHMENT_BYTES + MULTIPART_OVERHEAD_BYTES,
+    );
+    if (!boundedBody.ok) {
+      return boundedBody.kind === "too-large"
+        ? bulletinError("BULLETIN_ATTACHMENT_TOO_LARGE")
+        : bulletinError("BULLETIN_ATTACHMENT_INVALID");
     }
 
     let formData: FormData;
     try {
-      formData = await request.formData();
+      formData = await new Request(request.url, {
+        method: "POST",
+        headers: { "content-type": rawContentType },
+        body: Buffer.from(boundedBody.bytes),
+      }).formData();
     } catch {
       return bulletinError("BULLETIN_ATTACHMENT_INVALID");
     }
@@ -971,18 +996,7 @@ export async function handleAdminBulletinAttachmentUpload(
       declaredMimeType: typeof fileBlob.type === "string" ? fileBlob.type : null,
     });
 
-    const normalizedBulletinId = bulletinId.toLowerCase();
     const title = explicitTitle ?? inspected.file_name;
-
-    // Verify manage authority and bulletin existence before writing bytes to object storage.
-    const preflight = await dependencies.repository.getDetail({
-      ...actorOutcome.actor,
-      bulletin_id: normalizedBulletinId,
-      allow_non_published: true,
-    });
-    if (!preflight.ok) {
-      return bulletinError(preflight.code);
-    }
 
     const attachmentId = randomUUID();
     const storageKey = dependencies.storage.buildObjectKey(

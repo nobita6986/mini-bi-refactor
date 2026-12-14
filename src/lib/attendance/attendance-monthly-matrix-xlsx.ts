@@ -1,4 +1,8 @@
 import {
+  neutralizeSpreadsheetCell,
+  SPREADSHEET_FORMULA_TRIGGER_RE,
+} from "../export/spreadsheet-security.ts";
+import {
   resolveAttendanceEmployeeDisplayIdentity,
 } from "./attendance-report-contract.ts";
 import {
@@ -24,11 +28,10 @@ import {
 
 function sanitizeSpreadsheetText(value: string | null | undefined): string {
   if (!value) return "";
-  const trimmed = value.trim();
-  if (/^[=+\-@\t\r]/.test(trimmed)) {
-    return `'${trimmed}`;
+  if (SPREADSHEET_FORMULA_TRIGGER_RE.test(value)) {
+    return neutralizeSpreadsheetCell(value);
   }
-  return trimmed;
+  return neutralizeSpreadsheetCell(value.trim());
 }
 
 export function formatMatrixLeaveSummary(
@@ -288,11 +291,12 @@ export async function buildAttendanceMonthlyMatrixXlsx(
     for (const pol of collectedMonthPolicies) {
       const s = pol.slots[idx];
       if (s) {
-        distinctTitles.add(`${s.slot_label || `Time ${idx + 1}`} (${s.target_time})`);
+        const safeSlotLabel = sanitizeSpreadsheetText(s.slot_label) || `Time ${idx + 1}`;
+        distinctTitles.add(`${safeSlotLabel} (${sanitizeSpreadsheetText(s.target_time)})`);
       }
     }
     if (distinctTitles.size === 1) {
-      return [...distinctTitles][0]!;
+      return sanitizeSpreadsheetText([...distinctTitles][0]!);
     }
     return `Mốc ${idx + 1}`;
   });
@@ -422,8 +426,11 @@ export async function buildAttendanceMonthlyMatrixXlsx(
     const slotConfigCells = Array.from({ length: detailSlotCount }, (_, idx) => {
       const s = pol.slots[idx];
       if (!s) return "—";
-      const labelPrefix = s.slot_label ? `${s.slot_label}: ` : "";
-      return `${labelPrefix}${s.target_time} (-${s.grace_before_minutes}p / +${s.grace_after_minutes}p)`;
+      const safeSlotLabel = s.slot_label ? sanitizeSpreadsheetText(s.slot_label) : "";
+      const labelPrefix = safeSlotLabel ? `${safeSlotLabel}: ` : "";
+      return sanitizeSpreadsheetText(
+        `${labelPrefix}${s.target_time} (-${s.grace_before_minutes}p / +${s.grace_after_minutes}p)`,
+      );
     });
     legendSheet.addRow([
       sanitizeSpreadsheetText(pol.profile_name || DEFAULT_ATTENDANCE_SLOT_POLICY_PROFILE_NAME),
@@ -442,7 +449,7 @@ export async function buildAttendanceMonthlyMatrixXlsx(
     legendSheet.getColumn(col).width = col === 3 ? 65 : 26;
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }
 

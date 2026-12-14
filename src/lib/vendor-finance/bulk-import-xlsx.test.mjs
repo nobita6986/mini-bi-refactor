@@ -240,3 +240,71 @@ test("parseVendorFinanceBulkWorkbook rejects formulas in data rows, fractional/z
   assert.equal(matched[2].period_match_status, "missing");
   assert.equal(matched[2].ready_for_server_preview, false);
 });
+
+test("SEC-20 & SEC-32: bulk-import escapes leading-whitespace formulas and parses sparse high-row-index workbooks without scanning empty rows", async () => {
+  const tplBytes = await buildVendorFinanceBulkTemplateXlsx({
+    default_project_name: "  +SUM(A1)",
+    projects: [{ project_id: "\tPRJ_TAB", display_name: "  @Dự án", active: true }],
+  });
+  const tplWb = new ExcelJS.Workbook();
+  await tplWb.xlsx.load(tplBytes);
+  assert.equal(tplWb.getWorksheet("Nhap_Cong_No").getCell("C2").value, "'  +SUM(A1)");
+  assert.equal(tplWb.getWorksheet("Danh_Muc_Tham_Chieu").getCell("D2").value, "'\tPRJ_TAB");
+  assert.equal(tplWb.getWorksheet("Danh_Muc_Tham_Chieu").getCell("E2").value, "'  @Dự án");
+
+  // Sparse workbook with a valid data row at row 50,000 must parse fast via eachRow({ includeEmpty: false })
+  const sparseWb = new ExcelJS.Workbook();
+  const sheet = sparseWb.addWorksheet("Import");
+  sheet.getRow(1).values = [
+    null,
+    "VD",
+    "Loại hợp đồng",
+    "Loại bút toán",
+    "Số tiền",
+    "Ngày hạch toán",
+    "Lý do",
+  ];
+  sheet.getRow(50_000).values = [
+    null,
+    "Đặng Anh Tuấn",
+    "Thời vụ",
+    "Ghi nhận phát sinh công nợ",
+    100000,
+    "2026-12-11",
+    "Sparse row",
+  ];
+  const sparseBuf = await sparseWb.xlsx.writeBuffer();
+  const parsedSparse = await parseVendorFinanceBulkWorkbook(sparseBuf);
+  assert.equal(parsedSparse.rows.length, 1);
+  assert.equal(parsedSparse.rows[0].excel_row_number, 50_000);
+  assert.equal(parsedSparse.rows[0].amount_minor, "100000");
+
+  // Exceeding 500 rows aborts early
+  const overWb = new ExcelJS.Workbook();
+  const overSheet = overWb.addWorksheet("Import");
+  overSheet.getRow(1).values = [
+    null,
+    "VD",
+    "Loại hợp đồng",
+    "Loại bút toán",
+    "Số tiền",
+    "Ngày hạch toán",
+    "Lý do",
+  ];
+  for (let i = 0; i < 501; i += 1) {
+    overSheet.getRow(2 + i).values = [
+      null,
+      "Đặng Anh Tuấn",
+      "Thời vụ",
+      "Ghi nhận phát sinh công nợ",
+      1000,
+      "2026-12-11",
+      `Row ${i + 1}`,
+    ];
+  }
+  const overBuf = await overWb.xlsx.writeBuffer();
+  await assert.rejects(
+    () => parseVendorFinanceBulkWorkbook(overBuf),
+    /vượt quá tối đa 500 dòng/,
+  );
+});

@@ -1,7 +1,9 @@
 export const PUBLIC_JOB_HOST = "hrpartner.vn";
 export const PUBLIC_JOB_ORIGIN = "https://" + PUBLIC_JOB_HOST;
 
-const BUILTIN_BI_HOSTS = new Set(["bi.hrpartner.vn", "bi.hrpvietnam.vn"]);
+const BUILTIN_BI_HOSTS = new Set(["bi.hrpartner.vn", "bi.hrpvietnam.vn", "bi.hrpvietnam.com"]);
+const DEV_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const DIRECT_LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const SEGMENT = "[a-zA-Z0-9-]{1,120}";
 
 const publicVanityPage = new RegExp(`^/viec-lam(?:/${SEGMENT})?/?$`);
@@ -32,13 +34,15 @@ const partnerReadApis =
   /^\/api\/partner\/(?:recruitment\/summary|workers|finance(?:\/(?:transactions|monthly))?)\/?$/;
 const partnerProfileApi = /^\/api\/partner\/profile\/?$/;
 
-export type PortalHostRole = "public-jobs" | "legacy-redirect" | "bi";
+export type PortalHostRole = "public-jobs" | "legacy-redirect" | "bi" | "deny";
 
 export type PortalHostOptions = {
   canonicalHost?: string;
   preview?: string;
   redirectHosts?: string;
   biHosts?: string;
+  nodeEnv?: string;
+  allowLoopback?: boolean;
 };
 
 export type PortalRouteOptions = PortalHostOptions & {
@@ -68,7 +72,8 @@ export function normalizePortalHost(raw: string | null | undefined): string | nu
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/\/.*$/, "")
-    .replace(/:\d+$/, "");
+    .replace(/:\d+$/, "")
+    .replace(/\.+$/, "");
   return normalized || null;
 }
 
@@ -96,12 +101,41 @@ export function resolvePublicPortalUrl(
   return `${resolveCanonicalPublicJobOrigin(options?.canonicalHost)}${normalizedPath}`;
 }
 
+export function isDirectLoopbackProxyRequest(headers: Pick<Headers, "get">): boolean {
+  const host = normalizePortalHost(headers.get("host"));
+  if (!host || !DEV_LOOPBACK_HOSTS.has(host)) {
+    return false;
+  }
+
+  const forwardedFor = headers.get("x-forwarded-for")?.trim().toLowerCase() ?? "";
+  if (forwardedFor !== "" && !DIRECT_LOOPBACK_IPS.has(forwardedFor)) {
+    return false;
+  }
+
+  const forwardedProto = headers.get("x-forwarded-proto")?.trim().toLowerCase() ?? "";
+  if (forwardedProto !== "" && forwardedProto !== "http") {
+    return false;
+  }
+
+  const forwardedHostRaw = headers.get("x-forwarded-host")?.trim() ?? "";
+  if (forwardedHostRaw !== "") {
+    if (forwardedHostRaw.includes(",")) return false;
+    const normalizedForwardedHost = normalizePortalHost(forwardedHostRaw);
+    if (!normalizedForwardedHost || normalizedForwardedHost !== host) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function resolvePortalHostRole(
   host: string | null | undefined,
   options?: PortalHostOptions,
 ): PortalHostRole {
+  const isProduction = (options?.nodeEnv ?? process.env.NODE_ENV) === "production";
   const hostname = normalizePortalHost(host);
-  if (!hostname) return "bi";
+  if (!hostname) return "deny";
 
   if (
     BUILTIN_BI_HOSTS.has(hostname) ||
@@ -125,7 +159,11 @@ export function resolvePortalHostRole(
     return "public-jobs";
   }
 
-  return "bi";
+  if ((!isProduction || options?.allowLoopback === true) && DEV_LOOPBACK_HOSTS.has(hostname)) {
+    return "bi";
+  }
+
+  return "deny";
 }
 
 export function isPublicJobHost(host: string | null | undefined, preview?: string): boolean {
@@ -156,6 +194,9 @@ export function portalRoute(
       : { preview: previewOrOptions, workerPortalEnabled };
 
   const role = resolvePortalHostRole(host, options);
+  if (role === "deny") {
+    return "deny";
+  }
   if (role === "bi") {
     return /^\/(?:portal|viec-lam|api\/public\/jobs|api\/public\/project-photos|worker|api\/worker|partner|api\/partner|activate|api\/auth\/activate-partner)(?:\/|$)/.test(
       path,
@@ -234,6 +275,8 @@ export function resolvePortalProxyDecision(input: {
   canonicalHost?: string;
   redirectHosts?: string;
   biHosts?: string;
+  nodeEnv?: string;
+  allowLoopback?: boolean;
   noIndex?: boolean;
   workerPortalEnabled?: boolean;
   partnerPortalEnabled?: boolean;
@@ -244,6 +287,8 @@ export function resolvePortalProxyDecision(input: {
     preview: input.preview,
     redirectHosts: input.redirectHosts,
     biHosts: input.biHosts,
+    nodeEnv: input.nodeEnv,
+    allowLoopback: input.allowLoopback,
     workerPortalEnabled: input.workerPortalEnabled,
     partnerPortalEnabled: input.partnerPortalEnabled,
   });

@@ -1249,25 +1249,17 @@ describe("PR #107 Mobile & Satellite Backward Compatibility Fixes (#343, PG18)",
 
     let expectedVersion = Number(lookupMasked.profile.version);
 
-    // All legacy mobile masked / blank / stub phone values MUST keep realPhone untouched and keep summary masked
-    const legacyMaskedPayloads = [
+    // SEC-01: Out-of-scope caller sending exact masked phone, blank, or null on a no-op / fill-only
+    // intake update MUST keep realPhone untouched, keep summary masked, and NEVER return national_id.
+    const safePreservedPhonePayloads = [
       "03****2856",
-      "039***856",
-      "***2856",
-      "****",
       "",
       "   ",
       null,
-      "2856",
-      "856",
-      "039",
-      "0395",
-      "032856",
     ];
 
-    for (let i = 0; i < legacyMaskedPayloads.length; i += 1) {
-      const incomingPhone = legacyMaskedPayloads[i];
-      const nextAddr = `Địa chỉ cập nhật lần ${i + 1}`;
+    for (let i = 0; i < safePreservedPhonePayloads.length; i += 1) {
+      const incomingPhone = safePreservedPhonePayloads[i];
       const res = await serviceRpc(
         "worker_identity_update_profile_intake",
         [
@@ -1275,15 +1267,16 @@ describe("PR #107 Mobile & Satellite Backward Compatibility Fixes (#343, PG18)",
           PM_B.app,
           workerId,
           expectedVersion,
-          JSON.stringify({ address: nextAddr, phone: incomingPhone }),
+          JSON.stringify({ display_name: "Vũ Bảo Vệ SĐT #065", phone: incomingPhone }),
           nextKey(`legacy_mask_${i}`),
         ],
         ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
       );
       expectedVersion = Number(res.version);
-      assert.deepEqual(res.changed_fields, ["address"], `case ${i} (${JSON.stringify(incomingPhone)}) must not mark phone changed`);
+      assert.deepEqual(res.changed_fields, [], `case ${i} (${JSON.stringify(incomingPhone)}) must not mark phone changed`);
       assert.equal(res.profile.phone, "03****2856", `case ${i} summary must stay masked`);
       assert.equal(res.profile.phone_masked, true, `case ${i} phone_masked must remain true`);
+      assert.equal(res.profile.national_id, null, `case ${i} out-of-scope intake update must strip national_id`);
 
       const {
         rows: [dbRow],
@@ -1291,11 +1284,24 @@ describe("PR #107 Mobile & Satellite Backward Compatibility Fixes (#343, PG18)",
         workerId,
       ]);
       assert.equal(dbRow.phone, realPhone, `case ${i} (${JSON.stringify(incomingPhone)}) must preserve real DB phone`);
-      assert.equal(dbRow.address, nextAddr);
+      assert.equal(dbRow.address, "Bắc Ninh");
     }
 
-    // Non-masked invalid garbage or unrelated short digits MUST still fail closed with 22023 WORKER_PHONE_INVALID
-    for (const invalidPhone of ["abc12345", "0912abc345", "55555"]) {
+    // SEC-01: Mismatched '*' placeholders, 1-7 digit phone prefix/suffix stubs, and non-numeric strings
+    // MUST ALL fail closed uniformly with 22023 WORKER_PHONE_INVALID (zero phone prefix oracle).
+    for (const invalidPhone of [
+      "039***856",
+      "***2856",
+      "****",
+      "2856",
+      "856",
+      "039",
+      "0395",
+      "032856",
+      "abc12345",
+      "0912abc345",
+      "55555",
+    ]) {
       await expectRpcError(
         "worker_identity_update_profile_intake",
         [
@@ -1312,12 +1318,30 @@ describe("PR #107 Mobile & Satellite Backward Compatibility Fixes (#343, PG18)",
       );
     }
 
-    // Supplying a valid new full phone (>= 8 digits, no '*') updates DB phone cleanly
+    // SEC-01: Out-of-scope PM_B cannot overwrite populated demographic fields or populated phone
+    for (const forbiddenPatch of [{ address: "Địa chỉ ghi đè" }, { phone: "0988777666" }]) {
+      await expectRpcError(
+        "worker_identity_update_profile_intake",
+        [
+          PM_B.auth,
+          PM_B.app,
+          workerId,
+          expectedVersion,
+          JSON.stringify(forbiddenPatch),
+          nextKey("out_of_scope_overwrite"),
+        ],
+        ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+        "42501",
+        /WORKER_PROFILE_ACCESS_DENIED/,
+      );
+    }
+
+    // In-scope PM_A supplying a valid new full phone (>= 8 digits, no '*') updates DB phone cleanly
     const updatedPhoneRes = await serviceRpc(
       "worker_identity_update_profile_intake",
       [
-        PM_B.auth,
-        PM_B.app,
+        PM_A.auth,
+        PM_A.app,
         workerId,
         expectedVersion,
         JSON.stringify({ phone: "0988777666" }),

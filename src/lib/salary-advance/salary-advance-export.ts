@@ -1,3 +1,7 @@
+import {
+  neutralizeSpreadsheetCell,
+  SPREADSHEET_FORMULA_TRIGGER_RE,
+} from "../export/spreadsheet-security.ts";
 import type { SalaryAdvanceRequestSummary } from "./salary-advance-contract.ts";
 import {
   formatDateTimeVi,
@@ -61,7 +65,10 @@ export type SalaryAdvanceExportRow = Record<
 
 function safeCellString(value: string | null | undefined): string {
   if (typeof value !== "string") return "";
-  return value.trim();
+  if (SPREADSHEET_FORMULA_TRIGGER_RE.test(value)) {
+    return neutralizeSpreadsheetCell(value);
+  }
+  return neutralizeSpreadsheetCell(value.trim());
 }
 
 export function projectSalaryAdvanceExportRow(
@@ -85,40 +92,44 @@ export function projectSalaryAdvanceExportRow(
     worker_employee_code: safeCellString(item.worker_employee_code),
     worker_display_name: safeCellString(item.worker_display_name),
     requested_amount_vnd: safeCellString(String(item.requested_amount_vnd ?? "")),
-    payment_method_label: getPaymentMethodMeta(item.payment_method).label,
+    payment_method_label: safeCellString(getPaymentMethodMeta(item.payment_method).label),
     bank_institution_name: safeCellString(destination?.institution_name),
     bank_account_number: safeCellString(destination?.account_number),
     bank_account_holder_name: safeCellString(destination?.account_holder_name),
-    request_state_label: getRequestStateMeta(item.request_state).label,
-    evidence_review_state_label: getEvidenceReviewStateMeta(
-      item.evidence_review_state,
-    ).label,
+    request_state_label: safeCellString(getRequestStateMeta(item.request_state).label),
+    evidence_review_state_label: safeCellString(
+      getEvidenceReviewStateMeta(item.evidence_review_state).label,
+    ),
     initial_content: safeCellString(item.initial_content),
-    created_by_display_name: resolveSalaryAdvanceActorDisplayName(
-      item.created_by_display_name,
+    created_by_display_name: safeCellString(
+      resolveSalaryAdvanceActorDisplayName(item.created_by_display_name),
     ),
     created_at_formatted: item.created_at
-      ? formatDateTimeVi(item.created_at)
+      ? safeCellString(formatDateTimeVi(item.created_at))
       : "",
     project_accountant_display_name: item.current_project_accountant
-      ? resolveSalaryAdvanceActorDisplayName(
-          item.current_project_accountant.display_name,
+      ? safeCellString(
+          resolveSalaryAdvanceActorDisplayName(
+            item.current_project_accountant.display_name,
+          ),
         )
       : "",
     decided_by_display_name: item.decided_by_display_name
-      ? resolveSalaryAdvanceActorDisplayName(item.decided_by_display_name)
+      ? safeCellString(resolveSalaryAdvanceActorDisplayName(item.decided_by_display_name))
       : "",
     decided_at_formatted: item.decided_at
-      ? formatDateTimeVi(item.decided_at)
+      ? safeCellString(formatDateTimeVi(item.decided_at))
       : "",
     decision_note: safeCellString(decisionNote),
     reviewed_by_display_name: item.current_evidence?.reviewed_by_display_name
-      ? resolveSalaryAdvanceActorDisplayName(
-          item.current_evidence.reviewed_by_display_name,
+      ? safeCellString(
+          resolveSalaryAdvanceActorDisplayName(
+            item.current_evidence.reviewed_by_display_name,
+          ),
         )
       : "",
     reviewed_at_formatted: item.current_evidence?.reviewed_at
-      ? formatDateTimeVi(item.current_evidence.reviewed_at)
+      ? safeCellString(formatDateTimeVi(item.current_evidence.reviewed_at))
       : "",
     review_note: safeCellString(item.current_evidence?.review_note),
   };
@@ -159,7 +170,7 @@ export async function buildSalaryAdvanceExportXlsx(
     }
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }
 

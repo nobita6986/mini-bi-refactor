@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
+import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
@@ -230,15 +231,18 @@ async function serveStoredPhoto(input: {
   meta: { storage_key: string; mime_type: string; sha256: string };
   storage: ProjectMediaStorage | undefined;
   cacheControl: string;
+  extraHeaders?: Record<string, string>;
   onNotFound: () => Response;
   onUnavailable: () => Response;
 }): Promise<Response> {
   const etag = `"${input.meta.sha256}"`;
-  const commonHeaders = {
+  const commonHeaders: Record<string, string> = {
     ETag: etag,
     "Cache-Control": input.cacheControl,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Referrer-Policy": "no-referrer",
+    ...(input.extraHeaders ?? {}),
   };
 
   if (matchesIfNoneMatch(input.request.headers.get("if-none-match"), etag)) {
@@ -431,29 +435,46 @@ export async function handleUploadMediaPhotos(
   const actor = await resolveProjectHubActor(dependencies);
   if (!actor.ok) return actor.response;
 
+  // SEC-15: Verify media management authority BEFORE reading request body, sharp decoding, or R2 writes.
+  let authzOutcome;
+  try {
+    authzOutcome = await dependencies.repository.assertManageMedia({
+      ...actor.actor,
+      project_id: pid.value,
+    });
+  } catch {
+    return projectMediaError("PROJECT_UNAVAILABLE");
+  }
+  if (!authzOutcome.ok) {
+    return projectMediaError(authzOutcome.code);
+  }
+
   if (!dependencies.storage || !dependencies.storage.available()) {
     return projectMediaError("PROJECT_MEDIA_STORAGE_UNAVAILABLE");
   }
 
-  const contentType =
-    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const rawContentType = request.headers.get("content-type") ?? "";
+  const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
   if (contentType !== "multipart/form-data") {
     return projectMediaError("CONTENT_TYPE_INVALID");
   }
 
-  const declaredLength = request.headers.get("content-length");
-  if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
-    const maxBodyBytes =
-      PROJECT_MEDIA_MAX_FILE_BYTES * PROJECT_MEDIA_MAX_FILES_PER_UPLOAD +
-      MULTIPART_OVERHEAD_BYTES;
-    if (Number(declaredLength.trim()) > maxBodyBytes) {
-      return projectMediaError("PROJECT_MEDIA_FILE_INVALID");
-    }
+  const maxBodyBytes =
+    PROJECT_MEDIA_MAX_FILE_BYTES * PROJECT_MEDIA_MAX_FILES_PER_UPLOAD +
+    MULTIPART_OVERHEAD_BYTES;
+  const boundedBody = await readBoundedMultipartBody(request, maxBodyBytes);
+  if (!boundedBody.ok) {
+    return projectMediaError("PROJECT_MEDIA_FILE_INVALID");
   }
 
   let formData: FormData;
   try {
-    formData = await request.formData();
+    const multipartRequest = new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": rawContentType },
+      body: Buffer.from(boundedBody.bytes),
+    });
+    formData = await multipartRequest.formData();
   } catch {
     return projectMediaError("PROJECT_MEDIA_FILE_INVALID");
   }
@@ -510,7 +531,7 @@ export async function handleUploadMediaPhotos(
 
   let newAlbumIsPublic: boolean | null = null;
   if (newAlbumTitle !== null) {
-    newAlbumIsPublic = parseFormBoolean(newAlbumPublicField.value, true);
+    newAlbumIsPublic = parseFormBoolean(newAlbumPublicField.value, false);
     if (newAlbumIsPublic === null) return projectMediaError("PROJECT_INPUT_INVALID");
   } else if (
     newAlbumPublicField.value !== null &&
@@ -664,7 +685,11 @@ export async function handleGetInternalMediaPhoto(
     request,
     meta: metaOutcome.data,
     storage: dependencies.storage,
-    cacheControl: "private, max-age=3600, must-revalidate",
+    cacheControl: "private, no-cache, must-revalidate",
+    extraHeaders: {
+      Vary: "Cookie",
+      "Referrer-Policy": "no-referrer",
+    },
     onNotFound: () => projectMediaError("PROJECT_MEDIA_PHOTO_NOT_FOUND"),
     onUnavailable: () => projectMediaError("PROJECT_MEDIA_STORAGE_UNAVAILABLE"),
   });
@@ -781,7 +806,7 @@ export async function handleGetPublicProjectPhoto(
     request,
     meta: metaOutcome.data,
     storage: dependencies.storage,
-    cacheControl: "public, max-age=300, stale-while-revalidate=60",
+    cacheControl: "public, max-age=0, s-maxage=0, must-revalidate",
     onNotFound: () => publicJsonError("NOT_FOUND", 404),
     onUnavailable: () => publicJsonError("PUBLIC_JOBS_UNAVAILABLE", 503),
   });

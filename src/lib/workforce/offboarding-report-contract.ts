@@ -1,4 +1,5 @@
 export const OFFBOARDING_HIDE_REASON_MAX_LENGTH = 500;
+export const OFFBOARDING_EXPORT_MAX_ROWS = 10_000;
 
 export type OffboardingReportItem = {
   employee_code: string;
@@ -247,7 +248,8 @@ export function parseOffboardingReportExport(body: unknown): OffboardingReportEx
   if (
     typeof d.authorization_date !== "string" ||
     !DATE.test(d.authorization_date) ||
-    !Array.isArray(d.items)
+    !Array.isArray(d.items) ||
+    d.items.length > OFFBOARDING_EXPORT_MAX_ROWS
   ) {
     return null;
   }

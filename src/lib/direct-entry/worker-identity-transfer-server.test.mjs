@@ -152,6 +152,7 @@ test("runWorkerIdentityTransferCron posts PII-safe webhook payload with Idempote
     `${item1.event_key}:${item1.recipient_app_user_id}`,
   );
   assert.equal(fetchCalls[0].init.headers["x-api-key"], "internal-webhook-secret");
+  assert.equal(fetchCalls[0].init.redirect, "error");
   assert.ok(fetchCalls[0].init.signal instanceof AbortSignal);
 
   const sentBody = JSON.parse(fetchCalls[0].init.body);
@@ -567,4 +568,50 @@ test("P1 #066: TEMPORARY_LOAN notifications include explicit legacy-mobile warni
     body.items[2].action_summary.includes(TEMPORARY_LOAN_LEGACY_MOBILE_WARNING),
     false,
   );
+});
+
+test("SEC-31: transfer webhook enforces https in production, rejects embedded credentials, and sets redirect:error", async () => {
+  const noopRpc = async () => ({ data: {}, error: null });
+
+  await assert.rejects(
+    runWorkerIdentityTransferCron({
+      env: {
+        NODE_ENV: "production",
+        HRP_TRANSFER_NOTIFY_WEBHOOK_URL: "http://hrp.example/api/webhook/transfer-notify",
+      },
+      rpc: noopRpc,
+    }),
+    /WEBHOOK_URL_INVALID/,
+  );
+
+  await assert.rejects(
+    runWorkerIdentityTransferCron({
+      env: {
+        NODE_ENV: "development",
+        HRP_TRANSFER_NOTIFY_WEBHOOK_URL: "https://user:pass@hrp.example/api/webhook/transfer-notify",
+      },
+      rpc: noopRpc,
+    }),
+    /WEBHOOK_URL_INVALID/,
+  );
+
+  let capturedInit = null;
+  const res = await runWorkerIdentityTransferCron({
+    env: {
+      NODE_ENV: "production",
+      HRP_TRANSFER_NOTIFY_WEBHOOK_URL: "https://hrp.example/api/webhook/transfer-notify",
+    },
+    fetchImpl: async (_url, init) => {
+      capturedInit = init;
+      return Response.json({ id: "msg-https" }, { status: 200 });
+    },
+    rpc: async (name) => {
+      if (name === "worker_identity_activate_due_transfers") return { data: { activated_count: 1 }, error: null };
+      if (name === "worker_identity_claim_notification_deliveries") return { data: { items: [makeDeliveryItem()] }, error: null };
+      if (name === "worker_identity_complete_notification_delivery") return { data: { ok: true }, error: null };
+      throw new Error(`unexpected ${name}`);
+    },
+  });
+  assert.equal(res.delivery.delivered, 1);
+  assert.equal(capturedInit.redirect, "error");
 });

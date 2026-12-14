@@ -19,6 +19,7 @@ import {
   type ProjectMediaDeleteAlbumRpcResult,
   type ProjectMediaDeletePhotoRpcResult,
   type ProjectMediaErrorCode,
+  type ProjectMediaManageAssertion,
   type ProjectMediaPhoto,
   type ProjectMediaPhotoMeta,
   type ProjectMediaRegisterPhotoResult,
@@ -49,6 +50,9 @@ export type RegisterMediaPhotoInput = ProjectHubActorRef & {
 };
 
 export type ProjectHubMediaRepository = {
+  assertManageMedia(
+    input: ProjectHubActorRef & { project_id: string },
+  ): Promise<ProjectMediaOutcome<ProjectMediaManageAssertion>>;
   listMedia(
     input: ProjectHubActorRef & { project_id: string },
   ): Promise<ProjectMediaOutcome<ProjectHubMediaOverview>>;
@@ -189,6 +193,29 @@ export function createProjectHubMediaRepository(
   }
 
   return {
+    assertManageMedia(input) {
+      return call(
+        "project_hub_assert_manage_media_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+        },
+        (raw): ProjectMediaManageAssertion | null => {
+          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+          const record = raw as Record<string, unknown>;
+          if (
+            typeof record.project_id !== "string" ||
+            record.project_id.trim() === "" ||
+            record.can_manage_media !== true
+          ) {
+            return null;
+          }
+          return { project_id: record.project_id.trim(), can_manage_media: true };
+        },
+      );
+    },
+
     listMedia(input) {
       return call(
         "project_hub_list_media_v1",

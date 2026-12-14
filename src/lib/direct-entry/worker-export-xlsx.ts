@@ -8,6 +8,9 @@
  * An toan injection: moi cell la literal string. ExcelJS luu chuoi bat dau bang "=", "+", "-",
  * "@" (hoac chua tab/CR/LF) thanh shared string, KHONG phai formula/hyperlink/error. Moi cot
  * dung numFmt "@" de giu nguyen chuoi nguon.
+ *
+ * SEC-20 note: Chu dong giu nguyen chuoi nguon khong chen dau "'" (cung `numFmt: "@"` va
+ * `useSharedStrings: true`) de dam bao round-trip re-import chinh xac (`worker-export-xlsx.test.mjs`).
  */
 import { genderUiLabel } from "./display-labels.ts";
 import { formatVnDateOrEmpty } from "../vn-date-format.ts";

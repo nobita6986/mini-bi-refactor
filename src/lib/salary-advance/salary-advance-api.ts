@@ -1561,6 +1561,7 @@ export async function handleGetExportSalaryAdvanceRequests(
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
       },
     });
   } catch {

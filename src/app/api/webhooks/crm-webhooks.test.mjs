@@ -9,6 +9,7 @@ import {
   handlePostFacebookWebhook,
   handlePostZaloOaWebhook,
 } from "../../../lib/crm/crm-inbox-api.ts";
+import { signCrmTrackingRef } from "../../../lib/crm/crm-channel-adapters.ts";
 import { createCrmInboxRepository } from "../../../lib/crm/crm-inbox-repository.ts";
 
 const zaloRouteSource = readFileSync(new URL("./zalo-oa/route.ts", import.meta.url), "utf8");
@@ -98,6 +99,8 @@ test("POST /api/webhooks/zalo-oa fails closed on missing secret, invalid signatu
   assert.deepEqual(await tooBig.json(), { ok: false, code: "PAYLOAD_TOO_LARGE" });
   assert.equal(rpcCount, 0);
 
+  const freshNow = () => new Date(1733790005000);
+
   // 4. Valid signed webhook -> 200 { processed: 1, deduplicated: 0 }
   const okRes = await handlePostZaloOaWebhook(
     new Request("https://bi.local/api/webhooks/zalo-oa", {
@@ -105,7 +108,7 @@ test("POST /api/webhooks/zalo-oa fails closed on missing secret, invalid signatu
       headers: { "content-type": "application/json", "x-zevent-signature": validSig },
       body: rawBody,
     }),
-    { repository, env: { ZALO_OA_SECRET_KEY: secretKey } },
+    { repository, env: { ZALO_OA_SECRET_KEY: secretKey }, now: freshNow },
   );
   assert.equal(okRes.status, 200);
   assert.equal(okRes.headers.get("cache-control"), "private, no-store");
@@ -126,7 +129,7 @@ test("POST /api/webhooks/zalo-oa fails closed on missing secret, invalid signatu
       headers: { "content-type": "application/json", "x-zevent-signature": dupSig },
       body: dupRaw,
     }),
-    { repository, env: { ZALO_OA_SECRET_KEY: secretKey } },
+    { repository, env: { ZALO_OA_SECRET_KEY: secretKey }, now: freshNow },
   );
   assert.equal(dupRes.status, 200);
   assert.deepEqual(await dupRes.json(), { ok: true, data: { processed: 0, deduplicated: 1 } });
@@ -143,10 +146,90 @@ test("POST /api/webhooks/zalo-oa fails closed on missing secret, invalid signatu
       headers: { "content-type": "application/json", "x-zevent-signature": unkSig },
       body: unkRaw,
     }),
-    { repository, env: { ZALO_OA_SECRET_KEY: secretKey } },
+    { repository, env: { ZALO_OA_SECRET_KEY: secretKey }, now: freshNow },
   );
   assert.equal(unkRes.status, 200);
   assert.deepEqual(await unkRes.json(), { ok: true, data: { processed: 0, deduplicated: 0 } });
+
+  // 7. SEC-31: Stale timestamp (>10 min old) fails closed 401 with 0 new DB calls
+  const countBeforeStale = rpcCount;
+  const staleRes = await handlePostZaloOaWebhook(
+    new Request("https://bi.local/api/webhooks/zalo-oa", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-zevent-signature": validSig },
+      body: rawBody,
+    }),
+    {
+      repository,
+      env: { ZALO_OA_SECRET_KEY: secretKey },
+      now: () => new Date(1733790000123 + 11 * 60 * 1000),
+    },
+  );
+  assert.equal(staleRes.status, 401);
+  assert.deepEqual(await staleRes.json(), { ok: false, code: "WEBHOOK_TIMESTAMP_STALE" });
+  assert.equal(rpcCount, countBeforeStale);
+
+  // 8. SEC-12 & SEC-31: Unsigned privileged tracking_ref is stripped; valid signed tracking_ref unwraps; omitted msg_id gets deterministic fallback ID
+  const trackingSecret = "crm_tracking_secret_zalo_test";
+  const targetCycleRef = "cycle_11111111-1111-4111-8111-111111111111";
+  const signedRef = signCrmTrackingRef({
+    ref: targetCycleRef,
+    secret: trackingSecret,
+    issuedAt: new Date(1733790000000),
+    ttlSeconds: 3600,
+  });
+  const unsignedRefPayload = {
+    app_id: "301928374650",
+    oa_id: "oa_1",
+    event_name: "follow",
+    timestamp: "1733790000123",
+    tracking_id: targetCycleRef,
+    follower: { id: "zuser_unsigned" },
+  };
+  const unsignedRaw = JSON.stringify(unsignedRefPayload);
+  const unsignedSig = `mac=${createHash("sha256")
+    .update(`${unsignedRefPayload.app_id}${unsignedRaw}${unsignedRefPayload.timestamp}${secretKey}`, "utf8")
+    .digest("hex")}`;
+  const unsignedRes = await handlePostZaloOaWebhook(
+    new Request("https://bi.local/api/webhooks/zalo-oa", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-zevent-signature": unsignedSig },
+      body: unsignedRaw,
+    }),
+    {
+      repository,
+      env: { ZALO_OA_SECRET_KEY: secretKey, CRM_TRACKING_REF_SECRET: trackingSecret },
+      now: freshNow,
+    },
+  );
+  assert.equal(unsignedRes.status, 200);
+  const unsignedCall = calls.at(-1);
+  assert.equal(unsignedCall.args.p_tracking_ref, null);
+  assert.match(unsignedCall.args.p_provider_msg_id, /^fallback_[0-9a-f]{32}$/);
+
+  const signedRefPayload = {
+    ...unsignedRefPayload,
+    tracking_id: signedRef,
+    follower: { id: "zuser_signed" },
+  };
+  const signedRaw = JSON.stringify(signedRefPayload);
+  const signedSig = `mac=${createHash("sha256")
+    .update(`${signedRefPayload.app_id}${signedRaw}${signedRefPayload.timestamp}${secretKey}`, "utf8")
+    .digest("hex")}`;
+  const signedRes = await handlePostZaloOaWebhook(
+    new Request("https://bi.local/api/webhooks/zalo-oa", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-zevent-signature": signedSig },
+      body: signedRaw,
+    }),
+    {
+      repository,
+      env: { ZALO_OA_SECRET_KEY: secretKey, CRM_TRACKING_REF_SECRET: trackingSecret },
+      now: freshNow,
+    },
+  );
+  assert.equal(signedRes.status, 200);
+  assert.equal(calls.at(-1).args.p_tracking_ref, targetCycleRef);
 });
 
 test("GET & POST /api/webhooks/facebook verify Meta challenge, HMAC-SHA256 signature, body cap, and event ingestion", async () => {
@@ -238,13 +321,15 @@ test("GET & POST /api/webhooks/facebook verify Meta challenge, HMAC-SHA256 signa
   assert.equal(badSigPost.status, 401);
   assert.equal(calls.length, 0);
 
+  const freshFbNow = () => new Date(1733790005000);
+
   const okPost = await handlePostFacebookWebhook(
     new Request("https://bi.local/api/webhooks/facebook", {
       method: "POST",
       headers: { "content-type": "application/json", "x-hub-signature-256": validSig },
       body: rawBody,
     }),
-    { repository, env: { META_APP_SECRET: appSecret } },
+    { repository, env: { META_APP_SECRET: appSecret }, now: freshFbNow },
   );
   assert.equal(okPost.status, 200);
   assert.equal(okPost.headers.get("cache-control"), "private, no-store");
@@ -253,4 +338,21 @@ test("GET & POST /api/webhooks/facebook verify Meta challenge, HMAC-SHA256 signa
   assert.equal(calls[0].args.p_sender_kind, "INBOUND_CUSTOMER");
   assert.equal(calls[1].args.p_sender_kind, "OUTBOUND_BOT");
   assert.equal(calls[1].args.p_echo_app_id, "987654");
+
+  // SEC-31: Stale Facebook webhook timestamp (>10 min old) fails closed 401 with 0 new DB calls
+  const staleFbPost = await handlePostFacebookWebhook(
+    new Request("https://bi.local/api/webhooks/facebook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-hub-signature-256": validSig },
+      body: rawBody,
+    }),
+    {
+      repository,
+      env: { META_APP_SECRET: appSecret },
+      now: () => new Date(1733790001000 + 11 * 60 * 1000),
+    },
+  );
+  assert.equal(staleFbPost.status, 401);
+  assert.deepEqual(await staleFbPost.json(), { ok: false, code: "WEBHOOK_TIMESTAMP_STALE" });
+  assert.equal(calls.length, 2);
 });

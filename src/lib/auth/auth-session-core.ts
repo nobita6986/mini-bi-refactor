@@ -20,6 +20,8 @@ const MAX_PASSWORD_BYTES = 1024;
 const PARTNER_LOGIN_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PARTNER_RESERVED_CODE = "__system_vendor__";
 const WORKER_CCCD_PATTERN = /^[0-9]{12}$/;
+const WORKER_DUMMY_LOGIN_EMAIL =
+  "nld_00000000000000000000000000000000@hrpartner.vn";
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
   "Pragma": "no-cache",
@@ -296,6 +298,7 @@ export async function createAuthLoginResponse(
 
   try {
     let loginEmail: string;
+    let isDummyWorkerAuth = false;
     if (credentials.kind === "worker") {
       if (dependencies.workerPortalEnabled !== true) {
         return failure("WORKER_PORTAL_DISABLED", 403);
@@ -313,17 +316,18 @@ export async function createAuthLoginResponse(
         if (identifier.reason === "UNAVAILABLE") {
           return failure("AUTH_UNAVAILABLE", 503);
         }
-        return failure("AUTH_INVALID_CREDENTIALS", 401);
-      }
-      if (identifier.account_state === "PROVISIONING") {
-        return failure("AUTH_INVALID_CREDENTIALS", 401);
-      }
-      if (
+        // SEC-29: run consistent dummy Auth path on NOT_FOUND to mitigate timing & rate-limit enumeration.
+        isDummyWorkerAuth = true;
+        loginEmail = WORKER_DUMMY_LOGIN_EMAIL;
+      } else if (
+        identifier.account_state === "PROVISIONING" ||
         !PARTNER_LOGIN_CODE_PATTERN.test(identifier.internal_login_code)
       ) {
-        return failure("AUTH_INVALID_CREDENTIALS", 401);
+        isDummyWorkerAuth = true;
+        loginEmail = WORKER_DUMMY_LOGIN_EMAIL;
+      } else {
+        loginEmail = `${identifier.internal_login_code}@hrpartner.vn`;
       }
-      loginEmail = `${identifier.internal_login_code}@hrpartner.vn`;
     } else {
       loginEmail = credentials.email;
     }
@@ -333,6 +337,15 @@ export async function createAuthLoginResponse(
       email: loginEmail,
       password: credentials.password,
     });
+    if (isDummyWorkerAuth) {
+      if (!signedIn.error && signedIn.data.user?.id) {
+        await client.auth.signOut({ scope: "local" }).catch(() => null);
+      }
+      if (signedIn.error && isRateLimitRejection(signedIn.error)) {
+        return failure("AUTH_RATE_LIMITED", 429);
+      }
+      return failure("AUTH_INVALID_CREDENTIALS", 401);
+    }
     if (signedIn.error) {
       if (isRateLimitRejection(signedIn.error)) {
         return failure("AUTH_RATE_LIMITED", 429);

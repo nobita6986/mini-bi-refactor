@@ -177,8 +177,21 @@ const DEFAULT_ZALO_REFRESH_EXPIRES_IN_SECONDS = 90 * 24 * 60 * 60; // 90 days pe
 const FACEBOOK_FREE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-const SAFE_EXTERNAL_ID_RE = /^[A-Za-z0-9._-]+$/;
+export const CRM_TRACKING_REF_DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+export type VerifyCrmTrackingRefResult =
+  | { ok: true; ref: string; expiresAt: string }
+  | {
+      ok: false;
+      reason: "EMPTY" | "SECRET_MISSING" | "MALFORMED" | "INVALID_SIGNATURE" | "EXPIRED";
+    };
+
+const SAFE_EXTERNAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SAFE_TRACKING_ID_RE = /^[A-Za-z0-9._:-]{1,48}$/;
+const RAW_TRACKING_REF_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const SIGNED_TRACKING_REF_RE = /^([A-Za-z0-9_-]{1,80})\.(\d{10,12})\.([0-9a-f]{24})$/;
+const PRIVILEGED_TRACKING_REF_RE =
+  /^(?:apply|contact|cycle)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -260,6 +273,112 @@ function deterministicMockId(prefix: string, parts: readonly (string | undefined
     .digest("hex")
     .slice(0, 16);
   return `${prefix}_${hash}`;
+}
+
+function buildFallbackProviderMsgId(parts: readonly (string | undefined | null)[]): string {
+  const digest = createHash("sha256")
+    .update(parts.map((part) => part ?? "").join("\u001f"), "utf8")
+    .digest("hex")
+    .slice(0, 32);
+  return `fallback_${digest}`;
+}
+
+export function isPrivilegedCrmTrackingRef(ref: string | null | undefined): boolean {
+  if (typeof ref !== "string") return false;
+  return PRIVILEGED_TRACKING_REF_RE.test(ref.trim());
+}
+
+export function signCrmTrackingRef(input: {
+  ref: string;
+  secret: string;
+  issuedAt?: Date;
+  ttlSeconds?: number;
+}): string | null {
+  const ref = readNonEmptyString(input.ref);
+  const secret = readNonEmptyString(input.secret);
+  if (!ref || !secret || !RAW_TRACKING_REF_RE.test(ref)) {
+    return null;
+  }
+  const issuedMs = (input.issuedAt ?? new Date()).getTime();
+  if (!Number.isFinite(issuedMs)) return null;
+  const ttl =
+    typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds) && input.ttlSeconds > 0
+      ? Math.floor(input.ttlSeconds)
+      : CRM_TRACKING_REF_DEFAULT_TTL_SECONDS;
+  const expUnixSec = Math.floor(issuedMs / 1000) + ttl;
+  const sig = createHmac("sha256", secret)
+    .update(`${ref}.${expUnixSec}`, "utf8")
+    .digest("hex")
+    .slice(0, 24);
+  return `${ref}.${expUnixSec}.${sig}`;
+}
+
+export function verifyCrmTrackingRef(input: {
+  token: string | null | undefined;
+  secret: string | null | undefined;
+  now?: Date;
+}): VerifyCrmTrackingRefResult {
+  const token = readNonEmptyString(input.token);
+  if (!token) return { ok: false, reason: "EMPTY" };
+  const secret = readNonEmptyString(input.secret);
+  if (!secret) return { ok: false, reason: "SECRET_MISSING" };
+
+  const match = SIGNED_TRACKING_REF_RE.exec(token);
+  if (!match) return { ok: false, reason: "MALFORMED" };
+
+  const [, ref, expStr, providedSig] = match;
+  const expUnixSec = Number(expStr);
+  if (!Number.isSafeInteger(expUnixSec) || expUnixSec <= 0) {
+    return { ok: false, reason: "MALFORMED" };
+  }
+
+  const expectedSig = createHmac("sha256", secret)
+    .update(`${ref}.${expStr}`, "utf8")
+    .digest("hex")
+    .slice(0, 24);
+  if (!constantTimeStringEqual(providedSig.toLowerCase(), expectedSig)) {
+    return { ok: false, reason: "INVALID_SIGNATURE" };
+  }
+
+  const nowUnixSec = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  if (nowUnixSec > expUnixSec) {
+    return { ok: false, reason: "EXPIRED" };
+  }
+
+  return {
+    ok: true,
+    ref,
+    expiresAt: new Date(expUnixSec * 1000).toISOString(),
+  };
+}
+
+export function resolveVerifiedWebhookTrackingRef(
+  rawRef: string | null | undefined,
+  options?: { env?: NodeJS.ProcessEnv; now?: Date },
+): string | null {
+  const trimmed = readNonEmptyString(rawRef);
+  if (!trimmed) return null;
+
+  const env = options?.env ?? process.env;
+  const secret =
+    readNonEmptyString(env.CRM_TRACKING_REF_SECRET) ??
+    readNonEmptyString(env.CRM_CHANNEL_TOKEN_ENCRYPTION_KEY);
+
+  if (SIGNED_TRACKING_REF_RE.test(trimmed)) {
+    const verified = verifyCrmTrackingRef({
+      token: trimmed,
+      secret,
+      now: options?.now,
+    });
+    return verified.ok ? verified.ref : null;
+  }
+
+  // SEC-12: Never trust unsigned entity-binding refs (apply_/contact_/cycle_<uuid>) from webhooks.
+  if (isPrivilegedCrmTrackingRef(trimmed)) {
+    return null;
+  }
+
+  return trimmed;
 }
 
 function extractAttachmentsMeta(rawAttachments: unknown): Record<string, unknown> {
@@ -362,6 +481,8 @@ export function parseZaloOaWebhookPayload(payload: unknown): ParsedWebhookEvent[
     const externalAccountId = readExternalId(recipient?.id) ?? oaIdField;
     if (!externalUserId || !externalAccountId) return [];
 
+    const bodyText = readNonEmptyString(message?.text);
+    const attachmentMeta = extractAttachmentsMeta(message?.attachments);
     return [
       {
         channel_kind: "ZALO_OA",
@@ -369,9 +490,19 @@ export function parseZaloOaWebhookPayload(payload: unknown): ParsedWebhookEvent[
         external_user_id: externalUserId,
         sender_kind: "INBOUND_CUSTOMER",
         content_type: ZALO_USER_MESSAGE_TYPES[eventName],
-        provider_msg_id: readNonEmptyString(message?.msg_id),
-        body_text: readNonEmptyString(message?.text),
-        attachment_meta: extractAttachmentsMeta(message?.attachments),
+        provider_msg_id:
+          readNonEmptyString(message?.msg_id) ??
+          buildFallbackProviderMsgId([
+            "zalo",
+            eventName,
+            externalAccountId,
+            externalUserId,
+            eventAt,
+            bodyText,
+            JSON.stringify(attachmentMeta),
+          ]),
+        body_text: bodyText,
+        attachment_meta: attachmentMeta,
         external_display_name:
           readNonEmptyString(payload.user_display_name) ?? readNonEmptyString(sender?.name),
         external_avatar_url:
@@ -389,6 +520,8 @@ export function parseZaloOaWebhookPayload(payload: unknown): ParsedWebhookEvent[
     const externalUserId = readExternalId(recipient?.id);
     if (!externalUserId || !externalAccountId) return [];
 
+    const bodyText = readNonEmptyString(message?.text);
+    const attachmentMeta = extractAttachmentsMeta(message?.attachments);
     return [
       {
         channel_kind: "ZALO_OA",
@@ -396,9 +529,20 @@ export function parseZaloOaWebhookPayload(payload: unknown): ParsedWebhookEvent[
         external_user_id: externalUserId,
         sender_kind: "OUTBOUND_BOT",
         content_type: ZALO_OA_MESSAGE_TYPES[eventName],
-        provider_msg_id: readNonEmptyString(message?.msg_id),
-        body_text: readNonEmptyString(message?.text),
-        attachment_meta: extractAttachmentsMeta(message?.attachments),
+        provider_msg_id:
+          readNonEmptyString(message?.msg_id) ??
+          buildFallbackProviderMsgId([
+            "zalo",
+            eventName,
+            externalAccountId,
+            externalUserId,
+            eventAt,
+            appId,
+            bodyText,
+            JSON.stringify(attachmentMeta),
+          ]),
+        body_text: bodyText,
+        attachment_meta: attachmentMeta,
         external_display_name: null,
         external_avatar_url: null,
         explicit_phone: null,
@@ -443,7 +587,18 @@ export function parseZaloOaWebhookPayload(payload: unknown): ParsedWebhookEvent[
         sender_kind: "INBOUND_CUSTOMER",
         content_type: "POSTBACK",
         provider_msg_id:
-          readNonEmptyString(message?.msg_id) ?? readNonEmptyString(payload.event_id),
+          readNonEmptyString(message?.msg_id) ??
+          readNonEmptyString(payload.event_id) ??
+          buildFallbackProviderMsgId([
+            "zalo",
+            "user_submit_info",
+            externalAccountId,
+            externalUserId,
+            eventAt,
+            explicitPhone,
+            displayName,
+            JSON.stringify(attachmentMeta),
+          ]),
         body_text: null,
         attachment_meta: attachmentMeta,
         external_display_name: displayName,
@@ -473,7 +628,17 @@ export function parseZaloOaWebhookPayload(payload: unknown): ParsedWebhookEvent[
         external_user_id: externalUserId,
         sender_kind: "SYSTEM_EVENT",
         content_type: "POSTBACK",
-        provider_msg_id: readNonEmptyString(payload.event_id),
+        provider_msg_id:
+          readNonEmptyString(payload.event_id) ??
+          buildFallbackProviderMsgId([
+            "zalo",
+            "follow",
+            externalAccountId,
+            externalUserId,
+            eventAt,
+            source,
+            trackingRef,
+          ]),
         body_text: null,
         attachment_meta: attachmentMeta,
         external_display_name:
@@ -562,7 +727,7 @@ export function parseFacebookWebhookPayload(payload: unknown): ParsedWebhookEven
   for (const entry of payload.entry) {
     if (!isRecord(entry)) continue;
     const pageId = readExternalId(entry.id);
-    if (!pageId || !Array.isArray(entry.messaging)) continue;
+    if (!pageId || !SAFE_EXTERNAL_ID_RE.test(pageId) || !Array.isArray(entry.messaging)) continue;
 
     for (const item of entry.messaging) {
       if (!isRecord(item)) continue;
@@ -598,7 +763,17 @@ export function parseFacebookWebhookPayload(payload: unknown): ParsedWebhookEven
           external_user_id: externalUserId,
           sender_kind: isEcho ? "OUTBOUND_BOT" : "INBOUND_CUSTOMER",
           content_type: classifyFacebookMessageContentType(msg, msg.attachments),
-          provider_msg_id: readNonEmptyString(msg.mid),
+          provider_msg_id:
+            readNonEmptyString(msg.mid) ??
+            buildFallbackProviderMsgId([
+              "fb",
+              isEcho ? "echo" : "msg",
+              pageId,
+              externalUserId,
+              eventAt,
+              bodyText,
+              JSON.stringify(attachmentMeta),
+            ]),
           body_text: bodyText,
           attachment_meta: attachmentMeta,
           external_display_name: null,
@@ -636,7 +811,18 @@ export function parseFacebookWebhookPayload(payload: unknown): ParsedWebhookEven
           external_user_id: externalUserId,
           sender_kind: "INBOUND_CUSTOMER",
           content_type: "POSTBACK",
-          provider_msg_id: readNonEmptyString(postback.mid),
+          provider_msg_id:
+            readNonEmptyString(postback.mid) ??
+            buildFallbackProviderMsgId([
+              "fb",
+              "postback",
+              pageId,
+              externalUserId,
+              eventAt,
+              postbackTitle,
+              postbackPayload,
+              referralRef,
+            ]),
           body_text: postbackTitle ?? postbackPayload,
           attachment_meta: attachmentMeta,
           external_display_name: null,
@@ -654,7 +840,11 @@ export function parseFacebookWebhookPayload(payload: unknown): ParsedWebhookEven
 }
 
 export function isMockTransportAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.CRM_CHANNEL_MOCK_TRANSPORT === "true" && env.VERCEL_ENV !== "production";
+  return (
+    env.CRM_CHANNEL_MOCK_TRANSPORT === "true" &&
+    env.NODE_ENV !== "production" &&
+    env.VERCEL_ENV !== "production"
+  );
 }
 
 export function resolveFacebookMessagingWindow(

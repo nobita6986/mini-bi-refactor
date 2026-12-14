@@ -1543,7 +1543,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       [
         "ZALO_OA", ZALO_EXT_ID, "zuser_hf2_disp1", "INBOUND_CUSTOMER", "TEXT", "z_hf2_in_1",
         "Em đồng ý nhận việc qua anh A, số em 0977500001", "{}", "Vũ Minh Tranh Chấp",
-        null, null, null, null, null,
+        null, "0977500001", null, null, null,
       ],
       CASTS.ingestWebhook,
     );
@@ -1760,8 +1760,8 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       "PT403",
     );
 
-    // IDOR regression (#976): non-manager omitting p_care_cycle_id must NOT leak another agent's cycle/attempts/appointments/chats
-    const pmNullCycleDisp = await rpcOn(
+    // IDOR regression (#976 / SEC-04): non-manager with zero nexus omitting p_care_cycle_id is rejected PT403 CRM_FORBIDDEN
+    await expectRpcError(
       db,
       "crm_create_attribution_dispute_v1",
       [
@@ -1770,17 +1770,8 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         null, nextIdem("idor_null_cycle"),
       ],
       CASTS.createDispute,
-    );
-    assert.equal(pmNullCycleDisp.care_cycle_id, null);
-    assert.equal(pmNullCycleDisp.evidence_snapshot.cycle, null);
-    assert.equal(pmNullCycleDisp.evidence_snapshot.contact_attempts_count, 0);
-    assert.equal(pmNullCycleDisp.evidence_snapshot.appointments_count, 0);
-    assert.equal(pmNullCycleDisp.evidence_snapshot.chat_messages_count, 0);
-    await rpcOn(
-      db,
-      "crm_resolve_attribution_dispute_v1",
-      [actors.manager.auth, actors.manager.app, pmNullCycleDisp.dispute_id, 1, "REJECT", "Đóng mẫu kiểm thử không liên quan", nextIdem("idor_null_rej")],
-      CASTS.resolveDispute,
+      "PT403",
+      /CRM_FORBIDDEN/,
     );
 
     // 5d. Resolve RBAC, OCC PT409, APPROVE_CLAIMANT transfers crm_conversions & closes claimant cycle & leaves recruiter_id untouched & notifies both
@@ -1934,6 +1925,24 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentBId,
       intakeStatus: "CONFIRMED",
     });
+    // SEC-04: Zero-nexus non-manager cannot file dispute against unrelated entry; with valid CRM nexus, succeeds
+    await expectRpcError(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [mktPure.auth, mktPure.app, ePure.entryId, "Không có nexus CRM.", null, nextIdem("disp_pure_no_nexus")],
+      CASTS.createDispute,
+      "PT403",
+    );
+    await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        mktPure.auth, mktPure.app, "Phạm MKT Thuần", "0977888099", "MANUAL", null,
+        "PROJ_HF2_B", parkId, provinceId, null, "MKT thuần tạo lead trước khi khiếu nại",
+        null, null, true, false, nextIdem("lead_pure_nexus"),
+      ],
+      CASTS.createManual,
+    );
     const dPure = await rpcOn(
       db,
       "crm_create_attribution_dispute_v1",
@@ -1966,6 +1975,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentBId,
       intakeStatus: "CONFIRMED",
     });
+    await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, "Bùi Từ Chối Khiếu Nại", "0977500002", "MANUAL", null,
+        "PROJ_HF2_B", parkId, provinceId, null, "Agent A tạo hồ sơ liên hệ",
+        null, null, true, false, nextIdem("lead_disp2_nexus"),
+      ],
+      CASTS.createManual,
+    );
     const d2 = await rpcOn(
       db,
       "crm_create_attribution_dispute_v1",
@@ -2015,6 +2034,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentBId,
       intakeStatus: "CONFIRMED",
     });
+    await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, "Đặng Tranh Chấp Đồng Thời 1", "0977500003", "MANUAL", null,
+        "PROJ_HF2_B", parkId, provinceId, null, "Agent A tạo hồ sơ race1",
+        null, null, true, false, nextIdem("lead_race1_nexus"),
+      ],
+      CASTS.createManual,
+    );
     const dRace1 = await rpcOn(
       db,
       "crm_create_attribution_dispute_v1",
@@ -2880,7 +2909,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       "crm_ingest_webhook_event_v1",
       [
         "ZALO_OA", ZALO_EXT_ID, "zuser_unif_agb_1", "INBOUND_CUSTOMER", "TEXT", "z_unif_agb_1",
-        "Em nhắn cho Agent B, SĐT 0978200002", "{}", "Khách Của Agent B P2", null, null, null, null, null,
+        "Em nhắn cho Agent B, SĐT 0978200002", "{}", "Khách Của Agent B P2", null, "0978200002", null, null, null,
       ],
       CASTS.ingestWebhook,
     );

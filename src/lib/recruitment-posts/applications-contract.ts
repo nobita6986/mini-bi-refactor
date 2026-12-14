@@ -716,8 +716,8 @@ export type ApplicationExportRow = {
   industrial_park_name: string;
   province_name: string;
   post_status: RecruitmentPostStatus;
-  applicant_name: string;
-  applicant_phone: string;
+  applicant_name: string | null;
+  applicant_phone: string | null;
   submitted_at: string;
   read_at: string | null;
 };
@@ -771,12 +771,6 @@ export function projectApplicationExportEnvelope(
     );
     const province_name = readNonEmptyDisplayText(entry.province_name, 256);
     const post_status = readPostStatus(entry.post_status);
-    const applicant_name = readNonEmptyDisplayText(entry.applicant_name, 120);
-    const applicant_phone =
-      typeof entry.applicant_phone === "string" &&
-      /^0[0-9]{9,10}$/.test(entry.applicant_phone)
-        ? entry.applicant_phone
-        : null;
     const submitted_at = readIsoTimestamp(entry.submitted_at);
     const read_at =
       entry.read_at === null ? null : readIsoTimestamp(entry.read_at);
@@ -786,12 +780,29 @@ export function projectApplicationExportEnvelope(
       !industrial_park_name ||
       !province_name ||
       !post_status ||
-      !applicant_name ||
-      !applicant_phone ||
       !submitted_at ||
       (entry.read_at !== null && !read_at)
     ) {
       return null;
+    }
+
+    let applicant_name: string | null = null;
+    let applicant_phone: string | null = null;
+    if (read_at === null) {
+      // SEC-22 privacy invariant (matching list_v1): unread export rows MUST mask applicant PII.
+      if (entry.applicant_name !== null || entry.applicant_phone !== null) {
+        return null;
+      }
+    } else {
+      applicant_name = readNonEmptyDisplayText(entry.applicant_name, 120);
+      applicant_phone =
+        typeof entry.applicant_phone === "string" &&
+        /^0[0-9]{9,10}$/.test(entry.applicant_phone)
+          ? entry.applicant_phone
+          : null;
+      if (!applicant_name || !applicant_phone) {
+        return null;
+      }
     }
 
     rows.push({

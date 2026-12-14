@@ -3098,3 +3098,68 @@ test("WP7B D-WP7B-01: DEPARTMENT_HEAD allowed on monthly-matrix & XLSX export, d
   assert.equal(dualPoliciesRes.status, 403);
   assert.equal((await dualPoliciesRes.json()).code, "ATTENDANCE_REPORT_ACCESS_DENIED");
 });
+
+test("SEC-20: attendance monthly matrix XLSX neutralizes formula triggers in slot_label, detailSlotHeaders, and slotConfigCells", async () => {
+  const { buildAttendanceMonthlyMatrixXlsx } = await import("./attendance-monthly-matrix-xlsx.ts");
+  const baseReport = buildValidMonthlyMatrixReport();
+  const formulaPolicy = {
+    ...DEFAULT_ATTENDANCE_SLOT_POLICY,
+    profile_name: "=ProfileFormula",
+    slots: [
+      {
+        slot_index: 1,
+        slot_label: "=CMD() Ca sáng",
+        target_time: "08:00",
+        grace_before_minutes: 15,
+        grace_after_minutes: 15,
+      },
+      {
+        slot_index: 2,
+        slot_label: "\t+Ca chiều",
+        target_time: "17:30",
+        grace_before_minutes: 15,
+        grace_after_minutes: 15,
+      },
+    ],
+  };
+
+  const bytes = await buildAttendanceMonthlyMatrixXlsx(
+    {
+      year_month: baseReport.filters.year_month,
+      from_date: baseReport.filters.from_date,
+      to_date: baseReport.filters.to_date,
+      calendar_days: baseReport.calendar_days,
+      items: baseReport.items,
+      slot_policy: {
+        current_policy: formulaPolicy,
+        month_policies: [formulaPolicy],
+        profiles: [
+          {
+            profile_id: formulaPolicy.profile_id,
+            profile_code: formulaPolicy.profile_code,
+            profile_name: formulaPolicy.profile_name,
+            current_policy: formulaPolicy,
+            month_policies: [formulaPolicy],
+          },
+        ],
+      },
+    },
+    { todayBusinessDate: "2026-10-15" },
+  );
+
+  const imported = await import("exceljs");
+  const wb = new imported.default.Workbook();
+  await wb.xlsx.load(Buffer.from(bytes));
+
+  const detailSheet = wb.getWorksheet("Chi tiết theo ngày");
+  assert.ok(detailSheet);
+  assert.equal(detailSheet.getRow(1).getCell(8).value, "'=CMD() Ca sáng (08:00)");
+  assert.equal(detailSheet.getRow(1).getCell(9).value, "'\t+Ca chiều (17:30)");
+
+  const legendSheet = wb.getWorksheet("Chú giải & Khung giờ");
+  assert.ok(legendSheet);
+  const lastRow = legendSheet.getRow(legendSheet.rowCount);
+  assert.equal(lastRow.getCell(1).value, "'=ProfileFormula");
+  assert.equal(lastRow.getCell(7).value, "'=CMD() Ca sáng: 08:00 (-15p / +15p)");
+  assert.equal(lastRow.getCell(8).value, "'\t+Ca chiều: 17:30 (-15p / +15p)");
+});

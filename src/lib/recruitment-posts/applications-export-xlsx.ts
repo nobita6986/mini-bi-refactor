@@ -73,11 +73,12 @@ export async function buildApplicationsExportXlsx(
 
   for (const row of rows) {
     const postTitle = `${row.customer_name} - ${row.industrial_park_name} (${row.province_name})`;
-    const readStatusLabel = row.read_at !== null ? "Đã đọc" : "Chưa đọc";
+    const isRead = row.read_at !== null;
+    const readStatusLabel = isRead ? "Đã đọc" : "Chưa đọc";
     const added = sheet.addRow([
       sanitizeSpreadsheetCellText(postTitle),
-      sanitizeSpreadsheetCellText(row.applicant_name),
-      sanitizeSpreadsheetCellText(row.applicant_phone),
+      isRead ? sanitizeSpreadsheetCellText(row.applicant_name) : "",
+      isRead ? sanitizeSpreadsheetCellText(row.applicant_phone) : "",
       sanitizeSpreadsheetCellText(formatApplicationSubmittedAtVn(row.submitted_at)),
       sanitizeSpreadsheetCellText(readStatusLabel),
     ]);
@@ -86,7 +87,7 @@ export async function buildApplicationsExportXlsx(
     }
   }
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }
 

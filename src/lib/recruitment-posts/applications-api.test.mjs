@@ -122,6 +122,16 @@ function makeDeps(overrides = {}) {
                 applicant_name: "Nguyễn Văn An",
                 applicant_phone: "0912345678",
                 submitted_at: "2026-11-28T15:00:00.000000Z",
+                read_at: "2026-11-28T15:05:00.000000Z",
+              },
+              {
+                customer_name: "Công ty A",
+                industrial_park_name: "KCN Bá Thiện 2",
+                province_name: "Vĩnh Phúc",
+                post_status: "PUBLISHED",
+                applicant_name: null,
+                applicant_phone: null,
+                submitted_at: "2026-11-28T15:10:00.000000Z",
                 read_at: null,
               },
             ],
@@ -330,5 +340,10 @@ test("export endpoint enforces filters, 10k row limit, and returns safe XLSX att
   const wb = new excel.Workbook();
   await wb.xlsx.load(Buffer.from(await okRes.arrayBuffer()));
   const sheet = wb.getWorksheet("Đơn ứng tuyển");
+  assert.equal(sheet.getRow(2).getCell(2).value, "Nguyễn Văn An");
   assert.equal(sheet.getRow(2).getCell(3).value, "0912345678");
+  assert.equal(sheet.getRow(2).getCell(5).value, "Đã đọc");
+  assert.ok(sheet.getRow(3).getCell(2).value === "" || sheet.getRow(3).getCell(2).value === null);
+  assert.ok(sheet.getRow(3).getCell(3).value === "" || sheet.getRow(3).getCell(3).value === null);
+  assert.equal(sheet.getRow(3).getCell(5).value, "Chưa đọc");
 });

@@ -11,6 +11,7 @@ import {
   resolveSafeAuthDestination,
 } from "../auth/auth-ui.ts";
 import { createChangePasswordResponse } from "../auth/change-password-core.ts";
+import { checkSameOriginRequest } from "../ai/gateway/http-guards.mjs";
 import { DEFAULT_ORG_MAINTENANCE_STATE } from "./contract.ts";
 import {
   evaluateProxyMaintenance,
@@ -148,6 +149,8 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     "/salary-advances",
     "/bulletins",
     "/workforce/offboarding",
+    "/projects",
+    "/projects/PRJ-01",
     "/admin",
     "/admin/settings/appearance",
   ]) {
@@ -186,6 +189,8 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     "/api/crm/leads",
     "/api/home/summary",
     "/api/hrp-profiles/me",
+    "/api/projects",
+    "/api/projects/PRJ-01/media",
   ]) {
     const res = evaluateProxyMaintenance({
       pathname: biApi,
@@ -744,5 +749,79 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
       })
     ).status,
     200,
+  );
+});
+
+test("SEC-30: checkSameOriginRequest enforces scheme parity and HTTPS in production", () => {
+  // Same HTTPS scheme & host -> ok
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "https://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+      forwardedProto: "https",
+      nodeEnv: "production",
+    }).ok,
+    true,
+  );
+
+  // HTTP Origin downgraded against HTTPS x-forwarded-proto or requestUrl -> rejected
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "http://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+      forwardedProto: "https",
+      nodeEnv: "production",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "http://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+      requestUrl: "https://bi.hrpartner.vn/api/projects",
+      nodeEnv: "development",
+    }).ok,
+    false,
+  );
+
+  // Legacy 3-arg call in production rejects http: Origin even when forwardedProto/requestUrl omitted
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "http://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+      nodeEnv: "production",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "https://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+      nodeEnv: "production",
+    }).ok,
+    true,
+  );
+
+  // Non-http(s) scheme and malicious Host header rejected
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "ftp://bi.hrpartner.vn",
+      host: "bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    checkSameOriginRequest({
+      origin: "https://bi.hrpartner.vn",
+      host: "evil.com@bi.hrpartner.vn",
+      secFetchSite: "same-origin",
+    }).ok,
+    false,
   );
 });

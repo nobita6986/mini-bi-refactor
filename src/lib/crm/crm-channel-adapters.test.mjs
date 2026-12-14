@@ -16,7 +16,10 @@ import {
   parseZaloOaWebhookPayload,
   refreshZaloOaToken,
   resolveFacebookMessagingWindow,
+  resolveVerifiedWebhookTrackingRef,
   sendChannelMessage,
+  signCrmTrackingRef,
+  verifyCrmTrackingRef,
   verifyMetaWebhookChallenge,
   verifyMetaWebhookSignature,
   verifyZaloOaWebhookSignature,
@@ -482,9 +485,21 @@ test("isMockTransportAllowed fails closed in production and only enables when ex
     isMockTransportAllowed({ CRM_CHANNEL_MOCK_TRANSPORT: "true", VERCEL_ENV: "development" }),
     true,
   );
-  // Fail-closed in production!
+  // Fail-closed in production (both VERCEL_ENV and NODE_ENV — SEC-33)!
   assert.equal(
     isMockTransportAllowed({ CRM_CHANNEL_MOCK_TRANSPORT: "true", VERCEL_ENV: "production" }),
+    false,
+  );
+  assert.equal(
+    isMockTransportAllowed({ CRM_CHANNEL_MOCK_TRANSPORT: "true", NODE_ENV: "production" }),
+    false,
+  );
+  assert.equal(
+    isMockTransportAllowed({
+      CRM_CHANNEL_MOCK_TRANSPORT: "true",
+      NODE_ENV: "production",
+      VERCEL_ENV: "development",
+    }),
     false,
   );
   assert.equal(isMockTransportAllowed({ CRM_CHANNEL_MOCK_TRANSPORT: "false" }), false);
@@ -856,4 +871,139 @@ test("maintenance guard and portal host keep /api/webhooks/zalo-oa and /api/webh
 
   // Sanity contrast: internal /api/crm routes remain covered by BI maintenance
   assert.equal(resolveMaintenanceScopeForPath("/api/crm/inbox", "bi"), "bi");
+});
+
+test("SEC-12 & SEC-31: fallback provider_msg_id determinism, Facebook pageId path-traversal rejection, and HMAC-signed tracking_ref verification", async () => {
+  // 1. Deterministic SHA-256 fallback provider_msg_id when provider omits msg_id/mid/event_id
+  const zaloNoIdPayload = {
+    app_id: "app_1",
+    event_name: "user_send_text",
+    timestamp: "1733790000000",
+    sender: { id: "zuser_1" },
+    recipient: { id: "oa_1" },
+    message: { text: "Không có msg_id" },
+  };
+  const [z1] = parseZaloOaWebhookPayload(zaloNoIdPayload);
+  const [z2] = parseZaloOaWebhookPayload(zaloNoIdPayload);
+  assert.match(z1.provider_msg_id, /^fallback_[0-9a-f]{32}$/);
+  assert.equal(z1.provider_msg_id, z2.provider_msg_id);
+
+  const fbNoIdPayload = {
+    object: "page",
+    entry: [
+      {
+        id: "page_999",
+        time: 1733790000000,
+        messaging: [
+          {
+            sender: { id: "psid_1" },
+            recipient: { id: "page_999" },
+            timestamp: 1733790001000,
+            message: { text: "Không có mid" },
+          },
+        ],
+      },
+    ],
+  };
+  const [f1] = parseFacebookWebhookPayload(fbNoIdPayload);
+  const [f2] = parseFacebookWebhookPayload(fbNoIdPayload);
+  assert.match(f1.provider_msg_id, /^fallback_[0-9a-f]{32}$/);
+  assert.equal(f1.provider_msg_id, f2.provider_msg_id);
+
+  // 2. Facebook pageId rejects dots / path traversal
+  for (const badPageId of [".", "..", "../me", "page.999", "page/123"]) {
+    let called = false;
+    const res = await sendChannelMessage({
+      channel_kind: "FACEBOOK_PAGE",
+      pageId: badPageId,
+      accessToken: "fb_tok",
+      externalUserId: "psid_1",
+      text: "Hello",
+      env: { CRM_CHANNEL_MOCK_TRANSPORT: "false" },
+      fetchImpl: async () => {
+        called = true;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    assert.equal(res.ok, false, `badPageId=${badPageId}`);
+    assert.equal(res.error_code, "INVALID_MESSAGE_INPUT");
+    assert.equal(called, false);
+  }
+  assert.deepEqual(
+    parseFacebookWebhookPayload({
+      object: "page",
+      entry: [
+        {
+          id: "..",
+          time: 1733790000000,
+          messaging: [
+            {
+              sender: { id: "psid_1" },
+              recipient: { id: ".." },
+              timestamp: 1733790001000,
+              message: { mid: "m1", text: "hi" },
+            },
+          ],
+        },
+      ],
+    }),
+    [],
+  );
+
+  // 3. HMAC-signed tracking_ref with TTL + stripping unsigned privileged refs
+  const issuedAt = new Date("2026-12-14T10:00:00.000Z");
+  const secret = "tracking-ref-hmac-secret-test";
+  const rawCycleRef = "cycle_11111111-1111-4111-8111-111111111111";
+  const signed = signCrmTrackingRef({
+    ref: rawCycleRef,
+    secret,
+    issuedAt,
+    ttlSeconds: 3600,
+  });
+  assert.ok(signed);
+  assert.deepEqual(
+    verifyCrmTrackingRef({ token: signed, secret, now: new Date("2026-12-14T10:30:00.000Z") }),
+    { ok: true, ref: rawCycleRef, expiresAt: "2026-12-14T11:00:00.000Z" },
+  );
+  assert.deepEqual(
+    verifyCrmTrackingRef({ token: signed, secret, now: new Date("2026-12-14T11:00:05.000Z") }),
+    { ok: false, reason: "EXPIRED" },
+  );
+  assert.deepEqual(
+    verifyCrmTrackingRef({
+      token: `${signed.slice(0, -1)}${signed.endsWith("a") ? "b" : "a"}`,
+      secret,
+      now: issuedAt,
+    }),
+    { ok: false, reason: "INVALID_SIGNATURE" },
+  );
+  // Webhook helper: valid signed ref unwraps; unsigned privileged ref stripped; benign label kept
+  assert.equal(
+    resolveVerifiedWebhookTrackingRef(signed, {
+      env: { CRM_TRACKING_REF_SECRET: secret },
+      now: new Date("2026-12-14T10:30:00.000Z"),
+    }),
+    rawCycleRef,
+  );
+  assert.equal(
+    resolveVerifiedWebhookTrackingRef(rawCycleRef, {
+      env: { CRM_TRACKING_REF_SECRET: secret },
+      now: issuedAt,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveVerifiedWebhookTrackingRef("contact_22222222-2222-4222-8222-222222222222", {
+      env: {},
+      now: issuedAt,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveVerifiedWebhookTrackingRef("GET_STARTED_CAMPAIGN_A", {
+      env: { CRM_TRACKING_REF_SECRET: secret },
+      now: issuedAt,
+    }),
+    "GET_STARTED_CAMPAIGN_A",
+  );
 });

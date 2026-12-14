@@ -75,6 +75,9 @@ const EMBEDDED_MARKUP_NEEDLES = [
   "<!doctype",
 ] as const;
 
+const PDF_ACTIVE_CONTENT_TOKEN_PATTERN =
+  /\/(?:JavaScript|JS|OpenAction|AA|Launch|SubmitForm|XFA)(?![A-Za-z0-9_])/i;
+
 const EXTENSION_TO_MIME: Readonly<Record<string, BulletinAttachmentMimeType>> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -142,6 +145,22 @@ function containsEmbeddedMarkup(bytes: Uint8Array, limit: number): boolean {
     .toString("latin1")
     .toLowerCase();
   return EMBEDDED_MARKUP_NEEDLES.some((needle) => sample.includes(needle));
+}
+
+function containsPdfActiveContent(bytes: Uint8Array): boolean {
+  const fullLatin1 = Buffer.from(bytes).toString("latin1");
+  if (PDF_ACTIVE_CONTENT_TOKEN_PATTERN.test(fullLatin1)) {
+    return true;
+  }
+  if (fullLatin1.includes("#")) {
+    const decodedNames = fullLatin1.replace(/#([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+    if (PDF_ACTIVE_CONTENT_TOKEN_PATTERN.test(decodedNames)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function sanitizeBulletinFileName(
@@ -250,6 +269,14 @@ export async function inspectBulletinAttachment(input: {
     throw new BulletinValidationError(
       "BULLETIN_ATTACHMENT_INVALID",
       "Embedded markup is not allowed in attachments",
+      400,
+    );
+  }
+
+  if (detectedMime === "application/pdf" && containsPdfActiveContent(buf)) {
+    throw new BulletinValidationError(
+      "BULLETIN_ATTACHMENT_INVALID",
+      "PDF active content tokens are not allowed in attachments",
       400,
     );
   }
