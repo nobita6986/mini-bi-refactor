@@ -347,7 +347,7 @@ describe("Bot Telegram BI-Auto 7-Domain Executive Suite (#348, Option B2, PG18)"
         pgLog,
         "-w",
         "-o",
-        `-F -h 127.0.0.1 -p ${port} ${process.platform === "win32" ? "" : '-k "" '}-c deadlock_timeout=100ms -c log_min_messages=warning`,
+        `-F -h 127.0.0.1 -p ${port} ${process.platform === "win32" ? "" : '-k "" '}-c jit=off -c deadlock_timeout=100ms -c log_min_messages=warning`,
         "start",
       ],
       { ignoreOutput: true, logFile: pgLog },
