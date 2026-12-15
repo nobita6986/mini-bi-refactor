@@ -142,6 +142,13 @@ const CASTS = {
   ],
   listWeights: ["uuid", "uuid"],
   upsertWeight: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text"],
+  upsertWeightV2: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text", "boolean"],
+  updatePolicy22: [
+    "uuid", "uuid", "integer", "integer", "integer", "integer", "integer",
+    "integer", "integer", "text[]", "boolean", "text", "text",
+    "boolean", "integer", "boolean", "integer", "boolean",
+    "boolean", "integer", "integer", "boolean",
+  ],
   reclaimInternal: ["integer"],
   peekIdempotency: ["uuid", "uuid", "text", "text"],
   assignClaim: ["uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text"],
@@ -600,34 +607,58 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
   }
 
-  async function setDispatchPool(actor, enabledConfigsByUserId) {
-    const list = await rpcOn(db, "crm_list_dispatch_weights_v1", [actor.auth, actor.app], CASTS.listWeights);
+  async function setDispatchPool(_actor, enabledConfigsByUserId) {
+    // Migration #352: Telesale opt-in (is_telesale) is managed via v2 by Admin/Manager.
+    const adminActor = actors.crmAdmin;
+    const list = await rpcOn(db, "crm_list_dispatch_weights_v1", [adminActor.auth, adminActor.app], CASTS.listWeights);
     for (const item of list.items) {
       const cfg = enabledConfigsByUserId.get(item.app_user_id);
       if (cfg) {
         await rpcOn(
           db,
-          "crm_upsert_dispatch_weight_v1",
+          "crm_upsert_dispatch_weight_v2",
           [
-            actor.auth, actor.app, item.app_user_id,
+            adminActor.auth, adminActor.app, item.app_user_id,
             cfg.weight, true, cfg.maxOpen ?? null, cfg.note ?? "Active pool",
-            item.version, nextIdem("w_on"),
+            item.version, nextIdem("w_on"), true,
           ],
-          CASTS.upsertWeight,
+          CASTS.upsertWeightV2,
         );
-      } else if (item.auto_dispatch_enabled) {
+      } else if (item.is_telesale || item.version > 0) {
         await rpcOn(
           db,
-          "crm_upsert_dispatch_weight_v1",
+          "crm_upsert_dispatch_weight_v2",
           [
-            actor.auth, actor.app, item.app_user_id,
+            adminActor.auth, adminActor.app, item.app_user_id,
             item.allocation_weight, false, item.max_open_assigned, "Paused for isolated test",
-            item.version, nextIdem("w_off"),
+            item.version, nextIdem("w_off"), false,
           ],
-          CASTS.upsertWeight,
+          CASTS.upsertWeightV2,
         );
       }
     }
+  }
+
+  async function setAutoAssignAdsToTelesale(enabled) {
+    const cur = (await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.crmAdmin.auth, actors.crmAdmin.app], CASTS.getPolicy)).policy;
+    await rpcOn(
+      db,
+      "crm_update_policy_settings_v3",
+      [
+        actors.crmAdmin.auth, actors.crmAdmin.app, cur.version,
+        cur.lead_protection_window_days, cur.appointment_protection_grace_days,
+        cur.handoff_auto_match_days, cur.unworked_reclaim_hours,
+        cur.default_offboarding_cooldown_days, cur.recare_cooldown_after_closed_cycle_days,
+        cur.excluded_leave_reason_keywords, cur.allow_agent_self_claim_queue,
+        `Toggle auto_assign_ads_lead_to_telesale=${enabled}`, nextIdem("ads_tls_tgl"),
+        cur.auto_assign_offboarding_to_recruiter, cur.recruiter_offboarding_priority_days,
+        cur.auto_assign_web_lead_to_pm, cur.web_lead_pm_priority_days,
+        cur.auto_weighted_dispatch_enabled,
+        cur.auto_assign_vendor_offboarding_to_pm, cur.vendor_offboarding_pm_priority_days,
+        cur.vendor_offboarding_pm_daily_cap, enabled,
+      ],
+      CASTS.updatePolicy22,
+    );
   }
 
   before(async () => {
@@ -1693,7 +1724,9 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       "update public.crm_care_cycles set assigned_at = now() - interval '45 days', priority_reclaim_due_at = now() + interval '2 days' where care_cycle_id = $1::uuid",
       [c3.care_cycle_id],
     );
-    // Start a phone-less social conversation first, then share phone3 so webhook merge hits the expired-protection requeue branch
+    // Start a phone-less social conversation first (with Ads auto-assign off so initial chat has no cycle),
+    // then share phone3 so webhook merge hits the expired-protection requeue branch
+    await setAutoAssignAdsToTelesale(false);
     await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
@@ -1753,11 +1786,13 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(adminList.can_edit_weights, true);
 
     const mgrList = await rpcOn(db, "crm_list_dispatch_weights_v1", [actors.manager.auth, actors.manager.app], CASTS.listWeights);
-    assert.equal(mgrList.can_edit_weights, false, "CRM_MANAGER must see weights read-only");
+    assert.equal(mgrList.can_edit_weights, true, "Migration #352: CRM_MANAGER can manage Telesale & weights");
+    assert.equal(mgrList.can_manage_telesale, true);
+    // Legacy v1 remains BoD/Admin-only while v2 serves Manager/Admin Telesale management
     await expectRpcError(
       db,
       "crm_upsert_dispatch_weight_v1",
-      [actors.manager.auth, actors.manager.app, actors.agent1.app, 1.5, true, null, "Manager forbidden", null, nextIdem("mgr_w_deny")],
+      [actors.manager.auth, actors.manager.app, actors.agent1.app, 1.5, true, null, "Manager forbidden on v1", null, nextIdem("mgr_w_deny")],
       CASTS.upsertWeight,
       "PT403",
     );
@@ -1805,6 +1840,8 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     await assignUserToGroup(statAgentA, agentGroupId);
     await assignUserToGroup(statAgentB, agentGroupId);
 
+    // Migration #352: disable immediate Ads auto-assign while seeding 100 QUEUED external leads for manual AUTO_DISPATCH_WEIGHTED verification
+    await setAutoAssignAdsToTelesale(false);
     await setDispatchPool(
       actors.bod,
       new Map([
@@ -2518,13 +2555,9 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     // Hotfix #4: VENDOR_OFFBOARDING pool & Vendor identity are strictly Manager/Admin-only; CRM_AGENT (both MKT & RECRUITER_OPERATIONS)
     // gets PT403 on VENDOR_OFFBOARDING list/claim & QUEUED Vendor detail, sees zero Vendor rows/counts, and sees redacted neutral OFFBOARDING
     // after explicit Manager/Admin ASSIGN (while HRP_DIRECT/HRP_CTV remain unredacted).
-    await setDispatchPool(
-      actors.crmAdmin,
-      new Map([
-        [actors.agent1.app, { weight: 1.5, maxOpen: 200, note: "Active for vendor test" }],
-        [actors.agent2.app, { weight: 1.0, maxOpen: 200, note: "Active for vendor test" }],
-      ]),
-    );
+    // Migration #352: with active Telesales + auto_weighted_dispatch_enabled = true, Vendor OFF flows to Telesale.
+    // Clear Telesale pool here so this sub-test specifically verifies QUEUED VENDOR_OFFBOARDING pool isolation!
+    await setDispatchPool(actors.crmAdmin, new Map());
     // Disable Migration #351 Vendor->PM auto-assign here so this sub-test specifically verifies
     // QUEUED VENDOR_OFFBOARDING pool isolation & Manager-only locks even when weighted auto-dispatch is ON.
     const polBeforeVendIso = (

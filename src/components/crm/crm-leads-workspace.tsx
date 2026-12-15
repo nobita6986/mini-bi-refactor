@@ -71,6 +71,7 @@ import {
 import { CrmDisputeDialog } from "./crm-dispute-dialog";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
+import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
 import {
   CRM_KANBAN_STAGES,
   CRM_SOURCE_LABELS,
@@ -1505,21 +1506,23 @@ export function CrmLeadsWorkspace({
                 </select>
               </label>
 
-              <label className="space-y-1">
-                <span className="font-medium text-muted">Dự án mục tiêu</span>
-                <select
-                  value={filters.target_project_id}
-                  onChange={(e) => updateFilter("target_project_id", e.target.value)}
-                  className="w-full border px-2.5 py-2 text-xs"
+              <div className="space-y-1">
+                <label
+                  htmlFor="crm-leads-project-filter"
+                  className="block font-medium text-muted"
                 >
-                  <option value="">Tất cả dự án</option>
-                  {(catalogs?.projects ?? []).map((p) => (
-                    <option key={p.project_id} value={p.project_id}>
-                      {p.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  Dự án mục tiêu
+                </label>
+                <CrmProjectFilterCombobox
+                  id="crm-leads-project-filter"
+                  dataTestId="crm-leads-project-filter"
+                  ariaLabel="Dự án mục tiêu"
+                  allLabel="Tất cả dự án"
+                  projects={catalogs?.projects ?? []}
+                  value={filters.target_project_id}
+                  onChange={(next) => updateFilter("target_project_id", next)}
+                />
+              </div>
 
               {crmAccess?.can_manage_crm || access.canManageCrm ? (
                 <div className="space-y-1">

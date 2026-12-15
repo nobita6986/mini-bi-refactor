@@ -19,6 +19,7 @@ import {
   formatHcmDateTime,
   newIdempotencyKey,
 } from "./crm-client-helpers";
+import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
 import { CRM_SOURCE_LABELS } from "./crm-quick-log-popover";
 import styles from "./crm-shared.module.css";
 
@@ -301,21 +302,23 @@ export function CrmNewLeadDrawer({
                 </select>
               </label>
 
-              <label className="space-y-1">
-                <span className="font-medium text-muted">Dự án mong muốn</span>
-                <select
-                  value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                  className="w-full border px-3 py-2 text-xs"
+              <div className="space-y-1">
+                <label
+                  htmlFor="crm-new-lead-project"
+                  className="block font-medium text-muted"
                 >
-                  <option value="">— Chưa chọn dự án —</option>
-                  {(catalogs?.projects ?? []).map((p) => (
-                    <option key={p.project_id} value={p.project_id}>
-                      {p.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  Dự án mong muốn
+                </label>
+                <CrmProjectFilterCombobox
+                  id="crm-new-lead-project"
+                  dataTestId="crm-new-lead-project"
+                  ariaLabel="Dự án mong muốn"
+                  allLabel="— Chưa chọn dự án —"
+                  projects={catalogs?.projects ?? []}
+                  value={projectId}
+                  onChange={setProjectId}
+                />
+              </div>
             </div>
 
             <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface-muted p-3">

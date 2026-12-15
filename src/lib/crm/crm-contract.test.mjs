@@ -25,6 +25,7 @@ import {
   parseAcknowledgeIntakeMismatchBody,
   parseAnalyticsSummaryQuery,
   parseAssignOrClaimCyclesBody,
+  parseCleanupStandardPoolBody,
   parseConvertTier1ByCccdBody,
   parseCreateManualLeadBody,
   parseDeleteFilterPresetRequest,
@@ -1647,4 +1648,101 @@ test("PM handoff contracts, notification kinds, error status codes, and linked_w
   assert.equal(crmHttpStatusForError("MISMATCH_NOT_PENDING"), 409);
   assert.equal(crmHttpStatusForError("DISPUTE_OPEN_CANNOT_ACKNOWLEDGE"), 409);
   assert.ok(CRM_NOTIFICATION_KINDS.includes("INTAKE_MISMATCH_ALERT"));
+});
+
+test("Telesale & standard pool cleanup contract parsers validate strictly", () => {
+  // is_telesale optional on dispatch weight upsert
+  const wtWithTelesale = parseUpsertDispatchWeightBody(
+    {
+      target_app_user_id: USER_ID,
+      allocation_weight: 2.5,
+      auto_dispatch_enabled: true,
+      is_telesale: true,
+    },
+    "idem-wt-telesale-1",
+  );
+  assert.equal(wtWithTelesale.ok, true);
+  assert.equal(wtWithTelesale.data.is_telesale, true);
+
+  const wtWithoutTelesale = parseUpsertDispatchWeightBody(
+    {
+      target_app_user_id: USER_ID,
+      allocation_weight: 1,
+      auto_dispatch_enabled: true,
+    },
+    "idem-wt-telesale-2",
+  );
+  assert.equal(wtWithoutTelesale.ok, true);
+  assert.equal(wtWithoutTelesale.data.is_telesale, null);
+
+  // auto_assign_ads_lead_to_telesale optional on policy patch
+  const polRes = parseUpdatePolicyBody(
+    {
+      expected_version: 3,
+      lead_protection_window_days: 30,
+      appointment_protection_grace_days: 7,
+      handoff_auto_match_days: 7,
+      unworked_reclaim_hours: 24,
+      default_offboarding_cooldown_days: 14,
+      recare_cooldown_after_closed_cycle_days: 30,
+      excluded_leave_reason_keywords: ["sa thải"],
+      allow_agent_self_claim_queue: false,
+      auto_assign_ads_lead_to_telesale: false,
+    },
+    "idem-pol-telesale-1",
+  );
+  assert.equal(polRes.ok, true);
+  assert.equal(polRes.data.auto_assign_ads_lead_to_telesale, false);
+
+  // parseCleanupStandardPoolBody: dry_run defaults to true, non-dry-run requires idempotency_key, batch_limit 1..1000
+  const dryOk = parseCleanupStandardPoolBody({}, null);
+  assert.equal(dryOk.ok, true);
+  assert.equal(dryOk.data.dry_run, true);
+  assert.equal(dryOk.data.dispatch_residual_to_telesale, true);
+  assert.equal(dryOk.data.archive_no_phone, true);
+  assert.equal(dryOk.data.batch_limit, 500);
+  assert.equal(dryOk.data.idempotency_key, null);
+
+  assert.deepEqual(parseCleanupStandardPoolBody({ dry_run: false }, null), {
+    ok: false,
+    code: "IDEMPOTENCY_KEY_INVALID",
+  });
+  assert.equal(parseCleanupStandardPoolBody({ dry_run: true, batch_limit: 1001 }, null).ok, false);
+  assert.equal(parseCleanupStandardPoolBody({ dry_run: true, min_off_days: 4000 }, null).ok, false);
+  assert.equal(parseCleanupStandardPoolBody({ dry_run: true, idempotency_key: null }, null).ok, true);
+
+  const execOk = parseCleanupStandardPoolBody(
+    {
+      dry_run: false,
+      dispatch_residual_to_telesale: false,
+      archive_no_phone: true,
+      batch_limit: 250,
+      source_channel: "OFFBOARDING",
+      offboarding_origin_kind: "VENDOR",
+      project_id: "PRJ_01",
+      min_off_days: 14,
+    },
+    "idem-clean-exec-1",
+  );
+  assert.equal(execOk.ok, true);
+  assert.equal(execOk.data.dry_run, false);
+  assert.equal(execOk.data.batch_limit, 250);
+  assert.equal(execOk.data.idempotency_key, "idem-clean-exec-1");
+
+  // crmAccessSchema accepts additive is_telesale
+  assert.equal(
+    crmAccessSchema.safeParse({
+      can_access: true,
+      is_full_admin: false,
+      roles: [],
+      is_telesale: true,
+      can_operate_leads: true,
+      can_self_claim_queue: false,
+      can_manage_crm: false,
+      can_admin_crm: false,
+      can_view_bod_analytics: false,
+      actor_person_id: null,
+    }).success,
+    true,
+  );
 });

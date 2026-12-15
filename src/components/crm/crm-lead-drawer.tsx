@@ -78,6 +78,7 @@ import {
   toZaloHref,
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
+import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
 import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
 import {
   CrmInboxMessageBubble,
@@ -463,7 +464,7 @@ export function CrmLeadDrawer({
 
   const convertSectionRef = useRef<HTMLElement | null>(null);
   const cccdInputRef = useRef<HTMLInputElement | null>(null);
-  const tier1ProjectSelectRef = useRef<HTMLSelectElement | null>(null);
+  const tier1ProjectSelectRef = useRef<HTMLButtonElement | null>(null);
 
   // Convert block (Tier 1 CCCD 12-digit / linked CCCD_12 handoff)
   const [cccd, setCccd] = useState("");
@@ -1997,29 +1998,31 @@ export function CrmLeadDrawer({
                             </div>
                           )}
 
-                          <label className="block space-y-1">
-                            <span className="font-medium text-muted">
-                              Dự án bàn giao vào làm *
-                            </span>
-                            <select
-                              ref={tier1ProjectSelectRef}
-                              required
-                              aria-required="true"
-                              data-testid="crm-drawer-tier1-project"
-                              value={tier1ProjectId}
-                              onChange={(e) => {
-                                setTier1ProjectId(e.target.value);
-                                if (e.target.value) setTier1ProjectError(null);
-                              }}
-                              className="w-full border px-3 py-2 text-xs"
+                          <div className="block space-y-1">
+                            <label
+                              htmlFor="crm-drawer-tier1-project"
+                              className="block font-medium text-muted"
                             >
-                              <option value="">— Chọn dự án bàn giao —</option>
-                              {(catalogs?.projects ?? []).map((p) => (
-                                <option key={p.project_id} value={p.project_id}>
-                                  {p.display_name}
-                                </option>
-                              ))}
-                            </select>
+                              Dự án bàn giao vào làm *
+                            </label>
+                            <CrmProjectFilterCombobox
+                              id="crm-drawer-tier1-project"
+                              triggerRef={(node) => {
+                                tier1ProjectSelectRef.current = node;
+                              }}
+                              required
+                              includeEmptyOption={false}
+                              allowClear={false}
+                              ariaLabel="Dự án bàn giao vào làm"
+                              placeholder="— Chọn dự án bàn giao —"
+                              dataTestId="crm-drawer-tier1-project"
+                              projects={catalogs?.projects ?? []}
+                              value={tier1ProjectId}
+                              onChange={(next) => {
+                                setTier1ProjectId(next);
+                                if (next) setTier1ProjectError(null);
+                              }}
+                            />
                             {tier1ProjectError ? (
                               <p
                                 role="alert"
@@ -2036,7 +2039,7 @@ export function CrmLeadDrawer({
                                 Vui lòng chọn dự án bàn giao vào làm.
                               </p>
                             ) : null}
-                          </label>
+                          </div>
 
                           {!hasLinkedCccd12 ? (
                             <>
@@ -2330,19 +2333,14 @@ export function CrmLeadDrawer({
                             onChange={(e) => setApptAtInput(e.target.value)}
                             className="border px-2.5 py-2 text-xs"
                           />
-                          <select
-                            aria-label="Dự án lịch hẹn"
+                          <CrmProjectFilterCombobox
+                            ariaLabel="Dự án lịch hẹn"
+                            dataTestId="crm-drawer-appt-project"
+                            allLabel="Dự án (tùy chọn)"
+                            projects={catalogs?.projects ?? []}
                             value={apptProjectId}
-                            onChange={(e) => setApptProjectId(e.target.value)}
-                            className="border px-2.5 py-2 text-xs"
-                          >
-                            <option value="">Dự án (tùy chọn)</option>
-                            {(catalogs?.projects ?? []).map((p) => (
-                              <option key={p.project_id} value={p.project_id}>
-                                {p.display_name}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setApptProjectId}
+                          />
                           {apptKind === "INTERVIEW" ? (
                             <div className="sm:col-span-3">
                               <input

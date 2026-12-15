@@ -284,6 +284,7 @@ const {
   CrmManagementWorkspace,
   WEIGHTS_PAGE_SIZE,
   WEIGHTS_UNASSIGNED_DEPT_VALUE,
+  buildCleanupStandardPoolBody,
   buildCommonPoolAssignLastProjectPmBody,
   buildCommonPoolAutoDispatchBody,
   buildMoveToStopCareBody,
@@ -296,6 +297,15 @@ const {
   parseMinOffDaysInput,
   resolveManagementVisibleTabs,
 } = await import("@/components/crm/crm-management-workspace");
+const { CrmProjectFilterCombobox, sortCrmProjectsVi } = await import(
+  "@/components/crm/crm-project-filter-combobox"
+);
+const { filterCatalogSearchOptions } = await import(
+  "@/lib/direct-entry/catalog-search"
+);
+const { moveTypeaheadIndex, typeaheadKeyAction } = await import(
+  "@/lib/direct-entry/typeahead"
+);
 const { CrmLeadDrawer } = await import("@/components/crm/crm-lead-drawer");
 const { CrmNewLeadDrawer } = await import("@/components/crm/crm-new-lead-drawer");
 const {
@@ -450,9 +460,10 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.doesNotMatch(html, /data-testid="crm-tab-campaigns"/);
     assert.doesNotMatch(html, /0-PII/);
 
-    // Weights panel renders strictly internal 0-PII 7-column compact table and editable controls
+    // Weights panel renders strictly internal 0-PII 8-column compact table (with Telesale toggle) and editable controls
     assert.match(html, /data-testid="crm-weights-panel"/);
     assert.match(html, /Nhân viên · Mã NV · Phòng ban/);
+    assert.match(html, /<th[^>]*>Telesale<\/th>/);
     assert.match(html, /Trọng số \(0–10\)/);
     assert.match(html, /Nhận tự động/);
     assert.match(html, /Giới hạn mở/);
@@ -460,10 +471,16 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(html, /7 ngày \(Chia \/ Chốt\)/);
     assert.match(html, /<th[^>]*>Lưu<\/th>/);
     const weightHeaders = html.match(/<th\b[^>]*>/g) ?? [];
-    assert.equal(weightHeaders.length, 7, "Weights table must have exactly 7 compact columns");
+    assert.equal(weightHeaders.length, 8, "Weights table must have exactly 8 compact columns (including Telesale)");
     assert.match(html, /HRP001/);
     assert.match(html, /Nguyễn Thị Hoa/);
     assert.match(html, /Phòng Tuyển dụng MKT/);
+    // BoD Viewer cannot toggle Telesale (can_manage_telesale = false)
+    const telesaleBodCheckbox = html.match(
+      new RegExp(`<input[^>]*data-testid="crm-weight-telesale-${AGENT_A_ID}"[^>]*>`),
+    );
+    assert.ok(telesaleBodCheckbox, "Telesale toggle must render");
+    assert.match(telesaleBodCheckbox[0], /\bdisabled\b/, "BoD Viewer must not toggle Telesale");
 
     // Editable inputs & save buttons exist and are NOT disabled (clean row starts with outline variant)
     const inputTagMatch = html.match(
@@ -575,8 +592,13 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(adminHtml, /Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất/);
     assert.match(adminHtml, /data-testid="crm-policy-x3-days"/);
     assert.match(adminHtml, /data-testid="crm-policy-x3-daily-cap"/);
+    assert.match(adminHtml, /data-testid="crm-policy-auto-ads-telesale"/);
+    assert.match(adminHtml, /Tự động giao Lead Ads \(Zalo OA \/ Fanpage\) cho đội Telesale/);
     assert.match(adminHtml, /data-testid="crm-policy-auto-weighted"/);
-    assert.match(adminHtml, /Tự động chia Lead rơi về Kho chung theo Trọng số/);
+    assert.match(
+      adminHtml,
+      /Tự động đẩy Lead rơi về Kho chung \(quá hạn X1\/X2\/X3, thiếu NVTD\/QLDA\) sang đội Telesale theo Trọng số/,
+    );
 
     const x1Admin = adminHtml.match(/<input[^>]*data-testid="crm-policy-x1-days"[^>]*>/);
     assert.ok(x1Admin);
@@ -654,7 +676,9 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     );
 
     assert.match(html, /data-testid="crm-auto-dispatch-weighted-btn"/);
-    assert.match(html, /Chia tự động theo Trọng số/);
+    assert.match(html, /Chia cho đội Telesale/);
+    assert.match(html, /data-testid="crm-cleanup-standard-btn"/);
+    assert.match(html, /Làm sạch &amp; Phân phối theo quy tắc/);
     assert.match(html, /data-testid="crm-assign-last-project-pm-btn"/);
     assert.match(html, /Giao về QLDA dự án gần nhất/);
     const assignLastPmBtnEmpty = html.match(
@@ -1108,7 +1132,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         "Điều phối Kho Lead",
         "Đối soát & Khiếu nại",
         "Báo cáo hiệu suất",
-        "Cấu hình & Trọng số",
+        "Cấu hình & Đội Telesale",
       ],
     );
 
@@ -1941,10 +1965,11 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         /value="__UNASSIGNED__">Chưa gắn phòng ban<\/option>/,
         label,
       );
+      assert.match(weightsHtml, /data-testid="crm-weights-only-telesale-filter"/, label);
       assert.match(weightsHtml, /data-testid="crm-weights-only-enabled-filter"/, label);
       assert.match(
         weightsHtml,
-        /placeholder="Tìm theo mã NV \(HRP\.\.\.\), họ tên hoặc phòng ban\.\.\."/,
+        /placeholder="Tìm nhân sự nội bộ theo mã NV \(HRP\.\.\.\), họ tên hoặc phòng ban\.\.\."/,
         label,
       );
       assert.match(weightsHtml, /placeholder="Không GH"/, label);
@@ -4366,5 +4391,238 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     } finally {
       globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
     }
+  });
+
+  it("Item 2: CrmProjectFilterCombobox searches Vietnamese diacritic-insensitive by name & code, supports keyboard navigation, and replaces ALL project <select> in CRM", () => {
+    const projects = [
+      { project_id: "M-TECH-BN", display_name: "Nhà máy M-Tech Bắc Ninh" },
+      { project_id: "FULIAN-BG", display_name: "Công ty Fulian Quang Châu" },
+      { project_id: "DONG-A", display_name: "Đông Á Điện Tử" },
+    ];
+    const sorted = sortCrmProjectsVi(projects);
+    assert.deepEqual(
+      sorted.map((p) => p.project_id),
+      ["FULIAN-BG", "DONG-A", "M-TECH-BN"],
+    );
+
+    const searchable = sorted.map((p) => ({
+      value: p.project_id,
+      label: `${p.display_name} (${p.project_id})`,
+    }));
+
+    // Diacritic-insensitive search by code & Vietnamese name
+    assert.deepEqual(
+      filterCatalogSearchOptions(searchable, "m-tech").map((o) => o.value),
+      ["M-TECH-BN"],
+    );
+    assert.deepEqual(
+      filterCatalogSearchOptions(searchable, "fulian").map((o) => o.value),
+      ["FULIAN-BG"],
+    );
+    assert.deepEqual(
+      filterCatalogSearchOptions(searchable, "dong a dien tu").map((o) => o.value),
+      ["DONG-A"],
+    );
+    assert.deepEqual(
+      filterCatalogSearchOptions(searchable, "bac ninh").map((o) => o.value),
+      ["M-TECH-BN"],
+    );
+
+    // Keyboard navigation & IME guard
+    assert.equal(moveTypeaheadIndex(0, 3, "down"), 1);
+    assert.equal(moveTypeaheadIndex(2, 3, "down"), 0);
+    assert.equal(moveTypeaheadIndex(0, 3, "up"), 2);
+    assert.equal(typeaheadKeyAction("ArrowDown", false), "down");
+    assert.equal(typeaheadKeyAction("ArrowUp", false), "up");
+    assert.equal(typeaheadKeyAction("Enter", false), "commit");
+    assert.equal(typeaheadKeyAction("Escape", false), "close");
+    assert.equal(typeaheadKeyAction("Enter", true), "ignore");
+
+    // SSR output preserves data-testid, aria-label, required, and clear button
+    const filterHtml = renderToStaticMarkup(
+      createElement(CrmProjectFilterCombobox, {
+        id: "test-proj-filter",
+        dataTestId: "crm-pool-project-filter",
+        ariaLabel: "Lọc theo dự án",
+        projects,
+        value: "M-TECH-BN",
+        onChange() {},
+      }),
+    );
+    assert.match(filterHtml, /data-testid="crm-pool-project-filter"/);
+    assert.match(filterHtml, /Nhà máy M-Tech Bắc Ninh/);
+    assert.match(filterHtml, /data-testid="crm-pool-project-filter-clear"/);
+
+    const requiredHtml = renderToStaticMarkup(
+      createElement(CrmProjectFilterCombobox, {
+        id: "test-proj-req",
+        dataTestId: "crm-drawer-tier1-project",
+        ariaLabel: "Dự án bàn giao vào làm",
+        includeEmptyOption: false,
+        allowClear: false,
+        required: true,
+        projects,
+        value: "",
+        onChange() {},
+      }),
+    );
+    assert.match(requiredHtml, /data-testid="crm-drawer-tier1-project"/);
+    assert.match(requiredHtml, /aria-required="true"/);
+    assert.doesNotMatch(requiredHtml, /data-testid="crm-drawer-tier1-project-clear"/);
+
+    // Guard: ZERO native <select> elements render catalogs?.projects across ALL 6 CRM files!
+    for (const crmRel of [
+      "src/components/crm/crm-management-workspace.tsx",
+      "src/components/crm/crm-leads-workspace.tsx",
+      "src/components/crm/crm-new-lead-drawer.tsx",
+      "src/components/crm/crm-lead-drawer.tsx",
+      "src/components/crm/crm-inbox-workspace.tsx",
+      "src/components/crm/crm-re-engagement-workspace.tsx",
+    ]) {
+      const src = readRel(crmRel);
+      const selectBlocks = src.match(/<select[\s\S]*?<\/select>/g) ?? [];
+      for (const block of selectBlocks) {
+        assert.doesNotMatch(
+          block,
+          /catalogs\?\.projects|projects\.map/,
+          `${crmRel} must use searchable CrmProjectFilterCombobox instead of native <select> for projects`,
+        );
+      }
+      assert.match(src, /CrmProjectFilterCombobox/, `${crmRel} must render CrmProjectFilterCombobox`);
+    }
+  });
+
+  it("Items 3 & 4: renders Telesale toggle for Manager/Admin, onlyTelesale filter, buildCleanupStandardPoolBody, and Cleanup Preview Dialog", () => {
+    const itemsWithTelesale = [
+      { ...SAMPLE_WEIGHTS_ITEMS[0], is_telesale: true },
+      { ...SAMPLE_WEIGHTS_ITEMS[1], is_telesale: false },
+    ];
+    assert.equal(
+      isWeightDraftDirty(itemsWithTelesale[0], {
+        allocation_weight: "1.5",
+        auto_dispatch_enabled: true,
+        is_telesale: false,
+        max_open_assigned: "40",
+      }),
+      true,
+      "Toggling is_telesale must mark row dirty",
+    );
+    const onlyTls = filterAndPaginateWeights(itemsWithTelesale, {
+      search: "",
+      department: "",
+      onlyEnabled: false,
+      onlyTelesale: true,
+      page: 1,
+    });
+    assert.equal(onlyTls.total, 1);
+    assert.equal(onlyTls.pageItems[0].app_user_id, AGENT_A_ID);
+
+    // Diacritic-insensitive search on weights table
+    const asciiSearch = filterAndPaginateWeights(itemsWithTelesale, {
+      search: "nguyen thi hoa",
+      department: "",
+      onlyEnabled: false,
+      page: 1,
+    });
+    assert.equal(asciiSearch.total, 1);
+    assert.equal(asciiSearch.pageItems[0].app_user_id, AGENT_A_ID);
+
+    // Manager with can_manage_telesale = true sees ENABLED Telesale checkboxes
+    const mgrTlsHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "settings",
+        initialWeightsData: {
+          items: itemsWithTelesale,
+          can_edit_weights: true,
+          can_manage_telesale: true,
+          auto_weighted_dispatch_enabled: true,
+          active_telesale_count: 1,
+        },
+        initialPolicyData: SAMPLE_POLICY,
+      }),
+    );
+    assert.match(mgrTlsHtml, /Đội Telesale hoạt động: 1 người/);
+    const tlsMgrInput = mgrTlsHtml.match(
+      new RegExp(`<input[^>]*data-testid="crm-weight-telesale-${AGENT_A_ID}"[^>]*>`),
+    );
+    assert.ok(tlsMgrInput);
+    assert.doesNotMatch(tlsMgrInput[0], /\bdisabled\b/);
+    assert.match(tlsMgrInput[0], /\bchecked\b/);
+
+    // buildCleanupStandardPoolBody helper
+    assert.deepEqual(
+      buildCleanupStandardPoolBody({
+        filters: {
+          source_channel: "OFFBOARDING",
+          offboarding_origin_kind: "VENDOR",
+          project_id: "prj-a",
+          industrial_park_id: "ip-1",
+          min_off_days: "14",
+          search: "Fulian",
+        },
+        dryRun: true,
+        dispatchResidualToTelesale: true,
+        archiveNoPhone: true,
+        batchLimit: 500,
+      }),
+      {
+        dry_run: true,
+        dispatch_residual_to_telesale: true,
+        archive_no_phone: true,
+        batch_limit: 500,
+        idempotency_key: null,
+        pool_bucket: "ALL",
+        source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "prj-a",
+        industrial_park_id: "ip-1",
+        min_off_days: 14,
+        search: "Fulian",
+      },
+    );
+
+    // Cleanup Preview Dialog renders exact 5-bucket counts & warning when active_telesale_count === 0
+    const dialogHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "queue",
+        initialQueueItems: [],
+        initialCleanupDialogOpen: true,
+        initialCleanupPreview: {
+          dry_run: true,
+          replayed: false,
+          total_matching: 25,
+          processed_count: 0,
+          to_original_recruiter_count: 6,
+          to_vendor_pm_count: 8,
+          to_web_pm_count: 2,
+          to_telesale_count: 0,
+          archive_no_phone_count: 4,
+          skipped_no_phone_count: 0,
+          remaining_queued_count: 5,
+          remaining_actionable_count: 20,
+          has_more: false,
+          active_telesale_count: 0,
+        },
+      }),
+    );
+    assert.match(dialogHtml, /data-testid="crm-cleanup-standard-dialog"/);
+    assert.match(dialogHtml, /data-testid="crm-cleanup-opt-telesale"/);
+    assert.match(dialogHtml, /data-testid="crm-cleanup-opt-no-phone"/);
+    assert.match(dialogHtml, /data-testid="crm-cleanup-no-telesale-warning"/);
+    assert.match(dialogHtml, /data-testid="crm-cleanup-preview-summary"/);
+    assert.match(dialogHtml, /data-testid="crm-cleanup-confirm-btn"/);
+    assert.match(dialogHtml, /Xác nhận chạy 1 lần/);
   });
 });

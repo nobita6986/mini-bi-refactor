@@ -221,6 +221,7 @@ export type CrmWebhookIngestResult = {
   conversation_id?: string;
   contact_id?: string;
   care_cycle_id?: string | null;
+  assigned_app_user_id?: string | null;
   message_id?: string;
   sender_kind?: CrmConversationSenderKind;
   has_phone?: boolean;

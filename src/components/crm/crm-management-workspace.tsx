@@ -66,6 +66,7 @@ import {
   type CrmAttributionDisputeListResponse,
   type CrmCareCycleItem,
   type CrmCatalogs,
+  type CrmCleanupStandardPoolResult,
   type CrmOffboardingOriginKind,
   type CrmPagination,
   type CrmPolicyAndPresets,
@@ -106,6 +107,7 @@ import {
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
+import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
 import {
   CrmStaffFilterCombobox,
   sortCrmAssigneesVi,
@@ -263,6 +265,38 @@ export function buildCommonPoolAssignLastProjectPmBody(
   });
 }
 
+export function buildCleanupStandardPoolBody(options: {
+  filters: Omit<CommonPoolFilterState, "only_with_phone">;
+  dryRun: boolean;
+  dispatchResidualToTelesale: boolean;
+  archiveNoPhone: boolean;
+  batchLimit?: number;
+  idempotencyKey?: string | null;
+}): Record<string, unknown> {
+  const disableOffboarding = isOffboardingSubfilterDisabled(
+    options.filters.source_channel,
+  );
+  const minOffParsed = disableOffboarding
+    ? null
+    : parseMinOffDaysInput(options.filters.min_off_days);
+  return {
+    dry_run: options.dryRun,
+    dispatch_residual_to_telesale: options.dispatchResidualToTelesale,
+    archive_no_phone: options.archiveNoPhone,
+    batch_limit: options.batchLimit ?? 500,
+    idempotency_key: options.idempotencyKey ?? null,
+    pool_bucket: "ALL",
+    source_channel: options.filters.source_channel || null,
+    offboarding_origin_kind: disableOffboarding
+      ? null
+      : options.filters.offboarding_origin_kind || null,
+    project_id: options.filters.project_id || null,
+    industrial_park_id: options.filters.industrial_park_id || null,
+    min_off_days: typeof minOffParsed === "number" ? minOffParsed : null,
+    search: options.filters.search.trim() || null,
+  };
+}
+
 export function buildMoveToStopCareBody(options: {
   careCycleIds: readonly string[];
   reasonCode: CrmStopCareReasonCode | "" | null;
@@ -288,6 +322,7 @@ export type CrmPhase4PolicyFields = {
   auto_assign_vendor_offboarding_to_pm: boolean;
   vendor_offboarding_pm_priority_days: number;
   vendor_offboarding_pm_daily_cap: number;
+  auto_assign_ads_lead_to_telesale: boolean;
 };
 
 export type CrmDispatchWeightItem = {
@@ -297,6 +332,8 @@ export type CrmDispatchWeightItem = {
   department_name: string | null;
   allocation_weight: number;
   auto_dispatch_enabled: boolean;
+  is_telesale?: boolean;
+  has_base_crm_role?: boolean;
   max_open_assigned: number | null;
   weight_source: string;
   note: string | null;
@@ -310,12 +347,16 @@ export type CrmDispatchWeightItem = {
 export type CrmDispatchWeightsPayload = {
   items: CrmDispatchWeightItem[];
   can_edit_weights: boolean;
+  can_manage_telesale?: boolean;
   auto_weighted_dispatch_enabled: boolean;
+  auto_assign_ads_lead_to_telesale?: boolean;
+  active_telesale_count?: number;
 };
 
 export type WeightRowDraft = {
   allocation_weight: string;
   auto_dispatch_enabled: boolean;
+  is_telesale?: boolean;
   max_open_assigned: string;
 };
 
@@ -330,6 +371,7 @@ function buildWeightDraftMap(
     next[item.app_user_id] = {
       allocation_weight: String(item.allocation_weight),
       auto_dispatch_enabled: item.auto_dispatch_enabled,
+      is_telesale: Boolean(item.is_telesale),
       max_open_assigned:
         item.max_open_assigned === null ? "" : String(item.max_open_assigned),
     };
@@ -348,12 +390,18 @@ export function parseAllocationWeightInput(raw: string): number | null {
 export function isWeightDraftDirty(
   item: Pick<
     CrmDispatchWeightItem,
-    "allocation_weight" | "auto_dispatch_enabled" | "max_open_assigned"
+    "allocation_weight" | "auto_dispatch_enabled" | "max_open_assigned" | "is_telesale"
   >,
   draft: WeightRowDraft | undefined,
 ): boolean {
   if (!draft) return false;
   if (draft.auto_dispatch_enabled !== item.auto_dispatch_enabled) return true;
+  if (
+    draft.is_telesale !== undefined &&
+    draft.is_telesale !== Boolean(item.is_telesale)
+  ) {
+    return true;
+  }
   const parsedWeight = parseAllocationWeightInput(draft.allocation_weight);
   if (parsedWeight === null || parsedWeight !== item.allocation_weight) {
     return true;
@@ -393,12 +441,22 @@ export function extractWeightDepartmentOptions(
   };
 }
 
+function normalizeViSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase();
+}
+
 export function filterAndPaginateWeights(
   items: readonly CrmDispatchWeightItem[],
   options: {
     search: string;
     department: string;
     onlyEnabled: boolean;
+    onlyTelesale?: boolean;
     page: number;
     pageSize?: number;
   },
@@ -410,11 +468,15 @@ export function filterAndPaginateWeights(
   total: number;
 } {
   const q = options.search.trim().toLocaleLowerCase("vi");
+  const qAscii = normalizeViSearchText(options.search.trim());
   const deptFilter = options.department;
   const pageSize = Math.max(1, options.pageSize ?? WEIGHTS_PAGE_SIZE);
 
   const filteredItems = sortCrmAssigneesVi(
     items.filter((item) => {
+      if (options.onlyTelesale && !item.is_telesale) {
+        return false;
+      }
       if (options.onlyEnabled && !item.auto_dispatch_enabled) {
         return false;
       }
@@ -425,10 +487,14 @@ export function filterAndPaginateWeights(
         if (itemDept !== deptFilter) return false;
       }
       if (!q) return true;
+      const code = item.employee_code ?? "";
       return (
         item.display_name.toLocaleLowerCase("vi").includes(q) ||
-        (item.employee_code ?? "").toLocaleLowerCase("vi").includes(q) ||
-        itemDept.toLocaleLowerCase("vi").includes(q)
+        code.toLocaleLowerCase("vi").includes(q) ||
+        itemDept.toLocaleLowerCase("vi").includes(q) ||
+        normalizeViSearchText(item.display_name).includes(qAscii) ||
+        normalizeViSearchText(code).includes(qAscii) ||
+        normalizeViSearchText(itemDept).includes(qAscii)
       );
     }),
   );
@@ -480,7 +546,7 @@ export function resolveManagementVisibleTabs(
   if (access.canViewBodAnalytics) {
     list.push({ key: "analytics", label: "Báo cáo hiệu suất" });
   }
-  list.push({ key: "settings", label: "Cấu hình & Trọng số" });
+  list.push({ key: "settings", label: "Cấu hình & Đội Telesale" });
   return list;
 }
 
@@ -742,6 +808,8 @@ export function CrmManagementWorkspace({
   initialQueueItems,
   initialSelectedCycleIds,
   initialStopCareDialogMode = null,
+  initialCleanupDialogOpen = false,
+  initialCleanupPreview = null,
   initialReconcileItems,
   initialDisputes,
   initialCatalogs,
@@ -759,6 +827,8 @@ export function CrmManagementWorkspace({
   initialQueueItems?: CrmCareCycleItem[];
   initialSelectedCycleIds?: string[];
   initialStopCareDialogMode?: "COMMON_POOL" | "ASSIGNED" | null;
+  initialCleanupDialogOpen?: boolean;
+  initialCleanupPreview?: CrmCleanupStandardPoolResult | null;
   initialReconcileItems?: CrmReconcileItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
   initialCatalogs?: CrmCatalogs | null;
@@ -948,6 +1018,24 @@ export function CrmManagementWorkspace({
   const [assignBusy, setAssignBusy] = useState(false);
   const [stopCareBusy, setStopCareBusy] = useState(false);
   const stopCareInFlightRef = useRef(false);
+  const [cleanupDialogOpen, setCleanupDialogOpen] = useState(
+    initialCleanupDialogOpen,
+  );
+  const [cleanupDispatchResidual, setCleanupDispatchResidual] = useState(true);
+  const [cleanupArchiveNoPhone, setCleanupArchiveNoPhone] = useState(true);
+  const [cleanupPreview, setCleanupPreview] =
+    useState<CrmCleanupStandardPoolResult | null>(initialCleanupPreview);
+  const [cleanupPreviewLoading, setCleanupPreviewLoading] = useState(false);
+  const [cleanupPreviewError, setCleanupPreviewError] = useState<string | null>(
+    null,
+  );
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupProgress, setCleanupProgress] = useState<{
+    batchesDone: number;
+    processedSoFar: number;
+    totalTarget: number;
+  } | null>(null);
+  const cleanupPreviewReqRef = useRef(0);
 
   const resetStopCareModalState = () => {
     setStopCareDialogMode(null);
@@ -1183,6 +1271,14 @@ export function CrmManagementWorkspace({
 
   const handleAutoDispatchWeighted = async () => {
     if (poolView !== "COMMON_POOL") return;
+    if (activeTelesaleCount === 0) {
+      notify.warning({
+        title: "Chưa có nhân sự Telesale hoạt động",
+        description:
+          "Vào tab Cấu hình & Đội Telesale để bật ít nhất 1 nhân sự Telesale (trọng số > 0 và bật Nhận tự động).",
+      });
+      return;
+    }
     const parsedCount = Number(autoDispatchCount.trim());
     if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 200) {
       notify.warning({
@@ -1227,21 +1323,207 @@ export function CrmManagementWorkspace({
     const skippedCount = res.data.skipped_count ?? res.data.skipped_cycle_ids.length;
     if (dispatchedCount > 0) {
       notify.success({
-        title: `Đã chia tự động ${dispatchedCount} Lead theo Trọng số`,
+        title: `Đã chia tự động ${dispatchedCount} Lead cho đội Telesale`,
         description:
           skippedCount > 0
-            ? `${skippedCount} Lead bỏ qua (chạm giới hạn đang mở hoặc không có nhân viên khả dụng).`
+            ? `${skippedCount} Lead bỏ qua (chạm giới hạn đang mở hoặc không có Telesale khả dụng).`
             : undefined,
       });
       await loadQueue();
     } else {
       notify.info({
-        title: "Chưa chia thêm được Lead nào theo Trọng số",
+        title: "Chưa chia thêm được Lead nào cho đội Telesale",
         description:
           skippedCount > 0
-            ? `${skippedCount} Lead bỏ qua do nhân viên đã đủ hạn mức, tắt nhận tự động hoặc là người vừa trả Lead.`
-            : "Kho Lead chung hiện không có Lead phù hợp bộ lọc để chia tự động.",
+            ? `${skippedCount} Lead bỏ qua do đội Telesale đã đủ hạn mức, chưa bật Telesale hoặc là người vừa trả Lead.`
+            : "Kho Lead chung hiện không có Lead phù hợp bộ lọc để chia cho đội Telesale.",
       });
+    }
+  };
+
+  const runCleanupStandardPreview = useCallback(
+    async (dispatchResidual: boolean, archiveNoPhone: boolean) => {
+      const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+      if (parsedMinOff === "invalid") {
+        setCleanupPreviewError(
+          "Số ngày nghỉ tối thiểu phải là số nguyên từ 0 đến 365.",
+        );
+        setCleanupPreview(null);
+        return;
+      }
+      const reqId = ++cleanupPreviewReqRef.current;
+      setCleanupPreviewLoading(true);
+      setCleanupPreviewError(null);
+      const body = buildCleanupStandardPoolBody({
+        filters: {
+          source_channel: poolSourceChannel,
+          offboarding_origin_kind: poolOriginKind,
+          project_id: poolProjectId,
+          industrial_park_id: poolParkId,
+          min_off_days: poolMinOffDays,
+          search: queueAppliedSearch,
+        },
+        dryRun: true,
+        dispatchResidualToTelesale: dispatchResidual,
+        archiveNoPhone,
+        batchLimit: 500,
+      });
+      const res = await crmJsonRequest<CrmCleanupStandardPoolResult>(
+        "/api/crm/leads/cleanup-standard",
+        {
+          method: "POST",
+          body,
+        },
+      );
+      if (reqId !== cleanupPreviewReqRef.current) return;
+      setCleanupPreviewLoading(false);
+      if (!res.ok) {
+        setCleanupPreviewError(res.message);
+        setCleanupPreview(null);
+        return;
+      }
+      setCleanupPreview(res.data);
+    },
+    [
+      poolMinOffDays,
+      poolOriginKind,
+      poolParkId,
+      poolProjectId,
+      poolSourceChannel,
+      queueAppliedSearch,
+    ],
+  );
+
+  const openCleanupStandardDialog = () => {
+    if (poolView !== "COMMON_POOL") return;
+    setCleanupDispatchResidual(true);
+    setCleanupArchiveNoPhone(true);
+    setCleanupPreview(null);
+    setCleanupPreviewError(null);
+    setCleanupProgress(null);
+    setCleanupDialogOpen(true);
+    void runCleanupStandardPreview(true, true);
+  };
+
+  const handleConfirmCleanupStandard = async () => {
+    if (cleanupBusy || cleanupPreviewLoading) return;
+    const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+    if (parsedMinOff === "invalid") {
+      notify.warning({
+        title: "Số ngày nghỉ tối thiểu phải là số nguyên từ 0 đến 365.",
+      });
+      return;
+    }
+
+    const expectedActionable = cleanupPreview
+      ? cleanupPreview.to_original_recruiter_count +
+        cleanupPreview.to_vendor_pm_count +
+        cleanupPreview.to_web_pm_count +
+        cleanupPreview.to_telesale_count +
+        cleanupPreview.archive_no_phone_count
+      : 0;
+
+    setCleanupBusy(true);
+    setCleanupProgress({
+      batchesDone: 0,
+      processedSoFar: 0,
+      totalTarget: expectedActionable,
+    });
+
+    let totalProcessed = 0;
+    let totalRecruiter = 0;
+    let totalVendorPm = 0;
+    let totalWebPm = 0;
+    let totalTelesale = 0;
+    let totalArchivedNoPhone = 0;
+    let batchesDone = 0;
+    const maxBatches = 100;
+
+    try {
+      while (batchesDone < maxBatches) {
+        const key = newIdempotencyKey("cleanup_std");
+        const body = buildCleanupStandardPoolBody({
+          filters: {
+            source_channel: poolSourceChannel,
+            offboarding_origin_kind: poolOriginKind,
+            project_id: poolProjectId,
+            industrial_park_id: poolParkId,
+            min_off_days: poolMinOffDays,
+            search: queueAppliedSearch,
+          },
+          dryRun: false,
+          dispatchResidualToTelesale: cleanupDispatchResidual,
+          archiveNoPhone: cleanupArchiveNoPhone,
+          batchLimit: 500,
+          idempotencyKey: key,
+        });
+        const res = await crmJsonRequest<CrmCleanupStandardPoolResult>(
+          "/api/crm/leads/cleanup-standard",
+          {
+            method: "POST",
+            idempotencyKey: key,
+            body,
+          },
+        );
+        if (!res.ok) {
+          notify.error({
+            title: "Lỗi khi làm sạch & phân phối Kho Lead",
+            description:
+              totalProcessed > 0
+                ? `${res.message} (Đã hoàn tất ${totalProcessed} hồ sơ ở các lô trước).`
+                : res.message,
+          });
+          if (totalProcessed > 0) {
+            await loadQueue();
+          }
+          return;
+        }
+        batchesDone += 1;
+        totalProcessed += res.data.processed_count;
+        totalRecruiter += res.data.to_original_recruiter_count;
+        totalVendorPm += res.data.to_vendor_pm_count;
+        totalWebPm += res.data.to_web_pm_count;
+        totalTelesale += res.data.to_telesale_count;
+        totalArchivedNoPhone += res.data.archive_no_phone_count;
+
+        const dynamicTarget = Math.max(
+          expectedActionable,
+          totalProcessed + (res.data.remaining_actionable_count ?? 0),
+        );
+        setCleanupProgress({
+          batchesDone,
+          processedSoFar: totalProcessed,
+          totalTarget: dynamicTarget,
+        });
+
+        if (!res.data.has_more || res.data.processed_count === 0) {
+          break;
+        }
+      }
+
+      setCleanupDialogOpen(false);
+      const parts: string[] = [];
+      if (totalRecruiter > 0) parts.push(`NVTD gốc: ${totalRecruiter}`);
+      if (totalVendorPm > 0) parts.push(`QLDA Vendor: ${totalVendorPm}`);
+      if (totalWebPm > 0) parts.push(`QLDA Web: ${totalWebPm}`);
+      if (totalTelesale > 0) parts.push(`Telesale: ${totalTelesale}`);
+      if (totalArchivedNoPhone > 0) {
+        parts.push(`Dọn thiếu SĐT: ${totalArchivedNoPhone}`);
+      }
+      if (totalProcessed > 0) {
+        notify.success({
+          title: `Đã làm sạch & phân phối ${totalProcessed} hồ sơ theo quy tắc`,
+          description: parts.length > 0 ? parts.join(" · ") : undefined,
+        });
+      } else {
+        notify.info({
+          title: "Không có hồ sơ nào cần xử lý thêm theo bộ lọc hiện tại",
+        });
+      }
+      await Promise.all([loadQueue(), loadWeights()]);
+    } finally {
+      setCleanupBusy(false);
+      setCleanupProgress(null);
     }
   };
 
@@ -1478,6 +1760,7 @@ export function CrmManagementWorkspace({
   const [weightsSearch, setWeightsSearch] = useState("");
   const [weightsDeptFilter, setWeightsDeptFilter] = useState("");
   const [weightsOnlyEnabled, setWeightsOnlyEnabled] = useState(false);
+  const [weightsOnlyTelesale, setWeightsOnlyTelesale] = useState(false);
   const [weightsPage, setWeightsPage] = useState(1);
 
   const loadWeights = useCallback(async () => {
@@ -1497,7 +1780,8 @@ export function CrmManagementWorkspace({
 
   useEffect(() => {
     const needsWeights =
-      activeTab === "weights" || (canManageCrm && activeTab === "settings");
+      activeTab === "weights" ||
+      (canManageCrm && (activeTab === "settings" || activeTab === "queue"));
     if (!needsWeights) return;
     if (skipInitialWeightsFetchRef.current) {
       skipInitialWeightsFetchRef.current = false;
@@ -1525,6 +1809,18 @@ export function CrmManagementWorkspace({
   }, [activeTab]);
 
   const canEditWeights = weightsData?.can_edit_weights === true;
+  const canManageTelesale = weightsData?.can_manage_telesale === true;
+  const activeTelesaleCount =
+    typeof weightsData?.active_telesale_count === "number"
+      ? weightsData.active_telesale_count
+      : weightsData
+        ? weightsData.items.filter(
+            (i) =>
+              i.is_telesale === true &&
+              i.auto_dispatch_enabled &&
+              i.allocation_weight > 0,
+          ).length
+        : null;
 
   const weightDepartmentOptions = useMemo(
     () => extractWeightDepartmentOptions(weightsData?.items ?? []),
@@ -1537,10 +1833,18 @@ export function CrmManagementWorkspace({
         search: weightsSearch,
         department: weightsDeptFilter,
         onlyEnabled: weightsOnlyEnabled,
+        onlyTelesale: weightsOnlyTelesale,
         page: weightsPage,
         pageSize: WEIGHTS_PAGE_SIZE,
       }),
-    [weightsData, weightsDeptFilter, weightsOnlyEnabled, weightsPage, weightsSearch],
+    [
+      weightsData,
+      weightsDeptFilter,
+      weightsOnlyEnabled,
+      weightsOnlyTelesale,
+      weightsPage,
+      weightsSearch,
+    ],
   );
 
   const handleSaveWeight = async (item: CrmDispatchWeightItem) => {
@@ -1584,6 +1888,9 @@ export function CrmManagementWorkspace({
           target_app_user_id: item.app_user_id,
           allocation_weight: normalizedWeight,
           auto_dispatch_enabled: draft.auto_dispatch_enabled,
+          ...(canManageTelesale
+            ? { is_telesale: Boolean(draft.is_telesale) }
+            : {}),
           max_open_assigned: maxOpenAssigned,
           note: item.note ?? null,
           expected_version: item.version,
@@ -1600,7 +1907,7 @@ export function CrmManagementWorkspace({
       return;
     }
     notify.success({
-      title: `Đã lưu trọng số chia Lead cho ${item.display_name}`,
+      title: `Đã lưu cấu hình Telesale & trọng số cho ${item.display_name}`,
     });
     await loadWeights();
   };
@@ -1889,6 +2196,8 @@ export function CrmManagementWorkspace({
       vendor_offboarding_pm_daily_cap: String(
         p4?.vendor_offboarding_pm_daily_cap ?? 15,
       ),
+      auto_assign_ads_lead_to_telesale:
+        p4?.auto_assign_ads_lead_to_telesale ?? true,
       reason: "",
     };
   });
@@ -1947,6 +2256,8 @@ export function CrmManagementWorkspace({
       vendor_offboarding_pm_daily_cap: String(
         p4.vendor_offboarding_pm_daily_cap ?? 15,
       ),
+      auto_assign_ads_lead_to_telesale:
+        p4.auto_assign_ads_lead_to_telesale ?? true,
       reason: "",
     });
   }, []);
@@ -2249,6 +2560,8 @@ export function CrmManagementWorkspace({
           policyForm.auto_assign_vendor_offboarding_to_pm,
         vendor_offboarding_pm_priority_days: x3Days,
         vendor_offboarding_pm_daily_cap: x3DailyCap,
+        auto_assign_ads_lead_to_telesale:
+          policyForm.auto_assign_ads_lead_to_telesale,
         reason: policyForm.reason.trim() || null,
       },
     });
@@ -2364,7 +2677,7 @@ export function CrmManagementWorkspace({
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/75 pb-3.5">
             <div className="min-w-0 flex-1 space-y-1">
               <h2 className="text-base font-semibold tracking-tight text-[var(--navy)]">
-                Trọng số chia Lead nội bộ
+                Đội Telesale &amp; Trọng số chia Lead
               </h2>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                 <span>
@@ -2381,6 +2694,14 @@ export function CrmManagementWorkspace({
                   ) : null}{" "}
                   nhân viên
                 </span>
+                {activeTelesaleCount !== null ? (
+                  <StatusBadge
+                    tone={activeTelesaleCount > 0 ? "success" : "warning"}
+                    dot
+                  >
+                    Đội Telesale hoạt động: {activeTelesaleCount} người
+                  </StatusBadge>
+                ) : null}
                 {weightsData ? (
                   <StatusBadge
                     tone={
@@ -2389,8 +2710,8 @@ export function CrmManagementWorkspace({
                     dot
                   >
                     {weightsData.auto_weighted_dispatch_enabled
-                      ? "Tự động chia sau thu hồi: ĐANG BẬT"
-                      : "Tự động chia sau thu hồi: ĐANG TẮT"}
+                      ? "Tự động đẩy Telesale sau thu hồi: ĐANG BẬT"
+                      : "Tự động đẩy Telesale sau thu hồi: ĐANG TẮT"}
                   </StatusBadge>
                 ) : null}
               </div>
@@ -2425,7 +2746,7 @@ export function CrmManagementWorkspace({
                 id="weights-search"
                 type="text"
                 className={`${styles.inputControl} ${styles.inputControlWithIcon} w-full`}
-                placeholder="Tìm theo mã NV (HRP...), họ tên hoặc phòng ban..."
+                placeholder="Tìm nhân sự nội bộ theo mã NV (HRP...), họ tên hoặc phòng ban..."
                 value={weightsSearch}
                 onChange={(e) => {
                   setWeightsSearch(e.target.value);
@@ -2466,6 +2787,20 @@ export function CrmManagementWorkspace({
             <label className="inline-flex min-h-11 md:min-h-9 shrink-0 items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
               <input
                 type="checkbox"
+                data-testid="crm-weights-only-telesale-filter"
+                className={styles.checkboxTouch}
+                checked={weightsOnlyTelesale}
+                onChange={(e) => {
+                  setWeightsOnlyTelesale(e.target.checked);
+                  setWeightsPage(1);
+                }}
+              />
+              <span>Chỉ hiện Đội Telesale</span>
+            </label>
+
+            <label className="inline-flex min-h-11 md:min-h-9 shrink-0 items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+              <input
+                type="checkbox"
                 data-testid="crm-weights-only-enabled-filter"
                 className={styles.checkboxTouch}
                 checked={weightsOnlyEnabled}
@@ -2484,7 +2819,7 @@ export function CrmManagementWorkspace({
               title="Chế độ chỉ xem trọng số"
               dataTestId="crm-weights-readonly-banner"
             >
-              Chỉ Ban Giám đốc (CRM_BOD_VIEWER) hoặc Quản trị CRM (CRM_ADMIN / Full Admin) mới có quyền điều chỉnh trọng số chia Lead.
+              Chỉ Quản trị CRM (Full Admin / CRM_ADMIN), Quản lý CRM (CRM_MANAGER) hoặc Ban Giám đốc (CRM_BOD_VIEWER) mới có quyền điều chỉnh trọng số chia Lead.
             </StatusBanner>
           ) : null}
 
@@ -2495,7 +2830,7 @@ export function CrmManagementWorkspace({
           ) : !weightsError && weightsPageResult.total === 0 ? (
             <EmptyState
               title="Chưa có nhân viên nội bộ phù hợp"
-              description="Danh sách chỉ hiển thị nhân viên nội bộ được cấp quyền chăm sóc CRM."
+              description="Danh sách hiển thị toàn bộ nhân sự nội bộ đang hoạt động để bật vai trò Telesale và chỉnh trọng số."
             />
           ) : (
             <div>
@@ -2505,6 +2840,9 @@ export function CrmManagementWorkspace({
                     <tr>
                       <th className={DATA_TABLE_TH_CLASS}>
                         Nhân viên · Mã NV · Phòng ban
+                      </th>
+                      <th className={`${DATA_TABLE_TH_CLASS} text-center`}>
+                        Telesale
                       </th>
                       <th className={DATA_TABLE_TH_CLASS}>Trọng số (0–10)</th>
                       <th className={`${DATA_TABLE_TH_CLASS} text-center`}>
@@ -2525,6 +2863,7 @@ export function CrmManagementWorkspace({
                       const draft = weightDrafts[item.app_user_id] ?? {
                         allocation_weight: String(item.allocation_weight),
                         auto_dispatch_enabled: item.auto_dispatch_enabled,
+                        is_telesale: Boolean(item.is_telesale),
                         max_open_assigned:
                           item.max_open_assigned === null
                             ? ""
@@ -2543,8 +2882,11 @@ export function CrmManagementWorkspace({
                             className={`${DATA_TABLE_TD_CLASS} min-w-0`}
                           >
                             <div className="flex flex-col gap-0.5 min-w-0">
-                              <span className="font-semibold text-[var(--navy)]">
-                                {item.display_name}
+                              <span className="inline-flex flex-wrap items-center gap-1.5 font-semibold text-[var(--navy)]">
+                                <span>{item.display_name}</span>
+                                {item.is_telesale ? (
+                                  <StatusBadge tone="primary">Telesale</StatusBadge>
+                                ) : null}
                               </span>
                               <span className={`text-xs text-muted ${styles.tabNums}`}>
                                 <span className="font-mono">
@@ -2553,6 +2895,37 @@ export function CrmManagementWorkspace({
                                 · {item.department_name || "Chưa gắn phòng ban"}
                               </span>
                             </div>
+                          </td>
+                          <td
+                            data-label="Telesale"
+                            className={`${DATA_TABLE_TD_CLASS} text-center`}
+                          >
+                            <label
+                              className={styles.checkboxTouchWrap}
+                              title={
+                                !canManageTelesale
+                                  ? "Chỉ Admin hoặc Quản lý CRM mới có quyền bật/tắt vai trò Telesale"
+                                  : undefined
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={!canManageTelesale || isSaving}
+                                data-testid={`crm-weight-telesale-${item.app_user_id}`}
+                                aria-label={`Bật vai trò Telesale cho ${item.display_name}`}
+                                className={styles.checkboxTouch}
+                                checked={Boolean(draft.is_telesale)}
+                                onChange={(e) =>
+                                  setWeightDrafts((prev) => ({
+                                    ...prev,
+                                    [item.app_user_id]: {
+                                      ...draft,
+                                      is_telesale: e.target.checked,
+                                    },
+                                  }))
+                                }
+                              />
+                            </label>
                           </td>
                           <td data-label="Trọng số (0–10)" className={DATA_TABLE_TD_CLASS}>
                             <input
@@ -2875,7 +3248,7 @@ export function CrmManagementWorkspace({
                           min={1}
                           max={200}
                           step={1}
-                          aria-label="Số lượng chia tự động theo Trọng số"
+                          aria-label="Số lượng chia cho đội Telesale"
                           data-testid="crm-auto-dispatch-count-input"
                           className={`${styles.inputControl} ${styles.dispatchCountInput} ${styles.tabNums}`}
                           value={autoDispatchCount}
@@ -2887,26 +3260,51 @@ export function CrmManagementWorkspace({
                         variant="primary"
                         size="md"
                         loading={assignBusy}
-                        disabled={assignBusy}
+                        disabled={assignBusy || activeTelesaleCount === 0}
+                        title={
+                          activeTelesaleCount === 0
+                            ? "Chưa bật nhân sự Telesale hoạt động. Vào tab Cấu hình & Đội Telesale để thiết lập."
+                            : undefined
+                        }
                         data-testid="crm-auto-dispatch-weighted-btn"
                         onClick={() => void handleAutoDispatchWeighted()}
                       >
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
-                        Chia tự động theo Trọng số
+                        Chia cho đội Telesale
                       </Button>
                       {selectedCycleIds.length === 0 ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="md"
-                          loading={assignBusy}
-                          disabled={assignBusy || queuePagination.total_count === 0}
-                          data-testid="crm-assign-last-project-pm-btn"
-                          onClick={() => void handleAssignToLastProjectPm()}
-                        >
-                          <UserCheck className="h-4 w-4" aria-hidden="true" />
-                          Giao về QLDA dự án gần nhất
-                        </Button>
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="md"
+                            loading={cleanupBusy}
+                            disabled={
+                              assignBusy ||
+                              cleanupBusy ||
+                              (commonPoolCount !== null
+                                ? commonPoolCount === 0
+                                : queuePagination.total_count === 0)
+                            }
+                            data-testid="crm-cleanup-standard-btn"
+                            onClick={openCleanupStandardDialog}
+                          >
+                            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                            Làm sạch &amp; Phân phối theo quy tắc
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="md"
+                            loading={assignBusy}
+                            disabled={assignBusy || queuePagination.total_count === 0}
+                            data-testid="crm-assign-last-project-pm-btn"
+                            onClick={() => void handleAssignToLastProjectPm()}
+                          >
+                            <UserCheck className="h-4 w-4" aria-hidden="true" />
+                            Giao về QLDA dự án gần nhất
+                          </Button>
+                        </>
                       ) : null}
                     </div>
                   ) : null}
@@ -3018,23 +3416,18 @@ export function CrmManagementWorkspace({
                         <label htmlFor="pool-project" className={styles.fieldLabel}>
                           Dự án
                         </label>
-                        <select
+                        <CrmProjectFilterCombobox
                           id="pool-project"
-                          data-testid="crm-pool-project-filter"
-                          className={styles.inputControl}
+                          dataTestId="crm-pool-project-filter"
+                          ariaLabel="Lọc theo dự án"
+                          allLabel="Tất cả dự án"
+                          projects={catalogs?.projects ?? []}
                           value={poolProjectId}
-                          onChange={(e) => {
-                            setPoolProjectId(e.target.value);
+                          onChange={(next) => {
+                            setPoolProjectId(next);
                             setQueuePage(1);
                           }}
-                        >
-                          <option value="">Tất cả dự án</option>
-                          {(catalogs?.projects ?? []).map((p) => (
-                            <option key={p.project_id} value={p.project_id}>
-                              {p.display_name}
-                            </option>
-                          ))}
-                        </select>
+                        />
                       </div>
 
                       <div className={styles.fieldGroup}>
@@ -4967,13 +5360,13 @@ export function CrmManagementWorkspace({
                     ) : null}
                   </div>
 
-                  {/* Priority Assignment & Weighted Auto-Dispatch Policy */}
+                  {/* Priority Assignment & Telesale Policy */}
                   <div
                     className={styles.policyPrioritySection}
                     data-testid="crm-policy-priority-section"
                   >
                     <span className="text-xs font-bold uppercase tracking-wide text-[var(--navy)]">
-                      Ưu tiên giao Lead &amp; Chia tự động theo Trọng số
+                      Ưu tiên giao Lead &amp; Kênh Telesale
                     </span>
 
                     <div className={styles.policyPriorityRow}>
@@ -5129,6 +5522,24 @@ export function CrmManagementWorkspace({
 
                     <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
                       <input
+                        id="pol-auto-ads-telesale"
+                        type="checkbox"
+                        disabled={!canAdminPolicy}
+                        data-testid="crm-policy-auto-ads-telesale"
+                        className={styles.checkboxTouch}
+                        checked={policyForm.auto_assign_ads_lead_to_telesale}
+                        onChange={(e) =>
+                          setPolicyForm((prev) => ({
+                            ...prev,
+                            auto_assign_ads_lead_to_telesale: e.target.checked,
+                          }))
+                        }
+                      />
+                      Tự động giao Lead Ads (Zalo OA / Fanpage) cho đội Telesale
+                    </label>
+
+                    <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                      <input
                         id="pol-auto-weighted"
                         type="checkbox"
                         disabled={!canAdminPolicy}
@@ -5142,7 +5553,7 @@ export function CrmManagementWorkspace({
                           }))
                         }
                       />
-                      Tự động chia Lead rơi về Kho chung theo Trọng số
+                      Tự động đẩy Lead rơi về Kho chung (quá hạn X1/X2/X3, thiếu NVTD/QLDA) sang đội Telesale theo Trọng số
                     </label>
                   </div>
 
@@ -5424,24 +5835,20 @@ export function CrmManagementWorkspace({
                     <label htmlFor="an-project" className={styles.fieldLabel}>
                       Dự án mục tiêu
                     </label>
-                    <select
+                    <CrmProjectFilterCombobox
                       id="an-project"
-                      className={styles.inputControl}
+                      dataTestId="crm-analytics-project-filter"
+                      ariaLabel="Dự án mục tiêu"
+                      allLabel="Tất cả dự án"
+                      projects={catalogs?.projects ?? []}
                       value={analyticsFilters.project_id}
-                      onChange={(e) =>
+                      onChange={(next) =>
                         setAnalyticsFilters((prev) => ({
                           ...prev,
-                          project_id: e.target.value,
+                          project_id: next,
                         }))
                       }
-                    >
-                      <option value="">Tất cả dự án</option>
-                      {(catalogs?.projects ?? []).map((prj) => (
-                        <option key={prj.project_id} value={prj.project_id}>
-                          {prj.display_name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                 </div>
               </FilterToolbar>
@@ -5911,6 +6318,198 @@ export function CrmManagementWorkspace({
             </Button>
           </div>
         </form>
+      </FormDialog>
+
+      {/* One-Click Standard Pool Cleanup & Rule-Based Dispatch Dialog */}
+      <FormDialog
+        open={cleanupDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !cleanupBusy) setCleanupDialogOpen(false);
+        }}
+        title="Làm sạch & Phân phối Kho Lead theo quy tắc"
+        description="Hệ thống phân tuyến từng hồ sơ về đúng NVTD gốc / QLDA theo quy tắc chuẩn (KHÔNG chia bừa theo trọng số). Xem trước kết quả trước khi chạy."
+        closeDisabled={cleanupBusy}
+      >
+        <div
+          className="space-y-4"
+          data-testid="crm-cleanup-standard-dialog"
+        >
+          <div className="space-y-2">
+            <label className="flex min-h-11 items-start gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={cleanupBusy}
+                data-testid="crm-cleanup-opt-telesale"
+                className={`${styles.checkboxTouch} mt-0.5`}
+                checked={cleanupDispatchResidual}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setCleanupDispatchResidual(next);
+                  void runCleanupStandardPreview(next, cleanupArchiveNoPhone);
+                }}
+              />
+              <span>
+                Chuyển phần còn lại (Ads / mất NVTD gốc / quá hạn thu hồi) cho đội Telesale
+              </span>
+            </label>
+
+            <label className="flex min-h-11 items-start gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={cleanupBusy}
+                data-testid="crm-cleanup-opt-no-phone"
+                className={`${styles.checkboxTouch} mt-0.5`}
+                checked={cleanupArchiveNoPhone}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setCleanupArchiveNoPhone(next);
+                  void runCleanupStandardPreview(cleanupDispatchResidual, next);
+                }}
+              />
+              <span>
+                Dọn hồ sơ thiếu SĐT sang Dừng chăm sóc (không chặn mở lại khi có SĐT mới)
+              </span>
+            </label>
+          </div>
+
+          {cleanupPreviewError ? <ErrorState detail={cleanupPreviewError} /> : null}
+
+          {cleanupPreviewLoading && !cleanupPreview ? (
+            <div className="h-32 animate-pulse rounded-xl bg-surface-muted" />
+          ) : cleanupPreview ? (
+            <div
+              className="space-y-3"
+              data-testid="crm-cleanup-preview-summary"
+            >
+              {cleanupDispatchResidual &&
+              cleanupPreview.active_telesale_count === 0 ? (
+                <StatusBanner
+                  tone="warning"
+                  title="Chưa có nhân sự Telesale hoạt động"
+                  dataTestId="crm-cleanup-no-telesale-warning"
+                >
+                  Chưa bật nhân sự Telesale nào (trọng số &gt; 0 &amp; Nhận tự động). Phần hồ sơ Ads / thu hồi / mất NVTD gốc sẽ giữ nguyên ở Kho Lead chung.
+                </StatusBanner>
+              ) : null}
+
+              <div className="rounded-xl border border-border/80 bg-surface-muted/40 p-3 space-y-2 text-sm">
+                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                  <span className="font-semibold text-[var(--navy)]">
+                    Tổng hồ sơ khớp bộ lọc Kho Lead chung
+                  </span>
+                  <strong className={`text-base text-[var(--navy)] ${styles.tabNums}`}>
+                    {cleanupPreview.total_matching}
+                  </strong>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2">
+                  <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
+                    <span className="text-muted">Giao NVTD gốc (HRP/CTV)</span>
+                    <strong className={`text-foreground ${styles.tabNums}`}>
+                      {cleanupPreview.to_original_recruiter_count}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
+                    <span className="text-muted">Giao QLDA dự án gần nhất (Vendor)</span>
+                    <strong className={`text-foreground ${styles.tabNums}`}>
+                      {cleanupPreview.to_vendor_pm_count}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
+                    <span className="text-muted">Giao QLDA đơn Web</span>
+                    <strong className={`text-foreground ${styles.tabNums}`}>
+                      {cleanupPreview.to_web_pm_count}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
+                    <span className="text-muted">
+                      Giao Đội Telesale ({cleanupPreview.active_telesale_count} NV)
+                    </span>
+                    <strong className={`text-primary ${styles.tabNums}`}>
+                      {cleanupPreview.to_telesale_count}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
+                    <span className="text-muted">Dọn thiếu SĐT → Dừng CS</span>
+                    <strong className={`text-foreground ${styles.tabNums}`}>
+                      {cleanupPreview.archive_no_phone_count}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
+                    <span className="text-muted">Giữ nguyên ở Kho Lead chung</span>
+                    <strong className={`text-muted ${styles.tabNums}`}>
+                      {cleanupPreview.remaining_queued_count}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {cleanupBusy && cleanupProgress ? (
+            <div
+              className="space-y-1.5 rounded-xl border border-primary/25 bg-primary/5 p-3"
+              data-testid="crm-cleanup-progress"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--navy)]">
+                <span>Đang xử lý từng lô 500 hồ sơ (lô #{cleanupProgress.batchesDone + 1})...</span>
+                <span className={styles.tabNums}>
+                  {cleanupProgress.processedSoFar} /{" "}
+                  {Math.max(cleanupProgress.totalTarget, cleanupProgress.processedSoFar)}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  style={{
+                    width: `${
+                      cleanupProgress.totalTarget > 0
+                        ? Math.min(
+                            100,
+                            Math.round(
+                              (cleanupProgress.processedSoFar /
+                                cleanupProgress.totalTarget) *
+                                100,
+                            ),
+                          )
+                        : 100
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={cleanupBusy}
+              onClick={() => setCleanupDialogOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              loading={cleanupBusy}
+              disabled={
+                cleanupBusy ||
+                cleanupPreviewLoading ||
+                !cleanupPreview ||
+                cleanupPreview.to_original_recruiter_count +
+                  cleanupPreview.to_vendor_pm_count +
+                  cleanupPreview.to_web_pm_count +
+                  cleanupPreview.to_telesale_count +
+                  cleanupPreview.archive_no_phone_count ===
+                  0
+              }
+              data-testid="crm-cleanup-confirm-btn"
+              onClick={() => void handleConfirmCleanupStandard()}
+            >
+              Xác nhận chạy 1 lần
+            </Button>
+          </div>
+        </div>
       </FormDialog>
 
       {/* Reconcile Resolve Modal */}
