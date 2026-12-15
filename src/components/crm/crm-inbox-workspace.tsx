@@ -1132,6 +1132,20 @@ export function CrmInboxWorkspace({
       setThread(res.data);
       if (!opts?.silent) {
         syncProfileDefaults(res.data);
+        const openedConv = res.data.conversation;
+        if (typeof window !== "undefined" && openedConv?.conversation_id) {
+          setConversations((prev) =>
+            prev.map((it) =>
+              it.conversation_id === openedConv.conversation_id
+                ? { ...it, unread_count: 0 }
+                : it,
+            ),
+          );
+          void crmJsonRequest(
+            `/api/crm/inbox/conversations/${openedConv.conversation_id}/read`,
+            { method: "POST", body: { read_through_at: openedConv.last_message_at } },
+          ).catch(() => {});
+        }
       }
     },
     [syncProfileDefaults],

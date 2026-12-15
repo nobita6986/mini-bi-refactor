@@ -46,6 +46,12 @@ import {
   encryptChannelToken,
   isChannelTokenCryptoConfigured,
 } from "./crm-token-crypto.ts";
+import type { PushDispatcherFn } from "../push/push-api.ts";
+import type { PushRepository } from "../push/push-repository.ts";
+import {
+  dispatchCrmInboxPush,
+  type DispatchCrmInboxPushInput,
+} from "../push/push-sender.ts";
 
 export const MAX_CRM_INBOX_JSON_BYTES = 32_768;
 export const MAX_CRM_WEBHOOK_BODY_BYTES = 65_536;
@@ -70,6 +76,8 @@ const DISALLOWED_AUTHORITY_HEADERS = [
 export type CrmInboxApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: CrmInboxRepository;
+  pushRepository?: PushRepository;
+  dispatchPush?: PushDispatcherFn;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   now?: () => Date;
@@ -77,7 +85,10 @@ export type CrmInboxApiDependencies = {
 
 export type CrmWebhookApiDependencies = {
   repository: CrmInboxRepository;
+  pushRepository?: PushRepository;
+  dispatchPush?: PushDispatcherFn;
   env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
   now?: () => Date;
 };
 
@@ -94,6 +105,51 @@ function crmInboxError(code: CrmInboxErrorCode): Response {
 
 function crmInboxOk<T>(data: T, status = 200): Response {
   return noStoreJson({ ok: true, data }, status);
+}
+
+async function triggerBestEffortCrmPush(
+  event: DispatchCrmInboxPushInput,
+  dependencies: {
+    pushRepository?: PushRepository;
+    dispatchPush?: PushDispatcherFn;
+    env?: NodeJS.ProcessEnv;
+    fetchImpl?: typeof fetch;
+    now?: () => Date;
+  },
+): Promise<void> {
+  try {
+    if (dependencies.dispatchPush) {
+      await dependencies.dispatchPush(event);
+      return;
+    }
+    if (!dependencies.pushRepository) return;
+    await dispatchCrmInboxPush(event, {
+      repository: dependencies.pushRepository,
+      env: dependencies.env,
+      fetchImpl: dependencies.fetchImpl,
+      now: dependencies.now ? () => dependencies.now!().getTime() : undefined,
+    });
+  } catch {
+    // Fail-open: push dispatch must never break CRM webhooks or agent replies.
+  }
+}
+
+function fallbackPreviewForWebhookEvent(event: ParsedWebhookEvent): string {
+  if (typeof event.body_text === "string" && event.body_text.trim().length > 0) {
+    return event.body_text;
+  }
+  switch (event.content_type) {
+    case "IMAGE":
+      return "[Hình ảnh]";
+    case "FILE":
+      return "[Tệp đính kèm]";
+    case "STICKER":
+      return "[Nhãn dán]";
+    case "POSTBACK":
+      return "[Tương tác nút bấm]";
+    default:
+      return "[Tin nhắn]";
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -793,6 +849,29 @@ export async function handlePostCrmInboxConversationMessage(
   });
   if (!recordRes.ok) return crmInboxError(recordRes.code);
 
+  if (recordRes.data.delivery_status !== "FAILED") {
+    if (dependencies.pushRepository) {
+      try {
+        await dependencies.pushRepository.markConversationRead({
+          ...resolvedActor.actor,
+          conversation_id: parsed.data.conversation_id,
+          read_through_at: recordRes.data.created_at ?? null,
+        });
+      } catch {
+        // Fail-open: read watermark sync must not break outbound message response.
+      }
+    }
+    await triggerBestEffortCrmPush(
+      {
+        event_type: "crm_inbox_sync",
+        conversation_id: parsed.data.conversation_id,
+        actor_app_user_id: resolvedActor.actor.app_user_id,
+        sent_at: recordRes.data.created_at ?? (now ?? new Date()).toISOString(),
+      },
+      dependencies,
+    );
+  }
+
   const status = recordRes.data.replayed === true ? 200 : 201;
   return crmInboxOk(
     {
@@ -841,6 +920,19 @@ export async function handlePostCrmInboxConversationAssign(
     ...parsed.data,
   });
   if (!outcome.ok) return crmInboxError(outcome.code);
+
+  if (outcome.data.replayed !== true && typeof outcome.data.conversation_id === "string") {
+    await triggerBestEffortCrmPush(
+      {
+        event_type: "crm_inbox_assigned",
+        conversation_id: outcome.data.conversation_id,
+        actor_app_user_id: resolvedActor.actor.app_user_id,
+        sent_at: (dependencies.now?.() ?? new Date()).toISOString(),
+      },
+      dependencies,
+    );
+  }
+
   return crmInboxOk(outcome.data, 200);
 }
 
@@ -1129,7 +1221,13 @@ export function handleGetCrmInboxQuickReplies(
 async function ingestParsedWebhookEvents(
   events: readonly ParsedWebhookEvent[],
   repository: CrmInboxRepository,
-  options?: { env?: NodeJS.ProcessEnv; now?: Date },
+  options?: {
+    env?: NodeJS.ProcessEnv;
+    now?: Date;
+    pushRepository?: PushRepository;
+    dispatchPush?: PushDispatcherFn;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<{ ok: true; processed: number; deduplicated: number } | { ok: false; code: CrmInboxErrorCode }> {
   let processed = 0;
   let deduplicated = 0;
@@ -1164,6 +1262,27 @@ async function ingestParsedWebhookEvents(
       deduplicated += 1;
     } else if (!res.data.ignored) {
       processed += 1;
+      if (
+        event.sender_kind === "INBOUND_CUSTOMER" &&
+        typeof res.data.conversation_id === "string"
+      ) {
+        await triggerBestEffortCrmPush(
+          {
+            event_type: "crm_inbox_message",
+            conversation_id: res.data.conversation_id,
+            message_id: res.data.message_id ?? null,
+            message_preview: fallbackPreviewForWebhookEvent(event),
+            sent_at: event.event_at ?? (options?.now ?? new Date()).toISOString(),
+          },
+          {
+            pushRepository: options?.pushRepository,
+            dispatchPush: options?.dispatchPush,
+            env: options?.env,
+            fetchImpl: options?.fetchImpl,
+            now: options?.now ? () => options.now! : undefined,
+          },
+        );
+      }
     }
   }
 
@@ -1273,7 +1392,13 @@ export async function handlePostZaloOaWebhook(
   }
 
   const events = parseZaloOaWebhookPayload(payload);
-  const summary = await ingestParsedWebhookEvents(events, dependencies.repository, { env, now });
+  const summary = await ingestParsedWebhookEvents(events, dependencies.repository, {
+    env,
+    now,
+    pushRepository: dependencies.pushRepository,
+    dispatchPush: dependencies.dispatchPush,
+    fetchImpl: dependencies.fetchImpl,
+  });
   if (!summary.ok) return crmInboxError(summary.code);
 
   return crmInboxOk(
@@ -1350,7 +1475,13 @@ export async function handlePostFacebookWebhook(
   }
 
   const events = parseFacebookWebhookPayload(payload);
-  const summary = await ingestParsedWebhookEvents(events, dependencies.repository, { env, now });
+  const summary = await ingestParsedWebhookEvents(events, dependencies.repository, {
+    env,
+    now,
+    pushRepository: dependencies.pushRepository,
+    dispatchPush: dependencies.dispatchPush,
+    fetchImpl: dependencies.fetchImpl,
+  });
   if (!summary.ok) return crmInboxError(summary.code);
 
   return crmInboxOk(
