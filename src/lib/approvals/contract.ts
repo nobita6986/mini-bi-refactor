@@ -401,10 +401,13 @@ export type ApprovalTaskRecord = {
   resolved_source_kind: string | null;
   skip_reason: string | null;
   due_at: string | null;
+  sla_escalated_at?: string | null;
   decided_at: string | null;
   decision_note: string | null;
   ai_verdict: string | null;
   ai_review_summary: string | null;
+  ai_precheck_status?: string | null;
+  ai_precheck_result_json?: Record<string, unknown> | null;
 };
 
 export type ApprovalEventRecord = {
@@ -461,6 +464,7 @@ export type ApprovalRequestDetailResult = {
 export type ApprovalSubmitResult = {
   request: ApprovalRequestRecord;
   new_task_assignee_ids: string[];
+  tasks?: ApprovalTaskRecord[];
 };
 
 export type ApprovalDecideTaskResult = {
@@ -1760,7 +1764,9 @@ export function projectApprovalRequestRecord(value: unknown): ApprovalRequestRec
       ? []
       : Array.isArray(value.blueprint_snapshot)
         ? value.blueprint_snapshot
-        : null;
+        : isRecord(value.blueprint_snapshot) && Array.isArray(value.blueprint_snapshot.nodes)
+          ? value.blueprint_snapshot.nodes
+          : null;
   const form_data =
     value.form_data === undefined || value.form_data === null
       ? {}
@@ -1888,10 +1894,18 @@ export function projectApprovalTaskRecord(value: unknown): ApprovalTaskRecord | 
   const resolved_source_kind = nullableStr(value.resolved_source_kind);
   const skip_reason = nullableStr(value.skip_reason);
   const due_at = nullableStr(value.due_at);
+  const sla_escalated_at = nullableStr(value.sla_escalated_at);
   const decided_at = nullableStr(value.decided_at);
   const decision_note = nullableStr(value.decision_note);
   const ai_verdict = nullableStr(value.ai_verdict);
   const ai_review_summary = nullableStr(value.ai_review_summary);
+  const ai_precheck_status = nullableStr(value.ai_precheck_status);
+  const ai_precheck_result_json =
+    value.ai_precheck_result_json === undefined || value.ai_precheck_result_json === null
+      ? null
+      : isRecord(value.ai_precheck_result_json)
+        ? value.ai_precheck_result_json
+        : undefined;
 
   if (
     !task_id ||
@@ -1908,10 +1922,13 @@ export function projectApprovalTaskRecord(value: unknown): ApprovalTaskRecord | 
     resolved_source_kind === undefined ||
     skip_reason === undefined ||
     due_at === undefined ||
+    sla_escalated_at === undefined ||
     decided_at === undefined ||
     decision_note === undefined ||
     ai_verdict === undefined ||
-    ai_review_summary === undefined
+    ai_review_summary === undefined ||
+    ai_precheck_status === undefined ||
+    ai_precheck_result_json === undefined
   ) {
     return null;
   }
@@ -1932,10 +1949,13 @@ export function projectApprovalTaskRecord(value: unknown): ApprovalTaskRecord | 
     resolved_source_kind,
     skip_reason,
     due_at,
+    sla_escalated_at,
     decided_at,
     decision_note,
     ai_verdict,
     ai_review_summary,
+    ai_precheck_status,
+    ai_precheck_result_json,
   };
 }
 
@@ -2235,6 +2255,16 @@ export function projectApprovalSubmitResult(value: unknown): ApprovalSubmitResul
   for (const id of rawIds) {
     if (!isApprovalUuid(id)) return null;
     new_task_assignee_ids.push(id);
+  }
+  if (value.tasks !== undefined && value.tasks !== null) {
+    if (!Array.isArray(value.tasks)) return null;
+    const tasks: ApprovalTaskRecord[] = [];
+    for (const rawTask of value.tasks) {
+      const projected = projectApprovalTaskRecord(rawTask);
+      if (!projected) return null;
+      tasks.push(projected);
+    }
+    return { request, new_task_assignee_ids, tasks };
   }
   return { request, new_task_assignee_ids };
 }
@@ -2873,12 +2903,13 @@ export function parseWorkerPortalDisputesQuery(
 ): ApprovalParsed<{ period_id: string | null }> {
   const seen = new Set<string>();
   for (const key of url.searchParams.keys()) {
-    if (key !== "period_id" || seen.has(key)) {
+    const canonical = key === "period_id" || key === "periodId" ? "period_id" : null;
+    if (!canonical || seen.has(canonical)) {
       return { ok: false, code: "APPROVAL_INVALID_QUERY" };
     }
-    seen.add(key);
+    seen.add(canonical);
   }
-  const rawPeriod = url.searchParams.get("period_id");
+  const rawPeriod = url.searchParams.get("period_id") ?? url.searchParams.get("periodId");
   if (rawPeriod === null || rawPeriod.trim() === "") {
     return { ok: true, value: { period_id: null } };
   }
@@ -3781,4 +3812,824 @@ export function projectWorkerPortalDisputeCreateResult(
     },
     item: { item_id, decision_code },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 5 — n8n Outbox, AI Precheck / Match Callbacks, SLA & Payroll KPI
+// ---------------------------------------------------------------------------
+
+export const APPROVAL_AI_OUTBOX_KINDS = ["AI_PRECHECK", "AI_MATCH_RESOLVER"] as const;
+export type ApprovalAiOutboxKind = (typeof APPROVAL_AI_OUTBOX_KINDS)[number];
+
+export const APPROVAL_AI_OUTBOX_STATUSES = [
+  "PENDING",
+  "DISPATCHED",
+  "COMPLETED",
+  "FAILED",
+  "TIMED_OUT",
+] as const;
+export type ApprovalAiOutboxStatus = (typeof APPROVAL_AI_OUTBOX_STATUSES)[number];
+
+export const APPROVAL_AI_PRECHECK_VERDICTS = ["PASS", "WARNING", "HIGH_RISK"] as const;
+export type ApprovalAiPrecheckVerdict = (typeof APPROVAL_AI_PRECHECK_VERDICTS)[number];
+
+export const N8N_INTEGRATION_MAX_BODY_BYTES = 65_536;
+export const N8N_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
+
+export type ApprovalAiOutboxRecord = {
+  outbox_id: string;
+  outbox_kind: ApprovalAiOutboxKind;
+  request_id: string | null;
+  task_id: string | null;
+  row_id: string | null;
+  idempotency_key: string;
+  status: ApprovalAiOutboxStatus;
+  payload_json: Record<string, unknown>;
+  response_json: Record<string, unknown> | null;
+  attempt_count: number;
+  last_error: string | null;
+  dispatched_at: string | null;
+  completed_at: string | null;
+  created_by_app_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ApprovalAiOutboxEnqueueResult = {
+  outbox: ApprovalAiOutboxRecord;
+  replayed: boolean;
+};
+
+export type ApprovalAiOutboxListResult = {
+  items: ApprovalAiOutboxRecord[];
+};
+
+export type ApprovalAiPrecheckCallbackBody = {
+  verdict: ApprovalAiPrecheckVerdict;
+  summary: string;
+  findings: unknown[];
+  partner_message_draft: string | null;
+  raw_metadata: Record<string, unknown>;
+};
+
+export type ApprovalAiPrecheckRecordResult = {
+  task: {
+    task_id: string;
+    request_id: string;
+    status: string;
+    ai_precheck_status: ApprovalAiPrecheckVerdict | null;
+    ai_precheck_result_json: Record<string, unknown> | null;
+    decided_at: string | null;
+  };
+  event_id: string;
+  outbox_updated_count: number;
+  replayed: boolean;
+};
+
+export type WorkdayAiMatchCandidate = {
+  worker_id: string;
+  worker_code?: string | null;
+  display_name?: string | null;
+  confidence?: number | null;
+  reason?: string | null;
+};
+
+export type WorkdayAiMatchCallbackBody = {
+  candidates: WorkdayAiMatchCandidate[];
+  summary: string | null;
+};
+
+export type WorkdayAiMatchRecordResult = {
+  row: {
+    row_id: string;
+    match_tier: string;
+    resolved_worker_id: string | null;
+    ai_match_candidates: unknown[];
+    updated_at: string;
+  };
+  applied: boolean;
+  skipped_reason: string | null;
+  outbox_updated_count: number;
+  replayed: boolean;
+};
+
+export type ApprovalSlaEscalatedTask = {
+  task_id: string;
+  request_id: string;
+  request_code: string;
+  title: string;
+  source_module: string;
+  due_at: string;
+  assignee_app_user_ids: string[];
+};
+
+export type ApprovalSlaEscalationScanResult = {
+  scanned_count: number;
+  escalated_count: number;
+  tasks: ApprovalSlaEscalatedTask[];
+};
+
+export type WorkdayPayrollKpiSnapshotRecord = {
+  snapshot_id: string;
+  period_id: string;
+  project_id: string;
+  project_name: string | null;
+  recruiter_app_user_id: string | null;
+  recruiter_name: string | null;
+  recruiter_pool_code: "SYSTEM_POOL" | null;
+  department_id: string | null;
+  department_name: string | null;
+  policy_id: string | null;
+  policy_version: number | null;
+  total_payroll_rows: number;
+  eligible_worker_count: number;
+  ineligible_worker_count: number;
+  unmatched_row_count: number;
+  total_workdays_sum: number;
+  eligible_workdays_sum: number;
+  total_hours_sum: number;
+  is_stale: boolean;
+  computed_by_app_user_id: string | null;
+  computed_at: string;
+};
+
+export type WorkdayPayrollKpiListResult = {
+  period_id: string;
+  snapshots: WorkdayPayrollKpiSnapshotRecord[];
+};
+
+export type WorkdayPayrollKpiComputeResult = {
+  period_id: string;
+  snapshot_count: number;
+  stale_cleared: number;
+  snapshots: WorkdayPayrollKpiSnapshotRecord[];
+};
+
+const OUTBOX_KIND_SET = new Set<string>(APPROVAL_AI_OUTBOX_KINDS);
+const OUTBOX_STATUS_SET = new Set<string>(APPROVAL_AI_OUTBOX_STATUSES);
+const AI_VERDICT_SET = new Set<string>(APPROVAL_AI_PRECHECK_VERDICTS);
+
+const PRECHECK_CALLBACK_ALLOWED_KEYS = new Set([
+  "verdict",
+  "summary",
+  "findings",
+  "partner_message_draft",
+  "raw_metadata",
+]);
+
+const MATCH_SUGGESTION_CALLBACK_ALLOWED_KEYS = new Set(["candidates", "summary"]);
+const MATCH_CANDIDATE_ALLOWED_KEYS = new Set([
+  "worker_id",
+  "worker_code",
+  "display_name",
+  "confidence",
+  "reason",
+]);
+
+const RETRY_AI_ALLOWED_KEYS = new Set(["task_id", "idempotency_key"]);
+const BATCH_AI_MATCH_ALLOWED_KEYS = new Set(["row_ids", "idempotency_key"]);
+const RECOMPUTE_KPI_ALLOWED_KEYS = new Set(["period_id", "project_id"]);
+
+function hasOnlyAllowedKeys(obj: Record<string, unknown>, allowed: Set<string>): boolean {
+  return !Object.keys(obj).some((k) => !allowed.has(k));
+}
+
+function parseOptionalIdempotencyKey(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  if (!isApprovalUuid(value)) return undefined;
+  return value.toLowerCase();
+}
+
+export function parseN8nPrecheckResultBody(
+  body: unknown,
+):
+  | { ok: true; value: ApprovalAiPrecheckCallbackBody }
+  | { ok: false; code: ApprovalErrorCode } {
+  if (!isRecord(body) || !hasOnlyAllowedKeys(body, PRECHECK_CALLBACK_ALLOWED_KEYS)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  const verdict = typeof body.verdict === "string" ? body.verdict.trim().toUpperCase() : "";
+  if (!AI_VERDICT_SET.has(verdict)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  const summary = normalizeMultilineText(body.summary, 4000);
+  if (!summary) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+
+  let findings: unknown[] = [];
+  if (body.findings !== undefined && body.findings !== null) {
+    if (!Array.isArray(body.findings) || body.findings.length > 50) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    findings = body.findings;
+  }
+
+  let partner_message_draft: string | null = null;
+  if (body.partner_message_draft !== undefined && body.partner_message_draft !== null) {
+    const parsedDraft = normalizeMultilineText(body.partner_message_draft, 4000);
+    if (parsedDraft === undefined) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    partner_message_draft = parsedDraft;
+  }
+
+  let raw_metadata: Record<string, unknown> = {};
+  if (body.raw_metadata !== undefined && body.raw_metadata !== null) {
+    if (!isRecord(body.raw_metadata)) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    raw_metadata = body.raw_metadata;
+  }
+
+  return {
+    ok: true,
+    value: {
+      verdict: verdict as ApprovalAiPrecheckVerdict,
+      summary,
+      findings,
+      partner_message_draft,
+      raw_metadata,
+    },
+  };
+}
+
+export function parseN8nMatchSuggestionBody(
+  body: unknown,
+):
+  | { ok: true; value: WorkdayAiMatchCallbackBody }
+  | { ok: false; code: ApprovalErrorCode } {
+  if (!isRecord(body) || !hasOnlyAllowedKeys(body, MATCH_SUGGESTION_CALLBACK_ALLOWED_KEYS)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  if (!Array.isArray(body.candidates) || body.candidates.length > 10) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+
+  const candidates: WorkdayAiMatchCandidate[] = [];
+  for (const item of body.candidates) {
+    if (!isRecord(item) || !hasOnlyAllowedKeys(item, MATCH_CANDIDATE_ALLOWED_KEYS)) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    if (!isApprovalUuid(item.worker_id)) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    const candidate: WorkdayAiMatchCandidate = {
+      worker_id: item.worker_id.toLowerCase(),
+    };
+    if (item.worker_code !== undefined && item.worker_code !== null) {
+      const code = normalizeSingleLineText(item.worker_code, 64);
+      if (code === undefined) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+      candidate.worker_code = code;
+    }
+    if (item.display_name !== undefined && item.display_name !== null) {
+      const name = normalizeSingleLineText(item.display_name, 160);
+      if (name === undefined) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+      candidate.display_name = name;
+    }
+    if (item.confidence !== undefined && item.confidence !== null) {
+      if (
+        typeof item.confidence !== "number" ||
+        !Number.isFinite(item.confidence) ||
+        item.confidence < 0 ||
+        item.confidence > 1
+      ) {
+        return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+      }
+      candidate.confidence = Math.round(item.confidence * 10_000) / 10_000;
+    }
+    if (item.reason !== undefined && item.reason !== null) {
+      const reason = normalizeSingleLineText(item.reason, 400);
+      if (reason === undefined) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+      candidate.reason = reason;
+    }
+    candidates.push(candidate);
+  }
+
+  let summary: string | null = null;
+  if (body.summary !== undefined && body.summary !== null) {
+    const parsedSummary = normalizeMultilineText(body.summary, 1000);
+    if (parsedSummary === undefined) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    summary = parsedSummary;
+  }
+
+  return { ok: true, value: { candidates, summary } };
+}
+
+export function parseRetryApprovalAiBody(
+  body: unknown,
+):
+  | { ok: true; value: { task_id: string | null; idempotency_key: string | null } }
+  | { ok: false; code: ApprovalErrorCode } {
+  if (body === undefined || body === null) {
+    return { ok: true, value: { task_id: null, idempotency_key: null } };
+  }
+  if (!isRecord(body) || !hasOnlyAllowedKeys(body, RETRY_AI_ALLOWED_KEYS)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  let task_id: string | null = null;
+  if (body.task_id !== undefined && body.task_id !== null && body.task_id !== "") {
+    if (!isApprovalUuid(body.task_id)) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    task_id = body.task_id.toLowerCase();
+  }
+  const idem = parseOptionalIdempotencyKey(body.idempotency_key);
+  if (idem === undefined) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  return { ok: true, value: { task_id, idempotency_key: idem } };
+}
+
+export function parseTriggerBatchAiMatchBody(
+  body: unknown,
+):
+  | { ok: true; value: { row_ids: string[] | null; idempotency_key: string | null } }
+  | { ok: false; code: ApprovalErrorCode } {
+  if (body === undefined || body === null) {
+    return { ok: true, value: { row_ids: null, idempotency_key: null } };
+  }
+  if (!isRecord(body) || !hasOnlyAllowedKeys(body, BATCH_AI_MATCH_ALLOWED_KEYS)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  let row_ids: string[] | null = null;
+  if (body.row_ids !== undefined && body.row_ids !== null) {
+    if (!Array.isArray(body.row_ids) || body.row_ids.length === 0 || body.row_ids.length > 200) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const rawId of body.row_ids) {
+      if (!isApprovalUuid(rawId)) {
+        return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+      }
+      const norm = rawId.toLowerCase();
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        deduped.push(norm);
+      }
+    }
+    row_ids = deduped;
+  }
+  const idem = parseOptionalIdempotencyKey(body.idempotency_key);
+  if (idem === undefined) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  return { ok: true, value: { row_ids, idempotency_key: idem } };
+}
+
+export function parseWorkdayKpiQuery(
+  params: URLSearchParams,
+):
+  | { ok: true; value: { period_id: string; project_id: string | null } }
+  | { ok: false; code: ApprovalErrorCode } {
+  const allowed = new Set(["period_id", "periodId", "project_id", "projectId"]);
+  for (const key of params.keys()) {
+    if (!allowed.has(key)) return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+  }
+  const periodVals = [...params.getAll("period_id"), ...params.getAll("periodId")];
+  const projectVals = [...params.getAll("project_id"), ...params.getAll("projectId")];
+  if (periodVals.length !== 1 || projectVals.length > 1) {
+    return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+  }
+  const period_id = periodVals[0].trim();
+  if (!isApprovalUuid(period_id)) {
+    return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+  }
+  let project_id: string | null = null;
+  if (projectVals.length === 1) {
+    const trimmedProj = projectVals[0].trim();
+    if (trimmedProj !== "") {
+      if (!APPROVAL_PROJECT_ID_PATTERN.test(trimmedProj)) {
+        return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+      }
+      project_id = trimmedProj;
+    }
+  }
+  return { ok: true, value: { period_id: period_id.toLowerCase(), project_id } };
+}
+
+export function parseRecomputeWorkdayKpiBody(
+  body: unknown,
+):
+  | { ok: true; value: { period_id: string; project_id: string | null } }
+  | { ok: false; code: ApprovalErrorCode } {
+  if (!isRecord(body) || !hasOnlyAllowedKeys(body, RECOMPUTE_KPI_ALLOWED_KEYS)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  if (!isApprovalUuid(body.period_id)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  let project_id: string | null = null;
+  if (body.project_id !== undefined && body.project_id !== null && body.project_id !== "") {
+    if (
+      typeof body.project_id !== "string" ||
+      !APPROVAL_PROJECT_ID_PATTERN.test(body.project_id.trim())
+    ) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    project_id = body.project_id.trim();
+  }
+  return {
+    ok: true,
+    value: {
+      period_id: body.period_id.toLowerCase(),
+      project_id,
+    },
+  };
+}
+
+export function projectApprovalAiOutboxRecord(value: unknown): ApprovalAiOutboxRecord | null {
+  if (!isRecord(value)) return null;
+  const outbox_id = isApprovalUuid(value.outbox_id) ? value.outbox_id : null;
+  const outbox_kind = str(value.outbox_kind);
+  const request_id =
+    value.request_id === undefined || value.request_id === null
+      ? null
+      : isApprovalUuid(value.request_id)
+        ? value.request_id
+        : undefined;
+  const task_id =
+    value.task_id === undefined || value.task_id === null
+      ? null
+      : isApprovalUuid(value.task_id)
+        ? value.task_id
+        : undefined;
+  const row_id =
+    value.row_id === undefined || value.row_id === null
+      ? null
+      : isApprovalUuid(value.row_id)
+        ? value.row_id
+        : undefined;
+  const idempotency_key = str(value.idempotency_key);
+  const status = str(value.status);
+  const payload_json = isRecord(value.payload_json) ? value.payload_json : null;
+  const response_json =
+    value.response_json === undefined || value.response_json === null
+      ? null
+      : isRecord(value.response_json)
+        ? value.response_json
+        : undefined;
+  const attempt_count = nonNegInt(value.attempt_count ?? 0);
+  const last_error = nullableStr(value.last_error);
+  const dispatched_at = nullableStr(value.dispatched_at);
+  const completed_at = nullableStr(value.completed_at);
+  const created_by_app_user_id =
+    value.created_by_app_user_id === undefined || value.created_by_app_user_id === null
+      ? null
+      : isApprovalUuid(value.created_by_app_user_id)
+        ? value.created_by_app_user_id
+        : undefined;
+  const created_at = str(value.created_at);
+  const updated_at = str(value.updated_at);
+
+  if (
+    !outbox_id ||
+    !outbox_kind ||
+    !OUTBOX_KIND_SET.has(outbox_kind) ||
+    request_id === undefined ||
+    task_id === undefined ||
+    row_id === undefined ||
+    !idempotency_key ||
+    !status ||
+    !OUTBOX_STATUS_SET.has(status) ||
+    !payload_json ||
+    response_json === undefined ||
+    attempt_count === null ||
+    last_error === undefined ||
+    dispatched_at === undefined ||
+    completed_at === undefined ||
+    created_by_app_user_id === undefined ||
+    !created_at ||
+    !updated_at
+  ) {
+    return null;
+  }
+
+  return {
+    outbox_id,
+    outbox_kind: outbox_kind as ApprovalAiOutboxKind,
+    request_id,
+    task_id,
+    row_id,
+    idempotency_key,
+    status: status as ApprovalAiOutboxStatus,
+    payload_json,
+    response_json,
+    attempt_count,
+    last_error,
+    dispatched_at,
+    completed_at,
+    created_by_app_user_id,
+    created_at,
+    updated_at,
+  };
+}
+
+export function projectApprovalAiOutboxEnqueueResult(
+  value: unknown,
+): ApprovalAiOutboxEnqueueResult | null {
+  if (!isRecord(value) || typeof value.replayed !== "boolean") return null;
+  const outbox = projectApprovalAiOutboxRecord(value.outbox);
+  if (!outbox) return null;
+  return { outbox, replayed: value.replayed };
+}
+
+export function projectApprovalAiOutboxListResult(
+  value: unknown,
+): ApprovalAiOutboxListResult | null {
+  if (!isRecord(value) || !Array.isArray(value.items)) return null;
+  const items: ApprovalAiOutboxRecord[] = [];
+  for (const raw of value.items) {
+    const item = projectApprovalAiOutboxRecord(raw);
+    if (!item) return null;
+    items.push(item);
+  }
+  return { items };
+}
+
+export function projectApprovalAiPrecheckResult(
+  value: unknown,
+): ApprovalAiPrecheckRecordResult | null {
+  if (!isRecord(value) || !isRecord(value.task)) return null;
+  const t = value.task;
+  const task_id = isApprovalUuid(t.task_id) ? t.task_id : null;
+  const request_id = isApprovalUuid(t.request_id) ? t.request_id : null;
+  const status = str(t.status);
+  const ai_precheck_status = nullableStr(t.ai_precheck_status);
+  const ai_precheck_result_json =
+    t.ai_precheck_result_json === undefined || t.ai_precheck_result_json === null
+      ? null
+      : isRecord(t.ai_precheck_result_json)
+        ? t.ai_precheck_result_json
+        : undefined;
+  const decided_at = nullableStr(t.decided_at);
+  const event_id = isApprovalUuid(value.event_id) ? value.event_id : null;
+  const outbox_updated_count = nonNegInt(value.outbox_updated_count ?? 0);
+  const replayed = value.replayed;
+
+  if (
+    !task_id ||
+    !request_id ||
+    !status ||
+    ai_precheck_status === undefined ||
+    (ai_precheck_status !== null && !AI_VERDICT_SET.has(ai_precheck_status)) ||
+    ai_precheck_result_json === undefined ||
+    decided_at === undefined ||
+    !event_id ||
+    outbox_updated_count === null ||
+    typeof replayed !== "boolean"
+  ) {
+    return null;
+  }
+
+  return {
+    task: {
+      task_id,
+      request_id,
+      status,
+      ai_precheck_status: ai_precheck_status as ApprovalAiPrecheckVerdict | null,
+      ai_precheck_result_json,
+      decided_at,
+    },
+    event_id,
+    outbox_updated_count,
+    replayed,
+  };
+}
+
+export function projectWorkdayAiMatchSuggestionResult(
+  value: unknown,
+): WorkdayAiMatchRecordResult | null {
+  if (!isRecord(value) || !isRecord(value.row)) return null;
+  const r = value.row;
+  const row_id = isApprovalUuid(r.row_id) ? r.row_id : null;
+  const match_tier = str(r.match_tier);
+  const resolved_worker_id =
+    r.resolved_worker_id === undefined || r.resolved_worker_id === null
+      ? null
+      : isApprovalUuid(r.resolved_worker_id)
+        ? r.resolved_worker_id
+        : undefined;
+  const ai_match_candidates = Array.isArray(r.ai_match_candidates)
+    ? r.ai_match_candidates
+    : null;
+  const updated_at = str(r.updated_at);
+  const applied = value.applied;
+  const skipped_reason = nullableStr(value.skipped_reason);
+  const outbox_updated_count = nonNegInt(value.outbox_updated_count ?? 0);
+  const replayed = value.replayed;
+
+  if (
+    !row_id ||
+    !match_tier ||
+    resolved_worker_id === undefined ||
+    !ai_match_candidates ||
+    !updated_at ||
+    typeof applied !== "boolean" ||
+    skipped_reason === undefined ||
+    outbox_updated_count === null ||
+    typeof replayed !== "boolean"
+  ) {
+    return null;
+  }
+
+  return {
+    row: {
+      row_id,
+      match_tier,
+      resolved_worker_id,
+      ai_match_candidates,
+      updated_at,
+    },
+    applied,
+    skipped_reason,
+    outbox_updated_count,
+    replayed,
+  };
+}
+
+export function projectApprovalSlaEscalationScanResult(
+  value: unknown,
+): ApprovalSlaEscalationScanResult | null {
+  if (!isRecord(value) || !Array.isArray(value.tasks)) return null;
+  const scanned_count = nonNegInt(value.scanned_count);
+  const escalated_count = nonNegInt(value.escalated_count);
+  if (scanned_count === null || escalated_count === null) return null;
+
+  const tasks: ApprovalSlaEscalatedTask[] = [];
+  for (const rawTask of value.tasks) {
+    if (!isRecord(rawTask) || !Array.isArray(rawTask.assignee_app_user_ids)) return null;
+    const task_id = isApprovalUuid(rawTask.task_id) ? rawTask.task_id : null;
+    const request_id = isApprovalUuid(rawTask.request_id) ? rawTask.request_id : null;
+    const request_code = str(rawTask.request_code);
+    const title = str(rawTask.title);
+    const source_module = str(rawTask.source_module);
+    const due_at = str(rawTask.due_at);
+    if (!task_id || !request_id || !request_code || !title || !source_module || !due_at) {
+      return null;
+    }
+    const assignee_app_user_ids: string[] = [];
+    for (const id of rawTask.assignee_app_user_ids) {
+      if (!isApprovalUuid(id)) return null;
+      assignee_app_user_ids.push(id);
+    }
+    tasks.push({
+      task_id,
+      request_id,
+      request_code,
+      title,
+      source_module,
+      due_at,
+      assignee_app_user_ids,
+    });
+  }
+
+  return { scanned_count, escalated_count, tasks };
+}
+
+function numVal(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && DECIMAL_STRING_PATTERN.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function projectWorkdayPayrollKpiSnapshotRecord(
+  value: unknown,
+): WorkdayPayrollKpiSnapshotRecord | null {
+  if (!isRecord(value)) return null;
+  const snapshot_id = isApprovalUuid(value.snapshot_id) ? value.snapshot_id : null;
+  const period_id = isApprovalUuid(value.period_id) ? value.period_id : null;
+  const project_id = str(value.project_id);
+  const project_name = nullableStr(value.project_name);
+  const recruiter_app_user_id =
+    value.recruiter_app_user_id === undefined || value.recruiter_app_user_id === null
+      ? null
+      : isApprovalUuid(value.recruiter_app_user_id)
+        ? value.recruiter_app_user_id
+        : undefined;
+  const recruiter_name = nullableStr(value.recruiter_name);
+  const recruiter_pool_code =
+    value.recruiter_pool_code === undefined || value.recruiter_pool_code === null
+      ? null
+      : value.recruiter_pool_code === "SYSTEM_POOL"
+        ? "SYSTEM_POOL"
+        : undefined;
+  const department_id =
+    value.department_id === undefined || value.department_id === null
+      ? null
+      : isApprovalUuid(value.department_id)
+        ? value.department_id
+        : undefined;
+  const department_name = nullableStr(value.department_name);
+  const policy_id =
+    value.policy_id === undefined || value.policy_id === null
+      ? null
+      : isApprovalUuid(value.policy_id)
+        ? value.policy_id
+        : undefined;
+  const policy_version =
+    value.policy_version === undefined || value.policy_version === null
+      ? null
+      : nonNegInt(value.policy_version);
+  const total_payroll_rows = nonNegInt(value.total_payroll_rows);
+  const eligible_worker_count = nonNegInt(value.eligible_worker_count);
+  const ineligible_worker_count = nonNegInt(value.ineligible_worker_count);
+  const unmatched_row_count = nonNegInt(value.unmatched_row_count);
+  const total_workdays_sum = numVal(value.total_workdays_sum);
+  const eligible_workdays_sum = numVal(value.eligible_workdays_sum);
+  const total_hours_sum = numVal(value.total_hours_sum);
+  const is_stale = value.is_stale;
+  const computed_by_app_user_id =
+    value.computed_by_app_user_id === undefined || value.computed_by_app_user_id === null
+      ? null
+      : isApprovalUuid(value.computed_by_app_user_id)
+        ? value.computed_by_app_user_id
+        : undefined;
+  const computed_at = str(value.computed_at);
+
+  if (
+    !snapshot_id ||
+    !period_id ||
+    !project_id ||
+    project_name === undefined ||
+    recruiter_app_user_id === undefined ||
+    recruiter_name === undefined ||
+    recruiter_pool_code === undefined ||
+    department_id === undefined ||
+    department_name === undefined ||
+    policy_id === undefined ||
+    policy_version === undefined ||
+    total_payroll_rows === null ||
+    eligible_worker_count === null ||
+    ineligible_worker_count === null ||
+    unmatched_row_count === null ||
+    total_workdays_sum === null ||
+    eligible_workdays_sum === null ||
+    total_hours_sum === null ||
+    typeof is_stale !== "boolean" ||
+    computed_by_app_user_id === undefined ||
+    !computed_at
+  ) {
+    return null;
+  }
+
+  return {
+    snapshot_id,
+    period_id,
+    project_id,
+    project_name,
+    recruiter_app_user_id,
+    recruiter_name,
+    recruiter_pool_code,
+    department_id,
+    department_name,
+    policy_id,
+    policy_version,
+    total_payroll_rows,
+    eligible_worker_count,
+    ineligible_worker_count,
+    unmatched_row_count,
+    total_workdays_sum,
+    eligible_workdays_sum,
+    total_hours_sum,
+    is_stale,
+    computed_by_app_user_id,
+    computed_at,
+  };
+}
+
+export function projectWorkdayPayrollKpiListResult(
+  value: unknown,
+): WorkdayPayrollKpiListResult | null {
+  if (!isRecord(value) || !Array.isArray(value.snapshots)) return null;
+  const period_id = isApprovalUuid(value.period_id) ? value.period_id : null;
+  if (!period_id) return null;
+  const snapshots: WorkdayPayrollKpiSnapshotRecord[] = [];
+  for (const rawSnap of value.snapshots) {
+    const snap = projectWorkdayPayrollKpiSnapshotRecord(rawSnap);
+    if (!snap) return null;
+    snapshots.push(snap);
+  }
+  return { period_id, snapshots };
+}
+
+export function projectWorkdayPayrollKpiComputeResult(
+  value: unknown,
+): WorkdayPayrollKpiComputeResult | null {
+  if (!isRecord(value) || !Array.isArray(value.snapshots)) return null;
+  const period_id = isApprovalUuid(value.period_id) ? value.period_id : null;
+  const snapshot_count = nonNegInt(value.snapshot_count);
+  const stale_cleared = nonNegInt(value.stale_cleared);
+  if (!period_id || snapshot_count === null || stale_cleared === null) return null;
+  const snapshots: WorkdayPayrollKpiSnapshotRecord[] = [];
+  for (const rawSnap of value.snapshots) {
+    const snap = projectWorkdayPayrollKpiSnapshotRecord(rawSnap);
+    if (!snap) return null;
+    snapshots.push(snap);
+  }
+  return { period_id, snapshot_count, stale_cleared, snapshots };
 }

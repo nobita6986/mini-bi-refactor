@@ -181,6 +181,7 @@ export const Send = makeIcon("Send");
 export const Settings = makeIcon("Settings");
 export const ShieldCheck = makeIcon("ShieldCheck");
 export const SlidersHorizontal = makeIcon("SlidersHorizontal");
+export const Sparkles = makeIcon("Sparkles");
 export const StickyNote = makeIcon("StickyNote");
 export const Store = makeIcon("Store");
 export const Trash2 = makeIcon("Trash2");
@@ -240,7 +241,10 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
+  canViewWorkdayKpiTab,
+  extractAiMatchSuggestions,
   filterProjectOptionsForActor,
+  formatKpiRecruiterLabel,
   getVisibleWorkdayTabs,
   hasHoursAnomalyWarning,
   matchTierBadgeMeta,
@@ -250,6 +254,9 @@ const {
 } = await import("@/components/workday-payroll/workday-payroll-ui-model");
 const { WorkdayPayrollWorkspace } = await import(
   "@/components/workday-payroll/workday-payroll-workspace"
+);
+const { WorkdayPayrollUploadPanel } = await import(
+  "@/components/workday-payroll/workday-payroll-upload-panel"
 );
 const {
   ProjectHubFinanceTab,
@@ -409,7 +416,7 @@ function makeSampleRow(overrides = {}) {
 describe("Workday Payroll Phase 3 UI Model", () => {
   it("gates tabs & scoped project lists cleanly between managers and read-only Recruiter/QLDA", () => {
     const managerTabs = getVisibleWorkdayTabs(true);
-    assert.equal(managerTabs.length, 6);
+    assert.equal(managerTabs.length, 7);
     assert.equal(parseWorkdayTabParam("policies", true), "policies");
 
     const readonlyTabs = getVisibleWorkdayTabs(false);
@@ -680,6 +687,7 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
       "./workday-payroll-workspace.tsx",
       "./workday-payroll-upload-panel.tsx",
       "./workday-payroll-admin-tabs.tsx",
+      "./workday-payroll-kpi-tab.tsx",
       "./workday-payroll.module.css",
     ]) {
       const src = readFileSync(new URL(relPath, import.meta.url), "utf8");
@@ -696,5 +704,167 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
         assert.equal(src.includes(forbidden), false, `${relPath} contains ${forbidden}`);
       }
     }
+  });
+});
+
+describe("Workday Payroll Phase 5 AI Match & KPI Đạt công Tab", () => {
+  it("projects AI_SUGGESTED candidates, gates KPI tab for managers/QLDA, and formats SYSTEM_POOL", () => {
+    const suggestions = extractAiMatchSuggestions({
+      ai_match_candidates: [
+        {
+          worker_id: "55555555-5555-4555-8555-555555555555",
+          worker_code: "HRP-W-009",
+          full_name: "Nguyễn Văn Công",
+          score: 88,
+          reason: "Khớp tên không dấu + cùng đợt dự án Alpha",
+        },
+      ],
+    });
+    assert.equal(suggestions.length, 1);
+    assert.equal(suggestions[0].worker_code, "HRP-W-009");
+    assert.equal(suggestions[0].score, 88);
+
+    const qldaAccess = makeSampleManagerAccess({
+      can_manage_payroll: false,
+      managed_project_ids: ["PRJ_ALPHA"],
+      allowed_project_ids: ["PRJ_ALPHA"],
+    });
+    assert.equal(canViewWorkdayKpiTab(qldaAccess), true);
+    assert.equal(
+      getVisibleWorkdayTabs(qldaAccess).some((t) => t.id === "kpi-snapshots"),
+      true,
+    );
+
+    const plainRecruiterAccess = makeSampleManagerAccess({
+      can_manage_payroll: false,
+      managed_project_ids: [],
+      recruiter_project_ids: ["PRJ_ALPHA"],
+      allowed_project_ids: ["PRJ_ALPHA"],
+    });
+    assert.equal(canViewWorkdayKpiTab(plainRecruiterAccess), false);
+
+    assert.equal(
+      formatKpiRecruiterLabel({
+        snapshot_id: "s1",
+        period_id: "p1",
+        project_id: "PRJ_ALPHA",
+        recruiter_app_user_id: null,
+        recruiter_pool_code: "SYSTEM_POOL",
+        department_id: null,
+        policy_id: null,
+        policy_version: 1,
+        total_payroll_rows: 3,
+        eligible_worker_count: 2,
+        ineligible_worker_count: 1,
+        unmatched_row_count: 0,
+        total_workdays_sum: 72,
+        eligible_workdays_sum: 52,
+        total_hours_sum: 576,
+        is_stale: false,
+        computed_at: null,
+      }),
+      "Pool hệ thống (HR/MKT/CTV/Vendor)",
+    );
+  });
+
+  it("renders Gợi ý ghép AI (Tầng 2) button and KPI Đạt công tab with separation notice, is_stale banner, department history & SYSTEM_POOL", () => {
+    const uploadHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollUploadPanel, {
+        periods: makeSamplePeriods(),
+        selectedPeriodId: "22222222-2222-4222-8222-222222222222",
+        onSelectPeriodId: () => {},
+        batches: [makeSampleBatch()],
+        selectedBatch: makeSampleBatch(),
+        onSelectBatchId: () => {},
+        projects: [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+        users: [],
+        onReloadBatchesAndAliases: async () => {},
+      }),
+    );
+    assert.ok(uploadHtml.includes("Gợi ý ghép AI (Tầng 2)"));
+
+    const kpiHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: makeSampleManagerAccess(),
+        initialTab: "kpi-snapshots",
+        initialPeriods: makeSamplePeriods(),
+        initialKpiSnapshots: [
+          {
+            snapshot_id: "k1",
+            period_id: "22222222-2222-4222-8222-222222222222",
+            project_id: "PRJ_ALPHA",
+            project_name: "Dự án Alpha",
+            recruiter_app_user_id: "66666666-6666-4666-8666-666666666666",
+            recruiter_name: "Nguyễn Tuyển Dụng",
+            recruiter_pool_code: null,
+            department_id: "dept-1",
+            department_name: "Phòng Tuyển dụng Bắc (chốt 31/10)",
+            policy_id: "pol-1",
+            policy_version: 2,
+            total_payroll_rows: 10,
+            eligible_worker_count: 8,
+            ineligible_worker_count: 2,
+            unmatched_row_count: 0,
+            total_workdays_sum: 240,
+            eligible_workdays_sum: 208,
+            total_hours_sum: 1920,
+            is_stale: true,
+            computed_at: "2026-12-15T07:00:00.000Z",
+          },
+          {
+            snapshot_id: "k2",
+            period_id: "22222222-2222-4222-8222-222222222222",
+            project_id: "PRJ_ALPHA",
+            project_name: "Dự án Alpha",
+            recruiter_app_user_id: null,
+            recruiter_name: null,
+            recruiter_pool_code: "SYSTEM_POOL",
+            department_id: null,
+            department_name: null,
+            policy_id: "pol-1",
+            policy_version: 2,
+            total_payroll_rows: 4,
+            eligible_worker_count: 3,
+            ineligible_worker_count: 1,
+            unmatched_row_count: 0,
+            total_workdays_sum: 90,
+            eligible_workdays_sum: 78,
+            total_hours_sum: 720,
+            is_stale: false,
+            computed_at: "2026-12-15T07:00:00.000Z",
+          },
+        ],
+        projects: [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+      }),
+    );
+
+    assert.ok(kpiHtml.includes("KPI Đạt công thanh toán tính từ Bảng công đã phát hành"));
+    assert.ok(kpiHtml.includes("Dữ liệu KPI đã cũ (Stale)"));
+    assert.ok(kpiHtml.includes("Chốt lại KPI"));
+    assert.ok(kpiHtml.includes("Phòng Tuyển dụng Bắc (chốt 31/10)"));
+    assert.ok(kpiHtml.includes("Pool hệ thống (HR/MKT/CTV/Vendor)"));
+
+    const displayNameSuggestions = extractAiMatchSuggestions({
+      ai_match_candidates: [
+        {
+          worker_id: "55555555-5555-4555-8555-555555555559",
+          display_name: "Trần Thị B",
+          confidence: 0.91,
+          reason: "Khớp tên không dấu",
+        },
+      ],
+    });
+    assert.equal(displayNameSuggestions.length, 1);
+    assert.equal(displayNameSuggestions[0].full_name, "Trần Thị B");
+    assert.equal(displayNameSuggestions[0].score, 0.91);
+
+    const kpiTabSrc = readFileSync(
+      new URL("./workday-payroll-kpi-tab.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.ok(kpiTabSrc.includes('sp.set("period_id"'));
+    assert.ok(kpiTabSrc.includes('sp.set("project_id"'));
+    assert.equal(kpiTabSrc.includes('sp.set("periodId"'), false);
+    assert.equal(kpiTabSrc.includes('sp.set("projectId"'), false);
   });
 });

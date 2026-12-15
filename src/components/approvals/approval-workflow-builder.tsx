@@ -46,6 +46,7 @@ import {
   buildRunIfExpression,
   createEmptyWorkflowNode,
   parseSimpleRunIfExpression,
+  unwrapSavedWorkflowVersion,
 } from "./approval-hub-ui-model";
 import styles from "./approval-hub.module.css";
 
@@ -421,17 +422,18 @@ export function ApprovalWorkflowBuilder({
       });
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
-        data?: ApprovalWorkflowVersion;
+        data?: ApprovalWorkflowVersion | { version?: ApprovalWorkflowVersion | null };
         message?: string;
       } | null;
-      if (!res.ok || !json?.ok || !json.data) {
+      const savedVersion = unwrapSavedWorkflowVersion(json?.data);
+      if (!res.ok || !json?.ok || !savedVersion) {
         setErrorMsg(json?.message ?? "Không thể lưu bản nháp quy trình.");
         return null;
       }
-      notify.success({ title: `Đã lưu bản nháp v${json.data.version_no}` });
+      notify.success({ title: `Đã lưu bản nháp v${savedVersion.version_no}` });
       await loadVersionsForTemplate(selectedTemplate.template_id);
-      setSelectedVersionId(json.data.version_id);
-      return json.data.version_id;
+      setSelectedVersionId(savedVersion.version_id);
+      return savedVersion.version_id;
     } catch {
       setErrorMsg("Mất kết nối khi lưu bản nháp quy trình.");
       return null;
@@ -499,15 +501,16 @@ export function ApprovalWorkflowBuilder({
       );
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
-        data?: ApprovalWorkflowVersion;
+        data?: ApprovalWorkflowVersion | { version?: ApprovalWorkflowVersion | null };
         message?: string;
       } | null;
-      if (!res.ok || !json?.ok || !json.data) {
+      const savedVersion = unwrapSavedWorkflowVersion(json?.data);
+      if (!res.ok || !json?.ok || !savedVersion) {
         setErrorMsg(json?.message ?? "Không thể xuất bản phiên bản quy trình.");
         return;
       }
       notify.success({
-        title: `Đã xuất bản v${json.data.version_no} cho ${selectedTemplate.name}`,
+        title: `Đã xuất bản v${savedVersion.version_no} cho ${selectedTemplate.name}`,
       });
       await loadVersionsForTemplate(selectedTemplate.template_id);
     } catch {

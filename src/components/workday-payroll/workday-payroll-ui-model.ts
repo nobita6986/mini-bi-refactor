@@ -24,6 +24,7 @@ import {
 export type WorkdayPayrollTabId =
   | "upload"
   | "rows"
+  | "kpi-snapshots"
   | "periods"
   | "company-aliases"
   | "recruiter-aliases"
@@ -33,30 +34,62 @@ export type WorkdayPayrollTabDef = {
   id: WorkdayPayrollTabId;
   label: string;
   requiresManage: boolean;
+  requiresKpiAccess?: boolean;
 };
 
 export const WORKDAY_PAYROLL_TABS: readonly WorkdayPayrollTabDef[] = [
   { id: "upload", label: "Upload & Preview Bảng công", requiresManage: true },
   { id: "rows", label: "Tra cứu Bảng công gốc", requiresManage: false },
+  {
+    id: "kpi-snapshots",
+    label: "KPI Đạt công",
+    requiresManage: false,
+    requiresKpiAccess: true,
+  },
   { id: "periods", label: "Quản trị Kỳ công", requiresManage: true },
   { id: "company-aliases", label: "Ánh xạ Công ty", requiresManage: true },
   { id: "recruiter-aliases", label: "Ánh xạ Nhân viên", requiresManage: true },
   { id: "policies", label: "Chính sách Dự án", requiresManage: true },
 ];
 
-export function getVisibleWorkdayTabs(canManagePayroll: boolean): WorkdayPayrollTabDef[] {
-  return WORKDAY_PAYROLL_TABS.filter((tab) => !tab.requiresManage || canManagePayroll);
+export function canViewWorkdayKpiTab(
+  accessOrCanManage: boolean | WorkdayActorAccess,
+): boolean {
+  if (typeof accessOrCanManage === "boolean") return accessOrCanManage;
+  return (
+    accessOrCanManage.can_manage_payroll === true ||
+    accessOrCanManage.managed_project_ids.length > 0
+  );
+}
+
+export function getVisibleWorkdayTabs(
+  accessOrCanManage: boolean | WorkdayActorAccess,
+): WorkdayPayrollTabDef[] {
+  const canManagePayroll =
+    typeof accessOrCanManage === "boolean"
+      ? accessOrCanManage
+      : accessOrCanManage.can_manage_payroll === true;
+  const canSeeKpi = canViewWorkdayKpiTab(accessOrCanManage);
+  return WORKDAY_PAYROLL_TABS.filter((tab) => {
+    if (tab.requiresManage && !canManagePayroll) return false;
+    if (tab.requiresKpiAccess && !canSeeKpi) return false;
+    return true;
+  });
 }
 
 export function parseWorkdayTabParam(
   raw: string | string[] | null | undefined,
-  canManagePayroll: boolean,
+  accessOrCanManage: boolean | WorkdayActorAccess,
 ): WorkdayPayrollTabId {
   const val = Array.isArray(raw) ? raw[0] : raw;
   const trimmed = typeof val === "string" ? val.trim() : "";
-  const visible = getVisibleWorkdayTabs(canManagePayroll);
+  const visible = getVisibleWorkdayTabs(accessOrCanManage);
   const found = visible.find((t) => t.id === trimmed);
   if (found) return found.id;
+  const canManagePayroll =
+    typeof accessOrCanManage === "boolean"
+      ? accessOrCanManage
+      : accessOrCanManage.can_manage_payroll === true;
   return canManagePayroll ? "upload" : "rows";
 }
 
@@ -265,4 +298,89 @@ export function unwrapWorkdayApiData<T>(payload: unknown, nestedKey?: string): T
     return (inner as Record<string, unknown>)[nestedKey] as T;
   }
   return inner as T;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 5 AI Match Tầng 2 & Payroll KPI Snapshots
+// ---------------------------------------------------------------------------
+
+export type WorkdayAiMatchSuggestion = {
+  worker_id: string;
+  worker_code: string | null;
+  full_name: string | null;
+  score: number | null;
+  reason: string | null;
+};
+
+export function extractAiMatchSuggestions(
+  row: Pick<WorkdayImportRowRecord, "ai_match_candidates">,
+): WorkdayAiMatchSuggestion[] {
+  if (!Array.isArray(row.ai_match_candidates)) return [];
+  const out: WorkdayAiMatchSuggestion[] = [];
+  for (const raw of row.ai_match_candidates) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const rec = raw as Record<string, unknown>;
+    const workerId =
+      typeof rec.worker_id === "string" && rec.worker_id.trim()
+        ? rec.worker_id.trim()
+        : null;
+    if (!workerId) continue;
+    const score =
+      typeof rec.score === "number" && Number.isFinite(rec.score)
+        ? rec.score
+        : typeof rec.confidence === "number" && Number.isFinite(rec.confidence)
+          ? rec.confidence
+          : null;
+    out.push({
+      worker_id: workerId,
+      worker_code:
+        typeof rec.worker_code === "string" && rec.worker_code.trim()
+          ? rec.worker_code.trim()
+          : null,
+      full_name:
+        typeof rec.display_name === "string" && rec.display_name.trim()
+          ? rec.display_name.trim()
+          : typeof rec.full_name === "string" && rec.full_name.trim()
+            ? rec.full_name.trim()
+            : typeof rec.masked_summary === "string" && rec.masked_summary.trim()
+              ? rec.masked_summary.trim()
+              : null,
+      score,
+      reason:
+        typeof rec.reason === "string" && rec.reason.trim()
+          ? rec.reason.trim()
+          : null,
+    });
+  }
+  return out;
+}
+
+export type WorkdayKpiSnapshotRecord = {
+  snapshot_id: string;
+  period_id: string;
+  project_id: string;
+  project_name?: string | null;
+  recruiter_app_user_id: string | null;
+  recruiter_name?: string | null;
+  recruiter_pool_code: "SYSTEM_POOL" | null;
+  department_id: string | null;
+  department_name?: string | null;
+  policy_id: string | null;
+  policy_version: number | null;
+  total_payroll_rows: number;
+  eligible_worker_count: number;
+  ineligible_worker_count: number;
+  unmatched_row_count: number;
+  total_workdays_sum: number | string;
+  eligible_workdays_sum: number | string;
+  total_hours_sum: number | string;
+  is_stale: boolean;
+  computed_at: string | null;
+};
+
+export function formatKpiRecruiterLabel(snap: WorkdayKpiSnapshotRecord): string {
+  if (snap.recruiter_pool_code === "SYSTEM_POOL") {
+    return "Pool hệ thống (HR/MKT/CTV/Vendor)";
+  }
+  return snap.recruiter_name || snap.recruiter_app_user_id || "—";
 }

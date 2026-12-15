@@ -1536,6 +1536,27 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
           }),
         }),
       },
+      "@/lib/approvals/repository": {
+        createApprovalRepository: () => ({
+          getActorAccess: async () => ({
+            ok: true,
+            data: { can_access: false, can_config_workflows: false },
+          }),
+        }),
+      },
+      "@/lib/workday-payroll/repository": {
+        createWorkdayPayrollRepository: () => ({
+          getActorAccess: async () => ({
+            ok: true,
+            data: {
+              can_manage_payroll: false,
+              can_read_all_projects: false,
+              is_project_scoped_readonly: false,
+              allowed_project_ids: [],
+            },
+          }),
+        }),
+      },
     });
 
     const evaluateUiFlow = async (user) => {

@@ -42,6 +42,7 @@ import {
   dispatchApprovalTaskPush,
   type DispatchApprovalTaskPushInput,
 } from "./push-bridge.ts";
+import { triggerApprovalPrecheckOutbox } from "./n8n-outbox.ts";
 import type { ApprovalActorRef, ApprovalRepository } from "./repository.ts";
 import type { WorkdayParseIssue, WorkdayReconPolicy } from "../workday-payroll/contract.ts";
 import {
@@ -79,20 +80,24 @@ export type ApprovalApiDependencies = {
   storage?: ApprovalAttachmentStorage;
   dispatchPush?: ApprovalPushDispatcher;
   env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  nowMs?: () => number;
+  precheckTimeoutMs?: number;
+  waitUntil?: (promise: Promise<unknown>) => void;
 };
 
-function approvalError(code: ApprovalErrorCode): Response {
+export function approvalError(code: ApprovalErrorCode): Response {
   return noStoreJson(
     { ok: false, code, message: approvalErrorMessage(code) },
     approvalHttpStatusForError(code),
   );
 }
 
-function approvalOk<T>(data: T, status = 200): Response {
+export function approvalOk<T>(data: T, status = 200): Response {
   return noStoreJson({ ok: true, data }, status);
 }
 
-function hasDisallowedAuthorityHeaders(request: Request): boolean {
+export function hasDisallowedAuthorityHeaders(request: Request): boolean {
   for (const headerName of DISALLOWED_AUTHORITY_HEADERS) {
     if (request.headers.get(headerName) !== null) {
       return true;
@@ -101,7 +106,7 @@ function hasDisallowedAuthorityHeaders(request: Request): boolean {
   return false;
 }
 
-function parseRequestUrl(request: Request): URL | null {
+export function parseRequestUrl(request: Request): URL | null {
   try {
     return new URL(request.url);
   } catch {
@@ -131,7 +136,7 @@ function safeDownloadFilename(rawName: string, fallbackExt: string): string {
   return base.slice(0, 120);
 }
 
-async function resolveApprovalActor(
+export async function resolveApprovalActor(
   dependencies: ApprovalApiDependencies,
 ): Promise<{ ok: true; actor: ApprovalActorRef } | { ok: false; response: Response }> {
   let session: DirectEntrySessionResult;
@@ -169,7 +174,7 @@ async function resolveApprovalActor(
   };
 }
 
-async function parseMutationJson(
+export async function parseMutationJson(
   request: Request,
   options: { optionalEmpty?: boolean } = {},
 ): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
@@ -179,8 +184,14 @@ async function parseMutationJson(
 
   const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (contentType !== "application/json") {
-    if (options.optionalEmpty && contentType === "" && !request.body) {
-      return { ok: true, body: null };
+    if (options.optionalEmpty && contentType === "") {
+      if (!request.body) {
+        return { ok: true, body: null };
+      }
+      const emptyCheck = await readBoundedMultipartBody(request, APPROVAL_MAX_JSON_BYTES);
+      if (emptyCheck.ok && new TextDecoder().decode(emptyCheck.bytes).trim() === "") {
+        return { ok: true, body: null };
+      }
     }
     return { ok: false, response: approvalError("CONTENT_TYPE_INVALID") };
   }
@@ -212,7 +223,7 @@ async function parseMutationJson(
   return { ok: true, body };
 }
 
-function resolveIdempotencyKey(
+export function resolveIdempotencyKey(
   request: Request,
   bodyKey: string | null,
 ): { ok: true; key: string | null } | { ok: false; response: Response } {
@@ -230,7 +241,7 @@ function resolveIdempotencyKey(
   return { ok: true, key: headerKey };
 }
 
-async function executeWithActor<T>(
+export async function executeWithActor<T>(
   dependencies: ApprovalApiDependencies,
   run: (actor: ApprovalActorRef) => Promise<{ ok: true; data: T } | { ok: false; code: ApprovalErrorCode }>,
   successStatus = 200,
@@ -246,6 +257,8 @@ async function executeWithActor<T>(
     return approvalError("APPROVAL_UNAVAILABLE");
   }
 }
+
+const DEFAULT_SUBMIT_PRECHECK_TIMEOUT_MS = 5_000;
 
 async function triggerPushFailOpen(
   dependencies: ApprovalApiDependencies,
@@ -264,6 +277,66 @@ async function triggerPushFailOpen(
   } catch {
     // fail-open
   }
+}
+
+function hasBlueprintAiPrecheckNode(blueprintSnapshot: readonly unknown[]): boolean {
+  for (const rawNode of blueprintSnapshot) {
+    if (
+      rawNode &&
+      typeof rawNode === "object" &&
+      !Array.isArray(rawNode) &&
+      (rawNode as Record<string, unknown>).node_type === "AI_PRECHECK"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function triggerPrecheckOutboxFailOpen(
+  dependencies: ApprovalApiDependencies,
+  actor: ApprovalActorRef,
+  input: {
+    request_id: string;
+    task_id?: string | null;
+    idempotency_key?: string | null;
+  },
+): Promise<void> {
+  if (typeof dependencies.repository.enqueueAiOutbox !== "function") {
+    return;
+  }
+  try {
+    await triggerApprovalPrecheckOutbox(
+      {
+        auth_subject: actor.auth_subject,
+        app_user_id: actor.app_user_id,
+        request_id: input.request_id,
+        task_id: input.task_id ?? null,
+        idempotency_key: input.idempotency_key ?? null,
+      },
+      {
+        repository: dependencies.repository,
+        env: dependencies.env,
+        fetchImpl: dependencies.fetchImpl,
+        nowMs: dependencies.nowMs,
+        timeoutMs: dependencies.precheckTimeoutMs ?? DEFAULT_SUBMIT_PRECHECK_TIMEOUT_MS,
+      },
+    );
+  } catch {
+    // fail-open
+  }
+}
+
+async function schedulePrecheckFailOpen(
+  dependencies: ApprovalApiDependencies,
+  work: () => Promise<void>,
+): Promise<void> {
+  const promise = work().catch(() => undefined);
+  if (dependencies.waitUntil) {
+    dependencies.waitUntil(promise);
+    return;
+  }
+  await promise;
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +524,24 @@ export async function handleSubmitApprovalRequest(
     current_node_title: outcome.data.request.current_node_title,
     assignee_app_user_ids: outcome.data.new_task_assignee_ids,
   });
+
+  if (outcome.data.request.current_iteration === 1) {
+    const aiPrecheckTask = outcome.data.tasks?.find(
+      (t) => t.node_type === "AI_PRECHECK" && t.status !== "SKIPPED",
+    );
+    const shouldTriggerPrecheck =
+      Boolean(aiPrecheckTask) ||
+      hasBlueprintAiPrecheckNode(outcome.data.request.blueprint_snapshot);
+    if (shouldTriggerPrecheck) {
+      await schedulePrecheckFailOpen(dependencies, () =>
+        triggerPrecheckOutboxFailOpen(dependencies, actor.actor, {
+          request_id: outcome.data.request.request_id,
+          task_id: aiPrecheckTask?.task_id ?? null,
+          idempotency_key: `AI_PRECHECK:submit:${outcome.data.request.request_id}`,
+        }),
+      );
+    }
+  }
 
   return approvalOk(outcome.data, 200);
 }
@@ -1211,6 +1302,19 @@ export async function handleSubmitWorkdayReconciliation(
         assignee_app_user_ids: createdReq.new_task_assignee_ids,
       });
     }
+  }
+
+  if (outcome.data.requests.length > 0) {
+    await schedulePrecheckFailOpen(dependencies, async () => {
+      await Promise.allSettled(
+        outcome.data.requests.map((createdReq) =>
+          triggerPrecheckOutboxFailOpen(dependencies, actor.actor, {
+            request_id: createdReq.request_id,
+            idempotency_key: `AI_PRECHECK:submit:${createdReq.request_id}`,
+          }),
+        ),
+      );
+    });
   }
 
   return approvalOk(outcome.data, 201);

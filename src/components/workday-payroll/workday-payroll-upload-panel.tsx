@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   RefreshCw,
   Send,
+  Sparkles,
   Upload,
   UserCheck,
   XCircle,
@@ -28,6 +29,7 @@ import { StatusBanner } from "@/components/ui/status-banner";
 import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
+  extractAiMatchSuggestions,
   formatWorkdayNumeric,
   matchTierBadgeMeta,
   sanitizeRowForDisplay,
@@ -309,6 +311,78 @@ export function WorkdayPayrollUploadPanel({
     }
   };
 
+  const handleTriggerAiMatch = async () => {
+    if (!selectedBatch?.batch_id) return;
+    setBusyAction(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/workday-payroll/batches/${encodeURIComponent(selectedBatch.batch_id)}/ai-match`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { enqueued_count?: number; message?: string };
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        setErrorMsg(
+          json?.message ??
+            "Không gọi được Gợi ý ghép AI (Tầng 2); kế toán vẫn chốt thủ công bình thường.",
+        );
+        return;
+      }
+      notify.success({
+        title: "Đã gửi yêu cầu gợi ý ghép AI (Tầng 2)",
+        description: json.data?.message ?? undefined,
+      });
+      await onReloadBatchesAndAliases(selectedBatch.batch_id);
+      await loadPreviewRows(selectedBatch.batch_id, rowsOffset, tierFilter);
+    } catch {
+      setErrorMsg("Mất kết nối hoặc quá thời gian chờ AI (Tầng 2).");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleAcceptAiSuggestion = async (rowId: string, workerId: string) => {
+    setBusyAction(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/workday-payroll/rows/${encodeURIComponent(rowId)}/confirm-match`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ worker_id: workerId }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        setErrorMsg(json?.message ?? "Không chấp nhận được gợi ý AI.");
+        return;
+      }
+      notify.success({ title: "Đã chấp nhận gợi ý AI & chốt định danh" });
+      await onReloadBatchesAndAliases(selectedBatch?.batch_id);
+      if (selectedBatch?.batch_id) {
+        await loadPreviewRows(selectedBatch.batch_id, rowsOffset, tierFilter);
+      }
+    } catch {
+      setErrorMsg("Mất kết nối khi xác nhận gợi ý AI.");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleConfirmMatch = async () => {
     if (!confirmRow || !manualWorkerId.trim()) return;
     setBusyAction(true);
@@ -561,6 +635,21 @@ export function WorkdayPayrollUploadPanel({
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Khớp lại lô</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={busyAction}
+                  disabled={
+                    selectedBatch.status === "PUBLISHED" ||
+                    selectedBatch.status === "REJECTED"
+                  }
+                  data-testid="wp-ai-match-btn"
+                  onClick={() => void handleTriggerAiMatch()}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Gợi ý ghép AI (Tầng 2)</span>
                 </Button>
                 <Button
                   type="button"
@@ -841,6 +930,7 @@ export function WorkdayPayrollUploadPanel({
                 }}
               >
                 <option value="">Tất cả trạng thái khớp</option>
+                <option value="AI_SUGGESTED">AI gợi ý (AI_SUGGESTED)</option>
                 <option value="AMBIGUOUS">Trùng / Mơ hồ (AMBIGUOUS)</option>
                 <option value="UNMATCHED">Chưa khớp (UNMATCHED)</option>
                 <option value="AUTO_DETERMINISTIC">Khớp tự động</option>
@@ -875,6 +965,8 @@ export function WorkdayPayrollUploadPanel({
                       {rows.map((row) => {
                         const display = sanitizeRowForDisplay(row);
                         const tierMeta = matchTierBadgeMeta(row.match_tier);
+                        const aiSuggestions = extractAiMatchSuggestions(row);
+                        const topAi = aiSuggestions[0] ?? null;
                         return (
                           <tr key={row.row_id} data-testid={`wp-preview-row-${row.row_index}`}>
                             <td className="px-3 py-2 font-mono text-muted">
@@ -919,6 +1011,20 @@ export function WorkdayPayrollUploadPanel({
                             <td className="px-3 py-2">{display.recruiterLabel}</td>
                             <td className="px-3 py-2">
                               <StatusBadge tone={tierMeta.tone}>{tierMeta.label}</StatusBadge>
+                              {row.match_tier === "AI_SUGGESTED" && topAi ? (
+                                <div className="mt-1 rounded-md border border-primary/25 bg-[var(--selected-bg)] p-1.5 text-[11px]">
+                                  <div className="font-semibold text-[var(--navy)]">
+                                    Gợi ý AI (cần kế toán xác nhận)
+                                  </div>
+                                  <div>
+                                    {topAi.full_name || topAi.worker_code || topAi.worker_id}
+                                    {topAi.score !== null ? ` · ${topAi.score}đ` : ""}
+                                  </div>
+                                  {topAi.reason ? (
+                                    <div className="text-muted">{topAi.reason}</div>
+                                  ) : null}
+                                </div>
+                              ) : null}
                               {row.parse_issues.length > 0 ? (
                                 <div className="mt-1 text-[11px] text-muted">
                                   {row.parse_issues[0].message}
@@ -926,27 +1032,46 @@ export function WorkdayPayrollUploadPanel({
                               ) : null}
                             </td>
                             <td className="px-3 py-2 text-right">
-                              {row.match_candidates_json.length > 0 ||
-                              row.match_tier === "AMBIGUOUS" ||
-                              row.match_tier === "UNMATCHED" ? (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  data-testid={`wp-choose-candidate-${row.row_index}`}
-                                  onClick={() => {
-                                    setConfirmRow(row);
-                                    setManualWorkerId(
-                                      row.resolved_worker_id ??
-                                        row.match_candidates_json[0]?.worker_id ??
-                                        "",
-                                    );
-                                  }}
-                                >
-                                  <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>Chọn ứng viên</span>
-                                </Button>
-                              ) : null}
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                {row.match_tier === "AI_SUGGESTED" && topAi ? (
+                                  <Button
+                                    type="button"
+                                    variant="primary"
+                                    size="sm"
+                                    disabled={busyAction}
+                                    data-testid={`wp-accept-ai-${row.row_index}`}
+                                    onClick={() =>
+                                      void handleAcceptAiSuggestion(row.row_id, topAi.worker_id)
+                                    }
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Chấp nhận gợi ý AI</span>
+                                  </Button>
+                                ) : null}
+                                {row.match_candidates_json.length > 0 ||
+                                row.match_tier === "AI_SUGGESTED" ||
+                                row.match_tier === "AMBIGUOUS" ||
+                                row.match_tier === "UNMATCHED" ? (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    data-testid={`wp-choose-candidate-${row.row_index}`}
+                                    onClick={() => {
+                                      setConfirmRow(row);
+                                      setManualWorkerId(
+                                        row.resolved_worker_id ??
+                                          topAi?.worker_id ??
+                                          row.match_candidates_json[0]?.worker_id ??
+                                          "",
+                                      );
+                                    }}
+                                  >
+                                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Chọn ứng viên</span>
+                                  </Button>
+                                ) : null}
+                              </div>
                             </td>
                           </tr>
                         );

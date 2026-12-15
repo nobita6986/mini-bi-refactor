@@ -727,3 +727,71 @@ test("createWorkdayPayrollRepository maps RPC responses cleanly", async () => {
   assert.equal(denied.ok, false);
   assert.equal(denied.code, "WORKDAY_FORBIDDEN");
 });
+
+test("Rematch preserves AUTO_DETERMINISTIC rows matched via embedded CCCD", async () => {
+  const repo = createMockRepo("manager");
+  const origGetContext = repo.getMatchingContext.bind(repo);
+  const worker2Id = "77777777-7777-4777-8777-777777777772";
+  const cccdHash2 = createHash("sha256").update("036095002222").digest("hex");
+  repo.getMatchingContext = async () => {
+    const base = await origGetContext();
+    base.data.candidates[0].attendance_dates = [];
+    base.data.candidates[0].episodes[0].recruiter_user_id = null;
+    base.data.candidates.push({
+      worker_id: worker2Id,
+      worker_code: "NLD-002",
+      full_name: "Nguyễn Văn An",
+      national_id_hash: cccdHash2,
+      masked_cccd: "***2222",
+      episodes: [
+        {
+          episode_id: "ep-2",
+          project_id: "PRJ-OWN",
+          join_date: "2026-10-01",
+          leave_date: null,
+          recruiter_user_id: null,
+        },
+      ],
+      attendance_dates: [],
+    });
+    return base;
+  };
+
+  const storage = createMemoryStorage();
+  const deps = { resolveSession: makeSession(MANAGER_APP_ID), repository: repo, storage };
+  const xlsxBytes = await buildXlsxBytes([
+    [1, "Glitter", "Nguyễn Văn An (036095001111)", "01/10/2026", "ON", 0, 22, 0, 0, 22, 176, "Hải HR1", ""],
+    [2, "CongTyMoi-New", "Trần Thị B", "02/10/2026", "ON", 0, 20, 0, 0, 20, 160, "HR", ""],
+  ]);
+
+  const form = new FormData();
+  form.set("period_id", PERIOD_ID);
+  form.set("file", new File([xlsxBytes], "cccd_rematch.xlsx"));
+  const upRes = await handleUploadWorkdayBatch(
+    new Request(`${ORIGIN}/api/workday-payroll/batches`, {
+      method: "POST",
+      headers: { origin: ORIGIN, host: HOST },
+      body: form,
+    }),
+    deps,
+  );
+  assert.equal(upRes.status, 201);
+
+  const initialRows = repo.rowsByBatch.get(BATCH_ID_1);
+  assert.equal(initialRows[0].match_tier, "AUTO_DETERMINISTIC");
+  assert.equal(initialRows[0].resolved_worker_id, WORKER_ID_1);
+
+  const rematchRes = await handleRematchWorkdayBatch(
+    new Request(`${ORIGIN}/api/workday-payroll/batches/${BATCH_ID_1}/rematch`, {
+      method: "POST",
+      headers: { origin: ORIGIN, host: HOST },
+    }),
+    deps,
+    BATCH_ID_1,
+  );
+  assert.equal(rematchRes.status, 200);
+
+  const afterRows = repo.rowsByBatch.get(BATCH_ID_1);
+  assert.equal(afterRows[0].match_tier, "AUTO_DETERMINISTIC");
+  assert.equal(afterRows[0].resolved_worker_id, WORKER_ID_1);
+});

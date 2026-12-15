@@ -15,6 +15,7 @@ import {
   type ApprovalInboxTab,
   type ApprovalRequestRecord,
   type ApprovalTaskRecord,
+  type ApprovalWorkflowVersion,
 } from "../../lib/approvals/contract.ts";
 import type {
   ApprovalAssigneeSource,
@@ -843,10 +844,21 @@ export type WorkdayReconPartnerRow = {
   match_tier?: string | null;
 };
 
+export type WorkdayReconBiEpisodeView = {
+  entry_id?: string | null;
+  project_id?: string | null;
+  assignment_kind?: string | null;
+  join_date?: string | null;
+  leave_date?: string | null;
+  status?: string | null;
+};
+
 export type WorkdayReconBiContext = {
   worker_id?: string;
   worker_code?: string | null;
   full_name?: string | null;
+  episodes?: readonly WorkdayReconBiEpisodeView[] | null;
+  attendance_dates?: readonly string[] | null;
   entry_id?: string | null;
   assignment_kind?: string | null;
   bi_join_date?: string | null;
@@ -872,11 +884,20 @@ export type WorkdayReconItemView = {
   note?: string | null;
   engine_result_json?: Record<string, unknown> | null;
   policy_snapshot_json?: Record<string, unknown> | null;
+  computed_evaluation?: Record<string, unknown> | null;
   decision_code: WorkdayReconDecisionCode;
   compensation_amount_vnd: string | number;
   decision_note?: string | null;
   decided_at?: string | null;
   is_stale?: boolean;
+};
+
+export type WorkdayReconBatchStatusView = {
+  batch_id?: string | null;
+  revision?: number | null;
+  status: string;
+  is_stale?: boolean;
+  published_at?: string | null;
 };
 
 export type WorkdayReconDetailPayload = {
@@ -888,7 +909,7 @@ export type WorkdayReconDetailPayload = {
     default_end_date?: string;
     status?: string;
   } | null;
-  batch_status?: string | null;
+  batch_status?: string | WorkdayReconBatchStatusView | null;
   items: WorkdayReconItemView[];
   partner_rows_by_worker: Record<string, WorkdayReconPartnerRow[]>;
   policy_by_item?: Record<string, Record<string, unknown>>;
@@ -896,6 +917,98 @@ export type WorkdayReconDetailPayload = {
   can_review_items: boolean;
   can_export_partner: boolean;
 };
+
+export function formatReconBatchStatusLabel(
+  batchStatus: WorkdayReconDetailPayload["batch_status"],
+): string | null {
+  if (!batchStatus) return null;
+  if (typeof batchStatus === "string") {
+    const trimmed = batchStatus.trim();
+    return trimmed || null;
+  }
+  if (typeof batchStatus !== "object") return null;
+  const status = typeof batchStatus.status === "string" ? batchStatus.status.trim() : "";
+  if (!status) return null;
+  const parts = [status];
+  if (typeof batchStatus.revision === "number" && Number.isFinite(batchStatus.revision)) {
+    parts.push(`v${batchStatus.revision}`);
+  }
+  if (batchStatus.is_stale) {
+    parts.push("Đã thay thế (stale)");
+  }
+  return parts.join(" · ");
+}
+
+export function resolveReconItemBiSummary(
+  item: Pick<
+    WorkdayReconItemView,
+    "entry_id" | "project_id" | "engine_result_json" | "computed_evaluation"
+  >,
+  bi: WorkdayReconBiContext | null | undefined,
+): {
+  assignmentKind: string | null;
+  joinDate: string | null;
+  leaveDate: string | null;
+  attendanceDays: number | null;
+} {
+  const episodes = Array.isArray(bi?.episodes) ? bi.episodes : [];
+  const matchedEpisode =
+    (item.entry_id ? episodes.find((ep) => ep.entry_id === item.entry_id) : undefined) ??
+    episodes.find((ep) => ep.project_id === item.project_id) ??
+    episodes[0] ??
+    null;
+
+  const engine =
+    (item.computed_evaluation && typeof item.computed_evaluation === "object"
+      ? item.computed_evaluation
+      : null) ??
+    (item.engine_result_json && typeof item.engine_result_json === "object"
+      ? item.engine_result_json
+      : null);
+  const engineBiSummary =
+    engine?.bi_summary && typeof engine.bi_summary === "object"
+      ? (engine.bi_summary as Record<string, unknown>)
+      : null;
+
+  const toFiniteNum = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+
+  const assignmentKind = bi?.assignment_kind ?? matchedEpisode?.assignment_kind ?? null;
+  const joinDate = bi?.bi_join_date ?? matchedEpisode?.join_date ?? null;
+  const leaveDate =
+    bi?.bi_leave_date !== undefined ? bi.bi_leave_date : (matchedEpisode?.leave_date ?? null);
+  const attendanceDays =
+    toFiniteNum(bi?.bi_attendance_days) ??
+    toFiniteNum(bi?.bi_workdays) ??
+    toFiniteNum(engineBiSummary?.bi_effective_workdays) ??
+    toFiniteNum(engineBiSummary?.attendance_dates_count) ??
+    toFiniteNum(engine?.bi_workdays) ??
+    (Array.isArray(bi?.attendance_dates) ? bi.attendance_dates.length : null);
+
+  return {
+    assignmentKind,
+    joinDate,
+    leaveDate,
+    attendanceDays,
+  };
+}
+
+export function unwrapSavedWorkflowVersion(
+  data:
+    | ApprovalWorkflowVersion
+    | { version?: ApprovalWorkflowVersion | null }
+    | null
+    | undefined,
+): ApprovalWorkflowVersion | null {
+  if (!data || typeof data !== "object") return null;
+  if ("version" in data && data.version && typeof data.version === "object") {
+    return data.version;
+  }
+  if ("version_id" in data && typeof data.version_id === "string") {
+    return data as ApprovalWorkflowVersion;
+  }
+  return null;
+}
 
 export function isWorkdayReconTemplate(
   templateCode: string | null | undefined,
@@ -960,5 +1073,151 @@ export function extractScenarioBadgesFromReconItem(
   if (!raw) return [];
   return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
 }
+
+// ---------------------------------------------------------------------------
+// Phase 5 AI Precheck & Partner Message Draft UI Helpers
+// ---------------------------------------------------------------------------
+
+export type AiPrecheckVerdict = "PASS" | "WARNING" | "HIGH_RISK" | "PENDING";
+
+export const AI_PRECHECK_VERDICT_META: Readonly<
+  Record<AiPrecheckVerdict, { label: string; tone: ApprovalStatusBadgeTone }>
+> = {
+  PASS: { label: "AI Sơ duyệt: Đạt chuẩn (PASS)", tone: "success" },
+  WARNING: { label: "AI Sơ duyệt: Cần lưu ý (WARNING)", tone: "warning" },
+  HIGH_RISK: { label: "AI Sơ duyệt: Rủi ro cao (HIGH_RISK)", tone: "danger" },
+  PENDING: { label: "AI Sơ duyệt: Chưa có kết quả", tone: "neutral" },
+};
+
+export type AiPrecheckTaskView = {
+  task_id: string;
+  verdict: AiPrecheckVerdict;
+  summary: string | null;
+  findings: string[];
+  partner_message_draft: string | null;
+  analyzed_at: string | null;
+};
+
+type TaskWithOptionalAiFields = ApprovalTaskRecord & {
+  ai_precheck_status?: string | null;
+  ai_precheck_result_json?: Record<string, unknown> | null;
+};
+
+export function buildPartnerMessageDraftFallback(
+  requestCode: string,
+  reconData: WorkdayReconDetailPayload | null | undefined,
+): string | null {
+  if (!reconData || !Array.isArray(reconData.items)) return null;
+  const forwardItems = reconData.items.filter(
+    (it) => it.decision_code === "FORWARD_PARTNER",
+  );
+  if (forwardItems.length === 0) return null;
+  const periodLabel =
+    reconData.period?.label || reconData.period?.period_code || "kỳ đối soát hiện tại";
+  const lines = forwardItems.map((it, idx) => {
+    const name = it.worker_name || it.worker_code || it.worker_id;
+    return `${idx + 1}. ${name}${it.worker_code ? ` (${it.worker_code})` : ""}: ${it.reason_text}`;
+  });
+  return [
+    `Kính gửi Quý Đối tác,`,
+    `Trong ${periodLabel} (Phiếu ${requestCode}), HRPartner đề nghị Quý Đối tác kiểm tra lại số công của các nhân sự sau:`,
+    ...lines,
+    `Trân trọng.`,
+  ].join("\n");
+}
+
+export function extractAiPrecheckCardData(
+  detail: {
+    request: { request_code: string; template_code: string };
+    tasks: readonly ApprovalTaskRecord[];
+  },
+  reconData?: WorkdayReconDetailPayload | null,
+): AiPrecheckTaskView | null {
+  const candidate = (detail.tasks as readonly TaskWithOptionalAiFields[]).find(
+    (t) =>
+      t.node_type === "AI_PRECHECK" ||
+      Boolean(t.ai_precheck_status) ||
+      Boolean(t.ai_verdict) ||
+      Boolean(t.ai_review_summary) ||
+      Boolean(t.ai_precheck_result_json),
+  );
+  if (!candidate) {
+    const fallbackDraft = buildPartnerMessageDraftFallback(
+      detail.request.request_code,
+      reconData,
+    );
+    if (!fallbackDraft) return null;
+    return {
+      task_id: "fallback",
+      verdict: "PENDING",
+      summary: null,
+      findings: [],
+      partner_message_draft: fallbackDraft,
+      analyzed_at: null,
+    };
+  }
+
+  const rawResult =
+    candidate.ai_precheck_result_json &&
+    typeof candidate.ai_precheck_result_json === "object" &&
+    !Array.isArray(candidate.ai_precheck_result_json)
+      ? candidate.ai_precheck_result_json
+      : null;
+
+  const rawVerdict = (
+    candidate.ai_precheck_status ??
+    candidate.ai_verdict ??
+    (typeof rawResult?.verdict === "string" ? rawResult.verdict : null) ??
+    "PENDING"
+  ).toUpperCase();
+  const verdict: AiPrecheckVerdict =
+    rawVerdict === "PASS" || rawVerdict === "WARNING" || rawVerdict === "HIGH_RISK"
+      ? rawVerdict
+      : "PENDING";
+
+  const summary =
+    (typeof rawResult?.summary === "string" && rawResult.summary.trim()
+      ? rawResult.summary.trim()
+      : null) ??
+    (candidate.ai_review_summary?.trim() || null);
+
+  const findings: string[] = [];
+  if (Array.isArray(rawResult?.findings)) {
+    for (const item of rawResult.findings) {
+      if (typeof item === "string" && item.trim()) {
+        findings.push(item.trim());
+      } else if (item && typeof item === "object") {
+        const rec = item as Record<string, unknown>;
+        const txt =
+          (typeof rec.message === "string" && rec.message.trim()) ||
+          (typeof rec.title === "string" && rec.title.trim()) ||
+          (typeof rec.detail === "string" && rec.detail.trim());
+        if (txt) findings.push(txt);
+      }
+    }
+  }
+
+  const partnerDraft =
+    (typeof rawResult?.partner_message_draft === "string" &&
+    rawResult.partner_message_draft.trim()
+      ? rawResult.partner_message_draft.trim()
+      : null) ??
+    buildPartnerMessageDraftFallback(detail.request.request_code, reconData);
+
+  const analyzedAt =
+    (typeof rawResult?.analyzed_at === "string" && rawResult.analyzed_at.trim()
+      ? rawResult.analyzed_at.trim()
+      : null) ?? candidate.decided_at;
+
+  return {
+    task_id: candidate.task_id,
+    verdict,
+    summary,
+    findings,
+    partner_message_draft: partnerDraft,
+    analyzed_at: analyzedAt,
+  };
+}
+
 
 

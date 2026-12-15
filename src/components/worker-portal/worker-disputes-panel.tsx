@@ -176,7 +176,7 @@ export function WorkerDisputesPanel({
     setLoadState((prev) => (prev === "loaded" ? "loaded" : "loading"));
     try {
       const sp = new URLSearchParams();
-      if (periodFilter) sp.set("periodId", periodFilter);
+      if (periodFilter) sp.set("period_id", periodFilter);
       const url = `/api/worker/disputes${sp.toString() ? `?${sp.toString()}` : ""}`;
       const res = await fetch(url, {
         method: "GET",

@@ -3,6 +3,10 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
   projectApprovalActorAccess,
+  projectApprovalAiOutboxEnqueueResult,
+  projectApprovalAiOutboxListResult,
+  projectApprovalAiOutboxRecord,
+  projectApprovalAiPrecheckResult,
   projectApprovalAssigneeDirectory,
   projectApprovalAttachmentInternalMeta,
   projectApprovalCountsResult,
@@ -18,11 +22,15 @@ import {
   projectApprovalPushTargetsResult,
   projectApprovalRequestDetailResult,
   projectApprovalRequestEnvelope,
+  projectApprovalSlaEscalationScanResult,
   projectApprovalSubmitResult,
   projectApprovalTemplatesResult,
   projectApprovalTemplateVersionsResult,
   projectApprovalVersionEnvelope,
+  projectWorkdayAiMatchSuggestionResult,
   projectWorkdayPartnerExportPayload,
+  projectWorkdayPayrollKpiComputeResult,
+  projectWorkdayPayrollKpiListResult,
   projectWorkdayReconBatchSubmitResult,
   projectWorkdayReconItemsResult,
   projectWorkdayReconReviewResult,
@@ -30,6 +38,13 @@ import {
   projectWorkerPortalDisputeDetailResult,
   projectWorkerPortalDisputesListResult,
   type ApprovalActorAccess,
+  type ApprovalAiOutboxEnqueueResult,
+  type ApprovalAiOutboxKind,
+  type ApprovalAiOutboxListResult,
+  type ApprovalAiOutboxRecord,
+  type ApprovalAiOutboxStatus,
+  type ApprovalAiPrecheckCallbackBody,
+  type ApprovalAiPrecheckRecordResult,
   type ApprovalAssigneeDirectory,
   type ApprovalAttachmentInternalMeta,
   type ApprovalCountsResult,
@@ -45,6 +60,7 @@ import {
   type ApprovalPushTarget,
   type ApprovalRequestDetailResult,
   type ApprovalRequestRecord,
+  type ApprovalSlaEscalationScanResult,
   type ApprovalSubmitResult,
   type ApprovalTemplate,
   type ApprovalTemplateVersionsResult,
@@ -56,7 +72,11 @@ import {
   type UpsertDelegationBody,
   type UpsertWorkflowVersionBody,
   type WithdrawRequestBody,
+  type WorkdayAiMatchCallbackBody,
+  type WorkdayAiMatchRecordResult,
   type WorkdayPartnerExportPayload,
+  type WorkdayPayrollKpiComputeResult,
+  type WorkdayPayrollKpiListResult,
   type WorkdayReconBatchSubmitResult,
   type WorkdayReconItemsResult,
   type WorkdayReconReviewResult,
@@ -178,6 +198,59 @@ export type ApprovalRepository = {
   getWorkdayPartnerExport(
     input: ApprovalActorRef & { request_id: string },
   ): Promise<ApprovalOutcome<WorkdayPartnerExportPayload>>;
+  enqueueAiOutbox(
+    input: ApprovalActorRef & {
+      outbox_kind: ApprovalAiOutboxKind;
+      request_id?: string | null;
+      task_id?: string | null;
+      row_id?: string | null;
+      payload_json?: Record<string, unknown>;
+      idempotency_key?: string | null;
+    },
+  ): Promise<ApprovalOutcome<ApprovalAiOutboxEnqueueResult>>;
+  listAiOutbox(
+    input: ApprovalActorRef & {
+      request_id?: string | null;
+      row_id?: string | null;
+    },
+  ): Promise<ApprovalOutcome<ApprovalAiOutboxListResult>>;
+  updateAiOutboxStatus(input: {
+    outbox_id: string;
+    status: ApprovalAiOutboxStatus;
+    response_json?: Record<string, unknown> | null;
+    last_error?: string | null;
+  }): Promise<ApprovalOutcome<ApprovalAiOutboxRecord>>;
+  recordAiPrecheckResult(
+    input: {
+      task_id: string;
+      idempotency_key: string;
+    } & ApprovalAiPrecheckCallbackBody,
+  ): Promise<ApprovalOutcome<ApprovalAiPrecheckRecordResult>>;
+  recordWorkdayAiMatchSuggestion(
+    input: {
+      row_id: string;
+      idempotency_key: string;
+    } & WorkdayAiMatchCallbackBody,
+  ): Promise<ApprovalOutcome<WorkdayAiMatchRecordResult>>;
+  scanSlaEscalations(limit?: number): Promise<ApprovalOutcome<ApprovalSlaEscalationScanResult>>;
+  computeWorkdayKpiSnapshots(
+    input: ApprovalActorRef & { period_id: string; project_id: string | null },
+  ): Promise<ApprovalOutcome<WorkdayPayrollKpiComputeResult>>;
+  listWorkdayKpiSnapshots(
+    input: ApprovalActorRef & { period_id: string; project_id: string | null },
+  ): Promise<ApprovalOutcome<WorkdayPayrollKpiListResult>>;
+  listWorkdayBatchRows(
+    input: ApprovalActorRef & {
+      batch_id: string;
+      match_tier?: string | null;
+      limit?: number;
+      offset?: number;
+    },
+  ): Promise<
+    ApprovalOutcome<{
+      items: Array<{ row_id: string; match_tier: string; project_id: string | null }>;
+    }>
+  >;
 };
 
 export type WorkerDisputesRepository = {
@@ -216,11 +289,18 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["APPROVAL_INVALID_WORKFLOW", "APPROVAL_INVALID_WORKFLOW"],
   ["APPROVAL_DELEGATION_CYCLE", "APPROVAL_DELEGATION_CYCLE"],
   ["VERSION_CONFLICT", "VERSION_CONFLICT"],
+  ["APPROVAL_IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
   ["IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
   ["APPROVAL_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_REQUEST_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["APPROVAL_TASK_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["APPROVAL_OUTBOX_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["WORKDAY_ROW_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["WORKDAY_PROJECT_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["WORKDAY_BATCH_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["WORKER_DISPUTE_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_INPUT_INVALID", "APPROVAL_INPUT_INVALID"],
+  ["APPROVAL_INVALID_INPUT", "APPROVAL_INPUT_INVALID"],
   ["WORKDAY_INVALID_INPUT", "APPROVAL_INPUT_INVALID"],
   ["WORKDAY_PERIOD_NOT_FOUND", "APPROVAL_INPUT_INVALID"],
   ["WORKER_DISPUTE_INVALID_INPUT", "APPROVAL_INPUT_INVALID"],
@@ -658,6 +738,149 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_request_id: input.request_id,
         },
         projectWorkdayPartnerExportPayload,
+      );
+    },
+
+    enqueueAiOutbox(input) {
+      return call(
+        "approval_enqueue_ai_outbox_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_outbox_kind: input.outbox_kind,
+          p_request_id: input.request_id ?? null,
+          p_task_id: input.task_id ?? null,
+          p_row_id: input.row_id ?? null,
+          p_payload_json: input.payload_json ?? {},
+          p_idempotency_key: input.idempotency_key ?? null,
+        },
+        projectApprovalAiOutboxEnqueueResult,
+      );
+    },
+
+    listAiOutbox(input) {
+      return call(
+        "approval_list_ai_outbox_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id ?? null,
+          p_row_id: input.row_id ?? null,
+        },
+        projectApprovalAiOutboxListResult,
+      );
+    },
+
+    updateAiOutboxStatus(input) {
+      return call(
+        "approval_update_ai_outbox_status_v1",
+        {
+          p_outbox_id: input.outbox_id,
+          p_status: input.status,
+          p_response_json: input.response_json ?? null,
+          p_last_error: input.last_error ?? null,
+        },
+        (data) => {
+          if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+          return projectApprovalAiOutboxRecord((data as Record<string, unknown>).outbox);
+        },
+      );
+    },
+
+    recordAiPrecheckResult(input) {
+      return call(
+        "approval_record_ai_precheck_result_v1",
+        {
+          p_task_id: input.task_id,
+          p_verdict: input.verdict,
+          p_summary: input.summary,
+          p_findings_json: input.findings,
+          p_partner_message_draft: input.partner_message_draft,
+          p_raw_metadata: input.raw_metadata,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectApprovalAiPrecheckResult,
+      );
+    },
+
+    recordWorkdayAiMatchSuggestion(input) {
+      return call(
+        "workday_payroll_record_ai_match_suggestion_v1",
+        {
+          p_row_id: input.row_id,
+          p_candidates_json: input.candidates,
+          p_summary: input.summary,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkdayAiMatchSuggestionResult,
+      );
+    },
+
+    scanSlaEscalations(limit = 100) {
+      return call(
+        "approval_scan_sla_escalations_v1",
+        { p_limit: limit },
+        projectApprovalSlaEscalationScanResult,
+      );
+    },
+
+    computeWorkdayKpiSnapshots(input) {
+      return call(
+        "workday_payroll_compute_kpi_snapshots_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_project_id: input.project_id,
+        },
+        projectWorkdayPayrollKpiComputeResult,
+      );
+    },
+
+    listWorkdayKpiSnapshots(input) {
+      return call(
+        "workday_payroll_list_kpi_snapshots_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_project_id: input.project_id,
+        },
+        projectWorkdayPayrollKpiListResult,
+      );
+    },
+
+    listWorkdayBatchRows(input) {
+      return call(
+        "workday_payroll_list_rows_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_project_id: null,
+          p_match_tier: input.match_tier ?? null,
+          p_search: null,
+          p_limit: input.limit ?? 500,
+          p_offset: input.offset ?? 0,
+        },
+        (data) => {
+          if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+          const rec = data as Record<string, unknown>;
+          const rawItems = rec.rows ?? rec.items;
+          if (!Array.isArray(rawItems)) return null;
+          const items: Array<{ row_id: string; match_tier: string; project_id: string | null }> = [];
+          for (const raw of rawItems) {
+            if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+            const rec = raw as Record<string, unknown>;
+            if (typeof rec.row_id !== "string" || typeof rec.match_tier !== "string") return null;
+            items.push({
+              row_id: rec.row_id,
+              match_tier: rec.match_tier,
+              project_id: typeof rec.project_id === "string" ? rec.project_id : null,
+            });
+          }
+          return { items };
+        },
       );
     },
   };

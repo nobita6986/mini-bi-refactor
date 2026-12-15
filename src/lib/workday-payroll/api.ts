@@ -889,7 +889,9 @@ export async function handleRematchWorkdayBatch(
       .map((a) => [normalizePayrollAliasKey(a.normalized_alias || a.raw_alias), a]),
   );
 
-  const mutableRows = allRows.filter((r) => r.match_tier !== "CONFIRMED_MANUAL");
+  const mutableRows = allRows.filter(
+    (r) => r.match_tier !== "CONFIRMED_MANUAL" && r.match_tier !== "AUTO_DETERMINISTIC",
+  );
   const syntheticParsedRows: ParsedPayrollRow[] = mutableRows.map((row) => {
     const compKey = normalizePayrollAliasKey(row.company_raw);
     const recKey = normalizePayrollAliasKey(row.recruiter_raw);

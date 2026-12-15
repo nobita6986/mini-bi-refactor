@@ -110,7 +110,7 @@ export default async function FinanceWorkdayPayrollPage({
   }
 
   const canManage = access.can_manage_payroll === true;
-  const initialTab = parseWorkdayTabParam(params?.tab, canManage);
+  const initialTab = parseWorkdayTabParam(params?.tab, access);
   const initialProjectId =
     requestedProjectId &&
     (canManage ||

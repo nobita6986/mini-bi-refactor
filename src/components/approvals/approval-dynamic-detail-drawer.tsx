@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
+  Copy,
   Download,
   Edit3,
   MessageSquare,
   Paperclip,
   RotateCcw,
   Send,
+  Sparkles,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -26,9 +28,11 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
+  AI_PRECHECK_VERDICT_META,
   APPROVAL_NODE_TYPE_LABELS,
   APPROVAL_REQUEST_STATUS_LABELS,
   computeSettlementDelta,
+  extractAiPrecheckCardData,
   extractDynamicBlueprintSteps,
   formatApprovalAmountVnd,
   isWorkdayReconTemplate,
@@ -85,6 +89,12 @@ export function ApprovalDynamicDetailDrawer({
   const [earlyCloseOnDisburse, setEarlyCloseOnDisburse] = useState<boolean>(false);
   const [settledAmount, setSettledAmount] = useState<string>("");
   const [commentText, setCommentText] = useState<string>("");
+  const [aiBusy, setAiBusy] = useState<boolean>(false);
+  const [aiFeedback, setAiFeedback] = useState<{
+    tone: "info" | "warning" | "error";
+    text: string;
+  } | null>(null);
+  const [copiedPartnerDraft, setCopiedPartnerDraft] = useState<boolean>(false);
   const seqRef = useRef(0);
 
   const syncFormDefaults = useCallback((next: ApprovalRequestDetailResult) => {
@@ -416,7 +426,71 @@ export function ApprovalDynamicDetailDrawer({
     }
   };
 
+  const handleRetryAi = async () => {
+    if (!detail || aiBusy) return;
+    setAiBusy(true);
+    setAiFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/approvals/requests/${encodeURIComponent(detail.request.request_id)}/retry-ai`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ idempotency_key: newUuidKey() }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { dispatched?: boolean; status?: string; message?: string };
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        setAiFeedback({
+          tone: "warning",
+          text:
+            json?.message ??
+            "Không gọi được dịch vụ AI lúc này; quy trình duyệt thủ công vẫn hoạt động bình thường.",
+        });
+        return;
+      }
+      setAiFeedback({
+        tone: json.data?.dispatched === false ? "warning" : "info",
+        text:
+          json.data?.message ??
+          "Đã gửi yêu cầu phân tích lại tới hrp-n8n. Kết quả sẽ tự cập nhật khi hoàn tất.",
+      });
+      await loadDetail(detail.request.request_id);
+    } catch {
+      setAiFeedback({
+        tone: "warning",
+        text: "Mất kết nối hoặc quá thời gian chờ AI; luồng phê duyệt của bạn không bị chặn.",
+      });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleCopyPartnerDraft = async (draftText: string) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(draftText);
+      }
+      setCopiedPartnerDraft(true);
+      notify.success({ title: "Đã sao chép mẫu tin nhắn đối tác" });
+    } catch {
+      setAiFeedback({
+        tone: "warning",
+        text: "Trình duyệt chưa cấp quyền clipboard; vui lòng sao chép thủ công trong khung.",
+      });
+    }
+  };
+
   const req = detail?.request ?? null;
+  const aiPrecheck = useMemo(
+    () => (detail ? extractAiPrecheckCardData(detail, reconData) : null),
+    [detail, reconData],
+  );
   const pendingTask = detail?.my_pending_task ?? null;
   const allowed = new Set(detail?.allowed_actions ?? []);
   const lineItems = Array.isArray(req?.form_data?.items)
@@ -574,6 +648,84 @@ export function ApprovalDynamicDetailDrawer({
                 })}
               </div>
             </div>
+          ) : null}
+
+          {aiPrecheck ? (
+            <section
+              data-testid="approval-ai-precheck-card"
+              className="space-y-2 rounded-xl border border-border bg-surface-muted p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <StatusBadge tone={AI_PRECHECK_VERDICT_META[aiPrecheck.verdict].tone}>
+                    {AI_PRECHECK_VERDICT_META[aiPrecheck.verdict].label}
+                  </StatusBadge>
+                  {aiPrecheck.analyzed_at ? (
+                    <span className="text-[11px] text-muted">
+                      Phân tích lúc {formatVnDateTime(aiPrecheck.analyzed_at, "")}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    loading={aiBusy}
+                    data-testid="approval-retry-ai-btn"
+                    onClick={() => void handleRetryAi()}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Gọi lại AI</span>
+                  </Button>
+                  {aiPrecheck.partner_message_draft ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="approval-copy-partner-msg-btn"
+                      onClick={() =>
+                        void handleCopyPartnerDraft(aiPrecheck.partner_message_draft!)
+                      }
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {copiedPartnerDraft
+                          ? "Đã sao chép"
+                          : "Sao chép mẫu tin nhắn đối tác"}
+                      </span>
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
+              {aiPrecheck.summary ? (
+                <p className="text-xs font-medium text-foreground">{aiPrecheck.summary}</p>
+              ) : null}
+
+              {aiPrecheck.findings.length > 0 ? (
+                <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted">
+                  {aiPrecheck.findings.map((finding, idx) => (
+                    <li key={idx}>{finding}</li>
+                  ))}
+                </ul>
+              ) : null}
+
+              {aiPrecheck.partner_message_draft ? (
+                <pre className="whitespace-pre-wrap rounded-lg border border-border/70 bg-surface p-2 font-sans text-[11px] text-muted">
+                  {aiPrecheck.partner_message_draft}
+                </pre>
+              ) : null}
+
+              {aiFeedback ? (
+                <StatusBanner
+                  tone={aiFeedback.tone === "error" ? "error" : aiFeedback.tone}
+                >
+                  <p className="text-xs">{aiFeedback.text}</p>
+                </StatusBanner>
+              ) : null}
+            </section>
           ) : null}
 
           {isWorkdayReconTemplate(req.template_code) ? (

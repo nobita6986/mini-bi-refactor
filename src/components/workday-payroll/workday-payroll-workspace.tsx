@@ -26,9 +26,11 @@ import {
   WorkdayPoliciesTab,
   WorkdayRecruiterAliasesTab,
 } from "./workday-payroll-admin-tabs";
+import { WorkdayPayrollKpiTab } from "./workday-payroll-kpi-tab";
 import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
+  canViewWorkdayKpiTab,
   filterProjectOptionsForActor,
   formatWorkdayNumeric,
   getVisibleWorkdayTabs,
@@ -36,6 +38,7 @@ import {
   parseWorkdayTabParam,
   sanitizeRowForDisplay,
   unwrapWorkdayApiData,
+  type WorkdayKpiSnapshotRecord,
   type WorkdayPayrollTabId,
   type WorkdayProjectOption,
   type WorkdayUserOption,
@@ -56,6 +59,7 @@ export function WorkdayPayrollWorkspace({
   initialCompanyAliases = [],
   initialRecruiterAliases = [],
   initialPolicies = [],
+  initialKpiSnapshots = null,
   projects = [],
   users = [],
 }: {
@@ -69,13 +73,15 @@ export function WorkdayPayrollWorkspace({
   initialCompanyAliases?: PayrollCompanyAlias[];
   initialRecruiterAliases?: PayrollRecruiterAlias[];
   initialPolicies?: WorkdayReconPolicy[];
+  initialKpiSnapshots?: WorkdayKpiSnapshotRecord[] | null;
   projects?: WorkdayProjectOption[];
   users?: WorkdayUserOption[];
 }) {
   const canManage = access.can_manage_payroll === true;
-  const visibleTabs = useMemo(() => getVisibleWorkdayTabs(canManage), [canManage]);
+  const canViewKpi = canViewWorkdayKpiTab(access);
+  const visibleTabs = useMemo(() => getVisibleWorkdayTabs(access), [access]);
   const [activeTab, setActiveTab] = useState<WorkdayPayrollTabId>(() =>
-    parseWorkdayTabParam(initialTab, canManage),
+    parseWorkdayTabParam(initialTab, access),
   );
 
   const scopedProjects = useMemo(
@@ -453,6 +459,7 @@ export function WorkdayPayrollWorkspace({
                   }}
                 >
                   <option value="">Tất cả</option>
+                  <option value="AI_SUGGESTED">AI gợi ý</option>
                   <option value="AUTO_DETERMINISTIC">Khớp tự động</option>
                   <option value="CONFIRMED_MANUAL">Đã chốt thủ công</option>
                   <option value="AMBIGUOUS">Trùng / Mơ hồ</option>
@@ -611,6 +618,18 @@ export function WorkdayPayrollWorkspace({
             )}
           </section>
         </div>
+      ) : null}
+
+      {/* Tab: KPI Đạt công */}
+      {activeTab === "kpi-snapshots" && canViewKpi ? (
+        <WorkdayPayrollKpiTab
+          periods={periods}
+          selectedPeriodId={selectedPeriodId}
+          onSelectPeriodId={handleSelectPeriod}
+          projects={scopedProjects}
+          canManage={canManage}
+          initialSnapshots={initialKpiSnapshots}
+        />
       ) : null}
 
       {/* Tabs 3-6 (Managers only) */}

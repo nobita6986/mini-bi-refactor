@@ -11,6 +11,8 @@ import { StatusBanner } from "@/components/ui/status-banner";
 import {
   extractScenarioBadgesFromReconItem,
   formatApprovalAmountVnd,
+  formatReconBatchStatusLabel,
+  resolveReconItemBiSummary,
   summarizePartnerRowsForWorker,
   WORKDAY_RECON_DECISION_META,
   type WorkdayReconDecisionCode,
@@ -184,6 +186,7 @@ export function ApprovalReconComparisonSection({
   const canActOnItems =
     reconData.can_review_items &&
     (requestStatus === "IN_PROGRESS" || requestStatus === "CHANGES_REQUESTED");
+  const batchStatusLabel = formatReconBatchStatusLabel(reconData.batch_status);
 
   return (
     <section
@@ -198,7 +201,7 @@ export function ApprovalReconComparisonSection({
           {reconData.period ? (
             <p className="text-[11px] text-muted">
               Kỳ: <strong>{reconData.period.label || reconData.period.period_code}</strong>
-              {reconData.batch_status ? ` · Lô bảng công: ${reconData.batch_status}` : ""}
+              {batchStatusLabel ? ` · Lô bảng công: ${batchStatusLabel}` : ""}
             </p>
           ) : null}
         </div>
@@ -217,6 +220,7 @@ export function ApprovalReconComparisonSection({
 
       {reconData.items.map((item) => {
         const bi = reconData.bi_context_by_worker?.[item.worker_id] ?? null;
+        const biSummary = resolveReconItemBiSummary(item, bi);
         const partnerSummary = summarizePartnerRowsForWorker(
           reconData.partner_rows_by_worker?.[item.worker_id],
         );
@@ -269,15 +273,15 @@ export function ApprovalReconComparisonSection({
                 <p className="font-bold text-[var(--navy)]">Cột 1 · Dữ liệu hệ thống BI</p>
                 <div className="grid grid-cols-2 gap-1.5">
                   <span className="text-muted">Hình thức đợt làm:</span>
-                  <span className="font-medium">{bi?.assignment_kind ?? "—"}</span>
+                  <span className="font-medium">{biSummary.assignmentKind ?? "—"}</span>
                   <span className="text-muted">Ngày vào / nghỉ BI:</span>
                   <span className="font-mono">
-                    {formatVnDate(bi?.bi_join_date ?? null, "—")} →{" "}
-                    {formatVnDate(bi?.bi_leave_date ?? null, "Đang làm")}
+                    {formatVnDate(biSummary.joinDate, "—")} →{" "}
+                    {formatVnDate(biSummary.leaveDate, "Đang làm")}
                   </span>
                   <span className="text-muted">Chấm công BI:</span>
                   <span className="font-semibold">
-                    {formatNum(bi?.bi_attendance_days ?? bi?.bi_workdays)} ngày
+                    {formatNum(biSummary.attendanceDays)} ngày
                   </span>
                 </div>
                 <div className="border-t border-border/60 pt-1.5">

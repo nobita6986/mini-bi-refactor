@@ -857,6 +857,28 @@ test("Phase 4A Worker Portal Disputes: ownership, hiding unverified payroll rows
   assert.equal(createRes.status, 201);
   assert.equal(pushCalls.length, 1);
 
+  // List disputes accepts both snake_case period_id and legacy periodId, and rejects junk keys
+  const listBySnake = await handleWorkerPortalListDisputes(
+    new Request(`https://hrpartner.vn/api/worker/disputes?period_id=${PERIOD_ID}`),
+    "true",
+    workerDeps,
+  );
+  assert.equal(listBySnake.status, 200);
+
+  const listByCamel = await handleWorkerPortalListDisputes(
+    new Request(`https://hrpartner.vn/api/worker/disputes?periodId=${PERIOD_ID}`),
+    "true",
+    workerDeps,
+  );
+  assert.equal(listByCamel.status, 200);
+
+  const listInvalidQuery = await handleWorkerPortalListDisputes(
+    new Request(`https://hrpartner.vn/api/worker/disputes?period_id=${PERIOD_ID}&junk=1`),
+    "true",
+    workerDeps,
+  );
+  assert.equal(listInvalidQuery.status, 400);
+
   // Upload attachment strips storage_key
   const pdfBytes = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
   const form = new FormData();
