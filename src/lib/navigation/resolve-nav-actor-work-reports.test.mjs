@@ -225,6 +225,18 @@ function createHarness() {
         }),
       }),
     },
+    "@/lib/workday-payroll/repository": {
+      createWorkdayPayrollRepository: () => ({
+        getActorAccess: async () => ({
+          ok: true,
+          data: {
+            can_manage_payroll: false,
+            can_read_all_projects: false,
+            allowed_project_ids: [],
+          },
+        }),
+      }),
+    },
     "@/lib/crm/crm-repository": {
       createCrmRepository: () => ({
         getActorAccess: async () => ({

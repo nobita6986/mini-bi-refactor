@@ -64,6 +64,7 @@ export type NavActorProjection = {
   hasCrmDisputeResolveAccess?: boolean;
   hasCrmBodAnalyticsAccess?: boolean;
   hasApprovalConfigAdminAccess?: boolean;
+  hasWorkdayPayrollAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -699,6 +700,10 @@ export const adminApprovalConfigNavPredicate: NavCapabilityPredicate = (actor) =
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasApprovalConfigAdminAccess === true);
 
+export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasWorkdayPayrollAccess === true);
+
 /** Partner Portal predicates: isolated strictly to partner accounts (never worker accounts). */
 export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
   !actor.worker_account &&
@@ -758,6 +763,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   attendance_explanations: leaveManagementNavPredicate,
   leave_admin: leaveAdminNavPredicate,
   salary_advances: salaryAdvanceNavPredicate,
+  workday_payroll: workdayPayrollNavPredicate,
   hrp: directEntryNavPredicate,
   entry_own: directEntryNavPredicate,
   entry_team: directEntryNavPredicate,

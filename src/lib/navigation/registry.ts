@@ -112,6 +112,7 @@ export type NavCapability =
   | "attendance_explanations"
   | "leave_admin"
   | "salary_advances"
+  | "workday_payroll"
   | "partner_vendor"
   | "partner_collaborator"
   | "partner_portal"
@@ -660,6 +661,18 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     group: "finance",
     visibility: { desktop: true, mobile: true },
   },
+  {
+    id: "workday-payroll",
+    label: "Bảng công & Đối soát",
+    path: "/finance/workday-payroll",
+    description:
+      "Tải lên bảng công chuẩn, chuẩn hóa ánh xạ công ty/nhân sự và tra cứu dữ liệu công phục vụ đối soát.",
+    icon: FileSpreadsheet,
+    status: "current",
+    capability: "workday_payroll",
+    group: "finance",
+    visibility: { desktop: true, mobile: true },
+  },
 
   // 6. Quản trị
   {
@@ -917,6 +930,7 @@ const BI_DIRECT_ENTRY_API_GATED_IDS = new Set([
   "attendance-explanations",
   "leave-admin",
   "salary-advances",
+  "workday-payroll",
   "recruitment-posts",
   "bulletins",
 ]);

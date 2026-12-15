@@ -64,6 +64,7 @@ const EXPECTED_CURRENT_IDS = [
   "work-report-reviews",
   "work-report-templates",
   "work-reports",
+  "workday-payroll",
   "worker-account",
   "worker-attendance",
   "worker-attendance-report",
@@ -153,7 +154,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       {
         id: "finance",
         label: "Tài chính",
-        children: ["finance", "finance-reports", "salary-advances"],
+        children: ["finance", "finance-reports", "salary-advances", "workday-payroll"],
       },
       {
         id: "admin",
@@ -448,6 +449,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "attendance_explanations",
     "leave_admin",
     "salary_advances",
+    "workday_payroll",
     "partner_vendor",
     "partner_collaborator",
     "partner_portal",
@@ -589,6 +591,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
     "exact query paths remain strict on /dashboard",
   );
   assert.equal(findEntryByPath("/salary-advances")?.id, "salary-advances");
+  assert.equal(findEntryByPath("/finance/workday-payroll")?.id, "workday-payroll");
   assert.equal(findEntryByPath("/recruitment-posts")?.id, "recruitment-posts");
   assert.equal(findEntryByPath("/")?.id, "dashboard");
   assert.equal(findEntryByPath("/crm")?.id, "dashboard");

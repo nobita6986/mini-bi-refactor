@@ -1173,6 +1173,39 @@ export const APPROVAL_HUB_PHASE2_INTERNAL_SIGNATURES = Object.freeze([
   "public.approval__internal_advance_request(uuid, integer, integer, uuid)",
   "public.approval__internal_dynamic_inbox_rows(uuid, uuid, text, text, text)",
 ]);
+export const WORKDAY_PAYROLL_PHASE3_MIGRATION_NAME =
+  "20261215160000_workday_payroll_phase3_ledger_and_matching.sql";
+export const WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES = Object.freeze([
+  "public.workday_payroll_get_actor_access_v1(text, uuid)",
+  "public.workday_payroll_list_periods_v1(text, uuid, text)",
+  "public.workday_payroll_upsert_period_v1(text, uuid, uuid, text, text, date, date, text)",
+  "public.workday_payroll_list_company_aliases_v1(text, uuid, boolean)",
+  "public.workday_payroll_upsert_company_alias_v1(text, uuid, uuid, text, text, text, boolean)",
+  "public.workday_payroll_delete_company_alias_v1(text, uuid, uuid)",
+  "public.workday_payroll_list_recruiter_aliases_v1(text, uuid, boolean)",
+  "public.workday_payroll_upsert_recruiter_alias_v1(text, uuid, uuid, text, text, uuid, text, text, boolean)",
+  "public.workday_payroll_delete_recruiter_alias_v1(text, uuid, uuid)",
+  "public.workday_payroll_list_policies_v1(text, uuid, text, boolean)",
+  "public.workday_payroll_create_policy_version_v1(text, uuid, text, text, date, date, integer, integer, numeric, jsonb)",
+  "public.workday_payroll_list_batches_v1(text, uuid, uuid)",
+  "public.workday_payroll_get_batch_v1(text, uuid, uuid)",
+  "public.workday_payroll_create_batch_v1(text, uuid, uuid, text, text, text, bigint, text, jsonb, jsonb)",
+  "public.workday_payroll_rematch_batch_v1(text, uuid, uuid, jsonb)",
+  "public.workday_payroll_publish_batch_v1(text, uuid, uuid)",
+  "public.workday_payroll_reject_batch_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_get_matching_context_v1(text, uuid, uuid, text[])",
+  "public.workday_payroll_list_rows_v1(text, uuid, uuid, text, text, text, integer, integer)",
+  "public.workday_payroll_confirm_row_match_v1(text, uuid, uuid, uuid)",
+]);
+export const WORKDAY_PAYROLL_PHASE3_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_normalize_key(text)",
+  "public.workday_payroll__internal_valid_policy_rules(jsonb)",
+  "public.workday_payroll__internal_guard_policy_immutability()",
+  "public.workday_payroll__internal_resolve_actor_scope(text, uuid)",
+  "public.workday_payroll__internal_assert_manager(text, uuid)",
+  "public.workday_payroll__internal_recompute_batch_state(uuid)",
+  "public.workday_payroll__internal_batch_json(payroll_import_batches)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1619,6 +1652,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     approvalHubPhase2Applied: has(
       APPROVAL_HUB_PHASE2_MIGRATION_NAME,
     ),
+    workdayPayrollPhase3Applied: has(
+      WORKDAY_PAYROLL_PHASE3_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1740,6 +1776,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmVendorOffboardingPmHybridApplied = false,
     approvalHubPhase1Applied = false,
     approvalHubPhase2Applied = false,
+    workdayPayrollPhase3Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1972,6 +2009,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(approvalHubPhase1Applied ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES : []),
     ...(approvalHubPhase2Applied ? APPROVAL_HUB_PHASE2_RPC_SIGNATURES : []),
+    ...(workdayPayrollPhase3Applied ? WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

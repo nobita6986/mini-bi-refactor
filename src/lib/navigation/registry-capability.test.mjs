@@ -556,6 +556,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "work-report-reviews",
     "work-report-templates",
     "work-reports",
+    "workday-payroll",
     "worker-operations",
   ]);
 });
@@ -651,6 +652,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "work-report-reviews",
     "work-report-templates",
     "work-reports",
+    "workday-payroll",
     "worker-account",
     "worker-attendance",
     "worker-attendance-report",
@@ -1020,7 +1022,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "finance",
       label: "Tài chính",
-      children: ["finance", "finance-reports", "salary-advances"],
+      children: ["finance", "finance-reports", "salary-advances", "workday-payroll"],
     },
     {
       id: "admin",

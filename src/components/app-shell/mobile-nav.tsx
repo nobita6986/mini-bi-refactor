@@ -112,6 +112,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   finance: Receipt,
   "finance-reports": BarChart3,
   "salary-advances": Banknote,
+  "workday-payroll": FileSpreadsheet,
   "admin-users": Users,
   "admin-permission-groups": ShieldCheck,
   "admin-departments": Network,

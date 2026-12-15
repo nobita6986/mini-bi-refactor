@@ -1,0 +1,268 @@
+/**
+ * Pure UI model & helpers for `/finance/workday-payroll` (Phase 3 Data Plane).
+ *
+ * Intentionally free of React / `server-only` / `node:*` imports so both Client
+ * Components and `node --test` suites can import directly.
+ */
+
+import {
+  WORKDAY_LABOR_TYPES,
+  WORKDAY_MATCH_TIERS,
+  WORKDAY_POLICY_OPERATORS,
+  type WorkdayActorAccess,
+  type WorkdayBatchStatus,
+  type WorkdayBatchSummary,
+  type WorkdayImportBatch,
+  type WorkdayImportRowRecord,
+  type WorkdayLaborType,
+  type WorkdayMatchTier,
+  type WorkdayParseIssue,
+  type WorkdayPolicyMetricKey,
+  type WorkdayPolicyOperator,
+} from "../../lib/workday-payroll/contract.ts";
+
+export type WorkdayPayrollTabId =
+  | "upload"
+  | "rows"
+  | "periods"
+  | "company-aliases"
+  | "recruiter-aliases"
+  | "policies";
+
+export type WorkdayPayrollTabDef = {
+  id: WorkdayPayrollTabId;
+  label: string;
+  requiresManage: boolean;
+};
+
+export const WORKDAY_PAYROLL_TABS: readonly WorkdayPayrollTabDef[] = [
+  { id: "upload", label: "Upload & Preview Bảng công", requiresManage: true },
+  { id: "rows", label: "Tra cứu Bảng công gốc", requiresManage: false },
+  { id: "periods", label: "Quản trị Kỳ công", requiresManage: true },
+  { id: "company-aliases", label: "Ánh xạ Công ty", requiresManage: true },
+  { id: "recruiter-aliases", label: "Ánh xạ Nhân viên", requiresManage: true },
+  { id: "policies", label: "Chính sách Dự án", requiresManage: true },
+];
+
+export function getVisibleWorkdayTabs(canManagePayroll: boolean): WorkdayPayrollTabDef[] {
+  return WORKDAY_PAYROLL_TABS.filter((tab) => !tab.requiresManage || canManagePayroll);
+}
+
+export function parseWorkdayTabParam(
+  raw: string | string[] | null | undefined,
+  canManagePayroll: boolean,
+): WorkdayPayrollTabId {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  const trimmed = typeof val === "string" ? val.trim() : "";
+  const visible = getVisibleWorkdayTabs(canManagePayroll);
+  const found = visible.find((t) => t.id === trimmed);
+  if (found) return found.id;
+  return canManagePayroll ? "upload" : "rows";
+}
+
+export type WorkdayProjectOption = {
+  project_id: string;
+  project_name: string;
+};
+
+export type WorkdayUserOption = {
+  app_user_id: string;
+  display_name: string;
+  employee_code: string | null;
+};
+
+export const WORKDAY_LABOR_TYPE_LABELS: Readonly<Record<WorkdayLaborType, string>> = {
+  TEMPORARY: "Thời vụ",
+  PERMANENT: "Chính thức",
+  ALL: "Tất cả hình thức",
+};
+
+export const WORKDAY_POLICY_METRIC_LABELS: Readonly<Record<WorkdayPolicyMetricKey, string>> = {
+  total_workdays: "Tổng công",
+  hc_workdays: "Công HC",
+  cn_workdays: "Công CN",
+  holiday_workdays: "Công lễ",
+  prev_month_workdays: "Công tháng trước",
+  total_hours: "Tổng số giờ",
+};
+
+export function batchStatusBadgeMeta(
+  status: WorkdayBatchStatus,
+  isStale: boolean,
+): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  if (isStale) {
+    return { label: "Đã thay thế (Stale)", tone: "neutral" };
+  }
+  switch (status) {
+    case "PUBLISHED":
+      return { label: "Đã phát hành", tone: "success" };
+    case "NEEDS_REVIEW":
+      return { label: "Cần rà soát", tone: "warning" };
+    case "VALIDATED":
+      return { label: "Đã kiểm tra", tone: "info" };
+    case "REJECTED":
+      return { label: "Đã từ chối", tone: "danger" };
+    case "RECEIVED":
+    default:
+      return { label: "Mới tiếp nhận", tone: "primary" };
+  }
+}
+
+export function matchTierBadgeMeta(tier: WorkdayMatchTier): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (tier) {
+    case "AUTO_DETERMINISTIC":
+      return { label: "Khớp tự động", tone: "success" };
+    case "CONFIRMED_MANUAL":
+      return { label: "Đã chốt thủ công", tone: "primary" };
+    case "AI_SUGGESTED":
+      return { label: "AI gợi ý", tone: "info" };
+    case "AMBIGUOUS":
+      return { label: "Trùng / Mơ hồ", tone: "warning" };
+    case "UNMATCHED":
+    default:
+      return { label: "Chưa khớp", tone: "danger" };
+  }
+}
+
+export type BatchAuditHighlights = {
+  totalRows: number;
+  autoMatchedCount: number;
+  manualConfirmedCount: number;
+  ambiguousCount: number;
+  unmatchedCount: number;
+  hoursOver450Count: number;
+  hoursMultiplierCount: number;
+  dateIssueCount: number;
+  formulaErrorCount: number;
+  duplicateNameCount: number;
+  unmappedCompanies: NonNullable<WorkdayBatchSummary["unmapped_companies"]>;
+  unmappedRecruiters: NonNullable<WorkdayBatchSummary["unmapped_recruiters"]>;
+};
+
+export function summarizeBatchHighlights(
+  batch: WorkdayImportBatch | null,
+): BatchAuditHighlights {
+  const s = batch?.summary_json ?? {};
+  const counts = (s.issue_counts ?? {}) as Partial<Record<string, number>>;
+  return {
+    totalRows: Number(s.total_rows ?? 0),
+    autoMatchedCount: Number(s.auto_deterministic_count ?? 0),
+    manualConfirmedCount: Number(s.confirmed_manual_count ?? 0),
+    ambiguousCount: Number(s.ambiguous_count ?? 0),
+    unmatchedCount: Number(s.unmatched_count ?? 0),
+    hoursOver450Count: Number(counts.HOURS_ANOMALY_OVER_450 ?? 0),
+    hoursMultiplierCount: Number(counts.HOURS_FORMULA_MULTIPLIER ?? 0),
+    dateIssueCount:
+      Number(counts.DATE_FORMAT_AMBIGUOUS ?? 0) + Number(counts.DATE_INVALID ?? 0),
+    formulaErrorCount: Number(counts.FORMULA_ERROR_CELL ?? 0),
+    duplicateNameCount: Number(counts.DUPLICATE_NAME_IN_PROJECT_BATCH ?? 0),
+    unmappedCompanies: Array.isArray(s.unmapped_companies) ? s.unmapped_companies : [],
+    unmappedRecruiters: Array.isArray(s.unmapped_recruiters)
+      ? s.unmapped_recruiters
+      : [],
+  };
+}
+
+export function hasHoursAnomalyWarning(issues: readonly WorkdayParseIssue[]): boolean {
+  return issues.some(
+    (issue) =>
+      issue.code === "HOURS_ANOMALY_OVER_450" ||
+      issue.code === "HOURS_FORMULA_MULTIPLIER",
+  );
+}
+
+export function buildWorkdayRowsApiUrl(params: {
+  batchId: string;
+  projectId?: string | null;
+  matchTier?: string | null;
+  search?: string | null;
+  limit?: number;
+  offset?: number;
+}): string {
+  const sp = new URLSearchParams();
+  sp.set("batch_id", params.batchId);
+  if (params.projectId) sp.set("project_id", params.projectId);
+  if (params.matchTier && (WORKDAY_MATCH_TIERS as readonly string[]).includes(params.matchTier)) {
+    sp.set("match_tier", params.matchTier);
+  }
+  if (params.search && params.search.trim()) sp.set("search", params.search.trim());
+  sp.set("limit", String(params.limit ?? 50));
+  sp.set("offset", String(params.offset ?? 0));
+  return `/api/workday-payroll/rows?${sp.toString()}`;
+}
+
+export function filterProjectOptionsForActor(
+  projects: readonly WorkdayProjectOption[],
+  access: WorkdayActorAccess,
+): WorkdayProjectOption[] {
+  if (access.can_manage_payroll || access.can_read_all_projects) {
+    return [...projects];
+  }
+  const allowed = new Set(access.allowed_project_ids);
+  const filtered = projects.filter((p) => allowed.has(p.project_id));
+  for (const id of access.allowed_project_ids) {
+    if (!filtered.some((p) => p.project_id === id)) {
+      filtered.push({ project_id: id, project_name: id });
+    }
+  }
+  return filtered;
+}
+
+export function formatWorkdayNumeric(
+  value: number | string | null | undefined,
+  suffix = "",
+): string {
+  if (value === null || value === undefined || value === "") return "—";
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "—";
+  const rounded = Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, "");
+  return suffix ? `${rounded} ${suffix}` : rounded;
+}
+
+export function formatVndCompact(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return `${Math.round(value).toLocaleString("vi-VN")}\u00A0₫`;
+}
+
+export function sanitizeRowForDisplay(row: WorkdayImportRowRecord): {
+  workerDisplayName: string;
+  recruiterLabel: string;
+  hasHoursWarning: boolean;
+} {
+  const recruiterLabel =
+    row.recruiter_pool_code === "SYSTEM_POOL"
+      ? `${row.recruiter_raw || "SYSTEM"} (Nguồn hệ thống)`
+      : row.resolved_recruiter_name
+        ? row.resolved_recruiter_name
+        : row.recruiter_raw || "—";
+  return {
+    workerDisplayName: row.worker_name_raw,
+    recruiterLabel,
+    hasHoursWarning: hasHoursAnomalyWarning(row.parse_issues),
+  };
+}
+
+export function isValidPolicyOperator(op: string): op is WorkdayPolicyOperator {
+  return (WORKDAY_POLICY_OPERATORS as readonly string[]).includes(op);
+}
+
+export function isValidLaborType(val: string): val is WorkdayLaborType {
+  return (WORKDAY_LABOR_TYPES as readonly string[]).includes(val);
+}
+
+export function unwrapWorkdayApiData<T>(payload: unknown, nestedKey?: string): T | null {
+  if (!payload || typeof payload !== "object") return null;
+  const root = payload as Record<string, unknown>;
+  const inner = "data" in root ? root.data : root;
+  if (!inner || typeof inner !== "object") return (inner as T) ?? null;
+  if (nestedKey && nestedKey in (inner as Record<string, unknown>)) {
+    return (inner as Record<string, unknown>)[nestedKey] as T;
+  }
+  return inner as T;
+}

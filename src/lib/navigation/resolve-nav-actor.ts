@@ -46,6 +46,7 @@ import { createVendorFinanceRepository } from "@/lib/vendor-finance/vendor-finan
 import { createAssignmentRepository } from "@/lib/work-reports/assignment-repository";
 import { createSubmissionRepository } from "@/lib/work-reports/submission-repository";
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
+import { createWorkdayPayrollRepository } from "@/lib/workday-payroll/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
   adminAuthorityNavPredicate,
@@ -430,6 +431,36 @@ export const resolveApprovalConfigAccessForRequest = cache(
   },
 );
 
+export const resolveWorkdayPayrollAccessForRequest = cache(
+  async (): Promise<{ canAccess: boolean }> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return { canAccess: false };
+    }
+    try {
+      const access = await createWorkdayPayrollRepository().getActorAccess({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      return {
+        canAccess: Boolean(
+          access.ok &&
+            (access.data.can_manage_payroll ||
+              access.data.can_read_all_projects ||
+              access.data.allowed_project_ids.length > 0),
+        ),
+      };
+    } catch {
+      return { canAccess: false };
+    }
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -497,6 +528,7 @@ export const resolveNavActorForAppShell = cache(
       workerAttendanceAccess,
       crmAccess,
       approvalConfigAccess,
+      workdayPayrollAccess,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -530,6 +562,9 @@ export const resolveNavActorForAppShell = cache(
       (directEntryApiEnabled || input.adminNavigationEnabled) &&
       !adminAuthorityNavPredicate(projection)
         ? resolveApprovalConfigAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
+        ? resolveWorkdayPayrollAccessForRequest()
         : Promise.resolve(null),
     ]);
 
@@ -581,6 +616,9 @@ export const resolveNavActorForAppShell = cache(
     }
     if (approvalConfigAccess?.canConfigWorkflows) {
       projection.hasApprovalConfigAdminAccess = true;
+    }
+    if (workdayPayrollAccess?.canAccess) {
+      projection.hasWorkdayPayrollAccess = true;
     }
     return projection;
   },

@@ -338,6 +338,14 @@ export function ProjectHubWorkforceTab({
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               Chấm công NLĐ
             </Link>
+            <Link
+              href={`/finance/workday-payroll?projectId=${encodedId}`}
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
+              data-testid="workforce-link-workday-payroll"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Bảng công &amp; Đối soát
+            </Link>
           </div>
         </div>
 
@@ -576,11 +584,16 @@ export function ProjectHubRecruitmentTab({
 // ---------------------------------------------------------------------------
 
 export function ProjectHubFinanceTab({
+  projectId,
   financeSummary,
 }: {
+  projectId?: string;
   financeSummary: ProjectHubFinanceSummary;
 }) {
   const sa = financeSummary.salary_advance_summary;
+  const workdayHref = projectId
+    ? `/finance/workday-payroll?projectId=${encodeURIComponent(projectId)}`
+    : "/finance/workday-payroll";
   return (
     <div className="space-y-4" data-testid="project-hub-tab-finance">
       <div className={cn(styles.surfacePanel, "p-4 sm:p-5 space-y-4")} data-bi-panel="card">
@@ -607,6 +620,14 @@ export function ProjectHubFinanceTab({
             >
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               Ứng lương NLĐ
+            </Link>
+            <Link
+              href={workdayHref}
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
+              data-testid="finance-link-workday-payroll"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Bảng công &amp; Đối soát
             </Link>
           </div>
         </div>
