@@ -102,7 +102,7 @@ const CONTRACT_TYPE_LABELS: Readonly<Record<string, string>> = {
 
 export function formatVnd(amount: number | null | undefined): string {
   if (typeof amount !== "number" || !Number.isFinite(amount)) return "—";
-  return `${Math.trunc(amount).toLocaleString("vi-VN")} ₫`;
+  return `${Math.trunc(amount).toLocaleString("vi-VN")}\u00A0₫`;
 }
 
 export function formatHalfDays(units: number | null | undefined): string {
@@ -2087,7 +2087,7 @@ export function PartnerFinanceCard({
 
       {activeTab === "advance" && data.salary_advance_accountant ? (
         <div className="space-y-3">
-          <div className={styles.kpiRow} data-cols="3">
+          <div className={styles.kpiRow} data-cols="3" data-money="true">
             <div
               className={styles.kpiBox}
               data-tone={data.salary_advance_accountant.open_count > 0 ? "danger" : undefined}
@@ -2108,7 +2108,7 @@ export function PartnerFinanceCard({
             </div>
             <div className={styles.kpiBox}>
               <span className={styles.kpiLabel}>Tổng tiền chờ duyệt</span>
-              <span className={styles.kpiValue}>
+              <span className={styles.kpiValue} data-money="true">
                 {formatVnd(data.salary_advance_accountant.open_amount_vnd)}
               </span>
             </div>
@@ -2163,7 +2163,7 @@ export function PartnerFinanceCard({
 
       {activeTab === "vendor" && data.vendor_finance ? (
         <div className="space-y-3">
-          <div className={styles.kpiRow} data-cols="4">
+          <div className={styles.kpiRow} data-cols="4" data-money="true">
             <div
               className={styles.kpiBox}
               data-tone={data.vendor_finance.overdue_entry_count > 0 ? "danger" : undefined}
@@ -2171,7 +2171,7 @@ export function PartnerFinanceCard({
               <span className={styles.kpiLabel}>
                 Quá hạn ({data.vendor_finance.overdue_entry_count})
               </span>
-              <span className={styles.kpiValue}>
+              <span className={styles.kpiValue} data-money="true">
                 {formatVnd(data.vendor_finance.overdue_payable_minor)}
               </span>
             </div>
@@ -2182,13 +2182,13 @@ export function PartnerFinanceCard({
               <span className={styles.kpiLabel}>
                 Đến hạn hôm nay ({data.vendor_finance.due_today_entry_count})
               </span>
-              <span className={styles.kpiValue}>
+              <span className={styles.kpiValue} data-money="true">
                 {formatVnd(data.vendor_finance.due_today_payable_minor)}
               </span>
             </div>
             <div className={styles.kpiBox} data-tone="primary">
               <span className={styles.kpiLabel}>Quỹ tạm ứng</span>
-              <span className={styles.kpiValue}>
+              <span className={styles.kpiValue} data-money="true">
                 {formatVnd(data.vendor_finance.shared_advance_balance_minor)}
               </span>
             </div>

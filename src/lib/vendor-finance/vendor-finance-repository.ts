@@ -66,6 +66,7 @@ import {
   type VendorFinanceFundSharedAdvanceResponse,
   type VendorFinanceGroupBy,
   type VendorFinanceLedgerScope,
+  type VendorFinanceListPeriodMode,
   type VendorFinanceListProjectAccountantsAdminResponse,
   type VendorFinanceMonthlyReportResponse,
   type VendorFinanceOpeningApplyResponse,
@@ -170,6 +171,11 @@ export type VendorFinanceRepository = {
       tax_type?: VendorFinanceTaxTypeFilter;
       group_by?: VendorFinanceGroupBy;
       overdue_only?: boolean;
+      period_mode?: VendorFinanceListPeriodMode;
+      period_id?: string | null;
+      month?: string | null;
+      from_date?: string | null;
+      to_date?: string | null;
       page: number;
       page_size: number;
     },
@@ -188,6 +194,11 @@ export type VendorFinanceRepository = {
       tax_type?: VendorFinanceTaxTypeFilter;
       group_by?: VendorFinanceGroupBy;
       overdue_only?: boolean;
+      period_mode?: VendorFinanceListPeriodMode;
+      period_id?: string | null;
+      month?: string | null;
+      from_date?: string | null;
+      to_date?: string | null;
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceVendorExportResponse>>;
 
@@ -1084,6 +1095,11 @@ export function createVendorFinanceRepository(
             ? { p_group_by: input.group_by }
             : {}),
           ...(input.overdue_only ? { p_overdue_only: true } : {}),
+          ...(input.period_mode ? { p_period_mode: input.period_mode } : {}),
+          ...(input.period_id ? { p_period_id: input.period_id } : {}),
+          ...(input.month ? { p_month: input.month } : {}),
+          ...(input.from_date ? { p_from_date: input.from_date } : {}),
+          ...(input.to_date ? { p_to_date: input.to_date } : {}),
         },
         projectVendorFinanceVendorList,
       );
@@ -1112,6 +1128,11 @@ export function createVendorFinanceRepository(
             : {}),
           ...(input.overdue_only ? { p_overdue_only: true } : {}),
           p_group_by: input.group_by ?? "partner",
+          ...(input.period_mode ? { p_period_mode: input.period_mode } : {}),
+          ...(input.period_id ? { p_period_id: input.period_id } : {}),
+          ...(input.month ? { p_month: input.month } : {}),
+          ...(input.from_date ? { p_from_date: input.from_date } : {}),
+          ...(input.to_date ? { p_to_date: input.to_date } : {}),
         },
         projectVendorFinanceVendorExport,
       );

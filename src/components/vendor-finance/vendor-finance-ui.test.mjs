@@ -811,3 +811,134 @@ test("/finance/reports inline searchable Vendor / CTV combobox, login username s
     Module._extensions[".tsx"] = origTsx;
   }
 });
+
+test("VendorFinanceListView integrates period filter, 3-metric sub-ledger cards (partner & project views), conditional opening line, and dormant settled 0/0/0 collapse helper", async () => {
+  assert.match(listView, /FinancePeriodFilterControls/);
+  assert.match(listView, /vfin-list-period-bar/);
+  assert.match(listView, /vfin-active-period-badge/);
+  assert.match(listView, /vfin-subledger-card/);
+  assert.match(listView, /vfin-project-subledger-row/);
+  assert.match(listView, /vfin-subledger-opening/);
+  assert.match(listView, /vfin-subledger-period-payable/);
+  assert.match(listView, /vfin-subledger-period-paid/);
+  assert.match(listView, /vfin-subledger-closing/);
+  assert.match(listView, /vfin-toggle-settled-subledgers/);
+  assert.match(listView, /Nợ trong kỳ/);
+  assert.match(listView, /Đã thanh toán/);
+  assert.match(listView, /Còn nợ/);
+  assert.match(detailView, /parsePeriodSelectionFromSearch/);
+
+  const Module = (await import("node:module")).default;
+  const path = await import("node:path");
+  const ts = (await import("typescript")).default;
+  const ROOT = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+
+  try {
+    Module._load = function patched(request, parent, isMain) {
+      if (request === "next/link") {
+        return { __esModule: true, default: "a" };
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(ROOT, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const {
+      isDormantSettledSubLedger,
+      parseInitialVendorListPeriodFromSearch,
+      partitionSubLedgersByActivity,
+      toPeriodUrlApiParams,
+      validateCustomPeriodRequest,
+    } = Module.createRequire(path.join(ROOT, "package.json"))(
+      "./src/components/vendor-finance/vendor-finance-list-view.tsx",
+    );
+    const { formatVndMinor, parsePeriodSelectionFromSearch } = await import(
+      "../../lib/vendor-finance/ui-model.ts"
+    );
+
+    assert.deepEqual(parseInitialVendorListPeriodFromSearch(""), { mode: "current" });
+    assert.equal(parsePeriodSelectionFromSearch(""), null);
+    assert.deepEqual(parseInitialVendorListPeriodFromSearch("?periodMode=all"), { mode: "all" });
+    assert.deepEqual(
+      parseInitialVendorListPeriodFromSearch("?periodId=11111111-2222-4333-8444-555555555555"),
+      { mode: "period", period_id: "11111111-2222-4333-8444-555555555555" },
+    );
+    assert.deepEqual(parseInitialVendorListPeriodFromSearch("?month=2026-12"), {
+      mode: "month",
+      month: "2026-12",
+    });
+    assert.deepEqual(
+      parsePeriodSelectionFromSearch("?fromDate=2026-12-01&toDate=2026-12-31"),
+      { mode: "custom", from_date: "2026-12-01", to_date: "2026-12-31" },
+    );
+    assert.deepEqual(toPeriodUrlApiParams({ mode: "current" }), { period_mode: "current" });
+    assert.notEqual(
+      validateCustomPeriodRequest({ mode: "custom", from_date: "", to_date: "2026-12-31" }),
+      null,
+    );
+    assert.equal(
+      validateCustomPeriodRequest({ mode: "custom", from_date: "2026-12-01", to_date: "2026-12-31" }),
+      null,
+    );
+    assert.equal(formatVndMinor("-250000"), "-250.000 ₫");
+    assert.equal(formatVndMinor("2746558040"), "2.746.558.040 ₫");
+
+    const settledA = {
+      id: "A",
+      opening_balance_minor: "0",
+      period_payable_minor: "0",
+      period_paid_minor: "0",
+      current_balance_minor: "0",
+      overdue_payable_minor: "0",
+      overdue_entry_count: 0,
+    };
+    const settledB = { ...settledA, id: "B" };
+    const activePaidOff = {
+      ...settledA,
+      id: "C",
+      period_payable_minor: "15000000",
+      period_paid_minor: "15000000",
+    };
+
+    assert.equal(isDormantSettledSubLedger(settledA), true);
+    assert.equal(isDormantSettledSubLedger(activePaidOff), false);
+
+    // Sole 0/0/0 sub-ledger stays visible (no pointless 1-item collapse button)
+    const sole = partitionSubLedgersByActivity([settledA]);
+    assert.equal(sole.visibleByDefault.length, 1);
+    assert.equal(sole.collapsibleSettled.length, 0);
+
+    // 1 active (paid off in period!) + 2 dormant settled => 1 visible, 2 collapsed
+    const mixed = partitionSubLedgersByActivity([activePaidOff, settledA, settledB]);
+    assert.deepEqual(mixed.visibleByDefault.map((x) => x.id), ["C"]);
+    assert.deepEqual(mixed.collapsibleSettled.map((x) => x.id), ["A", "B"]);
+
+    // 0 active + 2 dormant settled => 0 visible, 2 collapsed behind "+ 2 sổ đã tất toán (0 ₫)"
+    const allSettledMulti = partitionSubLedgersByActivity([settledA, settledB]);
+    assert.equal(allSettledMulti.visibleByDefault.length, 0);
+    assert.equal(allSettledMulti.collapsibleSettled.length, 2);
+  } finally {
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+  }
+});

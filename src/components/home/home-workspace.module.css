@@ -333,6 +333,8 @@
 
 /* Standard Card Anatomy */
 .homeCard {
+  container-type: inline-size;
+  container-name: home-card;
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
@@ -410,20 +412,46 @@
 /* KPI Strip inside Cards */
 .kpiRow {
   display: grid;
+  width: 100%;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
-@media (min-width: 640px) {
-  .kpiRow[data-cols="3"] {
+@container home-card (min-width: 420px) {
+  .kpiRow[data-cols="3"]:not([data-money="true"]) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .kpiRow[data-cols="4"] {
+}
+
+@container home-card (min-width: 460px) {
+  .kpiRow[data-cols="4"]:not([data-money="true"]) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.kpiRow[data-money="true"][data-cols="3"] > .kpiBox:last-child {
+  grid-column: 1 / -1;
+}
+
+@container home-card (min-width: 520px) {
+  .kpiRow[data-money="true"][data-cols="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .kpiRow[data-money="true"][data-cols="3"] > .kpiBox:last-child {
+    grid-column: auto;
+  }
+}
+
+@container home-card (min-width: 680px) {
+  .kpiRow[data-money="true"][data-cols="4"] {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
 .kpiBox {
+  container-type: inline-size;
+  container-name: kpi-box;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -432,6 +460,7 @@
   border: 1px solid var(--border);
   background: var(--surface-muted);
   min-width: 0;
+  overflow: hidden;
 }
 
 .kpiBox[data-tone="danger"] {
@@ -462,11 +491,18 @@
 }
 
 .kpiValue {
+  max-width: 100%;
   font-size: 1.1875rem;
   font-weight: 700;
   line-height: 1.15;
   color: var(--navy);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.kpiValue[data-money="true"] {
+  font-size: clamp(0.75rem, 8.5cqi, 1.0625rem);
+  line-height: 1.25;
 }
 
 /* Mini-Tabs inside Cards */

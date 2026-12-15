@@ -72,6 +72,7 @@ import {
   isUuidString,
   mergeUniqueSharedAdvanceMovements,
   normalizeUiPartnerKindInput,
+  parsePeriodSelectionFromSearch,
   parseVendorDetailEnvelope,
   parseVendorEntriesPageEnvelope,
   parseVendorFinanceContextEnvelope,
@@ -206,7 +207,9 @@ export function VendorFinanceDetailView({
   // Keyset-paginated ledger state
   const [entryTypeFilter, setEntryTypeFilter] = useState<VendorFinanceEntryType | "">("");
   const [dueStatusFilter, setDueStatusFilter] = useState<VendorFinanceDueStatusFilter>("all");
-  const [periodFilter, setPeriodFilter] = useState<FinancePeriodFilterSelection>({ mode: "all" });
+  const [periodFilter, setPeriodFilter] = useState<FinancePeriodFilterSelection>(
+    () => parsePeriodSelectionFromSearch(searchParams) ?? { mode: "all" },
+  );
   const [entries, setEntries] = useState<VendorFinanceEntryProjection[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMoreEntries, setHasMoreEntries] = useState(false);

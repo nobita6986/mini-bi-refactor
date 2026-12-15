@@ -4172,3 +4172,142 @@ test("legacy SCHEDULED admin grant label uses Chưa kích hoạt and retires leg
     assert.doesNotMatch(entry.label, /sắp hiệu lực/i);
   }
 });
+
+test("Vendor list & export URL builders and parseVendorListEnvelope round-trip period_mode, period_window, and sub-ledger period metrics", () => {
+  const periodUuid = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
+  const curUrl = buildVendorListUrl({ period_mode: "current", group_by: "project" });
+  assert.equal(curUrl, "/api/vendor-finance/vendors?group_by=project&period_mode=current");
+  assert.equal(
+    parseListVendorFinanceVendorsQuery(new URL(`https://bi.local${curUrl}`)).ok,
+    true,
+  );
+
+  const perExportUrl = buildVendorExportUrl({ period_id: periodUuid });
+  assert.equal(
+    perExportUrl,
+    `/api/vendor-finance/vendors/export?period_mode=period&period_id=${periodUuid.toLowerCase()}`,
+  );
+  assert.equal(
+    parseExportVendorFinanceVendorsQuery(new URL(`https://bi.local${perExportUrl}`)).ok,
+    true,
+  );
+
+  const allParsed = parseVendorListEnvelope({
+    ok: true,
+    data: {
+      authorization_date: "2026-12-15",
+      period_window: {
+        mode: "all",
+        period_id: null,
+        period_code: null,
+        label: "Tất cả các kỳ",
+        start_date: null,
+        end_date: null,
+        status: null,
+        month: null,
+      },
+      allowed_actions: {
+        visibility_scope: "ALL",
+        can_view: true,
+        can_record: false,
+        can_reconcile: false,
+        can_manage_project_assignments: false,
+        active_assigned_project_count: 0,
+      },
+      summary: {
+        total_opening_balance_minor: "0",
+        total_period_payable_minor: "15000000",
+        total_period_paid_minor: "5000000",
+        total_payable_minor: "10000000",
+        total_advance_minor: "0",
+        net_balance_minor: "10000000",
+        vendors_with_payable_count: 1,
+        vendors_with_advance_count: 0,
+        vendors_with_nonzero_balance_count: 1,
+        total_vendor_count: 1,
+        uninitialized_vendor_count: 0,
+        sub_ledger_count: 1,
+      },
+      filters: {
+        search: null,
+        active: "all",
+        balance_filter: "all",
+        project_id: null,
+        accountant_ref: null,
+        ledger_scope: "all",
+        contract_type: "all",
+        group_by: "project",
+        period_mode: "all",
+        period_id: null,
+        month: null,
+        from_date: null,
+        to_date: null,
+      },
+      page: 1,
+      page_size: 25,
+      total: 1,
+      has_more: false,
+      vendors: [],
+      projects: [
+        {
+          project_id: "PRJ-COMPAL",
+          project_display_name: "Công Ty Tnhh Compal (Việt Nam)",
+          project_active: true,
+          partner_count: 1,
+          sub_ledger_count: 1,
+          opening_balance_total_minor: "0",
+          period_payable_total_minor: "15000000",
+          period_paid_total_minor: "5000000",
+          payable_total_minor: "10000000",
+          advance_total_minor: "0",
+          overdue_payable_minor: "0",
+          overdue_entry_count: 0,
+          entry_count: 2,
+          period_entry_count: 2,
+          last_effective_date: "2026-12-14",
+          sub_ledgers: [
+            {
+              partner_kind: "VENDOR",
+              partner_id: "VND-DHR",
+              partner_display_name: "VD DHR",
+              partner_active: true,
+              tax_type: null,
+              ledger_scope: "PROJECT_ACCOUNTANT",
+              accountant_ref: "33333333-4444-4555-8666-777777777777",
+              responsible_accountant_display_name: "Dương Thị Lan",
+              contract_type: "SEASONAL",
+              opening_balance_minor: "0",
+              period_payable_minor: "15000000",
+              period_paid_minor: "5000000",
+              period_payment_minor: "5000000",
+              period_advance_offset_minor: "0",
+              period_entry_count: 2,
+              current_balance_minor: "10000000",
+              balance_direction: "PAYABLE",
+              overdue_payable_minor: "0",
+              overdue_entry_count: 0,
+              entry_count: 2,
+              last_reconciled_as_of_date: null,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.ok(allParsed);
+  assert.equal(allParsed.period_window?.mode, "all");
+  assert.equal(allParsed.projects?.[0]?.sub_ledgers[0]?.period_payable_minor, "15000000");
+  assert.equal(allParsed.projects?.[0]?.sub_ledgers[0]?.period_paid_minor, "5000000");
+
+  // Non-null start_date when mode === 'all' must fail closed
+  assert.equal(
+    parseVendorListEnvelope({
+      ok: true,
+      data: {
+        ...allParsed,
+        period_window: { ...allParsed.period_window, start_date: "2026-12-01" },
+      },
+    }),
+    null,
+  );
+});

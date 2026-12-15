@@ -1525,4 +1525,40 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
     assert.equal(html.includes("project_id=LENS"), false, "Must NEVER link Home PM to Target Project B");
     assertNoForbiddenStrings(html, "home-temporary-loan-actions");
   });
+
+  it("prevents PartnerFinanceCard KPI money values from overflowing narrow 2-column home cards", async () => {
+    const cssText = readFileSync(
+      path.join(repoRoot, "src/components/home/home-workspace.module.css"),
+      "utf8",
+    );
+    assert.match(cssText, /\.homeCard\s*\{[\s\S]*?container-type:\s*inline-size;[\s\S]*?container-name:\s*home-card;/);
+    assert.match(cssText, /@container\s+home-card\s*\(min-width:\s*680px\)/);
+    assert.match(cssText, /\.kpiBox\s*\{[\s\S]*?container-type:\s*inline-size;[\s\S]*?overflow:\s*hidden;/);
+    assert.match(cssText, /\.kpiValue\[data-money="true"\]/);
+
+    const { PartnerFinanceCard, formatVnd } = await import("./home-cards-ops.tsx");
+    assert.equal(formatVnd(912748224), "912.748.224\u00A0₫");
+
+    const html = renderToStaticMarkup(
+      React.createElement(PartnerFinanceCard, {
+        status: "ok",
+        onRefresh: () => {},
+        data: {
+          visibility_scope: "ALL",
+          salary_advance_accountant: null,
+          vendor_finance: {
+            overdue_entry_count: 58,
+            overdue_payable_minor: 912748224,
+            due_today_entry_count: 0,
+            due_today_payable_minor: 0,
+            shared_advance_balance_minor: 0,
+            uninitialized_vendor_count: 36,
+            hot_subledgers: [],
+          },
+        },
+      }),
+    );
+    assert.match(html, /data-cols="4"\s+data-money="true"|data-money="true"\s+data-cols="4"/);
+    assert.match(html, /912\.748\.224\u00A0₫/);
+  });
 });

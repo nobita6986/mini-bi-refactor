@@ -479,6 +479,15 @@ export async function handleGetVendorFinanceVendors(
     tax_type: query.value.tax_type,
     group_by: query.value.group_by,
     overdue_only: query.value.overdue_only,
+    ...(query.value.period_mode !== undefined
+      ? {
+          period_mode: query.value.period_mode,
+          period_id: query.value.period_id ?? null,
+          month: query.value.month ?? null,
+          from_date: query.value.from_date ?? null,
+          to_date: query.value.to_date ?? null,
+        }
+      : {}),
     page: query.value.page,
     page_size: query.value.page_size,
   });
@@ -1871,6 +1880,15 @@ export async function handleGetExportVendorFinanceVendors(
     tax_type: query.value.tax_type,
     ...(query.value.group_by !== undefined ? { group_by: query.value.group_by } : {}),
     overdue_only: query.value.overdue_only,
+    ...(query.value.period_mode !== undefined
+      ? {
+          period_mode: query.value.period_mode,
+          period_id: query.value.period_id ?? null,
+          month: query.value.month ?? null,
+          from_date: query.value.from_date ?? null,
+          to_date: query.value.to_date ?? null,
+        }
+      : {}),
   });
   if (!result.ok) return vfinError(result.code);
 

@@ -222,6 +222,9 @@ import {
   VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES,
   VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME,
   VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
+  VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME,
+  VENDOR_FINANCE_LIST_PERIOD_METRICS_ADDED_RPC_SIGNATURES,
+  VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES,
   WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME,
   WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES,
   WORKER_STATUS_REOPEN_AND_CLOSED_OVERLAP_MIGRATION_NAME,
@@ -1356,6 +1359,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)
           ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES
           : []),
+        ...(names.includes(VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME)
+          ? VENDOR_FINANCE_LIST_PERIOD_METRICS_ADDED_RPC_SIGNATURES
+          : []),
         ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
           ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
           : []),
@@ -1384,6 +1390,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       const eliminateDuplicateCccdApplied = names.includes(ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME);
       const crmPhase4DispatchApplied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
       const vendorFinanceExplicitPeriodApplied = names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME);
+      const vendorFinanceListPeriodMetricsApplied = names.includes(
+        VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME,
+      );
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
           PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
@@ -1400,7 +1409,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (crmPhase4DispatchApplied &&
             CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (vendorFinanceExplicitPeriodApplied &&
-            VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (vendorFinanceListPeriodMetricsApplied &&
+            VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1550,6 +1561,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)
             ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES
             : []),
+          ...(vendorFinanceListPeriodMetricsApplied
+            ? VENDOR_FINANCE_LIST_PERIOD_METRICS_ADDED_RPC_SIGNATURES
+            : []),
           ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
             ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
             : []),
@@ -1604,6 +1618,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !vendorFinanceExplicitPeriodApplied ||
               !VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !vendorFinanceListPeriodMetricsApplied ||
+              !VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -4747,6 +4766,47 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             "vendor_finance_preview_entries_batch",
             "vendor_finance_record_entries_batch",
           ]) {
+            const { rows: overloadRows } = await client.query(
+              `select p.proname
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public'
+                  and p.proname = $1`,
+              [fnName],
+            );
+            assert.equal(
+              overloadRows.length,
+              1,
+              `zero PGRST203 overloads allowed on public.${fnName}`,
+            );
+          }
+        }
+
+        if (names.includes(VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME)) {
+          const periodMetricsMigration = await readFile(
+            path.join(MIGRATION_DIR, VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME),
+            "utf8",
+          );
+          const periodMetricsNormalized = periodMetricsMigration
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of VENDOR_FINANCE_LIST_PERIOD_METRICS_ADDED_RPC_SIGNATURES) {
+            assert.ok(
+              periodMetricsNormalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Vendor list period metrics RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              periodMetricsNormalized.includes(
+                `grant execute on function ${sig.toLowerCase()} to service_role;`,
+              ),
+              `Vendor list period metrics RPC ${sig} grants EXECUTE only to service_role`,
+            );
+          }
+          for (const fnName of ["vendor_finance_list_vendors", "vendor_finance_export_vendors"]) {
             const { rows: overloadRows } = await client.query(
               `select p.proname
                  from pg_catalog.pg_proc p

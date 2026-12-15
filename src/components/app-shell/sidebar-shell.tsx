@@ -65,9 +65,8 @@ export function SidebarAside({
             logoWidth={navigation.brand.logoWidth}
             logoHeight={navigation.brand.logoHeight}
             className="h-7 w-auto shrink-0"
-            nameClassName="truncate"
             allowPreview={navigation.brand.allowPreview}
-            showName
+            showName={false}
           />
         </Link>
       </div>
@@ -166,7 +165,7 @@ export function SidebarUtilityBar({
           logoHeight={navigation.brand.logoHeight}
           className="h-6 w-auto"
           allowPreview={navigation.brand.allowPreview}
-          showName
+          showName={false}
         />
       </Link>
 
