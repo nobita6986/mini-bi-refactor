@@ -2912,7 +2912,11 @@ test("VFIN-04 XLSX export builder & route: 8 canonical columns, exact BigInt tex
     "Loại thuế",
     "Trạng thái",
     "Số sổ dự án",
+    "Số dư đầu kỳ (VND)",
+    "Nợ trong kỳ (VND)",
+    "Đã thanh toán (VND)",
     "Công nợ phải trả (VND)",
+    "Đang dư ứng theo sổ (VND)",
     "Số dư ứng dùng chung (VND)",
     "Cảnh báo quá hạn",
     "Nợ quá hạn (VND)",
@@ -2929,21 +2933,25 @@ test("VFIN-04 XLSX export builder & route: 8 canonical columns, exact BigInt tex
   assert.equal(row2.getCell(5).value, "Chưa phân loại");
   assert.equal(row2.getCell(6).value, "Đang hoạt động");
   assert.equal(row2.getCell(7).value, "2");
-  assert.equal(row2.getCell(8).value, "9007199254740993");
-  assert.equal(row2.getCell(9).value, "123456789012345678");
-  assert.equal(row2.getCell(10).value, "Không quá hạn");
-  assert.equal(row2.getCell(11).value, "0");
+  assert.equal(row2.getCell(8).value, "0");
+  assert.equal(row2.getCell(9).value, "0");
+  assert.equal(row2.getCell(10).value, "0");
+  assert.equal(row2.getCell(11).value, "9007199254740993");
   assert.equal(row2.getCell(12).value, "0");
-  assert.equal(row2.getCell(13).value, "2026-10-24");
+  assert.equal(row2.getCell(13).value, "123456789012345678");
+  assert.equal(row2.getCell(14).value, "Không quá hạn");
+  assert.equal(row2.getCell(15).value, "0");
+  assert.equal(row2.getCell(16).value, "0");
+  assert.equal(row2.getCell(17).value, "2026-10-24");
 
   // Row 3: Zero amounts and inactive vendor
   const row3 = sheet.getRow(3);
   assert.equal(row3.getCell(3).value, "'-VND_MINUS");
   assert.equal(row3.getCell(4).value, "'@Vendor Inactive");
   assert.equal(row3.getCell(6).value, "Ngừng hoạt động");
-  assert.equal(row3.getCell(8).value, "0");
-  assert.equal(row3.getCell(9).value, "0");
-  assert.equal(row3.getCell(13).value, "");
+  assert.equal(row3.getCell(11).value, "0");
+  assert.equal(row3.getCell(13).value, "0");
+  assert.equal(row3.getCell(17).value, "");
 
   // Row 4: Leading whitespace + formula trigger neutralized
   const row4 = sheet.getRow(4);
@@ -4851,14 +4859,14 @@ test("Finance v2 UAT R2: has_entries filter, group_by=project XLSX export & Exce
   );
   assert.equal(projSheet.getRow(2).getCell(2).value, "'=PRJ_NZ");
   assert.equal(projSheet.getRow(2).getCell(3).value, "'+Dự án Có Dư Nợ");
-  assert.equal(projSheet.getRow(2).getCell(7).value, "9007199254740993");
-  assert.equal(projSheet.getRow(2).getCell(9).value, "Quá hạn");
-  assert.equal(projSheet.getRow(2).getCell(12).value, "3");
-  assert.equal(projSheet.getRow(3).getCell(7).value, "0");
-  assert.equal(projSheet.getRow(3).getCell(12).value, "2");
+  assert.equal(projSheet.getRow(2).getCell(10).value, "9007199254740993");
+  assert.equal(projSheet.getRow(2).getCell(12).value, "Quá hạn");
+  assert.equal(projSheet.getRow(2).getCell(15).value, "3");
+  assert.equal(projSheet.getRow(3).getCell(10).value, "0");
+  assert.equal(projSheet.getRow(3).getCell(15).value, "2");
   assert.equal(projSheet.getRow(4).getCell(4).value, "Ngừng hoạt động");
-  assert.equal(projSheet.getRow(4).getCell(12).value, "0");
-  assert.equal(projSheet.getRow(4).getCell(13).value, "");
+  assert.equal(projSheet.getRow(4).getCell(15).value, "0");
+  assert.equal(projSheet.getRow(4).getCell(16).value, "");
 
   // 2. handleGetExportVendorFinanceVendors forwards has_entries + group_by=project and reads back project worksheet
   const exportMock = makeMockRepository();
@@ -5124,8 +5132,8 @@ test("SEC-20 & SEC-21: vendor finance export neutralizes standalone tab/CR, pres
   assert.equal(row2.getCell(3).value, "'\tVND_TAB_ONLY");
   // Leading \r is neutralized with ' (XML 1.0 normalizes bare \r to \n on XLSX reload)
   assert.equal(row2.getCell(4).value, "'\nVendor CR Only");
-  assert.equal(row2.getCell(8).value, "-500000");
-  assert.equal(row2.getCell(9).value, "-9007199254740993");
+  assert.equal(row2.getCell(11).value, "-500000");
+  assert.equal(row2.getCell(13).value, "-9007199254740993");
 
   // SEC-21: Monthly export must reject > 10_000 rows with 422 VENDOR_FINANCE_EXPORT_ROW_CAP_EXCEEDED
   let buildCalled = false;
@@ -5173,4 +5181,74 @@ test("SEC-20 & SEC-21: vendor finance export neutralizes standalone tab/CR, pres
   });
   assert.equal(buildCalled, false);
 });
+
+test("handleGetVendorFinanceVendors & handleGetExportVendorFinanceVendors forward period_mode/period_id/month/custom and include period columns in XLSX", async () => {
+  const mock = makeMockRepository();
+  const deps = {
+    resolveSession: async () => makeSession(),
+    repository: mock.repository,
+  };
+
+  const listCurRes = await handleGetVendorFinanceVendors(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors?period_mode=current`),
+    "true",
+    deps,
+  );
+  assert.equal(listCurRes.status, 200);
+  const listCall = mock.calls.find(([name]) => name === "listVendors");
+  assert.ok(listCall);
+  assert.equal(listCall[1].period_mode, "current");
+
+  const badMixedRes = await handleGetVendorFinanceVendors(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors?period_mode=current&month=2026-12`),
+    "true",
+    deps,
+  );
+  assert.equal(badMixedRes.status, 422);
+  assert.deepEqual(await badMixedRes.json(), {
+    ok: false,
+    code: "VENDOR_FINANCE_DATE_INVALID",
+  });
+
+  const exportMonthRes = await handleGetExportVendorFinanceVendors(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/export?month=2026-12&group_by=partner`),
+    "true",
+    deps,
+  );
+  assert.equal(exportMonthRes.status, 200);
+  const expCall = mock.calls.find(([name]) => name === "exportVendors");
+  assert.ok(expCall);
+  assert.equal(expCall[1].period_mode, "month");
+  assert.equal(expCall[1].month, "2026-12");
+
+  const periodXlsxBytes = await buildVendorFinanceExportXlsx([
+    {
+      partner_kind: "VENDOR",
+      partner_id: "VND-DHR",
+      vendor_id: "VND-DHR",
+      display_name: "VD DHR",
+      tax_type: null,
+      active: true,
+      sub_ledger_count: 9,
+      opening_balance_total_minor: "500000000",
+      period_payable_total_minor: "3075036365",
+      period_paid_total_minor: "500000000",
+      payable_total_minor: "3075036365",
+      advance_total_minor: "0",
+      shared_advance_balance_minor: "0",
+      overdue_payable_minor: "210843483",
+      overdue_entry_count: 2,
+      last_effective_date: "2026-12-14",
+    },
+  ]);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(periodXlsxBytes));
+  const ws = wb.getWorksheet(VENDOR_FINANCE_EXPORT_WORKSHEET_NAME);
+  assert.ok(ws);
+  assert.equal(ws.getRow(2).getCell(8).value, "500000000");
+  assert.equal(ws.getRow(2).getCell(9).value, "3075036365");
+  assert.equal(ws.getRow(2).getCell(10).value, "500000000");
+  assert.equal(ws.getRow(2).getCell(11).value, "3075036365");
+});
+
 

@@ -911,6 +911,16 @@ export const VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES = Object.free
   "public.finance_update_accounting_period(uuid, uuid, uuid, integer, text, date, date, text, uuid, text)",
   "public.finance_delete_accounting_period(uuid, uuid, uuid, integer, text, uuid, text)",
 ]);
+export const VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME =
+  "20261215093000_vendor_finance_list_period_metrics.sql";
+export const VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_list_vendors(uuid, uuid, text, text, text, text, uuid, text, text, integer, integer, text, text, text, boolean)",
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean, text)",
+]);
+export const VENDOR_FINANCE_LIST_PERIOD_METRICS_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_list_vendors(uuid, uuid, text, text, text, text, uuid, text, text, integer, integer, text, text, text, boolean, text, uuid, text, date, date)",
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean, text, text, uuid, text, date, date)",
+]);
 export const CRM_QLDA_HANDOFF_MIGRATION_NAME =
   "20261211120000_crm_qlda_handoff_retire_scheduled_and_cleanups.sql";
 export const CRM_QLDA_HANDOFF_RPC_SIGNATURES = Object.freeze([
@@ -1492,6 +1502,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     vendorFinanceAutoPeriodEditDeleteApplied: has(
       VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME,
     ),
+    vendorFinanceListPeriodMetricsApplied: has(
+      VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME,
+    ),
     crmQldaHandoffApplied: has(CRM_QLDA_HANDOFF_MIGRATION_NAME),
     crmPendingIntakeMismatchApplied: has(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
     crmDisputeQldaAndResolverApplied: has(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
@@ -1620,6 +1633,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     vendorFinanceEntriesBatchApplied = false,
     vendorFinanceExplicitPeriodApplied = false,
     vendorFinanceAutoPeriodEditDeleteApplied = false,
+    vendorFinanceListPeriodMetricsApplied = false,
     crmQldaHandoffApplied = false,
     crmPendingIntakeMismatchApplied = false,
     crmDisputeQldaAndResolverApplied = false,
@@ -1841,6 +1855,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(vendorFinanceEntriesBatchApplied ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES : []),
     ...(vendorFinanceExplicitPeriodApplied ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES : []),
     ...(vendorFinanceAutoPeriodEditDeleteApplied ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES : []),
+    ...(vendorFinanceListPeriodMetricsApplied
+      ? VENDOR_FINANCE_LIST_PERIOD_METRICS_ADDED_RPC_SIGNATURES
+      : []),
     ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
     ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
     ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
@@ -1891,6 +1908,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !vendorFinanceExplicitPeriodApplied ||
         !VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !vendorFinanceListPeriodMetricsApplied ||
+        !VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

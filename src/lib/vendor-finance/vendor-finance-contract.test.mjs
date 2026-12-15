@@ -70,6 +70,7 @@ import {
   projectVendorFinanceEntry,
   projectVendorFinanceVendorDetail,
   projectVendorFinanceVendorExport,
+  projectVendorFinanceVendorList,
   projectVendorReconciliation,
   vendorFinanceHttpStatusForError,
 } from "./vendor-finance-contract.ts";
@@ -1815,6 +1816,203 @@ test("Finance v2 UAT R2: has_entries filter, group_by=project export projection,
       projects: [],
       vendors: [{ vendor_id: "VND-001", display_name: "Sao Việt", active: true, account_username: "" }],
       accountants: [],
+    }),
+    null,
+  );
+});
+
+test("Vendor list & export period metrics: period_mode (all/current/period/month/custom), signed period flow metrics, and fail-closed key validation", () => {
+  const periodUuid = "11111111-2222-4333-8444-555555555555";
+
+  const curQuery = parseListVendorFinanceVendorsQuery(
+    new URL("https://bi.local/api/vendor-finance/vendors?period_mode=current"),
+  );
+  assert.equal(curQuery.ok, true);
+  assert.equal(curQuery.value.period_mode, "current");
+  assert.equal(curQuery.value.period_id, null);
+
+  const periodQuery = parseListVendorFinanceVendorsQuery(
+    new URL(`https://bi.local/api/vendor-finance/vendors?period_id=${periodUuid}`),
+  );
+  assert.equal(periodQuery.ok, true);
+  assert.equal(periodQuery.value.period_mode, "period");
+  assert.equal(periodQuery.value.period_id, periodUuid);
+
+  const customExport = parseExportVendorFinanceVendorsQuery(
+    new URL(
+      "https://bi.local/api/vendor-finance/vendors/export?from_date=2026-12-01&to_date=2026-12-31&group_by=project",
+    ),
+  );
+  assert.equal(customExport.ok, true);
+  assert.equal(customExport.value.period_mode, "custom");
+  assert.equal(customExport.value.from_date, "2026-12-01");
+  assert.equal(customExport.value.to_date, "2026-12-31");
+
+  const bodyExport = parseExportVendorFinanceVendorsBody({
+    period_mode: "month",
+    month: "2026-12",
+  });
+  assert.equal(bodyExport.ok, true);
+  assert.equal(bodyExport.value.period_mode, "month");
+  assert.equal(bodyExport.value.month, "2026-12");
+
+  // Reject conflicting period_mode=all + month or invalid period_mode
+  assert.deepEqual(
+    parseListVendorFinanceVendorsQuery(
+      new URL("https://bi.local/api/vendor-finance/vendors?period_mode=all&month=2026-12"),
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+  assert.deepEqual(
+    parseListVendorFinanceVendorsQuery(
+      new URL("https://bi.local/api/vendor-finance/vendors?period_mode=weekly"),
+    ),
+    { ok: false, code: "VENDOR_FINANCE_QUERY_INVALID" },
+  );
+
+  const baseListPayload = {
+    authorization_date: "2026-12-15",
+    period_window: {
+      mode: "period",
+      period_id: periodUuid,
+      period_code: "2026-12",
+      label: "Kỳ 12/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      status: "OPEN",
+      month: null,
+    },
+    allowed_actions: {
+      visibility_scope: "ALL",
+      can_view: true,
+      can_record: true,
+      can_reconcile: true,
+      can_manage_project_assignments: true,
+      can_manage_periods: true,
+      can_manage_partner_tax_type: true,
+      can_view_shared_advance: true,
+      can_fund_vendor_advance: true,
+      can_record_vendor_refund: true,
+      can_apply_vendor_advance: true,
+      active_assigned_project_count: 2,
+    },
+    summary: {
+      total_opening_balance_minor: "10000000",
+      total_period_payable_minor: "-500000",
+      total_period_paid_minor: "2000000",
+      total_payable_minor: "7500000",
+      total_advance_minor: "0",
+      total_shared_advance_minor: "0",
+      net_balance_minor: "7500000",
+      total_overdue_payable_minor: "0",
+      overdue_entry_count: 0,
+      partners_with_overdue_count: 0,
+      vendors_with_payable_count: 1,
+      vendors_with_advance_count: 0,
+      vendors_with_nonzero_balance_count: 1,
+      total_vendor_count: 1,
+      total_partner_count: 1,
+      vendor_count: 1,
+      collaborator_count: 0,
+      uninitialized_vendor_count: 0,
+      sub_ledger_count: 1,
+    },
+    filters: {
+      search: null,
+      active: "all",
+      balance_filter: "all",
+      project_id: null,
+      accountant_ref: null,
+      ledger_scope: "all",
+      contract_type: "all",
+      partner_kind: "ALL",
+      tax_type: "all",
+      group_by: "partner",
+      overdue_only: false,
+      period_mode: "current",
+      period_id: periodUuid,
+      month: null,
+      from_date: "2026-12-01",
+      to_date: "2026-12-31",
+    },
+    page: 1,
+    page_size: 25,
+    total: 1,
+    has_more: false,
+    vendors: [
+      {
+        partner_kind: "VENDOR",
+        partner_id: "VND-001",
+        vendor_id: "VND-001",
+        display_name: "VD DHR",
+        active: true,
+        tax_type: "VAT",
+        sub_ledger_count: 1,
+        opening_balance_total_minor: "10000000",
+        period_payable_total_minor: "-500000",
+        period_paid_total_minor: "2000000",
+        payable_total_minor: "7500000",
+        advance_total_minor: "0",
+        shared_advance_balance_minor: "0",
+        overdue_payable_minor: "0",
+        overdue_entry_count: 0,
+        current_balance_minor: "7500000",
+        balance_direction: "PAYABLE",
+        entry_count: 3,
+        period_entry_count: 2,
+        has_opening_entry: false,
+        eligible_for_opening: false,
+        last_effective_date: "2026-12-14",
+        last_entry_at: "2026-12-14T08:00:00Z",
+        last_reconciled_as_of_date: null,
+        sub_ledgers: [
+          {
+            partner_kind: "VENDOR",
+            partner_id: "VND-001",
+            ledger_scope: "PROJECT_ACCOUNTANT",
+            project_id: "PRJ-ACTRO",
+            project_display_name: "Công Ty Tnhh Actro Vina",
+            accountant_ref: "33333333-4444-4555-8666-777777777777",
+            responsible_accountant_display_name: "Dương Thị Lan",
+            contract_type: "SEASONAL",
+            opening_balance_minor: "10000000",
+            period_payable_minor: "-500000",
+            period_paid_minor: "2000000",
+            period_payment_minor: "1500000",
+            period_advance_offset_minor: "500000",
+            period_entry_count: 2,
+            current_balance_minor: "7500000",
+            balance_direction: "PAYABLE",
+            overdue_payable_minor: "0",
+            overdue_entry_count: 0,
+            entry_count: 3,
+            has_opening_entry: false,
+            eligible_for_opening: false,
+            last_reconciled_as_of_date: null,
+          },
+        ],
+      },
+    ],
+    projects: [],
+  };
+
+  const projected = projectVendorFinanceVendorList(baseListPayload);
+  assert.ok(projected);
+  assert.equal(projected.period_window?.period_id, periodUuid);
+  assert.equal(projected.vendors[0].sub_ledgers[0].period_payable_minor, "-500000");
+  assert.equal(projected.vendors[0].sub_ledgers[0].period_paid_minor, "2000000");
+  assert.equal(projected.vendors[0].sub_ledgers[0].opening_balance_minor, "10000000");
+
+  // Unknown extra key on sub_ledger fails closed
+  assert.equal(
+    projectVendorFinanceVendorList({
+      ...baseListPayload,
+      vendors: [
+        {
+          ...baseListPayload.vendors[0],
+          sub_ledgers: [{ ...baseListPayload.vendors[0].sub_ledgers[0], leaked_secret: "x" }],
+        },
+      ],
     }),
     null,
   );

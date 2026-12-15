@@ -1789,4 +1789,292 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
       assert.equal(payRow.overdue_days, null, `${label}: PAYMENT_RECORDED overdue_days must be null`);
     }
   });
+
+  it("9. Period metrics on vendor_finance_list_vendors & export_vendors: all/current/period/month/custom, ADJUSTMENT_DECREASE netting into period_payable_minor, cross-period reversal, and partner/project parity", async () => {
+    const periods = await serviceRpc(
+      "finance_list_accounting_periods",
+      [OWNER.auth, OWNER.app, "all"],
+      ["uuid", "uuid", "text"],
+    );
+    const pNov = periods.periods.find((p) => p.period_code === "2026-11");
+    const pDec = periods.periods.find((p) => p.period_code === "2026-12");
+    const pJan = periods.periods.find((p) => p.period_code === "2027-01");
+    assert.ok(pNov && pDec && pJan);
+
+    const LIST_TYPES = [
+      "uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text",
+      "integer", "integer", "text", "text", "text", "boolean",
+      "text", "uuid", "text", "date", "date",
+    ];
+    const EXPORT_TYPES = [
+      "uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text",
+      "text", "text", "boolean", "text",
+      "text", "uuid", "text", "date", "date",
+    ];
+
+    const novBeforeList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, VENDOR_VAT.partner_id, "all", "all", PRJ_ALPHA, null, "all", "OFFICIAL",
+        1, 25, "VENDOR", "all", "partner", false,
+        "period", pNov.period_id, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    const novBeforeSub = novBeforeList.vendors[0].sub_ledgers[0];
+
+    // Record ADJUSTMENT_DECREASE (100,000) on VENDOR_VAT / PRJ_ALPHA / OFFICIAL in Nov 2026
+    // to verify Option 1: ADJUSTMENT_DECREASE nets into `period_payable_minor` (-100,000 delta)
+    // while `period_paid_minor` stays 100% unchanged.
+    await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: VENDOR_VAT.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "ADJUSTMENT_DECREASE",
+      amountMinor: "100000",
+      effectiveDate: "2026-11-08",
+      reason: "Nov reconciliation decrease",
+    });
+
+    const assertSubLedgerIdentity = (sl, ctxLabel) => {
+      assert.equal(
+        BigInt(sl.opening_balance_minor) +
+          BigInt(sl.period_payable_minor) -
+          BigInt(sl.period_paid_minor),
+        BigInt(sl.current_balance_minor),
+        `${ctxLabel}: opening + period_payable - period_paid must equal current_balance_minor`,
+      );
+      assert.equal(
+        BigInt(sl.period_payment_minor) + BigInt(sl.period_advance_offset_minor),
+        BigInt(sl.period_paid_minor),
+        `${ctxLabel}: period_payment + period_advance_offset must equal period_paid_minor`,
+      );
+    };
+
+    // 1) Verify Nov 2026 (`period` mode) on VENDOR_VAT / PRJ_ALPHA / OFFICIAL: ADJUSTMENT_DECREASE netted into period_payable_minor
+    const novPartnerList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, VENDOR_VAT.partner_id, "all", "all", PRJ_ALPHA, null, "all", "OFFICIAL",
+        1, 25, "VENDOR", "all", "partner", false,
+        "period", pNov.period_id, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    assert.equal(novPartnerList.period_window.mode, "period");
+    assert.equal(novPartnerList.period_window.period_id, pNov.period_id);
+    assert.equal(novPartnerList.vendors.length, 1);
+    const novSub = novPartnerList.vendors[0].sub_ledgers[0];
+    assert.ok(novSub);
+    assertSubLedgerIdentity(novSub, "Nov VENDOR_VAT");
+    assert.equal(
+      BigInt(novSub.period_payable_minor),
+      BigInt(novBeforeSub.period_payable_minor) - 100000n,
+      "ADJUSTMENT_DECREASE must net directly into period_payable_minor",
+    );
+    assert.equal(
+      novSub.period_paid_minor,
+      novBeforeSub.period_paid_minor,
+      "ADJUSTMENT_DECREASE must NOT inflate period_paid_minor",
+    );
+
+    // 2) Verify cross-period reversal on vFifo (seeded in test #5: 5,000,000 debt + 1,800,000 payment in Dec 2026; payment reversed in Jan 2027)
+    const decFifoList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_FIFO", "all", "all", PRJ_BETA, null, "all", "OFFICIAL",
+        1, 25, "VENDOR", "all", "partner", false,
+        "period", pDec.period_id, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    const decFifoSub = decFifoList.vendors[0].sub_ledgers[0];
+    assertSubLedgerIdentity(decFifoSub, "Dec VND_FIFO");
+    assert.equal(decFifoSub.opening_balance_minor, "0");
+    assert.equal(decFifoSub.period_payable_minor, "5200000");
+    assert.equal(decFifoSub.period_paid_minor, "1800000");
+    assert.equal(decFifoSub.current_balance_minor, "3400000");
+
+    const janFifoList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_FIFO", "all", "all", PRJ_BETA, null, "all", "OFFICIAL",
+        1, 25, "VENDOR", "all", "partner", false,
+        "period", pJan.period_id, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    const janFifoSub = janFifoList.vendors[0].sub_ledgers[0];
+    assertSubLedgerIdentity(janFifoSub, "Jan VND_FIFO");
+    assert.equal(janFifoSub.opening_balance_minor, "3400000");
+    assert.equal(janFifoSub.period_paid_minor, "-1800000");
+    assert.equal(
+      BigInt(janFifoSub.current_balance_minor),
+      3400000n + BigInt(janFifoSub.period_payable_minor) + 1800000n,
+    );
+
+    // 3) Verify `current`, `all`, `month`, `custom`, `group_by = 'project'`, and `export_vendors` parity
+    for (const [modeLabel, pMode, pId, pMonth, pFrom, pTo] of [
+      ["all", "all", null, null, null, null],
+      ["current", "current", null, null, null, null],
+      ["month-2026-12", "month", null, "2026-12", null, null],
+      ["custom-dec", "custom", null, null, "2026-12-01", "2026-12-31"],
+    ]) {
+      const pRes = await serviceRpc(
+        "vendor_finance_list_vendors",
+        [
+          OWNER.auth, OWNER.app, null, "all", "has_entries", null, null, "PROJECT_ACCOUNTANT", "all",
+          1, 100, "ALL", "all", "partner", false,
+          pMode, pId, pMonth, pFrom, pTo,
+        ],
+        LIST_TYPES,
+      );
+      const prjRes = await serviceRpc(
+        "vendor_finance_list_vendors",
+        [
+          OWNER.auth, OWNER.app, null, "all", "has_entries", null, null, "PROJECT_ACCOUNTANT", "all",
+          1, 100, "ALL", "all", "project", false,
+          pMode, pId, pMonth, pFrom, pTo,
+        ],
+        LIST_TYPES,
+      );
+      assert.ok(pRes.period_window, `${modeLabel}: period_window present`);
+      if (pMode === "all") {
+        assert.equal(pRes.period_window.mode, "all");
+        assert.equal(pRes.summary.total_opening_balance_minor, "0");
+      } else if (pMode === "current") {
+        assert.equal(pRes.period_window.status, "OPEN");
+      }
+      for (const v of pRes.vendors) {
+        for (const sl of v.sub_ledgers) {
+          assertSubLedgerIdentity(sl, `${modeLabel} partner ${v.partner_id}`);
+        }
+      }
+      for (const pj of prjRes.projects) {
+        for (const sl of pj.sub_ledgers) {
+          assertSubLedgerIdentity(sl, `${modeLabel} project ${pj.project_id}/${sl.partner_id}`);
+        }
+      }
+      assert.equal(
+        prjRes.summary.total_period_payable_minor,
+        pRes.summary.total_period_payable_minor,
+        `${modeLabel}: project vs partner total_period_payable_minor`,
+      );
+      assert.equal(
+        prjRes.summary.total_period_paid_minor,
+        pRes.summary.total_period_paid_minor,
+        `${modeLabel}: project vs partner total_period_paid_minor`,
+      );
+    }
+
+    const expPartner = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_FIFO", "all", "all", PRJ_BETA, null, "all", "OFFICIAL",
+        "VENDOR", "all", false, "partner",
+        "period", pDec.period_id, null, null, null,
+      ],
+      EXPORT_TYPES,
+    );
+    assert.equal(expPartner.vendors.length, 1);
+    assert.equal(expPartner.vendors[0].opening_balance_total_minor, "0");
+    assert.equal(expPartner.vendors[0].period_payable_total_minor, "5200000");
+    assert.equal(expPartner.vendors[0].period_paid_total_minor, "1800000");
+    assert.equal(expPartner.vendors[0].payable_total_minor, "3400000");
+
+    const expProject = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_FIFO", "all", "all", PRJ_BETA, null, "all", "OFFICIAL",
+        "VENDOR", "all", false, "project",
+        "period", pDec.period_id, null, null, null,
+      ],
+      EXPORT_TYPES,
+    );
+    assert.equal(expProject.projects.length, 1);
+    assert.equal(expProject.projects[0].period_payable_total_minor, "5200000");
+    assert.equal(expProject.projects[0].period_paid_total_minor, "1800000");
+    assert.equal(expProject.projects[0].payable_total_minor, "3400000");
+
+    // 4) Backdated shared-advance movement across periods must report true as-of sum (not insertion-order balance_after_minor)
+    const vSaBack = await provisionPartner("VENDOR", "VND_SA_BACKDATE", "Vendor SA Backdate", "VAT");
+    const kSaDec1 = nextUuid();
+    await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "10000000", "2026-12-05", "SA Dec first", kSaDec1, sha256(kSaDec1), "VENDOR", vSaBack.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+    const kSaNov2 = nextUuid();
+    await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "3000000", "2026-11-25", "SA Nov backdated", kSaNov2, sha256(kSaNov2), "VENDOR", vSaBack.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+
+    const novSaList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_SA_BACKDATE", "all", "all", null, null, "all", "all",
+        1, 25, "VENDOR", "all", "partner", false,
+        "period", pNov.period_id, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    assert.equal(novSaList.vendors.length, 1);
+    assert.equal(novSaList.vendors[0].shared_advance_balance_minor, "3000000");
+
+    const decSaList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_SA_BACKDATE", "all", "all", null, null, "all", "all",
+        1, 25, "VENDOR", "all", "partner", false,
+        "period", pDec.period_id, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    assert.equal(decSaList.vendors.length, 1);
+    assert.equal(decSaList.vendors[0].shared_advance_balance_minor, "13000000");
+
+    // 5) When no OPEN accounting periods exist, `p_period_mode = 'current'` falls back cleanly to calendar month YYYY-MM
+    const openPeriodsRes = await serviceRpc(
+      "finance_list_accounting_periods",
+      [OWNER.auth, OWNER.app, "OPEN"],
+      ["uuid", "uuid", "text"],
+    );
+    const closedSnapshots = [];
+    for (const op of openPeriodsRes.periods) {
+      const kClose = nextUuid();
+      const closed = await serviceRpc(
+        "finance_close_accounting_period",
+        [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, op.period_id, op.version, "Close for current fallback test", kClose, sha256(kClose)],
+        ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+      );
+      closedSnapshots.push(closed.period);
+    }
+
+    const fallbackCurrentList = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [
+        OWNER.auth, OWNER.app, "VND_SA_BACKDATE", "all", "all", null, null, "all", "all",
+        1, 25, "VENDOR", "all", "partner", false,
+        "current", null, null, null, null,
+      ],
+      LIST_TYPES,
+    );
+    assert.equal(fallbackCurrentList.period_window.mode, "month");
+    assert.equal(fallbackCurrentList.period_window.month, authToday.slice(0, 7));
+    assert.equal(fallbackCurrentList.period_window.period_id, null);
+    assert.equal(fallbackCurrentList.period_window.status, null);
+
+    for (const cp of closedSnapshots) {
+      const kReopen = nextUuid();
+      await serviceRpc(
+        "finance_reopen_accounting_period",
+        [OWNER.auth, OWNER.app, cp.period_id, cp.version, "Restore open periods after fallback test", kReopen, sha256(kReopen)],
+        ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+      );
+    }
+  });
 });
