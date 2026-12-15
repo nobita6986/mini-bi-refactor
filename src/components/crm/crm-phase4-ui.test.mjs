@@ -2904,7 +2904,9 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
         },
       }),
     );
-    assert.match(settingsHtml, /Thời gian chờ gọi lại sau nghỉ việc \(ngày, 0\.\.365\)/);
+    assert.match(settingsHtml, /Chính sách Bảo hộ (&|&amp;) Phân phối Lead/);
+    assert.doesNotMatch(settingsHtml, /Thời gian chờ gọi lại sau nghỉ việc/);
+    assert.doesNotMatch(settingsHtml, /pol-off-days/);
     assert.match(
       settingsHtml,
       /Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc \(ngày, 0\.\.365\)/,

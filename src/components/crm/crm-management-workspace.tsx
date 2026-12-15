@@ -5171,10 +5171,10 @@ export function CrmManagementWorkspace({
               </div>
             </Card>
 
-            {/* Section B: Chính sách Bảo hộ & Lọc Nghỉ việc Động */}
+            {/* Section B: Chính sách Bảo hộ & Phân phối Lead */}
             <Card>
               <CardHeader
-                title="Chính sách Bảo hộ & Lọc Nghỉ việc Động"
+                title="Chính sách Bảo hộ & Phân phối Lead"
                 description="Điều chỉnh thời gian bảo hộ Lead, tự động thu hồi đầu việc và từ khóa loại trừ mặc định."
               />
 
@@ -5275,27 +5275,7 @@ export function CrmManagementWorkspace({
                         }
                       />
                     </div>
-                    <div className={styles.fieldGroup}>
-                      <label htmlFor="pol-off-days" className={styles.fieldLabel}>
-                        Thời gian chờ gọi lại sau nghỉ việc (ngày, 0..365)
-                      </label>
-                      <input
-                        id="pol-off-days"
-                        type="number"
-                        min={0}
-                        max={365}
-                        disabled={!canAdminPolicy}
-                        className={`${styles.inputControl} ${styles.tabNums}`}
-                        value={policyForm.default_offboarding_cooldown_days}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            default_offboarding_cooldown_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className={styles.fieldGroup}>
+                    <div className={`${styles.fieldGroup} sm:col-span-2`}>
                       <label htmlFor="pol-recare" className={styles.fieldLabel}>
                         Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc (ngày, 0..365)
                       </label>
