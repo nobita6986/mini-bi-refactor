@@ -1090,6 +1090,27 @@ export const BOT_REPORTING_RECRUITMENT_SUMMARY_MIGRATION_NAME =
   "20261214110000_bot_reporting_recruitment_summary_v1.sql";
 export const BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME =
   "20261214153000_bot_reporting_executive_suite_v1.sql";
+export const CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME =
+  "20261215110000_crm_push_devices_and_read_sync.sql";
+export const CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES = Object.freeze([
+  "public.crm_inbox_mark_conversation_read_v1(text, uuid, uuid, timestamp with time zone)",
+  "public.crm_inbox_resolve_push_targets_internal_v1(uuid, text, uuid)",
+]);
+export const CRM_PUSH_NOTIFICATIONS_DEVICE_RPC_SIGNATURES = Object.freeze([
+  "public.push_device_upsert_v1(text, uuid, text, text, text, text, text, text)",
+  "public.push_device_delete_v1(text, uuid, text, text)",
+  "public.push_device_deactivate_tokens_internal_v1(text[])",
+]);
+export const CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES = Object.freeze([
+  ...CRM_PUSH_NOTIFICATIONS_DEVICE_RPC_SIGNATURES,
+  ...CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES,
+]);
+export const CRM_PUSH_NOTIFICATIONS_INTERNAL_SIGNATURES = Object.freeze([
+  "public.push_device__internal_assert_active_hrp_actor(text, uuid)",
+  "public.crm__internal_effective_unread_count(integer, timestamp with time zone, uuid, timestamp with time zone, timestamp with time zone)",
+  "public.crm__internal_count_unread_conversations_for_user(uuid, boolean)",
+  "public.crm__internal_scrub_push_text(text, integer)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1148,7 +1169,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1524,6 +1545,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     botReportingExecutiveSuiteApplied: has(
       BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME,
     ),
+    crmPushNotificationsApplied: has(
+      CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1641,6 +1665,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     projectHub360Applied = false,
     projectHub360MediaApplied = false,
     securityAuditHardeningApplied = false,
+    crmPushNotificationsApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1867,6 +1892,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(projectHub360Applied ? PROJECT_HUB_360_RPC_SIGNATURES : []),
     ...(projectHub360MediaApplied ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES : []),
     ...(securityAuditHardeningApplied ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES : []),
+    ...(crmPushNotificationsApplied ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -1993,7 +2019,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|project_hub_|public_jobs_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

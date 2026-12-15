@@ -249,6 +249,10 @@ import {
   SECURITY_AUDIT_HARDENING_RPC_SIGNATURES,
   SECURITY_AUDIT_HARDENING_INTERNAL_SIGNATURES,
   BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME,
+  CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME,
+  CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES,
+  CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES,
+  CRM_PUSH_NOTIFICATIONS_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -263,7 +267,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1383,6 +1387,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(SECURITY_AUDIT_HARDENING_MIGRATION_NAME)
           ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME)
+          ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1584,6 +1591,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(SECURITY_AUDIT_HARDENING_MIGRATION_NAME)
             ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME)
+            ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -4520,6 +4530,77 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME)) {
+          for (const sig of CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of CRM_PUSH_NOTIFICATIONS_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))
+                       or 'search_path=pg_catalog' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+          }
+          const { rows: [pushDevTbl] } = await client.query(
+            `select c.relrowsecurity,
+                    c.relforcerowsecurity,
+                    (select count(*)::integer from pg_catalog.pg_policy pol where pol.polrelid = c.oid) as policy_count,
+                    pg_catalog.has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as pub_priv,
+                    pg_catalog.has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as anon_priv,
+                    pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as auth_priv,
+                    pg_catalog.has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as service_priv
+               from pg_catalog.pg_class c
+               join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+              where n.nspname = 'public' and c.relname = 'user_push_devices'`,
+          );
+          assert.deepEqual(pushDevTbl, {
+            relrowsecurity: true,
+            relforcerowsecurity: true,
+            policy_count: 0,
+            pub_priv: false,
+            anon_priv: false,
+            auth_priv: false,
+            service_priv: false,
+          }, "user_push_devices must enforce FORCE RLS with 0 policies and 0 table grants");
+        }
+
         if (names.includes(BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME)) {
           const { rows: [botExecRow] } = await client.query(
             `select p.prosecdef as secdef,
@@ -4934,6 +5015,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmPendingIntakeMismatchApplied = names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME);
           const crmDisputeQldaAndResolverApplied = names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME);
           const crmOaFbAdsAttributionApplied = names.includes(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME);
+          const crmPushNotificationsApplied = names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -4956,6 +5038,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               : []),
             ...(crmHotfix2Applied
               ? ["crm_attribution_disputes", "crm_notifications"]
+              : []),
+            ...(crmPushNotificationsApplied
+              ? ["crm_inbox_read_watermarks"]
               : []),
           ];
           const botReadOnlyCrmTables = new Set([
@@ -5093,6 +5178,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
                 ]
               : []),
+            ...(crmPushNotificationsApplied
+              ? [
+                  "public.crm_inbox_resolve_push_targets_internal_v1(uuid, text, uuid)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
@@ -5106,6 +5196,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
             ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
             ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
+            ...(crmPushNotificationsApplied ? CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -5134,7 +5225,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmDisputeQldaAndResolverApplied) {
+          if (crmPushNotificationsApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              63,
+              "CRM Push Notifications & Read Sync must have exact 63 public crm_* RPCs",
+            );
+            for (const sig of CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Push Notifications RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmDisputeQldaAndResolverApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               61,
@@ -5588,6 +5691,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of SECURITY_AUDIT_HARDENING_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse security audit hardening RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME)) {
+                for (const sig of CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse push notifications RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(
