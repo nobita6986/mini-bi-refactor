@@ -1119,6 +1119,17 @@ export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES = Object.freeze([
 export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_INTERNAL_SIGNATURES = Object.freeze([
   "public.crm__internal_resolve_vendor_offboarding_priority_pm(text, integer, jsonb)",
 ]);
+export const APPROVAL_HUB_PHASE1_MIGRATION_NAME =
+  "20261215140000_approval_hub_phase1_inbox_facade.sql";
+export const APPROVAL_HUB_PHASE1_RPC_SIGNATURES = Object.freeze([
+  "public.approval_hub_list_inbox_v1(text, uuid, text, text, text, text, integer, integer)",
+  "public.approval_hub_get_counts_v1(text, uuid)",
+]);
+export const APPROVAL_HUB_PHASE1_INTERNAL_SIGNATURES = Object.freeze([
+  "public.approval__internal_assert_internal_actor(text, uuid)",
+  "public.approval__internal_user_summary(uuid)",
+  "public.approval__internal_inbox_rows(uuid, uuid, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1177,7 +1188,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1559,6 +1570,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmVendorOffboardingPmHybridApplied: has(
       CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
     ),
+    approvalHubPhase1Applied: has(
+      APPROVAL_HUB_PHASE1_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1678,6 +1692,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     securityAuditHardeningApplied = false,
     crmPushNotificationsApplied = false,
     crmVendorOffboardingPmHybridApplied = false,
+    approvalHubPhase1Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1908,6 +1923,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmVendorOffboardingPmHybridApplied
       ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
       : []),
+    ...(approvalHubPhase1Applied ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2034,7 +2050,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

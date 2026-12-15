@@ -324,6 +324,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
       "catalog-collaborators",
       "attendance-report",
       "attendance-config",
+      "approvals",
       "admin-users",
       "admin-permission-groups",
       "admin-departments",

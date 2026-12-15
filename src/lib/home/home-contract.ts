@@ -580,6 +580,12 @@ export type HomeCardBod0Pii = {
   } | null;
 };
 
+export type HomeApprovalCountsSummary = {
+  action_required_total: number;
+  my_submitted_open: number;
+  monitoring_total: number;
+};
+
 export type HomeSummaryPayload = {
   generated_at: string;
   today_vn: string;
@@ -595,6 +601,7 @@ export type HomeSummaryPayload = {
   card_partner_finance: HomeCardPartnerFinance | null;
   card_admin: HomeCardAdmin | null;
   card_bod_0pii: HomeCardBod0Pii | null;
+  approval_counts?: HomeApprovalCountsSummary | null;
 };
 
 export type HomeUrgencyTier = "P0" | "P1" | "P2";
@@ -1076,6 +1083,12 @@ export const QUICK_LAUNCH_CATALOG_META: Readonly<Record<string, QuickLaunchCatal
     cardId: "card_admin",
     shortLabel: "Cài đặt",
     defaultOrder: 23,
+  },
+  approvals: {
+    entryId: "approvals",
+    cardId: "card_attendance_self",
+    shortLabel: "Phê duyệt",
+    defaultOrder: 24,
   },
 };
 

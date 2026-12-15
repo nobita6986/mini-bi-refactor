@@ -22,6 +22,7 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   Factory,
@@ -100,6 +101,7 @@ export type NavCapability =
   | "work_report_analytics"
   | "work_report_templates"
   | "work_report_delegations"
+  | "approvals"
   | "workforce_offboarding"
   | "crm_operate"
   | "crm_manage"
@@ -599,6 +601,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Newspaper,
     status: "current",
     capability: "bulletins",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "approvals",
+    label: "Phê duyệt",
+    path: "/approvals",
+    description: "Trung tâm phê duyệt tập trung cho nghỉ phép, giải trình công, ứng lương, khiếu nại và báo cáo.",
+    icon: ClipboardCheck,
+    status: "current",
+    capability: "approvals",
     group: "work",
     visibility: { desktop: true, mobile: true },
   },

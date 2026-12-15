@@ -5,8 +5,13 @@ import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts
 import type { OrgMaintenanceState } from "../maintenance/contract.ts";
 import { evaluateProxyMaintenance } from "../maintenance/maintenance-guard.ts";
 import { getServerMaintenanceState } from "../maintenance/server-maintenance.ts";
+import { createApprovalRepository } from "../approvals/repository.ts";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
-import type { HomeCardBod0Pii, HomeSummaryPayload } from "./home-contract.ts";
+import type {
+  HomeApprovalCountsSummary,
+  HomeCardBod0Pii,
+  HomeSummaryPayload,
+} from "./home-contract.ts";
 
 export const HOME_BOD_CACHE_TTL_MS = 30_000;
 const HOME_BOD_CACHE_MAX_KEYS = 64;
@@ -141,15 +146,39 @@ export type HomeRepository = {
   ): Promise<HomeRepoResult<HomeSummaryPayload>>;
 };
 
+async function fetchApprovalCountsFailOpen(
+  actor: HomeActorRef,
+): Promise<HomeApprovalCountsSummary | null> {
+  try {
+    const outcome = await createApprovalRepository().getCounts(actor);
+    if (!outcome.ok) return null;
+    return {
+      action_required_total: outcome.data.action_required_total,
+      my_submitted_open: outcome.data.my_submitted_open,
+      monitoring_total: outcome.data.monitoring_total,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createHomeRepository(options?: {
   rpc?: HomeRpcCaller;
   now?: () => number;
+  getApprovalCounts?: (actor: HomeActorRef) => Promise<HomeApprovalCountsSummary | null>;
 }): HomeRepository {
   const rpc = options?.rpc ?? defaultServiceRpc();
   const now = options?.now ?? Date.now;
+  const resolveApprovalCounts =
+    options?.getApprovalCounts ??
+    (options?.rpc ? null : fetchApprovalCountsFailOpen);
 
   return {
     async getSummary(actor, callOptions) {
+      const approvalPromise = resolveApprovalCounts
+        ? resolveApprovalCounts(actor).catch(() => null)
+        : Promise.resolve(null);
+
       let rpcResult: Awaited<ReturnType<HomeRpcCaller>>;
       try {
         rpcResult = await rpc("bi_home_get_summary_v1", {
@@ -167,7 +196,15 @@ export function createHomeRepository(options?: {
         return { ok: false, code: "HOME_UNAVAILABLE" };
       }
 
-      const payload = rpcResult.data as HomeSummaryPayload;
+      const rawPayload = rpcResult.data as HomeSummaryPayload;
+      const approvalCounts =
+        rawPayload.approval_counts !== undefined
+          ? rawPayload.approval_counts
+          : await approvalPromise;
+      const payload: HomeSummaryPayload =
+        approvalCounts !== null && approvalCounts !== undefined
+          ? { ...rawPayload, approval_counts: approvalCounts }
+          : rawPayload;
       const bodStatus = payload.cards_status?.card_bod_0pii;
       const bodAuthorized =
         Boolean(payload.capabilities?.can_view_bod_0pii) ||

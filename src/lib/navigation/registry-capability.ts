@@ -352,6 +352,10 @@ export const projectAdminNavPredicate: NavCapabilityPredicate = (actor) =>
 export const projectHubNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor);
 
+/** Approval Hub (`/approvals`): visible to all authenticated internal BI actors (never partner/worker accounts). */
+export const approvalsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
 /**
  * P2.5-W06-R1: Worker Operations audience.
  *
@@ -764,6 +768,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_analytics: workReportAnalyticsNavPredicate,
   work_report_templates: workReportTemplateManagePredicate,
   work_report_delegations: workReportDelegationPredicate,
+  approvals: approvalsNavPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   crm_operate: crmOperateNavPredicate,
   crm_manage: crmManageNavPredicate,

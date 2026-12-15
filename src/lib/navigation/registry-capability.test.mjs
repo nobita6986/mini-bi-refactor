@@ -27,6 +27,7 @@ const {
   vendorCatalogNavPredicate,
   projectAdminNavPredicate,
   projectHubNavPredicate,
+  approvalsNavPredicate,
   recruitmentLocationCatalogNavPredicate,
   workforceOffboardingNavPredicate,
   workerOperationsAllScopePredicate,
@@ -423,6 +424,7 @@ test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụ
     "recruitment-posts",
     "cccd-review",
     "bulletins",
+    "approvals",
   ]);
 });
 
@@ -440,6 +442,7 @@ test("filterEntriesForActor: reader (no capability, active BI account) → Dashb
     "recruitment-posts",
     "cccd-review",
     "bulletins",
+    "approvals",
   ]);
 });
 
@@ -478,6 +481,7 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh
     "recruitment-posts",
     "cccd-review",
     "bulletins",
+    "approvals",
   ]);
   assert.equal(result.some((e) => e.id === "direct-entry"), false);
   assert.equal(result.some((e) => e.id === "project-operations"), true);
@@ -519,6 +523,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "admin-permission-groups",
     "admin-settings-appearance",
     "admin-users",
+    "approvals",
     "attendance-config",
     "attendance-explanations",
     "attendance-report",
@@ -568,6 +573,7 @@ test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route /dir
     "recruitment-posts",
     "cccd-review",
     "bulletins",
+    "approvals",
   ]);
 });
 
@@ -592,6 +598,7 @@ test("Admin catalog navigation remains available when Direct Entry UI is disable
       "catalog-vendors",
       "catalog-collaborators",
       "bulletins",
+      "approvals",
     ],
   );
 });
@@ -603,6 +610,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "admin-permission-groups",
     "admin-settings-appearance",
     "admin-users",
+    "approvals",
     "attendance-config",
     "attendance-explanations",
     "attendance-report",
@@ -790,7 +798,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "work",
       label: "Công việc",
-      children: ["work-reports", "bulletins"],
+      children: ["work-reports", "bulletins", "approvals"],
     },
   ]);
   assert.equal(recruiterMenu.ids.includes("admin-users"), false);
@@ -844,6 +852,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "work-report-reviews",
         "work-report-analytics",
         "bulletins",
+        "approvals",
       ],
     },
   ]);
@@ -884,6 +893,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "work-report-reviews",
         "work-report-analytics",
         "bulletins",
+        "approvals",
       ],
     },
   ]);
@@ -932,7 +942,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "work",
       label: "Công việc",
-      children: ["work-reports", "work-report-analytics", "bulletins"],
+      children: ["work-reports", "work-report-analytics", "bulletins", "approvals"],
     },
     {
       id: "finance",
@@ -1002,6 +1012,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "work-report-templates",
         "work-report-delegations",
         "bulletins",
+        "approvals",
       ],
     },
     {
@@ -1054,7 +1065,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "work",
       label: "Công việc",
-      children: ["bulletins"],
+      children: ["bulletins", "approvals"],
     },
     {
       id: "finance",
@@ -2669,6 +2680,65 @@ test("project_hub capability opens /projects for all internal BI actors and stay
   assert.equal(
     decideNavEntryVisibility({
       capabilityKey: "project_hub",
+      actor: internalWorker,
+      viewport: "mobile",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+});
+
+test("approvals capability opens /approvals for all internal BI actors and stays hidden for partner/worker/null", () => {
+  const approvalsEntry = CURRENT_NAV_ENTRIES.find((item) => item.id === "approvals");
+  assert.ok(approvalsEntry);
+  assert.equal(approvalsEntry.label, "Phê duyệt");
+  assert.equal(approvalsEntry.path, "/approvals");
+  assert.equal(approvalsEntry.capability, "approvals");
+  assert.equal(resolveNavCapabilityPredicate("approvals"), approvalsNavPredicate);
+
+  const internalNoCap = makeActor([]);
+  const internalPartner = {
+    ...makeActor(["entry_admin"], [{ kind: "all" }]),
+    partner_account: { partner_kind: "VENDOR", must_change_password: false },
+  };
+  const internalWorker = {
+    ...makeActor(["entry_admin"], [{ kind: "all" }]),
+    worker_account: { account_state: "ACTIVE", must_change_password: false },
+  };
+
+  assert.equal(approvalsNavPredicate(internalNoCap), true);
+  assert.equal(approvalsNavPredicate(internalPartner), false);
+  assert.equal(approvalsNavPredicate(internalWorker), false);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "approvals",
+      actor: null,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "approvals",
+      actor: internalNoCap,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    true,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "approvals",
+      actor: internalPartner,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "approvals",
       actor: internalWorker,
       viewport: "mobile",
       entryVisibleInViewport: true,
