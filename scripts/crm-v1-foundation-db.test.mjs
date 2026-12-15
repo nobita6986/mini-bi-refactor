@@ -709,6 +709,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.deepEqual(accAgent, {
       can_access: true,
       is_full_admin: false,
+      is_telesale: false,
       roles: ["CRM_AGENT"],
       can_operate_leads: true,
       can_self_claim_queue: false,
@@ -723,6 +724,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.deepEqual(accMgr, {
       can_access: true,
       is_full_admin: false,
+      is_telesale: false,
       roles: ["CRM_MANAGER"],
       can_operate_leads: true,
       can_self_claim_queue: true,
@@ -737,6 +739,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.deepEqual(accCrmAdmin, {
       can_access: true,
       is_full_admin: false,
+      is_telesale: false,
       roles: ["CRM_ADMIN"],
       can_operate_leads: true,
       can_self_claim_queue: true,
@@ -751,6 +754,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.deepEqual(accBod, {
       can_access: true,
       is_full_admin: false,
+      is_telesale: false,
       roles: ["CRM_BOD_VIEWER"],
       can_operate_leads: false,
       can_self_claim_queue: false,

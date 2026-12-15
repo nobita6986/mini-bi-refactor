@@ -28,6 +28,7 @@ import {
   handlePostCrmDispatchWeights,
   handlePostCrmLeadTags,
   handlePostCrmLeads,
+  handlePostCrmLeadsCleanupStandard,
   handlePostCrmOffboardingEnqueue,
   handlePostCrmPhoneCheck,
   handlePostCrmPresets,
@@ -446,7 +447,7 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
       "crm_list_reconcile_queue_v1",
       "crm_resolve_reconcile_conversion_v1",
       "crm_get_policy_and_presets_v1",
-      "crm_update_policy_settings_v2",
+      "crm_update_policy_settings_v3",
       "crm_upsert_filter_preset_v1",
       "crm_delete_filter_preset_v1",
       "crm_list_campaigns_v1",
@@ -514,13 +515,14 @@ test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only
         error: null,
       };
     }
-    if (fn === "crm_upsert_dispatch_weight_v1") {
+    if (fn === "crm_upsert_dispatch_weight_v2") {
       return {
         data: {
           weight: {
             app_user_id: args.p_target_app_user_id,
             allocation_weight: args.p_allocation_weight,
             auto_dispatch_enabled: args.p_auto_dispatch_enabled,
+            is_telesale: args.p_is_telesale ?? true,
             max_open_assigned: args.p_max_open_assigned,
             weight_source: "MANUAL_BOD",
             note: args.p_note,
@@ -568,7 +570,7 @@ test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only
     bodSetup.dependencies,
   );
   assert.equal(bodPostRes.status, 200);
-  const upsertCall = bodSetup.calls.find((c) => c.fn === "crm_upsert_dispatch_weight_v1");
+  const upsertCall = bodSetup.calls.find((c) => c.fn === "crm_upsert_dispatch_weight_v2");
   assert.ok(upsertCall);
   assert.deepEqual(upsertCall.args, {
     p_auth_subject: AUTH_SUBJECT,
@@ -580,9 +582,10 @@ test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only
     p_note: "Tăng hệ số",
     p_expected_version: 1,
     p_idempotency_key: "idem-crm-test-1",
+    p_is_telesale: null,
   });
 
-  // 2. CRM_MANAGER: 200 GET (can_edit_weights: false) + 403 POST
+  // 2. Non-privileged POST rejection (403)
   const managerSetup = makeDeps(async (fn) => {
     if (fn === "crm_list_dispatch_weights_v1") {
       return {
@@ -590,7 +593,7 @@ test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only
         error: null,
       };
     }
-    if (fn === "crm_upsert_dispatch_weight_v1") {
+    if (fn === "crm_upsert_dispatch_weight_v2") {
       return { data: null, error: { code: "PT403", message: "CRM_FORBIDDEN" } };
     }
     throw new Error(`unexpected rpc ${fn}`);
@@ -677,7 +680,7 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
         error: null,
       };
     }
-    if (fn === "crm_update_policy_settings_v2") {
+    if (fn === "crm_update_policy_settings_v3") {
       return { data: { policy: { policy_key: "DEFAULT", version: 2 } }, error: null };
     }
     throw new Error(`unexpected rpc ${fn}`);
@@ -777,9 +780,9 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
     dependencies,
   );
   assert.equal(patchRes.status, 200);
-  const policyCall = calls.find((c) => c.fn === "crm_update_policy_settings_v2");
+  const policyCall = calls.find((c) => c.fn === "crm_update_policy_settings_v3");
   assert.ok(policyCall);
-  assert.equal(Object.keys(policyCall.args).length, 21);
+  assert.equal(Object.keys(policyCall.args).length, 22);
   assert.equal(policyCall.args.p_auto_assign_offboarding_to_recruiter, true);
   assert.equal(policyCall.args.p_recruiter_offboarding_priority_days, 10);
   assert.equal(policyCall.args.p_auto_assign_web_lead_to_pm, false);
@@ -788,8 +791,9 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
   assert.equal(policyCall.args.p_auto_assign_vendor_offboarding_to_pm, null);
   assert.equal(policyCall.args.p_vendor_offboarding_pm_priority_days, null);
   assert.equal(policyCall.args.p_vendor_offboarding_pm_daily_cap, null);
+  assert.equal(policyCall.args.p_auto_assign_ads_lead_to_telesale, null);
 
-  // PATCH /api/crm/policy with explicit X3 Vendor PM fields forwards them to crm_update_policy_settings_v2
+  // PATCH /api/crm/policy with explicit X3 Vendor PM & Ads Telesale fields forwards them to crm_update_policy_settings_v3
   const patchX3Res = await handlePatchCrmPolicy(
     makeRequest("/api/crm/policy", {
       method: "PATCH",
@@ -806,6 +810,7 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
         auto_assign_vendor_offboarding_to_pm: false,
         vendor_offboarding_pm_priority_days: 12,
         vendor_offboarding_pm_daily_cap: 25,
+        auto_assign_ads_lead_to_telesale: false,
       },
     }),
     "true",
@@ -813,10 +818,11 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
   );
   assert.equal(patchX3Res.status, 200);
   const policyCallX3 = calls[calls.length - 1];
-  assert.equal(policyCallX3.fn, "crm_update_policy_settings_v2");
+  assert.equal(policyCallX3.fn, "crm_update_policy_settings_v3");
   assert.equal(policyCallX3.args.p_auto_assign_vendor_offboarding_to_pm, false);
   assert.equal(policyCallX3.args.p_vendor_offboarding_pm_priority_days, 12);
   assert.equal(policyCallX3.args.p_vendor_offboarding_pm_daily_cap, 25);
+  assert.equal(policyCallX3.args.p_auto_assign_ads_lead_to_telesale, false);
 
   // POST /api/crm/leads/assign with ASSIGN_TO_LAST_PROJECT_PM forwards filter-aware args to crm_assign_or_claim_cycles_v3
   const assignPmRes = await handlePostCrmAssign(
@@ -1403,4 +1409,135 @@ test("convert-tier1 requires target_project_id (400 TARGET_PROJECT_REQUIRED) and
     mapCrmRpcError({ code: "PT409", message: "HANDOFF_NOT_PENDING" }),
     "HANDOFF_NOT_PENDING",
   );
+});
+
+test("POST /api/crm/leads/cleanup-standard forwards all 14 args, enforces CSRF/RBAC/idempotency, and supports is_telesale weight upsert", async () => {
+  const TARGET_USER_ID = "77777777-7777-4777-8777-777777777778";
+  const { calls, dependencies } = makeDeps(async (fn) => {
+    if (fn === "crm_cleanup_pool_by_standard_rules_v1") {
+      return {
+        data: {
+          dry_run: true,
+          replayed: false,
+          total_matching: 12,
+          processed_count: 0,
+          to_original_recruiter_count: 3,
+          to_vendor_pm_count: 4,
+          to_web_pm_count: 1,
+          to_telesale_count: 3,
+          archive_no_phone_count: 1,
+          skipped_no_phone_count: 0,
+          remaining_queued_count: 0,
+          remaining_actionable_count: 12,
+          has_more: false,
+          active_telesale_count: 2,
+        },
+        error: null,
+      };
+    }
+    if (fn === "crm_upsert_dispatch_weight_v2") {
+      return {
+        data: {
+          weight: {
+            app_user_id: TARGET_USER_ID,
+            is_telesale: true,
+            allocation_weight: 2,
+            auto_dispatch_enabled: true,
+            version: 1,
+          },
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  // 1. Dry-run cleanup standard (no idempotency key required)
+  const dryRes = await handlePostCrmLeadsCleanupStandard(
+    makeRequest("/api/crm/leads/cleanup-standard", {
+      method: "POST",
+      headers: { "idempotency-key": "" },
+      body: {
+        dry_run: true,
+        dispatch_residual_to_telesale: true,
+        archive_no_phone: true,
+        source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "PRJ-01",
+        min_off_days: 7,
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(dryRes.status, 200);
+  assert.equal(dryRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(calls[0].fn, "crm_cleanup_pool_by_standard_rules_v1");
+  assert.equal(Object.keys(calls[0].args).length, 14);
+  assert.equal(calls[0].args.p_dry_run, true);
+  assert.equal(calls[0].args.p_dispatch_residual_to_telesale, true);
+  assert.equal(calls[0].args.p_archive_no_phone, true);
+  assert.equal(calls[0].args.p_project_id, "PRJ-01");
+  assert.equal(calls[0].args.p_min_off_days, 7);
+
+  // 2. Non-dry-run without idempotency key -> 400 IDEMPOTENCY_KEY_INVALID
+  const noIdemRes = await handlePostCrmLeadsCleanupStandard(
+    makeRequest("/api/crm/leads/cleanup-standard", {
+      method: "POST",
+      headers: { "idempotency-key": "" },
+      body: { dry_run: false, batch_limit: 500 },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(noIdemRes.status, 400);
+  assert.deepEqual(await noIdemRes.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+
+  // 3. Non-dry-run with idempotency key -> 200
+  const runRes = await handlePostCrmLeadsCleanupStandard(
+    makeRequest("/api/crm/leads/cleanup-standard", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-cleanup-batch-1" },
+      body: { dry_run: false, batch_limit: 500, archive_no_phone: false },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(runRes.status, 200);
+  const runCall = calls[calls.length - 1];
+  assert.equal(runCall.args.p_dry_run, false);
+  assert.equal(runCall.args.p_archive_no_phone, false);
+  assert.equal(runCall.args.p_batch_limit, 500);
+  assert.equal(runCall.args.p_idempotency_key, "idem-cleanup-batch-1");
+
+  // 4. CSRF mismatch -> 403
+  const csrfRes = await handlePostCrmLeadsCleanupStandard(
+    makeRequest("/api/crm/leads/cleanup-standard", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { dry_run: true },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+
+  // 5. POST /api/crm/dispatch-weights forwards explicit is_telesale boolean to v2
+  const tlsRes = await handlePostCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights", {
+      method: "POST",
+      body: {
+        target_app_user_id: TARGET_USER_ID,
+        allocation_weight: 2,
+        auto_dispatch_enabled: true,
+        is_telesale: true,
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(tlsRes.status, 200);
+  const tlsCall = calls[calls.length - 1];
+  assert.equal(tlsCall.fn, "crm_upsert_dispatch_weight_v2");
+  assert.equal(tlsCall.args.p_is_telesale, true);
 });

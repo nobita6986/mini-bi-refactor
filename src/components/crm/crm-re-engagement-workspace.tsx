@@ -54,6 +54,7 @@ import {
   getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
+import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
 import styles from "./crm-management.module.css";
 
 export type CrmPageAccessProp = {
@@ -799,22 +800,18 @@ export function CrmReEngagementWorkspace({
                   <label htmlFor="re-project" className={styles.fieldLabel}>
                     Dự án từng làm
                   </label>
-                  <select
+                  <CrmProjectFilterCombobox
                     id="re-project"
-                    className={styles.inputControl}
+                    dataTestId="crm-re-project-filter"
+                    ariaLabel="Dự án từng làm"
+                    allLabel="Tất cả dự án"
+                    projects={catalogs?.projects ?? []}
                     value={filters.project_id}
-                    onChange={(e) => {
+                    onChange={(next) => {
                       setActivePresetId(null);
-                      setFilters((prev) => ({ ...prev, project_id: e.target.value }));
+                      setFilters((prev) => ({ ...prev, project_id: next }));
                     }}
-                  >
-                    <option value="">Tất cả dự án</option>
-                    {(catalogs?.projects ?? []).map((prj) => (
-                      <option key={prj.project_id} value={prj.project_id}>
-                        {prj.display_name}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
                 <div className={styles.fieldGroup}>
                   <label htmlFor="re-kcn" className={styles.fieldLabel}>
