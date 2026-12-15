@@ -103,6 +103,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/bot-reporting-summary-db.test.mjs",
   "scripts/bot-reporting-executive-suite-db.test.mjs",
   "scripts/crm-push-notifications-db.test.mjs",
+  "scripts/crm-vendor-offboarding-pm-hybrid-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -331,6 +332,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:project-hub-360-db": 8.5,
   "test:bi-home-db": 8,
   "test:crm-v1-phase4": 8,
+  "test:crm-vendor-offboarding-pm-hybrid-db": 8,
   "test:worker-attendance-dot2": 8,
   "test:worker-identity-phase2": 7.7,
   "test:worker-temporary-loan": 7.5,

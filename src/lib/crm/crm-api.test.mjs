@@ -446,7 +446,7 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
       "crm_list_reconcile_queue_v1",
       "crm_resolve_reconcile_conversion_v1",
       "crm_get_policy_and_presets_v1",
-      "crm_update_policy_settings_v1",
+      "crm_update_policy_settings_v2",
       "crm_upsert_filter_preset_v1",
       "crm_delete_filter_preset_v1",
       "crm_list_campaigns_v1",
@@ -677,7 +677,7 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
         error: null,
       };
     }
-    if (fn === "crm_update_policy_settings_v1") {
+    if (fn === "crm_update_policy_settings_v2") {
       return { data: { policy: { policy_key: "DEFAULT", version: 2 } }, error: null };
     }
     throw new Error(`unexpected rpc ${fn}`);
@@ -777,14 +777,71 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
     dependencies,
   );
   assert.equal(patchRes.status, 200);
-  const policyCall = calls.find((c) => c.fn === "crm_update_policy_settings_v1");
+  const policyCall = calls.find((c) => c.fn === "crm_update_policy_settings_v2");
   assert.ok(policyCall);
-  assert.equal(Object.keys(policyCall.args).length, 18);
+  assert.equal(Object.keys(policyCall.args).length, 21);
   assert.equal(policyCall.args.p_auto_assign_offboarding_to_recruiter, true);
   assert.equal(policyCall.args.p_recruiter_offboarding_priority_days, 10);
   assert.equal(policyCall.args.p_auto_assign_web_lead_to_pm, false);
   assert.equal(policyCall.args.p_web_lead_pm_priority_days, 5);
   assert.equal(policyCall.args.p_auto_weighted_dispatch_enabled, true);
+  assert.equal(policyCall.args.p_auto_assign_vendor_offboarding_to_pm, null);
+  assert.equal(policyCall.args.p_vendor_offboarding_pm_priority_days, null);
+  assert.equal(policyCall.args.p_vendor_offboarding_pm_daily_cap, null);
+
+  // PATCH /api/crm/policy with explicit X3 Vendor PM fields forwards them to crm_update_policy_settings_v2
+  const patchX3Res = await handlePatchCrmPolicy(
+    makeRequest("/api/crm/policy", {
+      method: "PATCH",
+      body: {
+        expected_version: 2,
+        lead_protection_window_days: 30,
+        appointment_protection_grace_days: 7,
+        handoff_auto_match_days: 7,
+        unworked_reclaim_hours: 24,
+        default_offboarding_cooldown_days: 14,
+        recare_cooldown_after_closed_cycle_days: 30,
+        excluded_leave_reason_keywords: ["sa thải"],
+        allow_agent_self_claim_queue: false,
+        auto_assign_vendor_offboarding_to_pm: false,
+        vendor_offboarding_pm_priority_days: 12,
+        vendor_offboarding_pm_daily_cap: 25,
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(patchX3Res.status, 200);
+  const policyCallX3 = calls[calls.length - 1];
+  assert.equal(policyCallX3.fn, "crm_update_policy_settings_v2");
+  assert.equal(policyCallX3.args.p_auto_assign_vendor_offboarding_to_pm, false);
+  assert.equal(policyCallX3.args.p_vendor_offboarding_pm_priority_days, 12);
+  assert.equal(policyCallX3.args.p_vendor_offboarding_pm_daily_cap, 25);
+
+  // POST /api/crm/leads/assign with ASSIGN_TO_LAST_PROJECT_PM forwards filter-aware args to crm_assign_or_claim_cycles_v3
+  const assignPmRes = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: {
+        action: "ASSIGN_TO_LAST_PROJECT_PM",
+        pool_bucket: "VENDOR_OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "PRJ-01",
+        claim_count: 30,
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(assignPmRes.status, 200);
+  const assignPmCall = calls[calls.length - 1];
+  assert.equal(assignPmCall.fn, "crm_assign_or_claim_cycles_v3");
+  assert.equal(assignPmCall.args.p_action, "ASSIGN_TO_LAST_PROJECT_PM");
+  assert.equal(assignPmCall.args.p_pool_bucket, "VENDOR_OFFBOARDING");
+  assert.equal(assignPmCall.args.p_offboarding_origin_kind, "VENDOR");
+  assert.equal(assignPmCall.args.p_project_id, "PRJ-01");
+  assert.equal(assignPmCall.args.p_claim_count, 30);
+  assert.equal(assignPmCall.args.p_only_with_phone, true);
 });
 
 test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repository intact", async () => {

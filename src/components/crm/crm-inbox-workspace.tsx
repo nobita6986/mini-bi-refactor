@@ -394,7 +394,9 @@ export function formatPriorityCountdownBadge(
       ? "Ưu tiên Người tuyển gốc"
       : cycle.assignment_origin === "PRIORITY_WEB_PROJECT_PM"
         ? "Ưu tiên QLDA dự án"
-        : "Ưu tiên xử lý";
+        : cycle.assignment_origin === "PRIORITY_OFFBOARDING_VENDOR_PM"
+          ? "Ưu tiên QLDA dự án gần nhất (NLĐ Vendor nghỉ)"
+          : "Ưu tiên xử lý";
 
   const diffMs = dueMs - nowMs;
   if (diffMs <= 0) {
@@ -442,6 +444,9 @@ export function formatReclaimReasonLabel(
   }
   if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") {
     return "Hết hạn ưu tiên QLDA dự án (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_VENDOR_PM") {
+    return "Hết hạn ưu tiên QLDA dự án gần nhất (NLĐ Vendor nghỉ · tự động thu hồi về Kho chung)";
   }
   if (trimmed.startsWith("PRIORITY_WINDOW_EXPIRED")) {
     return "Hết hạn cửa sổ ưu tiên (tự động thu hồi về Kho chung)";

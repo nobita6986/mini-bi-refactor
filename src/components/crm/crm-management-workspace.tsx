@@ -56,6 +56,7 @@ import {
   CRM_STAGES,
   CRM_STOP_CARE_REASON_CODES,
   CRM_STOP_CARE_REASON_LABELS,
+  formatCrmAssignmentOriginLabel,
   formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmAnalyticsSummary,
@@ -238,6 +239,37 @@ export function buildCommonPoolAutoDispatchBody(options: {
   };
 }
 
+export function buildCommonPoolAssignLastProjectPmBody(options: {
+  filters: CommonPoolFilterState;
+  claimCount: number;
+  selectedCycleIds: readonly string[];
+  idempotencyKey: string;
+}): Record<string, unknown> {
+  const disableOffboarding = isOffboardingSubfilterDisabled(
+    options.filters.source_channel,
+  );
+  const minOffParsed = disableOffboarding
+    ? null
+    : parseMinOffDaysInput(options.filters.min_off_days);
+  return {
+    action: "ASSIGN_TO_LAST_PROJECT_PM",
+    care_cycle_ids:
+      options.selectedCycleIds.length > 0 ? [...options.selectedCycleIds] : null,
+    claim_count: options.claimCount,
+    pool_bucket: "ALL",
+    source_channel: options.filters.source_channel || null,
+    offboarding_origin_kind: disableOffboarding
+      ? null
+      : options.filters.offboarding_origin_kind || null,
+    project_id: options.filters.project_id || null,
+    industrial_park_id: options.filters.industrial_park_id || null,
+    min_off_days: typeof minOffParsed === "number" ? minOffParsed : null,
+    only_with_phone: options.filters.only_with_phone,
+    search: options.filters.search.trim() || null,
+    idempotency_key: options.idempotencyKey,
+  };
+}
+
 export function buildMoveToStopCareBody(options: {
   careCycleIds: readonly string[];
   reasonCode: CrmStopCareReasonCode | "" | null;
@@ -260,6 +292,9 @@ export type CrmPhase4PolicyFields = {
   auto_assign_web_lead_to_pm: boolean;
   web_lead_pm_priority_days: number;
   auto_weighted_dispatch_enabled: boolean;
+  auto_assign_vendor_offboarding_to_pm: boolean;
+  vendor_offboarding_pm_priority_days: number;
+  vendor_offboarding_pm_daily_cap: number;
 };
 
 export type CrmDispatchWeightItem = {
@@ -474,6 +509,7 @@ type AssignMutationPayload = {
   skipped_cycle_ids: string[];
   dispatched_count?: number;
   skipped_count?: number;
+  skipped_no_pm_count?: number;
 };
 
 const SOURCE_CHANNEL_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
@@ -1216,6 +1252,79 @@ export function CrmManagementWorkspace({
     }
   };
 
+  const handleAssignToLastProjectPm = async () => {
+    if (poolView !== "COMMON_POOL") return;
+    const parsedCount = Number(autoDispatchCount.trim());
+    if (
+      selectedCycleIds.length === 0 &&
+      (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 200)
+    ) {
+      notify.warning({
+        title: "Số lượng giao theo lô phải là số nguyên từ 1 đến 200.",
+      });
+      return;
+    }
+    const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+    if (selectedCycleIds.length === 0 && parsedMinOff === "invalid") {
+      notify.warning({
+        title: "Số ngày nghỉ tối thiểu phải là số nguyên từ 0 đến 365.",
+      });
+      return;
+    }
+    setAssignBusy(true);
+    const key = newIdempotencyKey("assign_last_pm");
+    const body = buildCommonPoolAssignLastProjectPmBody({
+      filters: {
+        source_channel: poolSourceChannel,
+        offboarding_origin_kind: poolOriginKind,
+        project_id: poolProjectId,
+        industrial_park_id: poolParkId,
+        min_off_days: poolMinOffDays,
+        only_with_phone: poolOnlyWithPhone,
+        search: queueAppliedSearch,
+      },
+      claimCount: Number.isInteger(parsedCount) && parsedCount >= 1 && parsedCount <= 200 ? parsedCount : 20,
+      selectedCycleIds,
+      idempotencyKey: key,
+    });
+    const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
+      method: "POST",
+      idempotencyKey: key,
+      body,
+    });
+    setAssignBusy(false);
+    if (!res.ok) {
+      notify.error({ title: res.message });
+      return;
+    }
+    const dispatchedCount = res.data.dispatched_count ?? res.data.affected_count;
+    const skippedNoPmCount = res.data.skipped_no_pm_count ?? 0;
+    const skippedCount = res.data.skipped_count ?? res.data.skipped_cycle_ids.length;
+    const otherSkipped = Math.max(0, skippedCount - skippedNoPmCount);
+    const skipParts: string[] = [];
+    if (skippedNoPmCount > 0) {
+      skipParts.push(`${skippedNoPmCount} hồ sơ bỏ qua do dự án chưa có QLDA hợp lệ`);
+    }
+    if (otherSkipped > 0) {
+      skipParts.push(`${otherSkipped} hồ sơ bỏ qua do trạng thái không còn phù hợp`);
+    }
+    if (dispatchedCount > 0) {
+      notify.success({
+        title: `Đã giao ${dispatchedCount} Lead về QLDA dự án gần nhất`,
+        description: skipParts.length > 0 ? `${skipParts.join("; ")}.` : undefined,
+      });
+      await loadQueue();
+    } else {
+      notify.info({
+        title: "Chưa giao được hồ sơ nào về QLDA dự án gần nhất",
+        description:
+          skipParts.length > 0
+            ? `${skipParts.join("; ")}.`
+            : "Kho Lead chung hiện không có hồ sơ phù hợp bộ lọc để giao.",
+      });
+    }
+  };
+
   const handleMoveToStopCare = async (
     targetIds: readonly string[],
     options?: {
@@ -1779,6 +1888,14 @@ export function CrmManagementWorkspace({
       auto_assign_web_lead_to_pm: p4?.auto_assign_web_lead_to_pm ?? true,
       web_lead_pm_priority_days: String(p4?.web_lead_pm_priority_days ?? 3),
       auto_weighted_dispatch_enabled: p4?.auto_weighted_dispatch_enabled ?? false,
+      auto_assign_vendor_offboarding_to_pm:
+        p4?.auto_assign_vendor_offboarding_to_pm ?? true,
+      vendor_offboarding_pm_priority_days: String(
+        p4?.vendor_offboarding_pm_priority_days ?? 7,
+      ),
+      vendor_offboarding_pm_daily_cap: String(
+        p4?.vendor_offboarding_pm_daily_cap ?? 15,
+      ),
       reason: "",
     };
   });
@@ -1829,6 +1946,14 @@ export function CrmManagementWorkspace({
       auto_assign_web_lead_to_pm: p4.auto_assign_web_lead_to_pm ?? true,
       web_lead_pm_priority_days: String(p4.web_lead_pm_priority_days ?? 3),
       auto_weighted_dispatch_enabled: p4.auto_weighted_dispatch_enabled ?? false,
+      auto_assign_vendor_offboarding_to_pm:
+        p4.auto_assign_vendor_offboarding_to_pm ?? true,
+      vendor_offboarding_pm_priority_days: String(
+        p4.vendor_offboarding_pm_priority_days ?? 7,
+      ),
+      vendor_offboarding_pm_daily_cap: String(
+        p4.vendor_offboarding_pm_daily_cap ?? 15,
+      ),
       reason: "",
     });
   }, []);
@@ -2073,6 +2198,8 @@ export function CrmManagementWorkspace({
     if (!policySettings || !canAdminPolicy) return;
     const x1Days = Number(policyForm.recruiter_offboarding_priority_days);
     const x2Days = Number(policyForm.web_lead_pm_priority_days);
+    const x3Days = Number(policyForm.vendor_offboarding_pm_priority_days);
+    const x3DailyCap = Number(policyForm.vendor_offboarding_pm_daily_cap);
     if (!Number.isInteger(x1Days) || x1Days < 1 || x1Days > 90) {
       notify.warning({
         title: "Số ngày ưu tiên Người tuyển gốc (X1) phải là số nguyên từ 1 đến 90.",
@@ -2082,6 +2209,20 @@ export function CrmManagementWorkspace({
     if (!Number.isInteger(x2Days) || x2Days < 1 || x2Days > 90) {
       notify.warning({
         title: "Số ngày ưu tiên QLDA dự án (X2) phải là số nguyên từ 1 đến 90.",
+      });
+      return;
+    }
+    if (!Number.isInteger(x3Days) || x3Days < 1 || x3Days > 90) {
+      notify.warning({
+        title:
+          "Số ngày ưu tiên QLDA dự án gần nhất cho NLĐ Vendor nghỉ (X3) phải là số nguyên từ 1 đến 90.",
+      });
+      return;
+    }
+    if (!Number.isInteger(x3DailyCap) || x3DailyCap < 1 || x3DailyCap > 200) {
+      notify.warning({
+        title:
+          "Trần tự động giao NLĐ Vendor nghỉ mỗi QLDA/ngày phải là số nguyên từ 1 đến 200.",
       });
       return;
     }
@@ -2111,6 +2252,10 @@ export function CrmManagementWorkspace({
         auto_assign_web_lead_to_pm: policyForm.auto_assign_web_lead_to_pm,
         web_lead_pm_priority_days: x2Days,
         auto_weighted_dispatch_enabled: policyForm.auto_weighted_dispatch_enabled,
+        auto_assign_vendor_offboarding_to_pm:
+          policyForm.auto_assign_vendor_offboarding_to_pm,
+        vendor_offboarding_pm_priority_days: x3Days,
+        vendor_offboarding_pm_daily_cap: x3DailyCap,
         reason: policyForm.reason.trim() || null,
       },
     });
@@ -2756,6 +2901,20 @@ export function CrmManagementWorkspace({
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
                         Chia tự động theo Trọng số
                       </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        loading={assignBusy}
+                        disabled={assignBusy}
+                        data-testid="crm-assign-last-project-pm-btn"
+                        onClick={() => void handleAssignToLastProjectPm()}
+                      >
+                        <UserCheck className="h-4 w-4" aria-hidden="true" />
+                        {selectedCycleIds.length > 0
+                          ? `Giao về QLDA dự án gần nhất (${selectedCycleIds.length})`
+                          : "Giao về QLDA dự án gần nhất"}
+                      </Button>
                     </div>
                   ) : null}
                   {poolView === "ASSIGNED" ? (
@@ -3372,9 +3531,24 @@ export function CrmManagementWorkspace({
                               >
                                 <div className="flex flex-col gap-1 text-xs">
                                   {item.assigned_display_name ? (
-                                    <span className="font-medium">
-                                      {item.assigned_display_name}
-                                    </span>
+                                    <>
+                                      <span className="font-medium">
+                                        {item.assigned_display_name}
+                                      </span>
+                                      {item.assignment_origin ===
+                                      "PRIORITY_OFFBOARDING_VENDOR_PM" ? (
+                                        <div>
+                                          <StatusBadge
+                                            tone="info"
+                                            dataTestId="crm-queue-vendor-pm-origin-badge"
+                                          >
+                                            {formatCrmAssignmentOriginLabel(
+                                              item.assignment_origin,
+                                            )}
+                                          </StatusBadge>
+                                        </div>
+                                      ) : null}
+                                    </>
                                   ) : (
                                     <StatusBadge tone="warning">
                                       Kho Lead chung
@@ -3503,6 +3677,18 @@ export function CrmManagementWorkspace({
                         onClick={() => void handleAssignOrReassign()}
                       >
                         Giao nhân viên
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        data-testid="crm-pool-bulk-assign-last-project-pm-btn"
+                        disabled={assignBusy}
+                        loading={assignBusy}
+                        onClick={() => void handleAssignToLastProjectPm()}
+                      >
+                        <UserCheck className="h-4 w-4" aria-hidden="true" />
+                        Giao về QLDA dự án gần nhất
                       </Button>
                     </div>
 
@@ -4873,6 +5059,75 @@ export function CrmManagementWorkspace({
                             setPolicyForm((prev) => ({
                               ...prev,
                               web_lead_pm_priority_days: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.policyPriorityRowTriple}>
+                      <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer sm:col-span-2 lg:col-span-1">
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            id="pol-auto-vendor-pm"
+                            type="checkbox"
+                            disabled={!canAdminPolicy}
+                            data-testid="crm-policy-auto-vendor-pm"
+                            className={styles.checkboxTouch}
+                            checked={policyForm.auto_assign_vendor_offboarding_to_pm}
+                            onChange={(e) =>
+                              setPolicyForm((prev) => ({
+                                ...prev,
+                                auto_assign_vendor_offboarding_to_pm: e.target.checked,
+                              }))
+                            }
+                          />
+                          <span>
+                            Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất
+                          </span>
+                        </span>
+                        <span className="pl-7 text-[11px] font-normal text-muted">
+                          Chỉ tự động giao hồ sơ có SĐT hợp lệ; hồ sơ không SĐT hoặc vượt trần giữ ở Kho Lead.
+                        </span>
+                      </label>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-x3-days" className={styles.fieldLabel}>
+                          Số ngày ưu tiên X3 (1–90 ngày)
+                        </label>
+                        <input
+                          id="pol-x3-days"
+                          type="number"
+                          min={1}
+                          max={90}
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-x3-days"
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.vendor_offboarding_pm_priority_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              vendor_offboarding_pm_priority_days: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-x3-daily-cap" className={styles.fieldLabel}>
+                          Trần tự động / QLDA / ngày (1–200)
+                        </label>
+                        <input
+                          id="pol-x3-daily-cap"
+                          type="number"
+                          min={1}
+                          max={200}
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-x3-daily-cap"
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.vendor_offboarding_pm_daily_cap}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              vendor_offboarding_pm_daily_cap: e.target.value,
                             }))
                           }
                         />

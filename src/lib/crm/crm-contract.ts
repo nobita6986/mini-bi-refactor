@@ -230,11 +230,33 @@ export const CRM_ASSIGNMENT_ORIGINS = [
   "SELF_CLAIM",
   "PRIORITY_OFFBOARDING_RECRUITER",
   "PRIORITY_WEB_PROJECT_PM",
+  "PRIORITY_OFFBOARDING_VENDOR_PM",
   "WEIGHTED_AUTO_DISPATCH",
   "MANUAL_CREATE",
   "INBOX_ASSIGN",
 ] as const;
 export type CrmAssignmentOrigin = (typeof CRM_ASSIGNMENT_ORIGINS)[number];
+
+export const CRM_ASSIGNMENT_ORIGIN_LABELS: Readonly<Record<CrmAssignmentOrigin, string>> = {
+  MANUAL_ASSIGN: "Quản lý giao thủ công",
+  SELF_CLAIM: "Tự nhận từ Kho Lead",
+  PRIORITY_OFFBOARDING_RECRUITER: "Ưu tiên Người tuyển gốc",
+  PRIORITY_WEB_PROJECT_PM: "Ưu tiên QLDA dự án (Web)",
+  PRIORITY_OFFBOARDING_VENDOR_PM: "Ưu tiên QLDA dự án gần nhất (NLĐ Vendor nghỉ)",
+  WEIGHTED_AUTO_DISPATCH: "Chia tự động theo Trọng số",
+  MANUAL_CREATE: "Tạo thủ công",
+  INBOX_ASSIGN: "Phân công từ Hộp thư",
+};
+
+export function formatCrmAssignmentOriginLabel(
+  origin: string | null | undefined,
+): string | null {
+  if (!origin) return null;
+  if (Object.prototype.hasOwnProperty.call(CRM_ASSIGNMENT_ORIGIN_LABELS, origin)) {
+    return CRM_ASSIGNMENT_ORIGIN_LABELS[origin as CrmAssignmentOrigin];
+  }
+  return origin;
+}
 
 export const CRM_DISPATCH_WEIGHT_SOURCES = [
   "MANUAL_BOD",
@@ -250,6 +272,7 @@ export const CRM_ASSIGN_ACTIONS = [
   "RECLAIM_EXPIRED",
   "RELEASE_TO_QUEUE",
   "AUTO_DISPATCH_WEIGHTED",
+  "ASSIGN_TO_LAST_PROJECT_PM",
 ] as const;
 export type CrmAssignAction = (typeof CRM_ASSIGN_ACTIONS)[number];
 
@@ -1340,6 +1363,9 @@ export type CrmPolicySettings = {
   auto_assign_web_lead_to_pm: boolean;
   web_lead_pm_priority_days: number;
   auto_weighted_dispatch_enabled: boolean;
+  auto_assign_vendor_offboarding_to_pm: boolean;
+  vendor_offboarding_pm_priority_days: number;
+  vendor_offboarding_pm_daily_cap: number;
   version: number;
   updated_by_app_user_id: string | null;
   updated_at: string;
@@ -2231,14 +2257,15 @@ export function parseAssignOrClaimCyclesBody(
   if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
   const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
   if (!idem.ok) return idem;
-  const claimCount =
-    parsed.data.action === "AUTO_DISPATCH_WEIGHTED"
-      ? (parsed.data.claim_count ?? 20)
-      : (parsed.data.claim_count ?? 1);
-  const onlyWithPhone =
-    parsed.data.action === "AUTO_DISPATCH_WEIGHTED"
-      ? (parsed.data.only_with_phone ?? true)
-      : parsed.data.only_with_phone;
+  const isBatchDispatchAction =
+    parsed.data.action === "AUTO_DISPATCH_WEIGHTED" ||
+    parsed.data.action === "ASSIGN_TO_LAST_PROJECT_PM";
+  const claimCount = isBatchDispatchAction
+    ? (parsed.data.claim_count ?? 20)
+    : (parsed.data.claim_count ?? 1);
+  const onlyWithPhone = isBatchDispatchAction
+    ? (parsed.data.only_with_phone ?? true)
+    : parsed.data.only_with_phone;
   return {
     ok: true,
     data: {
@@ -2766,6 +2793,18 @@ export const updatePolicyBodySchema = z.strictObject({
   auto_assign_web_lead_to_pm: z.boolean().default(true),
   web_lead_pm_priority_days: z.number().int().min(1).max(90).default(3),
   auto_weighted_dispatch_enabled: z.boolean().default(false),
+  auto_assign_vendor_offboarding_to_pm: z
+    .union([z.boolean(), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  vendor_offboarding_pm_priority_days: z
+    .union([z.number().int().min(1).max(90), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  vendor_offboarding_pm_daily_cap: z
+    .union([z.number().int().min(1).max(200), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
   reason: optionalSingleLineText(500),
   idempotency_key: z.string().optional(),
 });

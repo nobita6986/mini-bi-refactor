@@ -31,6 +31,7 @@ import {
   CRM_ATTEMPT_OUTCOMES,
   CRM_MUTABLE_STAGES,
   CRM_STOP_CARE_REASON_LABELS,
+  formatCrmAssignmentOriginLabel,
   formatCrmAttemptOutcomeLabel,
   type AcknowledgeIntakeMismatchResult,
   type CrmAccess,
@@ -1247,6 +1248,17 @@ export function CrmLeadDrawer({
                         dataTestId="crm-priority-badge"
                       >
                         {priorityBadge.label}
+                      </StatusBadge>
+                    ) : detail.cycle.assignment_origin ===
+                      "PRIORITY_OFFBOARDING_VENDOR_PM" ? (
+                      <StatusBadge
+                        tone="info"
+                        dot
+                        dataTestId="crm-assignment-origin-badge"
+                      >
+                        {formatCrmAssignmentOriginLabel(
+                          detail.cycle.assignment_origin,
+                        )}
                       </StatusBadge>
                     ) : null}
                     {detail.cycle.reapplied_after_dnc ? (

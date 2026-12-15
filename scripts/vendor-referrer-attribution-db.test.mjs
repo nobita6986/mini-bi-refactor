@@ -91,6 +91,7 @@ import {
   PROJECT_HUB_360_MEDIA_RPC_SIGNATURES,
   SECURITY_AUDIT_HARDENING_RPC_SIGNATURES,
   CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES,
+  CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1790,6 +1791,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmPushNotificationsApplied
         ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.crmVendorOffboardingPmHybridApplied
+        ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

@@ -624,6 +624,25 @@
   }
 }
 
+.policyPriorityRowTriple {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+  align-items: end;
+}
+
+@media (min-width: 640px) {
+  .policyPriorityRowTriple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .policyPriorityRowTriple {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr) minmax(0, 0.75fr);
+  }
+}
+
 .weightNumberInput {
   width: 100%;
   max-width: 100%;

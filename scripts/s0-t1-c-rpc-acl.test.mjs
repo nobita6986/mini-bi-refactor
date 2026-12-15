@@ -253,6 +253,9 @@ import {
   CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES,
   CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES,
   CRM_PUSH_NOTIFICATIONS_INTERNAL_SIGNATURES,
+  CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
+  CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES,
+  CRM_VENDOR_OFFBOARDING_PM_HYBRID_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1390,6 +1393,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME)
           ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME)
+          ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1594,6 +1600,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME)
             ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME)
+            ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -4601,6 +4610,57 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }, "user_push_devices must enforce FORCE RLS with 0 policies and 0 table grants");
         }
 
+        if (names.includes(CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME)) {
+          for (const sig of CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of CRM_VENDOR_OFFBOARDING_PM_HYBRID_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))
+                       or 'search_path=pg_catalog' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.secdef, true, `${internalSig} is SECURITY DEFINER`);
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+            assert.equal(internalRow.search_path_ok, true, `${internalSig} locks search_path`);
+          }
+        }
+
         if (names.includes(BOT_REPORTING_EXECUTIVE_SUITE_MIGRATION_NAME)) {
           const { rows: [botExecRow] } = await client.query(
             `select p.prosecdef as secdef,
@@ -5016,6 +5076,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmDisputeQldaAndResolverApplied = names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME);
           const crmOaFbAdsAttributionApplied = names.includes(CRM_OA_FB_ADS_ATTRIBUTION_MIGRATION_NAME);
           const crmPushNotificationsApplied = names.includes(CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME);
+          const crmVendorOffboardingPmHybridApplied = names.includes(
+            CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
+          );
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -5197,6 +5260,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
             ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
             ...(crmPushNotificationsApplied ? CRM_PUSH_NOTIFICATIONS_CRM_RPC_SIGNATURES : []),
+            ...(crmVendorOffboardingPmHybridApplied
+              ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
+              : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -5225,7 +5291,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmPushNotificationsApplied) {
+          if (crmVendorOffboardingPmHybridApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              64,
+              "CRM Vendor Offboarding PM Hybrid Dispatch must have exact 64 public crm_* RPCs",
+            );
+            for (const sig of CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Vendor Offboarding PM Hybrid RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmPushNotificationsApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               63,
@@ -5704,6 +5782,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse push notifications RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME)) {
+                for (const sig of CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse vendor offboarding PM hybrid RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(
