@@ -657,6 +657,15 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(html, /Chia tự động theo Trọng số/);
     assert.match(html, /data-testid="crm-assign-last-project-pm-btn"/);
     assert.match(html, /Giao về QLDA dự án gần nhất/);
+    const assignLastPmBtnEmpty = html.match(
+      /<button[^>]*data-testid="crm-assign-last-project-pm-btn"[^>]*>/,
+    );
+    assert.ok(assignLastPmBtnEmpty, "Expected Giao về QLDA dự án gần nhất button");
+    assert.match(
+      assignLastPmBtnEmpty[0],
+      /\bdisabled\b/,
+      "Header Giao về QLDA dự án gần nhất button must be disabled when queue total_count === 0",
+    );
     const countInput = html.match(
       /<input[^>]*data-testid="crm-auto-dispatch-count-input"[^>]*>/,
     );

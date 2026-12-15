@@ -208,12 +208,18 @@ export function parseMinOffDaysInput(raw: string): number | null | "invalid" {
   return parsed;
 }
 
-export function buildCommonPoolAutoDispatchBody(options: {
+type CommonPoolBatchDispatchOptions = {
   filters: CommonPoolFilterState;
   claimCount: number;
   selectedCycleIds: readonly string[];
   idempotencyKey: string;
-}): Record<string, unknown> {
+};
+
+function buildCommonPoolBatchDispatchBody(
+  options: CommonPoolBatchDispatchOptions & {
+    action: "AUTO_DISPATCH_WEIGHTED" | "ASSIGN_TO_LAST_PROJECT_PM";
+  },
+): Record<string, unknown> {
   const disableOffboarding = isOffboardingSubfilterDisabled(
     options.filters.source_channel,
   );
@@ -221,7 +227,7 @@ export function buildCommonPoolAutoDispatchBody(options: {
     ? null
     : parseMinOffDaysInput(options.filters.min_off_days);
   return {
-    action: "AUTO_DISPATCH_WEIGHTED",
+    action: options.action,
     care_cycle_ids:
       options.selectedCycleIds.length > 0 ? [...options.selectedCycleIds] : null,
     claim_count: options.claimCount,
@@ -239,35 +245,22 @@ export function buildCommonPoolAutoDispatchBody(options: {
   };
 }
 
-export function buildCommonPoolAssignLastProjectPmBody(options: {
-  filters: CommonPoolFilterState;
-  claimCount: number;
-  selectedCycleIds: readonly string[];
-  idempotencyKey: string;
-}): Record<string, unknown> {
-  const disableOffboarding = isOffboardingSubfilterDisabled(
-    options.filters.source_channel,
-  );
-  const minOffParsed = disableOffboarding
-    ? null
-    : parseMinOffDaysInput(options.filters.min_off_days);
-  return {
+export function buildCommonPoolAutoDispatchBody(
+  options: CommonPoolBatchDispatchOptions,
+): Record<string, unknown> {
+  return buildCommonPoolBatchDispatchBody({
+    action: "AUTO_DISPATCH_WEIGHTED",
+    ...options,
+  });
+}
+
+export function buildCommonPoolAssignLastProjectPmBody(
+  options: CommonPoolBatchDispatchOptions,
+): Record<string, unknown> {
+  return buildCommonPoolBatchDispatchBody({
     action: "ASSIGN_TO_LAST_PROJECT_PM",
-    care_cycle_ids:
-      options.selectedCycleIds.length > 0 ? [...options.selectedCycleIds] : null,
-    claim_count: options.claimCount,
-    pool_bucket: "ALL",
-    source_channel: options.filters.source_channel || null,
-    offboarding_origin_kind: disableOffboarding
-      ? null
-      : options.filters.offboarding_origin_kind || null,
-    project_id: options.filters.project_id || null,
-    industrial_park_id: options.filters.industrial_park_id || null,
-    min_off_days: typeof minOffParsed === "number" ? minOffParsed : null,
-    only_with_phone: options.filters.only_with_phone,
-    search: options.filters.search.trim() || null,
-    idempotency_key: options.idempotencyKey,
-  };
+    ...options,
+  });
 }
 
 export function buildMoveToStopCareBody(options: {
@@ -2901,20 +2894,20 @@ export function CrmManagementWorkspace({
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
                         Chia tự động theo Trọng số
                       </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="md"
-                        loading={assignBusy}
-                        disabled={assignBusy}
-                        data-testid="crm-assign-last-project-pm-btn"
-                        onClick={() => void handleAssignToLastProjectPm()}
-                      >
-                        <UserCheck className="h-4 w-4" aria-hidden="true" />
-                        {selectedCycleIds.length > 0
-                          ? `Giao về QLDA dự án gần nhất (${selectedCycleIds.length})`
-                          : "Giao về QLDA dự án gần nhất"}
-                      </Button>
+                      {selectedCycleIds.length === 0 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="md"
+                          loading={assignBusy}
+                          disabled={assignBusy || queuePagination.total_count === 0}
+                          data-testid="crm-assign-last-project-pm-btn"
+                          onClick={() => void handleAssignToLastProjectPm()}
+                        >
+                          <UserCheck className="h-4 w-4" aria-hidden="true" />
+                          Giao về QLDA dự án gần nhất
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                   {poolView === "ASSIGNED" ? (
@@ -5066,7 +5059,7 @@ export function CrmManagementWorkspace({
                     </div>
 
                     <div className={styles.policyPriorityRowTriple}>
-                      <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer sm:col-span-2 lg:col-span-1">
+                      <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer sm:col-span-2">
                         <span className="flex items-center gap-2.5">
                           <input
                             id="pol-auto-vendor-pm"

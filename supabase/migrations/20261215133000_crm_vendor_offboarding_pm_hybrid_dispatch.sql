@@ -3,7 +3,7 @@
 --   - Flow A (Real-time automatic with brake): Vendor OFF with valid phone ->
 --     immediate priority assignment to active CRM-eligible PM of last project
 --     (PRIORITY_OFFBOARDING_VENDOR_PM, priority window X3 default 7d [1..90],
---      daily auto-assign cap default 15/PM/day [1..200] Asia/Bangkok).
+--      daily auto-assign cap default 15/PM/day [1..200] Asia/Ho_Chi_Minh).
 --     Missing phone / disabled toggle / 0 eligible PM / cap reached -> QUEUED.
 --   - Flow B (1-click manual on Kho Lead): crm_assign_or_claim_cycles_v3 action
 --     ASSIGN_TO_LAST_PROJECT_PM (manager-only, targeted IDs or filter-aware
@@ -77,8 +77,8 @@ declare
   v_auth_date date := public.direct_entry_authorization_date();
   v_now timestamptz := pg_catalog.clock_timestamp();
   v_cutoff_7d timestamptz := v_now - interval '7 days';
-  v_day_start timestamptz := (v_auth_date::timestamp at time zone 'Asia/Bangkok');
-  v_day_end timestamptz := ((v_auth_date + 1)::timestamp at time zone 'Asia/Bangkok');
+  v_day_start timestamptz := (v_auth_date::timestamp at time zone 'Asia/Ho_Chi_Minh');
+  v_day_end timestamptz := ((v_auth_date + 1)::timestamp at time zone 'Asia/Ho_Chi_Minh');
   v_batch jsonb := case
     when p_in_batch_counts is not null and pg_catalog.jsonb_typeof(p_in_batch_counts) = 'object'
       then p_in_batch_counts
@@ -152,12 +152,7 @@ begin
     return v_pm_ids[1];
   end if;
 
-  -- Multi-PM tiebreak: use weighted soft score among eligible PMs; fallback if all opted out of general pool
-  v_picked := public.crm__internal_pick_weighted_agent(null, v_pm_ids, v_batch);
-  if v_picked is not null then
-    return v_picked;
-  end if;
-
+  -- Multi-PM soft-load balance directly across eligible project PMs (consistent even if a PM opts out of general weighted pool)
   select pm.app_user_id
     into v_picked
     from (
@@ -233,6 +228,7 @@ declare
   v_has_recent_closed boolean := false;
   v_origin_kind text;
   v_partner_name text;
+  v_lock_pm_id uuid;
   v_priority_user_id uuid;
   v_weighted_user_id uuid;
   v_ingested jsonb;
@@ -686,10 +682,34 @@ begin
      and v_phone is not null
      and v_policy.auto_assign_vendor_offboarding_to_pm
      and v_rec.project_id is not null then
-    -- Serialize per-project daily-cap checks to prevent concurrent OFF events exceeding cap
-    perform pg_catalog.pg_advisory_xact_lock(
-      public.crm__internal_lock_key('vendor_off_pm_cap:' || v_rec.project_id)
-    );
+    -- Lock every eligible project PM in strict ascending UUID order to prevent cross-project daily-cap races & deadlocks
+    for v_lock_pm_id in
+      select distinct u.app_user_id
+        from public.direct_entry_project_manager_assignments a
+        join public.direct_entry_app_user_recruiter_links rl
+          on rl.recruiter_id = a.manager_recruiter_id
+         and rl.is_current = true
+         and rl.verified = true
+         and not rl.suspended_by_account_disable
+        join public.direct_entry_app_users u
+          on u.app_user_id = rl.app_user_id
+         and u.enabled = true
+       where a.project_id = v_rec.project_id
+         and a.is_current = true
+         and a.revoked_at is null
+         and public.salary_advance__internal_is_effective_project_manager(
+               u.app_user_id,
+               a.project_id,
+               v_auth_date
+             )
+         and public.crm__internal_user_can_operate_leads(u.app_user_id)
+       order by u.app_user_id asc
+    loop
+      perform pg_catalog.pg_advisory_xact_lock(
+        public.crm__internal_lock_key('vendor_off_pm_cap_user:' || v_lock_pm_id::text)
+      );
+    end loop;
+
     v_priority_user_id := public.crm__internal_resolve_vendor_offboarding_priority_pm(
       v_rec.project_id,
       v_policy.vendor_offboarding_pm_daily_cap,
@@ -917,6 +937,7 @@ declare
   v_plan_user_id uuid;
   v_plan_project_id text;
   v_plan_origin_kind text;
+  v_plan_origin text;
   v_reclaim_reason text;
   v_is_priority_expired boolean;
   v_hash text;
@@ -1277,7 +1298,13 @@ begin
       v_affected := array_append(v_affected, v_cycle.care_cycle_id);
 
       if v_policy.auto_weighted_dispatch_enabled
-         and v_cycle.offboarding_origin_kind is distinct from 'VENDOR' then
+         and v_cycle.offboarding_origin_kind is distinct from 'VENDOR'
+         and exists (
+           select 1
+             from public.crm_contact_phones cp
+            where cp.contact_id = v_cycle.contact_id
+              and cp.active = true
+         ) then
         v_picked_user_id := public.crm__internal_pick_weighted_agent(v_old_owner_id, null, '{}'::jsonb);
         if v_picked_user_id is not null and v_picked_user_id is distinct from v_old_owner_id then
           update public.crm_care_cycles c
@@ -1530,6 +1557,15 @@ begin
              or (v_pool_bucket = 'VENDOR_OFFBOARDING' and c.offboarding_origin_kind = 'VENDOR')
              or (v_pool_bucket = 'GENERAL' and c.offboarding_origin_kind is distinct from 'VENDOR')
            )
+           and (
+             not v_only_with_phone
+             or exists (
+               select 1
+                 from public.crm_contact_phones cp
+                where cp.contact_id = c.contact_id
+                  and cp.active = true
+             )
+           )
          order by c.care_cycle_id asc
          for update skip locked
       loop
@@ -1652,7 +1688,7 @@ begin
                   c.latest_source_at asc nulls last,
                   c.created_at asc,
                   c.care_cycle_id asc
-         limit v_dispatch_limit
+         limit greatest(v_dispatch_limit * 10, 500)
          for update of c skip locked
       loop
         v_proj_id := coalesce(v_cycle.offboarding_last_project_id, v_cycle.target_project_id);
@@ -1671,6 +1707,7 @@ begin
           v_plan_user_ids := array_append(v_plan_user_ids, v_picked_user_id);
           v_plan_project_ids := array_append(v_plan_project_ids, v_proj_id);
           v_plan_origin_kinds := array_append(v_plan_origin_kinds, v_cycle.offboarding_origin_kind);
+          exit when coalesce(pg_catalog.array_length(v_plan_cycle_ids, 1), 0) >= v_dispatch_limit;
         end if;
       end loop;
     end if;
@@ -1680,13 +1717,17 @@ begin
       v_plan_user_id := v_plan_user_ids[v_idx];
       v_plan_project_id := v_plan_project_ids[v_idx];
       v_plan_origin_kind := v_plan_origin_kinds[v_idx];
+      v_plan_origin := case
+        when v_plan_origin_kind = 'VENDOR' then 'PRIORITY_OFFBOARDING_VENDOR_PM'
+        else 'PRIORITY_WEB_PROJECT_PM'
+      end;
 
       update public.crm_care_cycles c
          set queue_state = 'ASSIGNED',
              assigned_app_user_id = v_plan_user_id,
              assigned_person_id = public.crm__internal_resolve_active_person_id(v_plan_user_id),
              assigned_at = v_now,
-             assignment_origin = 'PRIORITY_OFFBOARDING_VENDOR_PM',
+             assignment_origin = v_plan_origin,
              priority_reclaim_due_at = v_reclaim_due_at,
              version = c.version + 1
        where c.care_cycle_id = v_plan_cycle_id;
@@ -1704,7 +1745,7 @@ begin
         pg_catalog.jsonb_build_object(
           'project_id', v_plan_project_id,
           'priority_days', v_policy.vendor_offboarding_pm_priority_days,
-          'assignment_origin', 'PRIORITY_OFFBOARDING_VENDOR_PM',
+          'assignment_origin', v_plan_origin,
           'offboarding_origin_kind', v_plan_origin_kind
         ),
         v_now
@@ -1717,6 +1758,7 @@ begin
           'care_cycle_id', v_plan_cycle_id,
           'project_id', v_plan_project_id,
           'assigned_app_user_id', v_plan_user_id,
+          'assignment_origin', v_plan_origin,
           'priority_reclaim_due_at', public.crm__internal_iso_utc(v_reclaim_due_at)
         )
       );
@@ -1817,7 +1859,13 @@ begin
 
       if v_is_priority_expired
          and v_policy.auto_weighted_dispatch_enabled
-         and v_cycle.offboarding_origin_kind is distinct from 'VENDOR' then
+         and v_cycle.offboarding_origin_kind is distinct from 'VENDOR'
+         and exists (
+           select 1
+             from public.crm_contact_phones cp
+            where cp.contact_id = v_cycle.contact_id
+              and cp.active = true
+         ) then
         v_picked_user_id := public.crm__internal_pick_weighted_agent(v_old_owner_id, null, '{}'::jsonb);
         if v_picked_user_id is not null and v_picked_user_id is distinct from v_old_owner_id then
           update public.crm_care_cycles c
@@ -1886,6 +1934,152 @@ revoke all on function public.crm_assign_or_claim_cycles_v3(
 grant execute on function public.crm_assign_or_claim_cycles_v3(
   uuid, uuid, text, uuid[], uuid, integer, text, text, text, text, text, text, uuid, integer, boolean, text
 ) to service_role;
+
+-- Update crm_reclaim_expired_priority_cycles_internal_v1 (same 1-arg signature, 0 overloads; baseline 20261211010000)
+-- Guard post-reclaim WEIGHTED_AUTO_DISPATCH so phone-less leads NEVER auto-dispatch after priority expiry
+create or replace function public.crm_reclaim_expired_priority_cycles_internal_v1(
+  p_limit integer default 200
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_policy public.crm_policy_settings%rowtype;
+  v_cycle public.crm_care_cycles%rowtype;
+  v_prev_owner_id uuid;
+  v_reason text;
+  v_picked_user_id uuid;
+  v_reclaimed_ids uuid[] := array[]::uuid[];
+  v_dispatched jsonb := '[]'::jsonb;
+begin
+  if p_limit is null or p_limit not between 1 and 1000 then
+    raise exception 'CRM_VALIDATION_ERROR' using errcode = 'PT400';
+  end if;
+
+  select p.* into v_policy from public.crm_policy_settings p where p.policy_key = 'DEFAULT';
+
+  for v_cycle in
+    select c.*
+      from public.crm_care_cycles c
+     where c.queue_state = 'ASSIGNED'
+       and not c.archived_to_stop_care
+       and c.priority_reclaim_due_at is not null
+       and c.priority_reclaim_due_at <= v_now
+       and c.stage <> 'CONVERTED'
+       and not exists (
+         select 1
+           from public.crm_conversions cv
+          where cv.care_cycle_id = c.care_cycle_id
+            and cv.status in ('CONFIRMED', 'WAITING_ENTRY')
+       )
+     order by c.priority_reclaim_due_at asc, c.care_cycle_id asc
+     limit p_limit
+     for update skip locked
+  loop
+    v_prev_owner_id := v_cycle.assigned_app_user_id;
+    v_reason := pg_catalog.left(
+      'PRIORITY_WINDOW_EXPIRED:' || coalesce(v_cycle.assignment_origin, 'PRIORITY'),
+      500
+    );
+
+    update public.crm_care_cycles c
+       set queue_state = 'QUEUED',
+           previous_assigned_app_user_id = v_prev_owner_id,
+           assigned_app_user_id = null,
+           assigned_person_id = null,
+           assigned_at = null,
+           assignment_origin = null,
+           priority_reclaim_due_at = null,
+           stop_care_proposed_at = null,
+           stop_care_proposed_by_app_user_id = null,
+           stop_care_proposed_reason_code = null,
+           stop_care_proposed_note = null,
+           last_reclaim_reason = v_reason,
+           reclaimed_to_pool_count = c.reclaimed_to_pool_count + 1,
+           version = c.version + 1
+     where c.care_cycle_id = v_cycle.care_cycle_id;
+
+    insert into public.crm_assignment_events (
+      care_cycle_id, event_kind, from_app_user_id, to_app_user_id,
+      actor_app_user_id, reason, metadata, created_at
+    ) values (
+      v_cycle.care_cycle_id,
+      'RECLAIM_PRIORITY_EXPIRED',
+      v_prev_owner_id,
+      null,
+      null,
+      v_reason,
+      pg_catalog.jsonb_build_object(
+        'previous_assignment_origin', v_cycle.assignment_origin,
+        'priority_reclaim_due_at', public.crm__internal_iso_utc(v_cycle.priority_reclaim_due_at)
+      ),
+      v_now
+    );
+
+    v_reclaimed_ids := array_append(v_reclaimed_ids, v_cycle.care_cycle_id);
+
+    if v_policy.auto_weighted_dispatch_enabled
+       and v_cycle.offboarding_origin_kind is distinct from 'VENDOR'
+       and exists (
+         select 1
+           from public.crm_contact_phones cp
+          where cp.contact_id = v_cycle.contact_id
+            and cp.active = true
+       ) then
+      v_picked_user_id := public.crm__internal_pick_weighted_agent(v_prev_owner_id, null, '{}'::jsonb);
+      if v_picked_user_id is not null and v_picked_user_id is distinct from v_prev_owner_id then
+        update public.crm_care_cycles c
+           set queue_state = 'ASSIGNED',
+               assigned_app_user_id = v_picked_user_id,
+               assigned_person_id = public.crm__internal_resolve_active_person_id(v_picked_user_id),
+               assigned_at = v_now,
+               assignment_origin = 'WEIGHTED_AUTO_DISPATCH',
+               priority_reclaim_due_at = null,
+               version = c.version + 1
+         where c.care_cycle_id = v_cycle.care_cycle_id;
+
+        insert into public.crm_assignment_events (
+          care_cycle_id, event_kind, from_app_user_id, to_app_user_id,
+          actor_app_user_id, reason, metadata, created_at
+        ) values (
+          v_cycle.care_cycle_id,
+          'WEIGHTED_AUTO_ASSIGN',
+          null,
+          v_picked_user_id,
+          null,
+          'POST_PRIORITY_RECLAIM_WEIGHTED_DISPATCH',
+          pg_catalog.jsonb_build_object('excluded_previous_app_user_id', v_prev_owner_id),
+          v_now
+        );
+
+        v_dispatched := v_dispatched || pg_catalog.jsonb_build_array(
+          pg_catalog.jsonb_build_object(
+            'care_cycle_id', v_cycle.care_cycle_id,
+            'from_app_user_id', v_prev_owner_id,
+            'assigned_app_user_id', v_picked_user_id
+          )
+        );
+      end if;
+    end if;
+  end loop;
+
+  return pg_catalog.jsonb_build_object(
+    'reclaimed_count', coalesce(pg_catalog.array_length(v_reclaimed_ids, 1), 0),
+    'dispatched_count', pg_catalog.jsonb_array_length(v_dispatched),
+    'reclaimed_cycle_ids', pg_catalog.to_jsonb(v_reclaimed_ids),
+    'assignments', v_dispatched
+  );
+end;
+$function$;
+
+revoke all on function public.crm_reclaim_expired_priority_cycles_internal_v1(integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.crm_reclaim_expired_priority_cycles_internal_v1(integer)
+  to service_role;
 
 -- =============================================================================
 -- SECTION 5: Policy Read (v1) + Policy Update (NEW v2, preserving v1 untouched)
@@ -2203,7 +2397,8 @@ declare
   v_touched_public_rpcs text[] := array[
     'public.crm_get_policy_and_presets_v1(uuid, uuid)',
     'public.crm_update_policy_settings_v2(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text, boolean, integer, boolean, integer, boolean, boolean, integer, integer)',
-    'public.crm_assign_or_claim_cycles_v3(uuid, uuid, text, uuid[], uuid, integer, text, text, text, text, text, text, uuid, integer, boolean, text)'
+    'public.crm_assign_or_claim_cycles_v3(uuid, uuid, text, uuid[], uuid, integer, text, text, text, text, text, text, uuid, integer, boolean, text)',
+    'public.crm_reclaim_expired_priority_cycles_internal_v1(integer)'
   ];
   v_touched_internals text[] := array[
     'public.crm__internal_resolve_vendor_offboarding_priority_pm(text, integer, jsonb)',

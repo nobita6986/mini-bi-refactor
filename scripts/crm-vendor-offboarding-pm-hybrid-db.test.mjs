@@ -133,6 +133,12 @@ const CASTS = {
     "date", "text", "uuid", "uuid", "text", "uuid", "text",
   ],
   getPolicy: ["uuid", "uuid"],
+  updatePolicy18: [
+    "uuid", "uuid", "integer",
+    "integer", "integer", "integer", "integer", "integer", "integer",
+    "text[]", "boolean", "text", "text",
+    "boolean", "integer", "boolean", "integer", "boolean",
+  ],
   updatePolicy21: [
     "uuid", "uuid", "integer",
     "integer", "integer", "integer", "integer", "integer", "integer",
@@ -162,6 +168,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
   let teamId;
   let sysVendorTeamId;
   let recVendorId;
+  let recHrpId;
 
   const actors = {};
 
@@ -469,7 +476,10 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
        values ('PROJ_VPM_1PM', 'Dự án 1 QLDA Vendor', true),
               ('PROJ_VPM_2PM', 'Dự án 2 QLDA Vendor', true),
               ('PROJ_VPM_0PM', 'Dự án 0 QLDA CRM', true),
-              ('PROJ_VPM_NOPM', 'Dự án Chưa Gán QLDA', true)`,
+              ('PROJ_VPM_NOPM', 'Dự án Chưa Gán QLDA', true),
+              ('PROJ_VPM_RACE_A', 'Dự án Race A', true),
+              ('PROJ_VPM_RACE_B', 'Dự án Race B', true),
+              ('PROJ_VPM_TZ', 'Dự án Múi Giờ VN', true)`,
     );
     await db.query(
       `insert into public.direct_entry_labor_types (labor_type_key, display_name, reporting_key, sort_order, active)
@@ -501,13 +511,16 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
     actors.pmSingle = await seedUser("vpm.pm1", "QLDA Dự Án Một");
     actors.pmMultiA = await seedUser("vpm.pma", "QLDA Nhóm A");
     actors.pmMultiB = await seedUser("vpm.pmb", "QLDA Nhóm B");
+    actors.pmRace = await seedUser("vpm.pmrace", "QLDA Race Liên Dự Án");
+    actors.pmTz = await seedUser("vpm.pmtz", "QLDA Múi Giờ VN");
+    actors.hrpRec = await seedUser("vpm.hrprec", "NVTD Gốc HRP 351");
     actors.pmNoCrm = await seedUser("vpm.nocrm", "QLDA Chưa Bật CRM");
     actors.agent = await seedUser("vpm.agent", "NVTD Thường", { deptKey: "MARKETING" });
     actors.manager = await seedUser("vpm.mgr", "Quản Lý CRM", { deptKey: "MARKETING" });
     actors.admin = await seedUser("vpm.adm", "Quản Trị CRM", { deptKey: "MARKETING" });
 
     await createCrmGroup("VPM351_AGENT", "VPM351 Agents", "CRM_AGENT", [
-      actors.pmSingle, actors.pmMultiA, actors.pmMultiB, actors.agent,
+      actors.pmSingle, actors.pmMultiA, actors.pmMultiB, actors.pmRace, actors.pmTz, actors.hrpRec, actors.agent,
     ]);
     await createCrmGroup("VPM351_MGR", "VPM351 Managers", "CRM_MANAGER", [actors.manager]);
     await createCrmGroup("VPM351_ADM", "VPM351 Admins", "CRM_ADMIN", [actors.admin]);
@@ -515,6 +528,9 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
     const recPmSingle = await seedHrpRecruiter("QLDA Dự Án Một", actors.pmSingle);
     const recPmMultiA = await seedHrpRecruiter("QLDA Nhóm A", actors.pmMultiA);
     const recPmMultiB = await seedHrpRecruiter("QLDA Nhóm B", actors.pmMultiB);
+    const recPmRace = await seedHrpRecruiter("QLDA Race Liên Dự Án", actors.pmRace);
+    const recPmTz = await seedHrpRecruiter("QLDA Múi Giờ VN", actors.pmTz);
+    recHrpId = await seedHrpRecruiter("NVTD Gốc HRP 351", actors.hrpRec);
     const recPmNoCrm = await seedHrpRecruiter("QLDA Chưa Bật CRM", actors.pmNoCrm);
 
     await db.query(
@@ -522,8 +538,11 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
        values ('PROJ_VPM_1PM', $1::uuid, '2026-01-01', true),
               ('PROJ_VPM_2PM', $2::uuid, '2026-01-01', true),
               ('PROJ_VPM_2PM', $3::uuid, '2026-01-01', true),
-              ('PROJ_VPM_0PM', $4::uuid, '2026-01-01', true)`,
-      [recPmSingle, recPmMultiA, recPmMultiB, recPmNoCrm],
+              ('PROJ_VPM_0PM', $4::uuid, '2026-01-01', true),
+              ('PROJ_VPM_RACE_A', $5::uuid, '2026-01-01', true),
+              ('PROJ_VPM_RACE_B', $5::uuid, '2026-01-01', true),
+              ('PROJ_VPM_TZ', $6::uuid, '2026-01-01', true)`,
+      [recPmSingle, recPmMultiA, recPmMultiB, recPmNoCrm, recPmRace, recPmTz],
     );
   });
 
@@ -1042,5 +1061,593 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
     assert.equal(manualNoPmBatch.dispatched_count, 0);
     assert.ok(manualNoPmBatch.skipped_no_pm_count >= 2);
     assert.equal(manualNoPmBatch.skipped_count, manualNoPmBatch.skipped_no_pm_count);
+  });
+
+  it("9. Cross-project concurrent daily_cap race (2 parallel PG18 connections on 2 projects sharing 1 PM): 0 deadlocks, 0 overshoot", async () => {
+    await updatePolicyV2(actors.admin, {
+      auto_assign_vendor_offboarding_to_pm: true,
+      vendor_offboarding_pm_priority_days: 7,
+      vendor_offboarding_pm_daily_cap: 2,
+      auto_weighted_dispatch_enabled: true,
+      reason: "Test race daily_cap liên dự án",
+    });
+
+    // Bring pmRace to daily_cap - 1 (= 1)
+    const first = await triggerVendorOff({
+      projectId: "PROJ_VPM_RACE_A",
+      displayName: "Race Pre Cap 1",
+      phone: "0985200001",
+      cccd: "079200352001",
+    });
+    assert.equal(first.cycle.queue_state, "ASSIGNED");
+    assert.equal(first.cycle.assigned_app_user_id, actors.pmRace.app);
+
+    // Pre-create 2 ON Vendor entries on 2 DIFFERENT projects both managed by pmRace
+    async function seedOnVendorEntry(projectId, displayName, phone, cccd) {
+      const wp = await createWorkerProfile({ displayName, phone, cccd });
+      const candId = nextUuid();
+      const subId = nextUuid();
+      const entryId = nextUuid();
+      const empCode = `hrp-2026-${String(352000 + seq++).padStart(6, "0")}`;
+      const details = {
+        display_name: displayName,
+        date_of_birth: { state: "unknown" },
+        national_id: { state: "provided", value: cccd },
+        address: { state: "unknown" },
+        phone: { state: "provided", value: phone },
+      };
+      await db.query("begin");
+      try {
+        await db.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await db.query("insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')", [subId, OWNER.app]);
+        await db.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+             first_work_date, employee_code, worker_details, recruiter_id, team_id,
+             provider_type, vendor_id, collaborator_id, labor_type, worker_id,
+             intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+             $6::date, $7, $8::jsonb, $9::uuid, $10::uuid,
+             'vendor', 'vpm_vnd', null, 'TEMPORARY', $11::uuid,
+             'CONFIRMED', now(), false
+           )`,
+          [entryId, subId, candId, OWNER.app, projectId, work30Ago, empCode, JSON.stringify(details), recVendorId, sysVendorTeamId, wp.workerId],
+        );
+        await db.query("update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid", [subId]);
+        const reasonId = nextUuid();
+        await db.query("insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'Race ON')", [reasonId, OWNER.app]);
+        await db.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, version, actor_user_id, reason_id
+           ) values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+          [entryId, work30Ago, OWNER.app, reasonId],
+        );
+        await db.query("commit");
+      } catch (err) {
+        await db.query("rollback").catch(() => {});
+        throw err;
+      }
+      return entryId;
+    }
+
+    const entryRaceA = await seedOnVendorEntry("PROJ_VPM_RACE_A", "Race Concurrent A", "0985200002", "079200352002");
+    const entryRaceB = await seedOnVendorEntry("PROJ_VPM_RACE_B", "Race Concurrent B", "0985200003", "079200352003");
+
+    const conn1 = await connect(port, "postgres", "vpm351_race_1");
+    const conn2 = await connect(port, "postgres", "vpm351_race_2");
+    try {
+      async function fireOff(client, entryId) {
+        const reasonId = nextUuid();
+        await client.query("begin");
+        try {
+          await client.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'Concurrent OFF')",
+            [reasonId, OWNER.app],
+          );
+          await client.query(
+            `insert into public.direct_entry_employment_status_events (
+               entry_id, status, effective_date, leave_date, leave_reason_text,
+               version, actor_user_id, reason_id
+             ) values ($1::uuid, 'OFF', $2::date, $2::date, 'Nghỉ đồng thời liên dự án', 2, $3::uuid, $4::uuid)`,
+            [entryId, off1Ago, OWNER.app, reasonId],
+          );
+          await client.query("commit");
+        } catch (err) {
+          await client.query("rollback").catch(() => {});
+          throw err;
+        }
+      }
+
+      await Promise.all([fireOff(conn1, entryRaceA), fireOff(conn2, entryRaceB)]);
+    } finally {
+      await conn1.end().catch(() => {});
+      await conn2.end().catch(() => {});
+    }
+
+    const { rows: raceCycles } = await db.query(
+      `select ls.offboarding_entry_id::text, c.queue_state, c.assigned_app_user_id::text, c.assignment_origin
+         from public.crm_lead_sources ls
+         join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+        where ls.offboarding_entry_id = any($1::uuid[])`,
+      [[entryRaceA, entryRaceB]],
+    );
+    assert.equal(raceCycles.length, 2);
+    const assignedRace = raceCycles.filter((r) => r.queue_state === "ASSIGNED");
+    const queuedRace = raceCycles.filter((r) => r.queue_state === "QUEUED");
+    assert.equal(assignedRace.length, 1, "exactly 1 concurrent cross-project OFF must be assigned at cap-1");
+    assert.equal(queuedRace.length, 1, "exactly 1 concurrent cross-project OFF must be held in QUEUED");
+    assert.equal(assignedRace[0].assigned_app_user_id, actors.pmRace.app);
+    assert.equal(assignedRace[0].assignment_origin, "PRIORITY_OFFBOARDING_VENDOR_PM");
+    assert.equal(queuedRace[0].assigned_app_user_id, null);
+
+    const { rows: [capCount] } = await db.query(
+      `select count(*)::integer as cnt
+         from public.crm_assignment_events
+        where to_app_user_id = $1::uuid
+          and event_kind = 'PRIORITY_AUTO_ASSIGN'
+          and reason = 'PRIORITY_OFFBOARDING_VENDOR_PM'`,
+      [actors.pmRace.app],
+    );
+    assert.equal(capCount.cnt, 2, "pmRace must never exceed daily_cap=2 across concurrent multi-project OFFs");
+  });
+
+  it("10. Filtered batch starvation guard (25 no-PM leads ahead of 3 valid-PM leads), opt-out PM balance & idempotency replay/PT409", async () => {
+    await updatePolicyV2(actors.admin, {
+      auto_assign_vendor_offboarding_to_pm: false,
+      vendor_offboarding_pm_priority_days: 7,
+      vendor_offboarding_pm_daily_cap: 15,
+      auto_weighted_dispatch_enabled: false,
+      reason: "Test chống đói lô lọc và idempotency",
+    });
+
+    // Seed 25 older QUEUED Vendor leads on PROJ_VPM_NOPM ahead of 3 newer leads on PROJ_VPM_2PM
+    for (let i = 1; i <= 25; i += 1) {
+      await triggerVendorOff({
+        projectId: "PROJ_VPM_NOPM",
+        displayName: `StarveBatch351 NoPM ${String(i).padStart(2, "0")}`,
+        phone: `098530${String(i).padStart(4, "0")}`,
+        cccd: `0792003530${String(i).padStart(2, "0")}`,
+      });
+    }
+    const validIds = [];
+    for (let i = 1; i <= 3; i += 1) {
+      const r = await triggerVendorOff({
+        projectId: "PROJ_VPM_2PM",
+        displayName: `StarveBatch351 ValidPM ${i}`,
+        phone: `098531000${i}`,
+        cccd: `07920035310${i}`,
+      });
+      validIds.push(r.cycle.care_cycle_id);
+    }
+
+    // Opt pmMultiA OUT of general weighted auto-dispatch -> resolver must STILL balance across both pmMultiA & pmMultiB
+    await db.query(
+      `insert into public.crm_agent_dispatch_weights (app_user_id, allocation_weight, auto_dispatch_enabled, note)
+       values ($1::uuid, 1.00, false, 'Opted out of general weighted pool')
+       on conflict (app_user_id) do update set auto_dispatch_enabled = false`,
+      [actors.pmMultiA.app],
+    );
+
+    const idemKey = nextIdem("starve_lpm");
+    const firstCall = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN_TO_LAST_PROJECT_PM",
+        null, null, 20, "Xả tay chống đói lô lọc", idemKey,
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", null,
+        null, null, true, "StarveBatch351",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(firstCall.affected_count, 3, "must collect all 3 valid-PM leads behind 25 no-PM leads");
+    assert.equal(firstCall.dispatched_count, 3);
+    assert.equal(firstCall.skipped_no_pm_count, 25);
+    assert.deepEqual(firstCall.affected_cycle_ids.slice().sort(), validIds.slice().sort());
+
+    // Exact idempotency replay -> replayed: true with identical counts
+    const replayCall = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN_TO_LAST_PROJECT_PM",
+        null, null, 20, "Xả tay chống đói lô lọc", idemKey,
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", null,
+        null, null, true, "StarveBatch351",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(replayCall.replayed, true);
+    assert.equal(replayCall.affected_count, 3);
+    assert.equal(replayCall.skipped_no_pm_count, 25);
+
+    // Same idempotency key with different payload -> PT409 IDEMPOTENCY_CONFLICT
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN_TO_LAST_PROJECT_PM",
+        null, null, 10, "Khác tham số", idemKey,
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", null,
+        null, null, true, "StarveBatch351",
+      ],
+      CASTS.assignClaimV3,
+      "PT409",
+      /IDEMPOTENCY_CONFLICT/,
+    );
+  });
+
+  it("11. Consistent only_with_phone, accurate non-Vendor assignment_origin, and post-reclaim no-phone guard (cron + RECLAIM_EXPIRED)", async () => {
+    await updatePolicyV2(actors.admin, {
+      auto_assign_vendor_offboarding_to_pm: false,
+      vendor_offboarding_pm_priority_days: 7,
+      vendor_offboarding_pm_daily_cap: 15,
+      auto_weighted_dispatch_enabled: true,
+      reason: "Test only_with_phone và nhãn non-Vendor + guard không SĐT hậu reclaim",
+    });
+
+    // 1) Vendor OFF without phone on PROJ_VPM_1PM
+    const vendNoPhone = await triggerVendorOff({
+      projectId: "PROJ_VPM_1PM",
+      displayName: "NoPhone351 Vendor",
+      phone: null,
+      cccd: "079200354001",
+      createProfile: false,
+    });
+    assert.equal(vendNoPhone.cycle.queue_state, "QUEUED");
+
+    // 2) Two non-Vendor (HRP_DIRECT) OFF leads without phone on PROJ_VPM_1PM
+    async function seedHrpNoPhoneOff(displayName, cccd) {
+      const candId = nextUuid();
+      const subId = nextUuid();
+      const entryId = nextUuid();
+      const empCode = `hrp-2026-${String(354000 + seq++).padStart(6, "0")}`;
+      const details = {
+        display_name: displayName,
+        date_of_birth: { state: "unknown" },
+        national_id: { state: "provided", value: cccd },
+        address: { state: "unknown" },
+        phone: { state: "unknown" },
+      };
+      await db.query("begin");
+      try {
+        await db.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await db.query("insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')", [subId, OWNER.app]);
+        await db.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+             first_work_date, employee_code, worker_details, recruiter_id, team_id,
+             provider_type, vendor_id, collaborator_id, labor_type, worker_id,
+             intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PROJ_VPM_1PM',
+             $5::date, $6, $7::jsonb, $8::uuid, $9::uuid,
+             'hrp', null, null, 'TEMPORARY', null,
+             'CONFIRMED', now(), false
+           )`,
+          [entryId, subId, candId, OWNER.app, work30Ago, empCode, JSON.stringify(details), recHrpId, teamId],
+        );
+        await db.query("update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid", [subId]);
+        let evVer = 1;
+        for (const ev of [
+          { status: "ON", effectiveDate: work30Ago },
+          { status: "OFF", effectiveDate: off1Ago, leaveReason: "Xin nghỉ cá nhân" },
+        ]) {
+          const reasonId = nextUuid();
+          await db.query("insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'HRP no-phone')", [reasonId, OWNER.app]);
+          await db.query(
+            `insert into public.direct_entry_employment_status_events (
+               entry_id, status, effective_date, leave_date, leave_reason_text,
+               version, actor_user_id, reason_id
+             ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
+            [entryId, ev.status, ev.effectiveDate, ev.status === "OFF" ? ev.effectiveDate : null, ev.status === "OFF" ? ev.leaveReason : null, evVer++, OWNER.app, reasonId],
+          );
+        }
+        await db.query("commit");
+      } catch (err) {
+        await db.query("rollback").catch(() => {});
+        throw err;
+      }
+      const { rows: [c] } = await db.query(
+        `select c.care_cycle_id::text, c.queue_state, c.offboarding_origin_kind
+           from public.crm_lead_sources ls
+           join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+          where ls.offboarding_entry_id = $1::uuid`,
+        [entryId],
+      );
+      return c;
+    }
+
+    const hrpNoPhone1 = await seedHrpNoPhoneOff("NoPhone351 HRP 1", "079200354002");
+    const hrpNoPhone2 = await seedHrpNoPhoneOff("NoPhone351 HRP 2", "079200354003");
+    assert.equal(hrpNoPhone1.queue_state, "QUEUED");
+    assert.equal(hrpNoPhone1.offboarding_origin_kind, "HRP_DIRECT");
+
+    // Targeted ASSIGN_TO_LAST_PROJECT_PM with only_with_phone = true -> MUST skip phone-less leads
+    const skippedPhoneTargeted = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN_TO_LAST_PROJECT_PM",
+        [vendNoPhone.cycle.care_cycle_id, hrpNoPhone1.care_cycle_id],
+        null, null, "Test only_with_phone=true targeted", nextIdem("np_tgt_true"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(skippedPhoneTargeted.affected_count, 0);
+    assert.equal(skippedPhoneTargeted.skipped_count, 2);
+    assert.equal(skippedPhoneTargeted.skipped_no_pm_count, 0);
+
+    // Filtered ASSIGN_TO_LAST_PROJECT_PM with only_with_phone = true -> MUST skip phone-less leads
+    const skippedPhoneFiltered = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN_TO_LAST_PROJECT_PM",
+        null, null, 20, "Test only_with_phone=true filtered", nextIdem("np_flt_true"),
+        "ALL", null, null, "PROJ_VPM_1PM", null, null, true, "NoPhone351",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(skippedPhoneFiltered.affected_count, 0);
+
+    // Targeted ASSIGN_TO_LAST_PROJECT_PM with only_with_phone = false -> assigns all 3 with ACCURATE assignment_origin!
+    const assignedNoPhone = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN_TO_LAST_PROJECT_PM",
+        [vendNoPhone.cycle.care_cycle_id, hrpNoPhone1.care_cycle_id, hrpNoPhone2.care_cycle_id],
+        null, null, "Chủ động tắt only_with_phone", nextIdem("np_tgt_false"),
+        "ALL", null, null, null, null, null, false, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(assignedNoPhone.affected_count, 3);
+    const byCycle = new Map(assignedNoPhone.assignments.map((a) => [a.care_cycle_id, a]));
+    assert.equal(byCycle.get(vendNoPhone.cycle.care_cycle_id)?.assignment_origin, "PRIORITY_OFFBOARDING_VENDOR_PM");
+    assert.equal(byCycle.get(hrpNoPhone1.care_cycle_id)?.assignment_origin, "PRIORITY_WEB_PROJECT_PM", "non-Vendor lead must NOT be mislabeled PRIORITY_OFFBOARDING_VENDOR_PM");
+    assert.equal(byCycle.get(hrpNoPhone2.care_cycle_id)?.assignment_origin, "PRIORITY_WEB_PROJECT_PM");
+
+    // Backdate priority_reclaim_due_at on both non-Vendor phone-less leads -> NEITHER cron NOR RECLAIM_EXPIRED may leak them into WEIGHTED_AUTO_DISPATCH!
+    await db.query(
+      `update public.crm_care_cycles
+          set priority_reclaim_due_at = now() - interval '1 hour'
+        where care_cycle_id = any($1::uuid[])`,
+      [[hrpNoPhone1.care_cycle_id, hrpNoPhone2.care_cycle_id]],
+    );
+
+    const reclaimManual = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "RECLAIM_EXPIRED",
+        [hrpNoPhone1.care_cycle_id], null, null, "Thu hồi tay không SĐT", nextIdem("rec_np_man"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(reclaimManual.affected_count, 1);
+    assert.equal(reclaimManual.dispatched_count, 0, "RECLAIM_EXPIRED must NEVER weighted-dispatch phone-less non-Vendor lead");
+
+    const reclaimCron = await rpcOn(
+      db,
+      "crm_reclaim_expired_priority_cycles_internal_v1",
+      [200],
+      CASTS.reclaimInternal,
+    );
+    assert.ok(reclaimCron.reclaimed_cycle_ids.includes(hrpNoPhone2.care_cycle_id));
+    assert.equal(
+      reclaimCron.assignments.some((a) => a.care_cycle_id === hrpNoPhone2.care_cycle_id),
+      false,
+      "cron reclaim must NEVER weighted-dispatch phone-less non-Vendor lead",
+    );
+    const { rows: npAfter } = await db.query(
+      "select care_cycle_id::text, queue_state, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = any($1::uuid[])",
+      [[hrpNoPhone1.care_cycle_id, hrpNoPhone2.care_cycle_id]],
+    );
+    assert.ok(npAfter.every((r) => r.queue_state === "QUEUED" && r.assigned_app_user_id === null));
+  });
+
+  it("12. Midnight 00:00 Asia/Ho_Chi_Minh daily_cap boundary + HRP_DIRECT X1 + TEMPORARY_LOAN + legacy v1 18-arg policy regression", async () => {
+    // 12A. Midnight Asia/Ho_Chi_Minh boundary: yesterday 23:55+07 event must NOT consume today's cap=1
+    await updatePolicyV2(actors.admin, {
+      auto_assign_vendor_offboarding_to_pm: true,
+      vendor_offboarding_pm_priority_days: 7,
+      vendor_offboarding_pm_daily_cap: 1,
+      auto_weighted_dispatch_enabled: false,
+      reason: "Test ranh giới 00:00 Asia/Ho_Chi_Minh",
+    });
+
+    const { rows: [anyCycle] } = await db.query("select care_cycle_id::text from public.crm_care_cycles limit 1");
+    await db.query(
+      `insert into public.crm_assignment_events (
+         care_cycle_id, event_kind, from_app_user_id, to_app_user_id,
+         actor_app_user_id, reason, metadata, created_at
+       ) values (
+         $1::uuid, 'PRIORITY_AUTO_ASSIGN', null, $2::uuid,
+         null, 'PRIORITY_OFFBOARDING_VENDOR_PM', '{}'::jsonb,
+         (public.direct_entry_authorization_date()::timestamp at time zone 'Asia/Ho_Chi_Minh') - interval '5 minutes'
+       )`,
+      [anyCycle.care_cycle_id, actors.pmTz.app],
+    );
+
+    // Today's 1st Vendor OFF on PROJ_VPM_TZ must succeed (yesterday 23:55+07 doesn't count against today's cap=1)
+    const tzToday1 = await triggerVendorOff({
+      projectId: "PROJ_VPM_TZ",
+      displayName: "TZ Today 1",
+      phone: "0985400001",
+      cccd: "079200355001",
+    });
+    assert.equal(tzToday1.cycle.queue_state, "ASSIGNED");
+    assert.equal(tzToday1.cycle.assigned_app_user_id, actors.pmTz.app);
+
+    // Today's 2nd Vendor OFF on PROJ_VPM_TZ must hit cap=1 -> QUEUED
+    const tzToday2 = await triggerVendorOff({
+      projectId: "PROJ_VPM_TZ",
+      displayName: "TZ Today 2 Cap Hit",
+      phone: "0985400002",
+      cccd: "079200355002",
+    });
+    assert.equal(tzToday2.cycle.queue_state, "QUEUED");
+
+    // 12B. Regression HRP_DIRECT X1 priority recruiter on PROJ_VPM_1PM (still assigns to hrpRec, NOT pmSingle)
+    const wpHrp = await createWorkerProfile({ displayName: "HRP Direct X1 Reg", phone: "0985400010", cccd: "079200355010" });
+    const candHrp = nextUuid();
+    const subHrp = nextUuid();
+    const entryHrp = nextUuid();
+    await db.query("begin");
+    try {
+      await db.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candHrp]);
+      await db.query("insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')", [subHrp, OWNER.app]);
+      await db.query(
+        `insert into public.direct_entries (
+           entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+           first_work_date, employee_code, worker_details, recruiter_id, team_id,
+           provider_type, vendor_id, collaborator_id, labor_type, worker_id,
+           intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
+         ) values (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PROJ_VPM_1PM',
+           $5::date, $6, $7::jsonb, $8::uuid, $9::uuid,
+           'hrp', null, null, 'TEMPORARY', $10::uuid,
+           'CONFIRMED', now(), false
+         )`,
+        [
+          entryHrp, subHrp, candHrp, OWNER.app, work30Ago,
+          `hrp-2026-${String(355000 + seq++).padStart(6, "0")}`,
+          JSON.stringify({
+            display_name: "HRP Direct X1 Reg",
+            date_of_birth: { state: "unknown" },
+            national_id: { state: "provided", value: wpHrp.cccd },
+            address: { state: "unknown" },
+            phone: { state: "provided", value: "0985400010" },
+          }),
+          recHrpId, teamId, wpHrp.workerId,
+        ],
+      );
+      await db.query("update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid", [subHrp]);
+      let v = 1;
+      for (const ev of [{ status: "ON", effectiveDate: work30Ago }, { status: "OFF", effectiveDate: off1Ago }]) {
+        const rid = nextUuid();
+        await db.query("insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'HRP X1 reg')", [rid, OWNER.app]);
+        await db.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, leave_date, leave_reason_text,
+             version, actor_user_id, reason_id
+           ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
+          [entryHrp, ev.status, ev.effectiveDate, ev.status === "OFF" ? ev.effectiveDate : null, ev.status === "OFF" ? "Nghỉ việc riêng" : null, v++, OWNER.app, rid],
+        );
+      }
+      await db.query("commit");
+    } catch (err) {
+      await db.query("rollback").catch(() => {});
+      throw err;
+    }
+    const { rows: [hrpCyc] } = await db.query(
+      `select c.queue_state, c.assigned_app_user_id::text, c.assignment_origin
+         from public.crm_lead_sources ls
+         join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+        where ls.offboarding_entry_id = $1::uuid`,
+      [entryHrp],
+    );
+    assert.equal(hrpCyc.queue_state, "ASSIGNED");
+    assert.equal(hrpCyc.assigned_app_user_id, actors.hrpRec.app);
+    assert.equal(hrpCyc.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+
+    // 12C. Regression TEMPORARY_LOAN: Vendor OFF suppressed while worker has active ON TEMPORARY_LOAN
+    const wpLoan = await createWorkerProfile({ displayName: "Vendor Đang Biệt Phái", phone: "0985400011", cccd: "079200355011" });
+    const homeEntryId = nextUuid();
+    const loanEntryId = nextUuid();
+    await db.query("begin");
+    try {
+      const c1 = nextUuid(); const s1 = nextUuid();
+      const c2 = nextUuid(); const s2 = nextUuid();
+      const dJson = JSON.stringify({
+        display_name: "Vendor Đang Biệt Phái",
+        date_of_birth: { state: "unknown" },
+        national_id: { state: "provided", value: wpLoan.cccd },
+        address: { state: "unknown" },
+        phone: { state: "provided", value: "0985400011" },
+      });
+      await db.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid), ($2::uuid)", [c1, c2]);
+      await db.query("insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $3::uuid, 'DRAFT'), ($2::uuid, $3::uuid, 'DRAFT')", [s1, s2, OWNER.app]);
+      await db.query(
+        `insert into public.direct_entries (
+           entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+           first_work_date, employee_code, worker_details, recruiter_id, team_id,
+           provider_type, vendor_id, collaborator_id, labor_type, worker_id,
+           intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
+         ) values (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PROJ_VPM_1PM',
+           $5::date, $6, $7::jsonb, $8::uuid, $9::uuid,
+           'vendor', 'vpm_vnd', null, 'TEMPORARY', $10::uuid,
+           'CONFIRMED', now(), false
+         )`,
+        [homeEntryId, s1, c1, OWNER.app, work30Ago, `hrp-2026-${String(355100 + seq++).padStart(6, "0")}`, dJson, recVendorId, sysVendorTeamId, wpLoan.workerId],
+      );
+      await db.query(
+        `insert into public.direct_entries (
+           entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+           first_work_date, employee_code, worker_details, recruiter_id, team_id,
+           provider_type, vendor_id, collaborator_id, labor_type, worker_id,
+           intake_confirmation_status, intake_confirmed_at, transfer_activation_pending,
+           assignment_kind, loan_home_entry_id
+         ) values (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PROJ_VPM_2PM',
+           $5::date, $6, $7::jsonb, $8::uuid, $9::uuid,
+           'hrp', null, null, 'TEMPORARY', $10::uuid,
+           'CONFIRMED', now(), false,
+           'TEMPORARY_LOAN', $11::uuid
+         )`,
+        [loanEntryId, s2, c2, OWNER.app, work30Ago, `hrp-2026-${String(355200 + seq++).padStart(6, "0")}`, dJson, recHrpId, teamId, wpLoan.workerId, homeEntryId],
+      );
+      await db.query("update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = any($1::uuid[])", [[s1, s2]]);
+      const rOn1 = nextUuid(); const rOn2 = nextUuid(); const rOff1 = nextUuid();
+      await db.query("insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $4::uuid, 'ON home'), ($2::uuid, $4::uuid, 'ON loan'), ($3::uuid, $4::uuid, 'OFF home')", [rOn1, rOn2, rOff1, OWNER.app]);
+      await db.query("insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id, reason_id) values ($1::uuid, 'ON', $3::date, 1, $4::uuid, $5::uuid), ($2::uuid, 'ON', $3::date, 1, $4::uuid, $6::uuid)", [homeEntryId, loanEntryId, work30Ago, OWNER.app, rOn1, rOn2]);
+      await db.query("insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, leave_date, leave_reason_text, version, actor_user_id, reason_id) values ($1::uuid, 'OFF', $2::date, $2::date, 'Tạm nghỉ gốc', 2, $3::uuid, $4::uuid)", [homeEntryId, off1Ago, OWNER.app, rOff1]);
+      await db.query("commit");
+    } catch (err) {
+      await db.query("rollback").catch(() => {});
+      throw err;
+    }
+    const { rows: loanCycles } = await db.query(
+      "select care_cycle_id from public.crm_lead_sources where offboarding_entry_id = $1::uuid",
+      [homeEntryId],
+    );
+    assert.equal(loanCycles.length, 0, "Vendor OFF must be suppressed while worker still has active ON TEMPORARY_LOAN");
+
+    // 12D. Legacy 18-arg crm_update_policy_settings_v1 still succeeds and preserves the 3 new Vendor PM columns intact
+    await updatePolicyV2(actors.admin, {
+      auto_assign_vendor_offboarding_to_pm: false,
+      vendor_offboarding_pm_priority_days: 14,
+      vendor_offboarding_pm_daily_cap: 30,
+      reason: "Seed custom X3 before legacy v1 probe",
+    });
+    const beforeV1 = (await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.admin.auth, actors.admin.app], CASTS.getPolicy)).policy;
+    await rpcOn(
+      db,
+      "crm_update_policy_settings_v1",
+      [
+        actors.admin.auth, actors.admin.app, beforeV1.version,
+        beforeV1.lead_protection_window_days,
+        beforeV1.appointment_protection_grace_days,
+        beforeV1.handoff_auto_match_days,
+        beforeV1.unworked_reclaim_hours,
+        beforeV1.default_offboarding_cooldown_days,
+        beforeV1.recare_cooldown_after_closed_cycle_days,
+        beforeV1.excluded_leave_reason_keywords,
+        false, "Legacy v1 18-arg update", nextIdem("leg_v1"),
+        true, 7, true, 3, false,
+      ],
+      CASTS.updatePolicy18,
+    );
+    const afterV1 = (await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.admin.auth, actors.admin.app], CASTS.getPolicy)).policy;
+    assert.equal(afterV1.version, beforeV1.version + 1);
+    assert.equal(afterV1.auto_assign_vendor_offboarding_to_pm, false, "legacy v1 must preserve auto_assign_vendor_offboarding_to_pm");
+    assert.equal(afterV1.vendor_offboarding_pm_priority_days, 14, "legacy v1 must preserve vendor_offboarding_pm_priority_days");
+    assert.equal(afterV1.vendor_offboarding_pm_daily_cap, 30, "legacy v1 must preserve vendor_offboarding_pm_daily_cap");
   });
 });
