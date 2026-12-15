@@ -7,6 +7,7 @@ import {
   type AcknowledgeIntakeMismatchResult,
   type AnalyticsSummaryQuery,
   type AssignOrClaimCyclesInput,
+  type CleanupStandardPoolInput,
   type ConvertTier1ByCccdInput,
   type CreateAttributionDisputeInput,
   type CreateManualLeadInput,
@@ -17,6 +18,7 @@ import {
   type CrmCareCycleDetail,
   type CrmCareCycleItem,
   type CrmCatalogs,
+  type CrmCleanupStandardPoolResult,
   type CrmCreateAttributionDisputeResult,
   type CrmDispatchWeightsResponse,
   type CrmDisputeLookupResponse,
@@ -212,6 +214,9 @@ export type CrmRepository = {
   assignOrClaimCycles(
     input: CrmActorRef & AssignOrClaimCyclesInput,
   ): Promise<CrmRepoResult<Record<string, unknown>>>;
+  cleanupPoolByStandardRules(
+    input: CrmActorRef & CleanupStandardPoolInput,
+  ): Promise<CrmRepoResult<CrmCleanupStandardPoolResult>>;
   manageStopCare(
     input: CrmActorRef & ManageStopCareInput,
   ): Promise<CrmRepoResult<ManageStopCareResult>>;
@@ -431,6 +436,25 @@ export function createCrmRepository(
       });
     },
 
+    cleanupPoolByStandardRules(input) {
+      return callCrmRpc(rpc, "crm_cleanup_pool_by_standard_rules_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_dry_run: input.dry_run,
+        p_dispatch_residual_to_telesale: input.dispatch_residual_to_telesale,
+        p_archive_no_phone: input.archive_no_phone,
+        p_batch_limit: input.batch_limit,
+        p_idempotency_key: input.idempotency_key,
+        p_pool_bucket: input.pool_bucket,
+        p_source_channel: input.source_channel,
+        p_offboarding_origin_kind: input.offboarding_origin_kind,
+        p_project_id: input.project_id,
+        p_industrial_park_id: input.industrial_park_id,
+        p_min_off_days: input.min_off_days,
+        p_search: input.search,
+      });
+    },
+
     setCareCycleTags(input) {
       return callCrmRpc(rpc, "crm_set_care_cycle_tags_v1", {
         p_auth_subject: input.auth_subject,
@@ -567,7 +591,7 @@ export function createCrmRepository(
     },
 
     updatePolicySettings(input) {
-      return callCrmRpc(rpc, "crm_update_policy_settings_v2", {
+      return callCrmRpc(rpc, "crm_update_policy_settings_v3", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_expected_version: input.expected_version,
@@ -592,6 +616,8 @@ export function createCrmRepository(
           input.vendor_offboarding_pm_priority_days ?? null,
         p_vendor_offboarding_pm_daily_cap:
           input.vendor_offboarding_pm_daily_cap ?? null,
+        p_auto_assign_ads_lead_to_telesale:
+          input.auto_assign_ads_lead_to_telesale ?? null,
       });
     },
 
@@ -688,7 +714,7 @@ export function createCrmRepository(
     },
 
     upsertDispatchWeight(input) {
-      return callCrmRpc(rpc, "crm_upsert_dispatch_weight_v1", {
+      return callCrmRpc(rpc, "crm_upsert_dispatch_weight_v2", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_target_app_user_id: input.target_app_user_id,
@@ -698,6 +724,7 @@ export function createCrmRepository(
         p_note: input.note,
         p_expected_version: input.expected_version,
         p_idempotency_key: input.idempotency_key,
+        p_is_telesale: input.is_telesale ?? null,
       });
     },
 

@@ -281,7 +281,7 @@ export function DesktopNav({
                 data-bi-overlay="true"
                 align="start"
                 sideOffset={8}
-                className="z-50 max-h-[min(78vh,640px)] min-w-60 overflow-y-auto rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
+                className="z-50 flex max-h-[min(78vh,640px)] min-w-60 flex-col gap-1 overflow-y-auto rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
               >
                 {item.entries.map((entry, index) => {
                   const EntryIcon = NAV_ICONS[entry.id];
@@ -317,10 +317,9 @@ export function DesktopNav({
                           className={cn(
                             "flex min-h-10 items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium outline-none transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
                             "focus-visible:ring-2 focus-visible:ring-ring/40",
-                            "data-[highlighted]:bg-[var(--selected-bg)] data-[highlighted]:text-primary",
                             entryActive
-                              ? "bg-[var(--selected-bg)] font-semibold text-primary"
-                              : "text-muted hover:bg-surface-hover hover:text-[var(--navy)]"
+                              ? "bg-[var(--selected-bg)] font-semibold text-primary ring-1 ring-primary/15 data-[highlighted]:bg-[var(--selected-bg)] data-[highlighted]:text-primary"
+                              : "text-muted hover:bg-surface-hover hover:text-[var(--navy)] data-[highlighted]:bg-surface-hover data-[highlighted]:text-[var(--navy)]"
                           )}
                         >
                           <EntryIcon className="h-4 w-4 shrink-0" aria-hidden />

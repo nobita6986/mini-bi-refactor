@@ -256,6 +256,8 @@ import {
   CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
   CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES,
   CRM_VENDOR_OFFBOARDING_PM_HYBRID_INTERNAL_SIGNATURES,
+  CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME,
+  CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES,
   APPROVAL_HUB_PHASE1_MIGRATION_NAME,
   APPROVAL_HUB_PHASE1_RPC_SIGNATURES,
   APPROVAL_HUB_PHASE1_INTERNAL_SIGNATURES,
@@ -1411,6 +1413,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME)
           ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME)
+          ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES
+          : []),
         ...(names.includes(APPROVAL_HUB_PHASE1_MIGRATION_NAME)
           ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES
           : []),
@@ -1633,6 +1638,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME)
             ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME)
+            ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES
             : []),
           ...(names.includes(APPROVAL_HUB_PHASE1_MIGRATION_NAME)
             ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES
@@ -5074,6 +5082,37 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME)) {
+          for (const sig of CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+        }
+
         if (names.includes(APPROVAL_HUB_PHASE1_MIGRATION_NAME)) {
           for (const sig of APPROVAL_HUB_PHASE1_RPC_SIGNATURES) {
             const { rows: [row] } = await client.query(
@@ -5819,6 +5858,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmVendorOffboardingPmHybridApplied = names.includes(
             CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
           );
+          const crmTelesaleAndPoolCleanupApplied = names.includes(
+            CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME,
+          );
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -6003,6 +6045,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmVendorOffboardingPmHybridApplied
               ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
               : []),
+            ...(crmTelesaleAndPoolCleanupApplied
+              ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES
+              : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -6031,7 +6076,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmVendorOffboardingPmHybridApplied) {
+          if (crmTelesaleAndPoolCleanupApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              67,
+              "CRM Telesale & Rule-Based Pool Cleanup must have exact 67 public crm_* RPCs",
+            );
+            for (const sig of CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Telesale & Pool Cleanup RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmVendorOffboardingPmHybridApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               64,
@@ -6535,6 +6592,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse vendor offboarding PM hybrid RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME)) {
+                for (const sig of CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse telesale & pool cleanup RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

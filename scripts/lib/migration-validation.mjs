@@ -1119,6 +1119,13 @@ export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES = Object.freeze([
 export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_INTERNAL_SIGNATURES = Object.freeze([
   "public.crm__internal_resolve_vendor_offboarding_priority_pm(text, integer, jsonb)",
 ]);
+export const CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME =
+  "20261215134500_crm_telesale_and_rule_based_pool_cleanup.sql";
+export const CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES = Object.freeze([
+  "public.crm_upsert_dispatch_weight_v2(uuid, uuid, uuid, numeric, boolean, integer, text, integer, text, boolean)",
+  "public.crm_update_policy_settings_v3(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text, boolean, integer, boolean, integer, boolean, boolean, integer, integer, boolean)",
+  "public.crm_cleanup_pool_by_standard_rules_v1(uuid, uuid, boolean, boolean, boolean, integer, text, text, text, text, text, uuid, integer, text)",
+]);
 export const APPROVAL_HUB_PHASE1_MIGRATION_NAME =
   "20261215140000_approval_hub_phase1_inbox_facade.sql";
 export const APPROVAL_HUB_PHASE1_RPC_SIGNATURES = Object.freeze([
@@ -1680,6 +1687,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmVendorOffboardingPmHybridApplied: has(
       CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
     ),
+    crmTelesaleAndPoolCleanupApplied: has(
+      CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME,
+    ),
     approvalHubPhase1Applied: has(
       APPROVAL_HUB_PHASE1_MIGRATION_NAME,
     ),
@@ -1814,6 +1824,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     securityAuditHardeningApplied = false,
     crmPushNotificationsApplied = false,
     crmVendorOffboardingPmHybridApplied = false,
+    crmTelesaleAndPoolCleanupApplied = false,
     approvalHubPhase1Applied = false,
     approvalHubPhase2Applied = false,
     workdayPayrollPhase3Applied = false,
@@ -2048,6 +2059,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmPushNotificationsApplied ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES : []),
     ...(crmVendorOffboardingPmHybridApplied
       ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
+      : []),
+    ...(crmTelesaleAndPoolCleanupApplied
+      ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES
       : []),
     ...(approvalHubPhase1Applied ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES : []),
     ...(approvalHubPhase2Applied ? APPROVAL_HUB_PHASE2_RPC_SIGNATURES : []),

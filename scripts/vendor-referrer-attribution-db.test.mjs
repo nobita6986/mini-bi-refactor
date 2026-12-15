@@ -92,6 +92,7 @@ import {
   SECURITY_AUDIT_HARDENING_RPC_SIGNATURES,
   CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES,
   CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES,
+  CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES,
   APPROVAL_HUB_PHASE1_RPC_SIGNATURES,
   APPROVAL_HUB_PHASE2_RPC_SIGNATURES,
   WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES,
@@ -1799,6 +1800,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmVendorOffboardingPmHybridApplied
         ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.crmTelesaleAndPoolCleanupApplied
+        ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES.length
         : 0) +
       (postAppliedFlags.approvalHubPhase1Applied
         ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES.length

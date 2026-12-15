@@ -168,6 +168,7 @@ const CASTS = {
   assignConv: ["uuid", "uuid", "text", "uuid", "uuid", "text", "text"],
   listDispatchWeights: ["uuid", "uuid"],
   upsertDispatchWeight: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text"],
+  upsertDispatchWeightV2: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text", "boolean"],
   reclaimInternal: ["integer"],
   cycleDetail: ["uuid", "uuid", "uuid"],
   todayWorkspace: ["uuid", "uuid"],
@@ -3508,16 +3509,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       /CRM_VALIDATION_ERROR/,
     );
 
-    // Configure active weighted dispatch pool (mktAgent & nvtdAgent) and verify filtered AUTO_DISPATCH_WEIGHTED
+    // Configure active weighted Telesale dispatch pool (mktAgent & nvtdAgent) and verify filtered AUTO_DISPATCH_WEIGHTED
     const curWeights = await rpcOn(db, "crm_list_dispatch_weights_v1", [actors.crmAdmin.auth, actors.crmAdmin.app], CASTS.listDispatchWeights);
     const curByUser = new Map((curWeights.items ?? []).map((w) => [w.app_user_id, w]));
     for (const [uid, w] of curByUser.entries()) {
-      if (w.is_active_for_dispatch && uid !== mktAgent.app && uid !== nvtdAgent.app) {
+      if ((w.is_telesale || w.version > 0) && uid !== mktAgent.app && uid !== nvtdAgent.app) {
         await rpcOn(
           db,
-          "crm_upsert_dispatch_weight_v1",
-          [actors.crmAdmin.auth, actors.crmAdmin.app, uid, 1, false, null, "Deactivate for Pillar 4", w.version, nextIdem("p4_w_off")],
-          CASTS.upsertDispatchWeight,
+          "crm_upsert_dispatch_weight_v2",
+          [actors.crmAdmin.auth, actors.crmAdmin.app, uid, 1, false, null, "Deactivate for Pillar 4", w.version, nextIdem("p4_w_off"), false],
+          CASTS.upsertDispatchWeightV2,
         );
       }
     }
@@ -3525,9 +3526,9 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       const existing = curByUser.get(targetAg.app);
       await rpcOn(
         db,
-        "crm_upsert_dispatch_weight_v1",
-        [actors.crmAdmin.auth, actors.crmAdmin.app, targetAg.app, 1.0, true, 100, "Active for Pillar 4", existing?.version ?? null, nextIdem("p4_w_on")],
-        CASTS.upsertDispatchWeight,
+        "crm_upsert_dispatch_weight_v2",
+        [actors.crmAdmin.auth, actors.crmAdmin.app, targetAg.app, 1.0, true, 100, "Active for Pillar 4", existing?.version ?? null, nextIdem("p4_w_on"), true],
+        CASTS.upsertDispatchWeightV2,
       );
     }
 

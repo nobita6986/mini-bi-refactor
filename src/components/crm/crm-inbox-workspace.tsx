@@ -53,6 +53,7 @@ import {
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
+import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
 import {
   CrmStaffFilterCombobox,
   sortCrmAssigneesVi,
@@ -2585,19 +2586,14 @@ export function CrmInboxWorkspace({
                         <option value="INTERVIEW">Hẹn phỏng vấn</option>
                         <option value="CALLBACK">Hẹn gọi lại</option>
                       </select>
-                      <select
-                        aria-label="Dự án lịch hẹn"
-                        className={styles.inputControl}
+                      <CrmProjectFilterCombobox
+                        ariaLabel="Dự án lịch hẹn"
+                        dataTestId="inbox-appt-project-select"
+                        allLabel="— Chọn dự án —"
+                        projects={catalogs?.projects ?? []}
                         value={apptProjectId}
-                        onChange={(e) => setApptProjectId(e.target.value)}
-                      >
-                        <option value="">— Chọn dự án —</option>
-                        {(catalogs?.projects ?? []).map((p) => (
-                          <option key={p.project_id} value={p.project_id}>
-                            {p.display_name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setApptProjectId}
+                      />
                       <input
                         type="datetime-local"
                         aria-label="Thời gian hẹn"
@@ -2703,29 +2699,28 @@ export function CrmInboxWorkspace({
                           />
                         </>
                       )}
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-muted">
-                          Dự án bàn giao vào làm *
-                        </span>
-                        <select
-                          required
-                          aria-required="true"
-                          aria-label="Dự án bàn giao vào làm"
-                          data-testid="inbox-tier1-project-select"
-                          className={styles.inputControl}
-                          value={tier1ProjectId}
-                          onChange={(e) => {
-                            setTier1ProjectId(e.target.value);
-                            if (e.target.value) setTier1ProjectError(null);
-                          }}
+                      <div className="block space-y-1">
+                        <label
+                          htmlFor="inbox-tier1-project-select"
+                          className="block text-[11px] font-medium text-muted"
                         >
-                          <option value="">— Chọn dự án bàn giao —</option>
-                          {(catalogs?.projects ?? []).map((p) => (
-                            <option key={p.project_id} value={p.project_id}>
-                              {p.display_name}
-                            </option>
-                          ))}
-                        </select>
+                          Dự án bàn giao vào làm *
+                        </label>
+                        <CrmProjectFilterCombobox
+                          id="inbox-tier1-project-select"
+                          required
+                          includeEmptyOption={false}
+                          allowClear={false}
+                          ariaLabel="Dự án bàn giao vào làm"
+                          placeholder="— Chọn dự án bàn giao —"
+                          dataTestId="inbox-tier1-project-select"
+                          projects={catalogs?.projects ?? []}
+                          value={tier1ProjectId}
+                          onChange={(next) => {
+                            setTier1ProjectId(next);
+                            if (next) setTier1ProjectError(null);
+                          }}
+                        />
                         {tier1ProjectError ? (
                           <p
                             role="alert"
@@ -2742,7 +2737,7 @@ export function CrmInboxWorkspace({
                             Vui lòng chọn dự án bàn giao vào làm.
                           </p>
                         ) : null}
-                      </label>
+                      </div>
                       <input
                         type="text"
                         maxLength={500}

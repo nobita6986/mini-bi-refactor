@@ -596,11 +596,13 @@ export const crmAccessSchema = z
     can_resolve_disputes: z.boolean().optional(),
     can_admin_crm: z.boolean(),
     can_view_bod_analytics: z.boolean(),
+    is_telesale: z.boolean().optional(),
     actor_person_id: z.string().nullable(),
   })
   .transform((val) => ({
     ...val,
     can_resolve_disputes: Boolean(val.can_resolve_disputes ?? val.can_manage_crm),
+    is_telesale: Boolean(val.is_telesale ?? false),
   }));
 export type CrmAccess = z.output<typeof crmAccessSchema>;
 
@@ -968,6 +970,7 @@ export const crmCatalogsSchema = z.object({
       app_user_id: z.string(),
       display_name: z.string(),
       roles: z.array(crmRoleCodeSchema),
+      is_telesale: z.boolean().optional(),
     }),
   ),
 });
@@ -1307,6 +1310,7 @@ export type CrmAssignee = {
   app_user_id: string;
   display_name: string;
   roles: CrmRoleCode[];
+  is_telesale?: boolean;
 };
 
 export type CrmCatalogs = {
@@ -1366,6 +1370,7 @@ export type CrmPolicySettings = {
   auto_assign_vendor_offboarding_to_pm: boolean;
   vendor_offboarding_pm_priority_days: number;
   vendor_offboarding_pm_daily_cap: number;
+  auto_assign_ads_lead_to_telesale?: boolean;
   version: number;
   updated_by_app_user_id: string | null;
   updated_at: string;
@@ -1376,6 +1381,8 @@ export type CrmDispatchWeightItem = {
   employee_code: string | null;
   display_name: string;
   department_name: string | null;
+  is_telesale?: boolean;
+  has_base_crm_role?: boolean;
   allocation_weight: number;
   auto_dispatch_enabled: boolean;
   max_open_assigned: number | null;
@@ -1391,11 +1398,15 @@ export type CrmDispatchWeightItem = {
 export type CrmDispatchWeightsResponse = {
   items: CrmDispatchWeightItem[];
   can_edit_weights: boolean;
+  can_manage_telesale?: boolean;
   auto_weighted_dispatch_enabled: boolean;
+  auto_assign_ads_lead_to_telesale?: boolean;
+  active_telesale_count?: number;
 };
 
 export type CrmSavedDispatchWeight = {
   app_user_id: string;
+  is_telesale?: boolean;
   allocation_weight: number;
   auto_dispatch_enabled: boolean;
   max_open_assigned: number | null;
@@ -1405,6 +1416,23 @@ export type CrmSavedDispatchWeight = {
   version: number;
   created_at: string;
   updated_at: string;
+};
+
+export type CrmCleanupStandardPoolResult = {
+  dry_run: boolean;
+  total_matching: number;
+  processed_count: number;
+  to_original_recruiter_count: number;
+  to_vendor_pm_count: number;
+  to_web_pm_count: number;
+  to_telesale_count: number;
+  archive_no_phone_count: number;
+  skipped_no_phone_count: number;
+  remaining_queued_count: number;
+  remaining_actionable_count: number;
+  has_more: boolean;
+  active_telesale_count: number;
+  replayed?: boolean;
 };
 
 export type CrmUpsertDispatchWeightResult = {
@@ -2805,6 +2833,10 @@ export const updatePolicyBodySchema = z.strictObject({
     .union([z.number().int().min(1).max(200), z.null(), z.undefined()])
     .optional()
     .transform((v) => (v === undefined ? null : v)),
+  auto_assign_ads_lead_to_telesale: z
+    .union([z.boolean(), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
   reason: optionalSingleLineText(500),
   idempotency_key: z.string().optional(),
 });
@@ -2850,6 +2882,10 @@ export const upsertDispatchWeightBodySchema = z.strictObject({
     .union([z.number().int().min(0), z.null(), z.undefined()])
     .optional()
     .transform((v) => (v === undefined ? null : v)),
+  is_telesale: z
+    .union([z.boolean(), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
   idempotency_key: z.string().optional(),
 });
 export type UpsertDispatchWeightInput = Omit<
@@ -2864,6 +2900,64 @@ export function parseUpsertDispatchWeightBody(
   const parsed = upsertDispatchWeightBodySchema.safeParse(raw);
   if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
   const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
+  if (!idem.ok) return idem;
+  return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
+}
+
+export const cleanupStandardPoolBodySchema = z.strictObject({
+  dry_run: z.boolean().default(true),
+  dispatch_residual_to_telesale: z.boolean().default(true),
+  archive_no_phone: z.boolean().default(true),
+  batch_limit: z.number().int().min(1).max(1000).default(500),
+  pool_bucket: z.enum(CRM_POOL_BUCKETS).default("ALL"),
+  source_channel: z
+    .union([z.enum(CRM_SOURCE_CHANNELS), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  offboarding_origin_kind: z
+    .union([z.enum(CRM_OFFBOARDING_ORIGIN_KINDS), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  project_id: optionalSingleLineText(128),
+  industrial_park_id: optionalUuid,
+  min_off_days: z
+    .union([z.number().int().min(0).max(3650), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  search: optionalSingleLineText(120),
+  idempotency_key: z
+    .union([z.string(), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+});
+export type CleanupStandardPoolInput = Omit<
+  z.output<typeof cleanupStandardPoolBodySchema>,
+  "idempotency_key"
+> & { idempotency_key: string | null };
+
+export function parseCleanupStandardPoolBody(
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<CleanupStandardPoolInput> {
+  const parsed = cleanupStandardPoolBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const normalizedHeader =
+    headerIdempotencyKey !== null && headerIdempotencyKey.trim() !== ""
+      ? headerIdempotencyKey
+      : null;
+  const normalizedBody =
+    parsed.data.idempotency_key !== null && parsed.data.idempotency_key.trim() !== ""
+      ? parsed.data.idempotency_key
+      : undefined;
+  if (parsed.data.dry_run) {
+    if (normalizedHeader !== null || normalizedBody !== undefined) {
+      const idem = resolveIdempotencyKey(normalizedHeader, normalizedBody);
+      if (!idem.ok) return idem;
+      return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
+    }
+    return { ok: true, data: { ...parsed.data, idempotency_key: null } };
+  }
+  const idem = resolveIdempotencyKey(normalizedHeader, normalizedBody);
   if (!idem.ok) return idem;
   return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
 }

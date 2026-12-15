@@ -964,3 +964,21 @@ test("SidebarViewportGate runtime: mounts only ONE breakpoint slot across SSR, D
     else globalThis.window = originalWindow;
   }
 });
+
+test("desktop-nav.tsx: tách biệt trạng thái active vs highlighted và có flex flex-col gap-1 cho submenu", () => {
+  assert.match(
+    desktopNavSource,
+    /<DropdownMenu\.Content[\s\S]*?className="[^"]*\bflex\b[^"]*\bflex-col\b[^"]*\bgap-1\b[^"]*"/,
+    "DropdownMenu.Content phải dùng flex flex-col gap-1 để các mục submenu không dính sát nhau",
+  );
+  assert.match(
+    desktopNavSource,
+    /entryActive\s*\?\s*"bg-\[var\(--selected-bg\)\] font-semibold text-primary ring-1 ring-primary\/15 data-\[highlighted\]:bg-\[var\(--selected-bg\)\] data-\[highlighted\]:text-primary"\s*:\s*"text-muted hover:bg-surface-hover hover:text-\[var\(--navy\)\] data-\[highlighted\]:bg-surface-hover data-\[highlighted\]:text-\[var\(--navy\)\]"/,
+    "Mục submenu đang active và mục đang hover/highlighted phải tách biệt rõ nền và màu chữ",
+  );
+  assert.doesNotMatch(
+    desktopNavSource,
+    /"data-\[highlighted\]:bg-\[var\(--selected-bg\)\] data-\[highlighted\]:text-primary",/,
+    "Không dùng chung màu active [var(--selected-bg)] cho data-[highlighted] của mục không active",
+  );
+});
