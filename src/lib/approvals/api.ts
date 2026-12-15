@@ -1,14 +1,43 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
+import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
+import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
 import {
+  APPROVAL_ATTACHMENT_MAX_BYTES,
+  ApprovalAttachmentStorageError,
+  sanitizeApprovalAttachment,
+  type ApprovalAttachmentStorage,
+} from "./attachment-storage.ts";
+import {
+  APPROVAL_MAX_JSON_BYTES,
   approvalErrorMessage,
   approvalHttpStatusForError,
+  isApprovalUuid,
   parseApprovalCountsQuery,
   parseApprovalInboxQuery,
+  parseApprovalNotificationsQuery,
+  parseCommentBody,
+  parseCreateRequestBody,
+  parseDecideTaskBody,
+  parseDryRunBody,
+  parseIncludeInactiveQuery,
+  parseMarkNotificationsReadBody,
+  parseSubmitRequestBody,
+  parseUpdateRequestBody,
+  parseUpsertDelegationBody,
+  parseUpsertWorkflowVersionBody,
+  parseWithdrawRequestBody,
+  stripAttachmentStorageKey,
   type ApprovalErrorCode,
 } from "./contract.ts";
+import {
+  dispatchApprovalTaskPush,
+  type DispatchApprovalTaskPushInput,
+} from "./push-bridge.ts";
 import type { ApprovalActorRef, ApprovalRepository } from "./repository.ts";
 
 const DISALLOWED_AUTHORITY_HEADERS = [
@@ -24,9 +53,23 @@ const DISALLOWED_AUTHORITY_HEADERS = [
   "x-approver-id",
 ] as const;
 
+const ATTACHMENT_UPLOAD_ALLOWED_FIELDS = new Set([
+  "file",
+  "task_id",
+  "attachment_kind",
+]);
+
+const ATTACHMENT_KIND_PATTERN = /^[A-Z][A-Z0-9_]{1,47}$/;
+const MULTIPART_OVERHEAD_BYTES = 256 * 1024;
+
+export type ApprovalPushDispatcher = (input: DispatchApprovalTaskPushInput) => Promise<unknown>;
+
 export type ApprovalApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: ApprovalRepository;
+  storage?: ApprovalAttachmentStorage;
+  dispatchPush?: ApprovalPushDispatcher;
+  env?: NodeJS.ProcessEnv;
 };
 
 function approvalError(code: ApprovalErrorCode): Response {
@@ -55,6 +98,28 @@ function parseRequestUrl(request: Request): URL | null {
   } catch {
     return null;
   }
+}
+
+function matchesIfNoneMatch(headerValue: string | null, quotedEtag: string): boolean {
+  if (!headerValue) return false;
+  const rawSha = quotedEtag.slice(1, -1);
+  return headerValue
+    .split(",")
+    .map((part) => part.trim())
+    .some((candidate) => {
+      if (candidate === "*") return true;
+      const normalized = candidate.startsWith("W/") ? candidate.slice(2).trim() : candidate;
+      return normalized === quotedEtag || normalized === rawSha;
+    });
+}
+
+function safeDownloadFilename(rawName: string, fallbackExt: string): string {
+  const cleaned = rawName
+    .replace(/[\x00-\x1F\x7F"\\/;]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim();
+  const base = cleaned || `attachment.${fallbackExt}`;
+  return base.slice(0, 120);
 }
 
 async function resolveApprovalActor(
@@ -95,9 +160,71 @@ async function resolveApprovalActor(
   };
 }
 
+async function parseMutationJson(
+  request: Request,
+  options: { optionalEmpty?: boolean } = {},
+): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
+  if (!isSameOriginAuthRequest(request)) {
+    return { ok: false, response: approvalError("CSRF_REJECTED") };
+  }
+
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (contentType !== "application/json") {
+    if (options.optionalEmpty && contentType === "" && !request.body) {
+      return { ok: true, body: null };
+    }
+    return { ok: false, response: approvalError("CONTENT_TYPE_INVALID") };
+  }
+
+  const rawBytes = await readBoundedMultipartBody(request, APPROVAL_MAX_JSON_BYTES);
+  if (!rawBytes.ok) {
+    return { ok: false, response: approvalError("BODY_INVALID") };
+  }
+
+  let body: unknown;
+  try {
+    const text = new TextDecoder().decode(rawBytes.bytes);
+    if (options.optionalEmpty && text.trim() === "") {
+      return { ok: true, body: null };
+    }
+    body = JSON.parse(text) as unknown;
+  } catch {
+    return { ok: false, response: approvalError("BODY_INVALID") };
+  }
+
+  try {
+    if (!validateClientBusinessPayload(body).ok) {
+      return { ok: false, response: approvalError("CLIENT_AUTHORITY_FIELD_FORBIDDEN") };
+    }
+  } catch {
+    return { ok: false, response: approvalError("APPROVAL_INPUT_INVALID") };
+  }
+
+  return { ok: true, body };
+}
+
+function resolveIdempotencyKey(
+  request: Request,
+  bodyKey: string | null,
+): { ok: true; key: string | null } | { ok: false; response: Response } {
+  const rawHeader = request.headers.get("idempotency-key");
+  if (rawHeader === null || rawHeader.trim() === "") {
+    return { ok: true, key: bodyKey };
+  }
+  const headerKey = rawHeader.trim().toLowerCase();
+  if (!isApprovalUuid(headerKey)) {
+    return { ok: false, response: approvalError("IDEMPOTENCY_KEY_MISMATCH") };
+  }
+  if (bodyKey !== null && bodyKey !== headerKey) {
+    return { ok: false, response: approvalError("IDEMPOTENCY_KEY_MISMATCH") };
+  }
+  return { ok: true, key: headerKey };
+}
+
 async function executeWithActor<T>(
   dependencies: ApprovalApiDependencies,
   run: (actor: ApprovalActorRef) => Promise<{ ok: true; data: T } | { ok: false; code: ApprovalErrorCode }>,
+  successStatus = 200,
 ): Promise<Response> {
   const actor = await resolveApprovalActor(dependencies);
   if (!actor.ok) return actor.response;
@@ -105,11 +232,34 @@ async function executeWithActor<T>(
   try {
     const outcome = await run(actor.actor);
     if (!outcome.ok) return approvalError(outcome.code);
-    return approvalOk(outcome.data, 200);
+    return approvalOk(outcome.data, successStatus);
   } catch {
     return approvalError("APPROVAL_UNAVAILABLE");
   }
 }
+
+async function triggerPushFailOpen(
+  dependencies: ApprovalApiDependencies,
+  input: DispatchApprovalTaskPushInput,
+): Promise<void> {
+  if (input.assignee_app_user_ids.length === 0) return;
+  try {
+    if (dependencies.dispatchPush) {
+      await dependencies.dispatchPush(input);
+      return;
+    }
+    await dispatchApprovalTaskPush(input, {
+      approvalRepository: dependencies.repository,
+      env: dependencies.env,
+    });
+  } catch {
+    // fail-open
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 Endpoints
+// ---------------------------------------------------------------------------
 
 export async function handleGetApprovalInbox(
   request: Request,
@@ -142,5 +292,786 @@ export async function handleGetApprovalCounts(
 
   return executeWithActor(dependencies, (actor) =>
     dependencies.repository.getCounts(actor),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 Templates & Requests
+// ---------------------------------------------------------------------------
+
+export async function handleListApprovalTemplates(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return approvalError("APPROVAL_INVALID_QUERY");
+  const query = parseIncludeInactiveQuery(url);
+  if (!query.ok) return approvalError(query.code);
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.listTemplates({ ...actor, ...query.value });
+    if (!res.ok) return res;
+    return { ok: true, data: { templates: res.data } };
+  });
+}
+
+export async function handleCreateApprovalRequest(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseCreateRequestBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+  const idem = resolveIdempotencyKey(request, parsed.value.idempotency_key);
+  if (!idem.ok) return idem.response;
+
+  return executeWithActor(
+    dependencies,
+    async (actor) => {
+      const res = await dependencies.repository.createOrUpdateRequest({
+        ...actor,
+        ...parsed.value,
+        idempotency_key: idem.key,
+      });
+      if (!res.ok) return res;
+      return { ok: true, data: { request: res.data } };
+    },
+    201,
+  );
+}
+
+export async function handleGetApprovalRequestDetail(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const url = parseRequestUrl(request);
+  if (!url || !url.searchParams.keys().next().done) {
+    return approvalError("APPROVAL_INVALID_QUERY");
+  }
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.getRequestDetail({
+      ...actor,
+      request_id: requestId.toLowerCase(),
+    }),
+  );
+}
+
+export async function handleUpdateApprovalRequest(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseUpdateRequestBody(requestId, raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+  const idem = resolveIdempotencyKey(request, parsed.value.idempotency_key);
+  if (!idem.ok) return idem.response;
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.createOrUpdateRequest({
+      ...actor,
+      ...parsed.value,
+      idempotency_key: idem.key,
+    });
+    if (!res.ok) return res;
+    return { ok: true, data: { request: res.data } };
+  });
+}
+
+export async function handleSubmitApprovalRequest(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseSubmitRequestBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+  const idem = resolveIdempotencyKey(request, parsed.value.idempotency_key);
+  if (!idem.ok) return idem.response;
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let outcome;
+  try {
+    outcome = await dependencies.repository.submitRequest({
+      ...actor.actor,
+      request_id: requestId.toLowerCase(),
+      expected_version: parsed.value.expected_version,
+      idempotency_key: idem.key,
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+
+  if (!outcome.ok) return approvalError(outcome.code);
+
+  await triggerPushFailOpen(dependencies, {
+    request_id: outcome.data.request.request_id,
+    request_code: outcome.data.request.request_code,
+    title: outcome.data.request.title,
+    current_node_title: outcome.data.request.current_node_title,
+    assignee_app_user_ids: outcome.data.new_task_assignee_ids,
+  });
+
+  return approvalOk(outcome.data, 200);
+}
+
+export async function handleWithdrawApprovalRequest(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseWithdrawRequestBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.withdrawRequest({
+      ...actor,
+      request_id: requestId.toLowerCase(),
+      ...parsed.value,
+    });
+    if (!res.ok) return res;
+    return { ok: true, data: { request: res.data } };
+  });
+}
+
+export async function handleAddApprovalComment(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseCommentBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(
+    dependencies,
+    async (actor) => {
+      const res = await dependencies.repository.addComment({
+        ...actor,
+        request_id: requestId.toLowerCase(),
+        note: parsed.value.note,
+      });
+      if (!res.ok) return res;
+      return { ok: true, data: { event: res.data } };
+    },
+    201,
+  );
+}
+
+export async function handleDecideApprovalTask(
+  request: Request,
+  requestId: string,
+  taskId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId) || !isApprovalUuid(taskId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseDecideTaskBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+  const idem = resolveIdempotencyKey(request, parsed.value.idempotency_key);
+  if (!idem.ok) return idem.response;
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let outcome;
+  try {
+    outcome = await dependencies.repository.decideTask({
+      ...actor.actor,
+      request_id: requestId.toLowerCase(),
+      task_id: taskId.toLowerCase(),
+      ...parsed.value,
+      idempotency_key: idem.key,
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+
+  if (!outcome.ok) return approvalError(outcome.code);
+
+  await triggerPushFailOpen(dependencies, {
+    request_id: outcome.data.request.request_id,
+    request_code: outcome.data.request.request_code,
+    title: outcome.data.request.title,
+    current_node_title: outcome.data.request.current_node_title,
+    assignee_app_user_ids: outcome.data.new_task_assignee_ids,
+  });
+
+  return approvalOk(outcome.data, 200);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 Attachments
+// ---------------------------------------------------------------------------
+
+export async function handleUploadApprovalAttachment(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isSameOriginAuthRequest(request)) {
+    return approvalError("CSRF_REJECTED");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let detailCheck;
+  try {
+    detailCheck = await dependencies.repository.getRequestDetail({
+      ...actor.actor,
+      request_id: requestId.toLowerCase(),
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!detailCheck.ok) {
+    return approvalError(detailCheck.code);
+  }
+
+  if (!dependencies.storage || !dependencies.storage.available()) {
+    return approvalError("APPROVAL_STORAGE_UNAVAILABLE");
+  }
+
+  const rawContentType = request.headers.get("content-type") ?? "";
+  const contentType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (contentType !== "multipart/form-data") {
+    return approvalError("CONTENT_TYPE_INVALID");
+  }
+
+  const bounded = await readBoundedMultipartBody(
+    request,
+    APPROVAL_ATTACHMENT_MAX_BYTES + MULTIPART_OVERHEAD_BYTES,
+  );
+  if (!bounded.ok) {
+    return approvalError("APPROVAL_ATTACHMENT_INVALID");
+  }
+
+  let formData: FormData;
+  try {
+    const multipartReq = new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": rawContentType },
+      body: Buffer.from(bounded.bytes),
+    });
+    formData = await multipartReq.formData();
+  } catch {
+    return approvalError("APPROVAL_ATTACHMENT_INVALID");
+  }
+
+  const keyProbe: Record<string, true> = {};
+  for (const key of formData.keys()) {
+    if (!ATTACHMENT_UPLOAD_ALLOWED_FIELDS.has(key)) {
+      return approvalError("APPROVAL_INPUT_INVALID");
+    }
+    keyProbe[key] = true;
+  }
+  try {
+    if (!validateClientBusinessPayload(keyProbe).ok) {
+      return approvalError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+    }
+  } catch {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  const rawTaskId = formData.get("task_id");
+  if (rawTaskId !== null && typeof rawTaskId !== "string") {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  let taskId: string | null = null;
+  if (typeof rawTaskId === "string" && rawTaskId.trim() !== "") {
+    if (!isApprovalUuid(rawTaskId.trim())) {
+      return approvalError("APPROVAL_INPUT_INVALID");
+    }
+    taskId = rawTaskId.trim().toLowerCase();
+  }
+
+  const rawKind = formData.get("attachment_kind");
+  if (rawKind !== null && typeof rawKind !== "string") {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const attachmentKind =
+    typeof rawKind === "string" && rawKind.trim() !== "" ? rawKind.trim() : "SUPPORTING_DOC";
+  if (!ATTACHMENT_KIND_PATTERN.test(attachmentKind)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  const rawFiles = formData.getAll("file");
+  if (rawFiles.length !== 1) {
+    return approvalError("APPROVAL_ATTACHMENT_INVALID");
+  }
+  const entry = rawFiles[0];
+  if (typeof entry === "string" || typeof (entry as Blob).arrayBuffer !== "function") {
+    return approvalError("APPROVAL_ATTACHMENT_INVALID");
+  }
+  const file = entry as File;
+  if (
+    typeof file.size === "number" &&
+    (file.size < 1 || file.size > APPROVAL_ATTACHMENT_MAX_BYTES)
+  ) {
+    return approvalError("APPROVAL_ATTACHMENT_INVALID");
+  }
+
+  let sanitized;
+  try {
+    const rawBytes = Buffer.from(await file.arrayBuffer());
+    sanitized = await sanitizeApprovalAttachment({
+      bytes: rawBytes,
+      declaredMimeType: typeof file.type === "string" ? file.type : null,
+    });
+  } catch (error) {
+    if (error instanceof ApprovalAttachmentStorageError) {
+      return approvalError(error.code);
+    }
+    return approvalError("APPROVAL_ATTACHMENT_INVALID");
+  }
+
+  const attachmentId = randomUUID();
+  const normalizedReqId = requestId.toLowerCase();
+  const fileName = safeDownloadFilename(
+    typeof file.name === "string" && file.name.trim() !== ""
+      ? file.name
+      : `attachment.${sanitized.ext}`,
+    sanitized.ext,
+  );
+
+  let objectKey: string;
+  try {
+    objectKey = dependencies.storage.buildObjectKey(normalizedReqId, attachmentId, sanitized.ext);
+    await dependencies.storage.putAttachment({
+      objectKey,
+      bytes: sanitized.bytes,
+      mimeType: sanitized.mimeType,
+    });
+  } catch (error) {
+    if (error instanceof ApprovalAttachmentStorageError) {
+      return approvalError(error.code);
+    }
+    return approvalError("APPROVAL_STORAGE_UNAVAILABLE");
+  }
+
+  let registered;
+  try {
+    registered = await dependencies.repository.registerAttachment({
+      ...actor.actor,
+      request_id: normalizedReqId,
+      task_id: taskId,
+      attachment_kind: attachmentKind,
+      file_name: fileName,
+      mime_type: sanitized.mimeType,
+      storage_key: objectKey,
+      byte_size: sanitized.byteSize,
+      sha256: sanitized.sha256,
+    });
+  } catch {
+    await dependencies.storage.deleteAttachment(objectKey).catch(() => undefined);
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+
+  if (!registered.ok) {
+    await dependencies.storage.deleteAttachment(objectKey).catch(() => undefined);
+    return approvalError(registered.code);
+  }
+
+  return approvalOk({ attachment: stripAttachmentStorageKey(registered.data) }, 201);
+}
+
+export async function handleDownloadApprovalAttachment(
+  request: Request,
+  requestId: string,
+  attachmentId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId) || !isApprovalUuid(attachmentId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let metaRes;
+  try {
+    metaRes = await dependencies.repository.getAttachmentMeta({
+      ...actor.actor,
+      attachment_id: attachmentId.toLowerCase(),
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!metaRes.ok) return approvalError(metaRes.code);
+  if (metaRes.data.request_id.toLowerCase() !== requestId.toLowerCase()) {
+    return approvalError("APPROVAL_NOT_FOUND");
+  }
+
+  const quotedEtag = `"${metaRes.data.sha256}"`;
+  if (matchesIfNoneMatch(request.headers.get("if-none-match"), quotedEtag)) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: quotedEtag,
+        "Cache-Control": "private, no-cache, must-revalidate",
+        Vary: "Cookie",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
+  if (!dependencies.storage || !dependencies.storage.available()) {
+    return approvalError("APPROVAL_STORAGE_UNAVAILABLE");
+  }
+
+  let stored;
+  try {
+    stored = await dependencies.storage.getAttachment(metaRes.data.storage_key);
+  } catch (error) {
+    if (error instanceof ApprovalAttachmentStorageError) {
+      return approvalError(error.code);
+    }
+    return approvalError("APPROVAL_STORAGE_UNAVAILABLE");
+  }
+  if (!stored) {
+    return approvalError("APPROVAL_NOT_FOUND");
+  }
+
+  const fallbackExt = metaRes.data.mime_type === "application/pdf" ? "pdf" : "webp";
+  const safeName = safeDownloadFilename(metaRes.data.file_name, fallbackExt);
+  return new Response(Buffer.from(stored.bytes), {
+    status: 200,
+    headers: {
+      "Content-Type": metaRes.data.mime_type,
+      "Content-Length": String(stored.contentLength),
+      ETag: quotedEtag,
+      "Content-Disposition": `attachment; filename="${safeName}"`,
+      "Cache-Control": "private, no-cache, must-revalidate",
+      Vary: "Cookie",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+export async function handleDeleteApprovalAttachment(
+  request: Request,
+  requestId: string,
+  attachmentId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isSameOriginAuthRequest(request)) {
+    return approvalError("CSRF_REJECTED");
+  }
+  if (!isApprovalUuid(requestId) || !isApprovalUuid(attachmentId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let metaRes;
+  try {
+    metaRes = await dependencies.repository.getAttachmentMeta({
+      ...actor.actor,
+      attachment_id: attachmentId.toLowerCase(),
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!metaRes.ok) return approvalError(metaRes.code);
+  if (metaRes.data.request_id.toLowerCase() !== requestId.toLowerCase()) {
+    return approvalError("APPROVAL_NOT_FOUND");
+  }
+
+  let deleteRes;
+  try {
+    deleteRes = await dependencies.repository.deleteAttachment({
+      ...actor.actor,
+      attachment_id: attachmentId.toLowerCase(),
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!deleteRes.ok) return approvalError(deleteRes.code);
+
+  if (deleteRes.data.storage_key && dependencies.storage && dependencies.storage.available()) {
+    await dependencies.storage.deleteAttachment(deleteRes.data.storage_key).catch(() => undefined);
+  }
+
+  return approvalOk({
+    deleted: deleteRes.data.deleted,
+    attachment_id: deleteRes.data.attachment_id,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 Delegations & Notifications
+// ---------------------------------------------------------------------------
+
+export async function handleListApprovalDelegations(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return approvalError("APPROVAL_INVALID_QUERY");
+  const query = parseIncludeInactiveQuery(url);
+  if (!query.ok) return approvalError(query.code);
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.listDelegations({ ...actor, ...query.value });
+    if (!res.ok) return res;
+    return { ok: true, data: { delegations: res.data } };
+  });
+}
+
+export async function handleUpsertApprovalDelegation(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseUpsertDelegationBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.upsertDelegation({ ...actor, ...parsed.value });
+    if (!res.ok) return res;
+    return { ok: true, data: { delegation: res.data } };
+  });
+}
+
+export async function handleListApprovalNotifications(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return approvalError("APPROVAL_INVALID_QUERY");
+  const query = parseApprovalNotificationsQuery(url);
+  if (!query.ok) return approvalError(query.code);
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.listNotifications({ ...actor, ...query.value }),
+  );
+}
+
+export async function handleMarkApprovalNotificationsRead(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseMarkNotificationsReadBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.markNotificationsRead({ ...actor, ...parsed.value }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 Admin Workflow Builder Endpoints
+// ---------------------------------------------------------------------------
+
+export async function handleListAdminApprovalVersions(
+  request: Request,
+  templateId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(templateId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const url = parseRequestUrl(request);
+  if (!url || !url.searchParams.keys().next().done) {
+    return approvalError("APPROVAL_INVALID_QUERY");
+  }
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.listTemplateVersions({
+      ...actor,
+      template_id: templateId.toLowerCase(),
+    }),
+  );
+}
+
+export async function handleUpsertAdminApprovalVersion(
+  request: Request,
+  templateId: string,
+  dependencies: ApprovalApiDependencies,
+  versionId?: string,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(templateId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  if (versionId !== undefined && !isApprovalUuid(versionId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseUpsertWorkflowVersionBody(raw.body, {
+    versionId: versionId !== undefined ? versionId.toLowerCase() : undefined,
+  });
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  const statusCode = versionId === undefined && parsed.value.version_id === null ? 201 : 200;
+  return executeWithActor(
+    dependencies,
+    async (actor) => {
+      const res = await dependencies.repository.upsertDraftVersion({
+        ...actor,
+        template_id: templateId.toLowerCase(),
+        ...parsed.value,
+      });
+      if (!res.ok) return res;
+      return { ok: true, data: { version: res.data } };
+    },
+    statusCode,
+  );
+}
+
+export async function handlePublishAdminApprovalVersion(
+  request: Request,
+  templateId: string,
+  versionId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isSameOriginAuthRequest(request)) {
+    return approvalError("CSRF_REJECTED");
+  }
+  if (!isApprovalUuid(templateId) || !isApprovalUuid(versionId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.publishVersion({
+      ...actor,
+      version_id: versionId.toLowerCase(),
+    });
+    if (!res.ok) return res;
+    return { ok: true, data: { version: res.data } };
+  });
+}
+
+export async function handleDryRunAdminApprovalVersion(
+  request: Request,
+  templateId: string,
+  versionId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(templateId) || !isApprovalUuid(versionId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request, { optionalEmpty: true });
+  if (!raw.ok) return raw.response;
+  const parsed = parseDryRunBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.dryRunVersion({
+      ...actor,
+      version_id: versionId.toLowerCase(),
+      context: parsed.value.context,
+    }),
+  );
+}
+
+export async function handleGetAdminApprovalAssigneeDirectory(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const url = parseRequestUrl(request);
+  if (!url || !url.searchParams.keys().next().done) {
+    return approvalError("APPROVAL_INVALID_QUERY");
+  }
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.listAssigneeDirectory(actor),
   );
 }

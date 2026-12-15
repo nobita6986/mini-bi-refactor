@@ -41,6 +41,13 @@ export default async function ApprovalsPage({
   ]);
 
   const initialTab = parseApprovalHubTabParam(params?.tab);
+  const rawReqId = params?.requestId;
+  const initialRequestId =
+    typeof rawReqId === "string" && rawReqId.trim()
+      ? rawReqId.trim()
+      : Array.isArray(rawReqId) && typeof rawReqId[0] === "string" && rawReqId[0].trim()
+        ? rawReqId[0].trim()
+        : null;
   const directEntryEnabled = isDirectEntryUiEnabled(
     process.env.DIRECT_ENTRY_UI_ENABLED,
   );
@@ -131,6 +138,7 @@ export default async function ApprovalsPage({
       <Suspense fallback={null}>
         <ApprovalHubWorkspace
           initialTab={initialTab}
+          initialRequestId={initialRequestId}
           initialInbox={inboxOutcome && inboxOutcome.ok ? inboxOutcome.data : null}
           initialCounts={countsOutcome && countsOutcome.ok ? countsOutcome.data : null}
           initialError={

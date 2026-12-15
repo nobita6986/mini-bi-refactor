@@ -102,6 +102,7 @@ export type NavCapability =
   | "work_report_templates"
   | "work_report_delegations"
   | "approvals"
+  | "admin_approvals"
   | "workforce_offboarding"
   | "crm_operate"
   | "crm_manage"
@@ -710,6 +711,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Palette,
     status: "current",
     capability: "admin_permission_groups",
+    group: "admin",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "admin-approvals",
+    label: "Cấu hình phê duyệt",
+    path: "/admin/approvals",
+    description: "Thiết kế luồng node phê duyệt động và chạy thử định tuyến.",
+    icon: SlidersHorizontal,
+    status: "current",
+    capability: "admin_approvals",
     group: "admin",
     visibility: { desktop: true, mobile: true },
   },

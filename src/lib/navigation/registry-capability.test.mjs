@@ -519,6 +519,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     decide: decideFor(ownerActor, "mobile"),
   });
   assert.deepEqual(result.map((e) => e.id).sort(), [
+    "admin-approvals",
     "admin-departments",
     "admin-permission-groups",
     "admin-settings-appearance",
@@ -606,6 +607,7 @@ test("Admin catalog navigation remains available when Direct Entry UI is disable
 test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo registry thứ hai)", () => {
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
   assert.deepEqual(ids, [
+    "admin-approvals",
     "admin-departments",
     "admin-permission-groups",
     "admin-settings-appearance",
@@ -1023,7 +1025,13 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "admin",
       label: "Quản trị",
-      children: ["admin-users", "admin-permission-groups", "admin-departments", "admin-settings-appearance"],
+      children: [
+        "admin-users",
+        "admin-permission-groups",
+        "admin-departments",
+        "admin-settings-appearance",
+        "admin-approvals",
+      ],
     },
   ]);
 

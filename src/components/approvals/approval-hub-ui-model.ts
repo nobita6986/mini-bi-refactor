@@ -7,13 +7,22 @@
 
 import {
   APPROVAL_DEFAULT_LIMIT,
+  APPROVAL_DYNAMIC_TEMPLATE_CODES,
   APPROVAL_INBOX_TABS,
   APPROVAL_SOURCE_KINDS,
   type ApprovalCountsResult,
   type ApprovalInboxItem,
   type ApprovalInboxTab,
-  type ApprovalSourceKind,
+  type ApprovalRequestRecord,
+  type ApprovalTaskRecord,
 } from "../../lib/approvals/contract.ts";
+import type {
+  ApprovalAssigneeSource,
+  ApprovalConsensusMode,
+  ApprovalNodeType,
+  ApprovalResubmitMode,
+  ApprovalWorkflowNode,
+} from "../../lib/approvals/workflow-validator.ts";
 
 export type ApprovalStatusBadgeTone =
   | "success"
@@ -25,17 +34,25 @@ export type ApprovalStatusBadgeTone =
 
 export type QuickActionIntent = "APPROVE" | "REJECT";
 
-export const APPROVAL_SOURCE_LABELS: Readonly<Record<ApprovalSourceKind, string>> = {
+export const APPROVAL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   SALARY_ADVANCE: "Ứng lương NLĐ",
   LEAVE_REQUEST: "Nghỉ phép",
   ATTENDANCE_EXPLANATION: "Giải trình chấm công",
   CRM_DISPUTE: "Khiếu nại nguồn tuyển",
   CHANGE_REQUEST: "Chỉnh sửa hồ sơ",
   WORK_REPORT: "Báo cáo công việc",
+  PROCUREMENT_EXPENSE: "Mua sắm & Chi tiêu",
+  STAFF_SALARY_ADVANCE: "Ứng lương NV HRP",
+  WORKDAY_RECONCILIATION: "Đối soát công & lương",
+  WORKER_DISPUTE: "Khiếu nại công/lương NLĐ",
 };
 
+export function resolveApprovalSourceLabel(sourceKind: string): string {
+  return APPROVAL_SOURCE_LABELS[sourceKind] ?? sourceKind;
+}
+
 export const APPROVAL_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
-  value: ApprovalSourceKind | "";
+  value: string;
   label: string;
 }> = [
   { value: "", label: "Tất cả loại phiếu" },
@@ -43,6 +60,8 @@ export const APPROVAL_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
     value: kind,
     label: APPROVAL_SOURCE_LABELS[kind],
   })),
+  { value: "PROCUREMENT_EXPENSE", label: APPROVAL_SOURCE_LABELS.PROCUREMENT_EXPENSE },
+  { value: "STAFF_SALARY_ADVANCE", label: APPROVAL_SOURCE_LABELS.STAFF_SALARY_ADVANCE },
 ];
 
 export const APPROVAL_TAB_ITEMS: ReadonlyArray<{
@@ -71,7 +90,7 @@ export function parseApprovalHubTabParam(
 
 export function buildApprovalHubPageHref(params: {
   tab: ApprovalInboxTab;
-  source_kind?: ApprovalSourceKind | null;
+  source_kind?: string | null;
   project_id?: string | null;
   search?: string | null;
 }): string {
@@ -89,7 +108,7 @@ export function buildApprovalHubPageHref(params: {
 
 export function buildApprovalInboxApiUrl(params: {
   tab: ApprovalInboxTab;
-  source_kind?: ApprovalSourceKind | null;
+  source_kind?: string | null;
   project_id?: string | null;
   search?: string | null;
   limit?: number;
@@ -423,5 +442,261 @@ export function buildQuickActionRequest(
           idempotency_key: cleanKey,
         },
       };
+
+    default:
+      return {
+        ok: false,
+        message: "Phiếu này xử lý trực tiếp trên luồng phê duyệt động.",
+      };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2 Dynamic Workflow Engine UI Helpers
+// ---------------------------------------------------------------------------
+
+export function isDynamicEngineInboxItem(item: ApprovalInboxItem): boolean {
+  if (item.item_uid.startsWith("APPROVAL_REQUEST:")) return true;
+  if ((APPROVAL_DYNAMIC_TEMPLATE_CODES as readonly string[]).includes(item.source_kind)) {
+    return true;
+  }
+  return !(APPROVAL_SOURCE_KINDS as readonly string[]).includes(item.source_kind);
+}
+
+export const APPROVAL_REQUEST_STATUS_LABELS: Readonly<Record<string, string>> = {
+  DRAFT: "Bản nháp",
+  IN_PROGRESS: "Đang xử lý",
+  CHANGES_REQUESTED: "Cần bổ sung",
+  COMPLETED: "Hoàn thành",
+  REJECTED: "Từ chối",
+  WITHDRAWN: "Đã rút",
+};
+
+export const APPROVAL_NODE_TYPE_LABELS: Readonly<Record<ApprovalNodeType, string>> = {
+  APPROVAL: "Phê duyệt (APPROVAL)",
+  REVIEW: "Thẩm định / Rà soát (REVIEW)",
+  ACTION_DISBURSE: "Chi tiền & UNC (DISBURSE)",
+  ACTION_SUBMIT_EVIDENCE: "Hoàn hóa đơn / Chứng từ",
+  AI_PRECHECK: "AI Sơ duyệt (n8n)",
+};
+
+export const APPROVAL_CONSENSUS_LABELS: Readonly<Record<ApprovalConsensusMode, string>> = {
+  PARALLEL_ANY: "Song song · 1 người duyệt (PARALLEL_ANY)",
+  PARALLEL_ALL: "Đồng thuận tất cả (PARALLEL_ALL)",
+  MAJORITY: "Đa số > 50% (MAJORITY)",
+  SEQUENTIAL: "Tuần tự theo thứ tự (SEQUENTIAL)",
+};
+
+export const APPROVAL_RESUBMIT_LABELS: Readonly<Record<ApprovalResubmitMode, string>> = {
+  RESUME_AT_NODE: "Tiếp tục tại bước yêu cầu sửa",
+  RESTART_FROM_FIRST: "Chạy lại từ bước đầu tiên",
+};
+
+export const APPROVAL_ASSIGNEE_SOURCE_LABELS: Readonly<Record<ApprovalAssigneeSource, string>> = {
+  SPECIFIC_USERS: "Chỉ định đích danh nhân sự",
+  PROJECT_MANAGER: "Quản lý dự án (QLDA)",
+  PROJECT_ACCOUNTANT: "Kế toán dự án",
+  DEPARTMENT_HEAD: "Trưởng phòng ban",
+  DIRECT_TEAM_LEADER: "Tổ trưởng trực tiếp",
+  REQUESTER: "Người đề xuất (Requester)",
+  USER_GROUP: "Nhóm quyền (User Group)",
+  MODULE_ROLE: "Vai trò phân hệ (Module Role)",
+};
+
+export type ProcurementLineItem = {
+  title: string;
+  qty: number;
+  unit_price_vnd: number;
+};
+
+export function computeProcurementItemsTotal(
+  items: readonly ProcurementLineItem[],
+): number {
+  let total = 0;
+  for (const item of items) {
+    const qty = Number.isFinite(item.qty) && item.qty > 0 ? item.qty : 0;
+    const price =
+      Number.isFinite(item.unit_price_vnd) && item.unit_price_vnd > 0
+        ? item.unit_price_vnd
+        : 0;
+    total += Math.round(qty * price);
+  }
+  return total;
+}
+
+export function computeSettlementDelta(
+  disbursedAmountVnd: string | number | null | undefined,
+  settledAmountVnd: string | number | null | undefined,
+): { deltaVnd: number; kind: "REFUND" | "SUPPLEMENT" | "BALANCED" } {
+  const disbursed = Number(disbursedAmountVnd ?? 0);
+  const settled = Number(settledAmountVnd ?? 0);
+  if (!Number.isFinite(disbursed) || !Number.isFinite(settled)) {
+    return { deltaVnd: 0, kind: "BALANCED" };
+  }
+  const deltaVnd = Math.round(settled - disbursed);
+  if (deltaVnd > 0) return { deltaVnd, kind: "SUPPLEMENT" };
+  if (deltaVnd < 0) return { deltaVnd, kind: "REFUND" };
+  return { deltaVnd: 0, kind: "BALANCED" };
+}
+
+export type DynamicStepperNode = {
+  node_key: string;
+  node_position: number;
+  title: string;
+  node_type: string;
+  requires_bod_role: boolean;
+  consensus_mode: string;
+  isCurrent: boolean;
+  tasks: ApprovalTaskRecord[];
+};
+
+export function extractDynamicBlueprintSteps(
+  request: ApprovalRequestRecord,
+  tasks: readonly ApprovalTaskRecord[],
+): DynamicStepperNode[] {
+  const currentIterTasks = tasks.filter(
+    (t) => t.iteration_no === request.current_iteration,
+  );
+  const tasksByKey = new Map<string, ApprovalTaskRecord[]>();
+  for (const t of currentIterTasks) {
+    const list = tasksByKey.get(t.node_key) ?? [];
+    list.push(t);
+    tasksByKey.set(t.node_key, list);
+  }
+
+  const blueprint = Array.isArray(request.blueprint_snapshot)
+    ? request.blueprint_snapshot
+    : [];
+
+  if (blueprint.length > 0) {
+    return blueprint.map((raw, index) => {
+      const rec =
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? (raw as Record<string, unknown>)
+          : {};
+      const nodeKey =
+        typeof rec.node_key === "string" && rec.node_key.trim()
+          ? rec.node_key.trim()
+          : `node_${index + 1}`;
+      const title =
+        typeof rec.title === "string" && rec.title.trim()
+          ? rec.title.trim()
+          : nodeKey;
+      const nodeType =
+        typeof rec.node_type === "string" && rec.node_type.trim()
+          ? rec.node_type.trim()
+          : "APPROVAL";
+      const consensusMode =
+        typeof rec.consensus_mode === "string" && rec.consensus_mode.trim()
+          ? rec.consensus_mode.trim()
+          : "PARALLEL_ANY";
+      return {
+        node_key: nodeKey,
+        node_position: index + 1,
+        title,
+        node_type: nodeType,
+        requires_bod_role: Boolean(rec.requires_bod_role),
+        consensus_mode: consensusMode,
+        isCurrent: request.current_node_key === nodeKey,
+        tasks: tasksByKey.get(nodeKey) ?? [],
+      };
+    });
+  }
+
+  // Fallback when blueprint_snapshot is empty: group tasks by node_position
+  const orderedKeys: string[] = [];
+  for (const t of [...currentIterTasks].sort((a, b) => a.node_position - b.node_position)) {
+    if (!orderedKeys.includes(t.node_key)) orderedKeys.push(t.node_key);
+  }
+  return orderedKeys.map((key, idx) => {
+    const nodeTasks = tasksByKey.get(key) ?? [];
+    const first = nodeTasks[0];
+    return {
+      node_key: key,
+      node_position: first?.node_position ?? idx + 1,
+      title: first?.node_title ?? key,
+      node_type: first?.node_type ?? "APPROVAL",
+      requires_bod_role: false,
+      consensus_mode: first?.consensus_mode ?? "PARALLEL_ANY",
+      isCurrent: request.current_node_key === key,
+      tasks: nodeTasks,
+    };
+  });
+}
+
+export const RUN_IF_FIELD_OPTIONS: ReadonlyArray<{
+  field: string;
+  label: string;
+  valueType: "number" | "string";
+}> = [
+  { field: "amount_vnd", label: "Số tiền đề xuất (VNĐ)", valueType: "number" },
+  { field: "compensation_amount_vnd", label: "Số tiền chi bù (VNĐ)", valueType: "number" },
+  { field: "settled_amount_vnd", label: "Số tiền quyết toán (VNĐ)", valueType: "number" },
+  { field: "settlement_mode", label: "Chế độ hoàn ứng", valueType: "string" },
+  { field: "early_close_on_disburse", label: "Đủ chứng từ gốc (true/false)", valueType: "string" },
+];
+
+export const RUN_IF_OP_OPTIONS: ReadonlyArray<{
+  op: "==" | "!=" | ">" | ">=" | "<" | "<=";
+  label: string;
+}> = [
+  { op: ">", label: "Lớn hơn (>)" },
+  { op: ">=", label: "Lớn hơn hoặc bằng (>=)" },
+  { op: "==", label: "Bằng (==)" },
+  { op: "!=", label: "Khác (!=)" },
+  { op: "<", label: "Nhỏ hơn (<)" },
+  { op: "<=", label: "Nhỏ hơn hoặc bằng (<=)" },
+];
+
+export function buildRunIfExpression(
+  field: string,
+  op: "==" | "!=" | ">" | ">=" | "<" | "<=",
+  rawValue: string,
+): Record<string, unknown> | null {
+  const cleanField = field.trim();
+  const cleanVal = rawValue.trim();
+  if (!cleanField || !cleanVal) return null;
+  let parsedValue: string | number | boolean = cleanVal;
+  if (cleanVal === "true") parsedValue = true;
+  else if (cleanVal === "false") parsedValue = false;
+  else if (/^-?\d+(\.\d+)?$/.test(cleanVal)) parsedValue = Number(cleanVal);
+  return { [op]: [{ var: cleanField }, parsedValue] };
+}
+
+export function parseSimpleRunIfExpression(
+  rule: Record<string, unknown> | null | undefined,
+): { field: string; op: "==" | "!=" | ">" | ">=" | "<" | "<="; value: string } | null {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return null;
+  const keys = Object.keys(rule);
+  if (keys.length !== 1) return null;
+  const op = keys[0];
+  if (op !== "==" && op !== "!=" && op !== ">" && op !== ">=" && op !== "<" && op !== "<=") {
+    return null;
+  }
+  const operand = rule[op];
+  if (!Array.isArray(operand) || operand.length !== 2) return null;
+  const left = operand[0];
+  if (!left || typeof left !== "object" || Array.isArray(left)) return null;
+  const field = (left as Record<string, unknown>).var;
+  if (typeof field !== "string" || !field) return null;
+  const right = operand[1];
+  if (right === null || right === undefined || typeof right === "object") return null;
+  return { field, op, value: String(right) };
+}
+
+export function createEmptyWorkflowNode(index: number): ApprovalWorkflowNode {
+  return {
+    node_key: `step_${index}_${Math.random().toString(36).slice(2, 6)}`,
+    title: `Bước phê duyệt #${index}`,
+    node_type: "APPROVAL",
+    requires_bod_role: false,
+    forbid_self_approval: true,
+    consensus_mode: "PARALLEL_ANY",
+    resubmit_mode: "RESUME_AT_NODE",
+    sla_hours: 24,
+    assignee_policy: { source: "MODULE_ROLE", module_code: "approvals", role_code: "APPROVAL_FINANCE_REVIEWER" },
+    fallback_assignee_policy: { source: "MODULE_ROLE", module_code: "approvals", role_code: "APPROVAL_CONFIG_ADMIN" },
+    run_if_json: null,
+  };
+}
+

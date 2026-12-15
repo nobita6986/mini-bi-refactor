@@ -192,14 +192,17 @@ const {
   "./src/components/app-shell/chrome-placement-context.tsx",
 );
 const {
+  APPROVAL_NOTIFICATIONS_CHANGED_EVENT,
   CRM_NOTIFICATIONS_CHANGED_EVENT,
   TransferNotificationsControl,
   WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT,
   formatTransferNotificationTime,
   getNotificationKindLabel,
   mergeUnifiedNotifications,
+  projectApprovalNotificationsPayload,
   projectCrmNotificationsPayload,
   projectTransferNotificationsPayload,
+  sanitizeApprovalDeepLink,
   sanitizeCrmDeepLink,
   sanitizeTransferDeepLink,
 } = Module.createRequire(path.join(repoRoot, "package.json"))(
@@ -1202,6 +1205,130 @@ test("TransferNotificationsControl renders PROJECT_HANDOFF (Bàn giao nhận vi�
     "/crm/leads?open_cycle_id=11111111-1111-4111-8111-111111111111",
   );
   assert.equal(sanitizeCrmDeepLink("//evil.example/crm/leads"), "/crm");
+
+  handle.unmount();
+});
+
+test("TransferNotificationsControl merges Approval notifications fail-open, marks read to /approvals?requestId, and listens to bi:approval-notifications-changed", async () => {
+  const APPROVAL_NOTIF_ID = "55555555-5555-4555-8555-555555555555";
+  const APPROVAL_REQ_ID = "66666666-6666-4666-8666-666666666666";
+
+  assert.equal(sanitizeApprovalDeepLink("//evil.example/approvals"), "/approvals");
+  assert.equal(
+    sanitizeApprovalDeepLink(`/approvals?requestId=${APPROVAL_REQ_ID}`),
+    `/approvals?requestId=${APPROVAL_REQ_ID}`,
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "approval", notification_type: "APPROVAL_TASK_ASSIGNED" }),
+    "Cần bạn duyệt",
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "approval", notification_type: "APPROVAL_DISBURSED" }),
+    "Đã giải ngân",
+  );
+
+  const projected = projectApprovalNotificationsPayload({
+    ok: true,
+    data: {
+      unread_count: 1,
+      items: [
+        {
+          notification_id: APPROVAL_NOTIF_ID,
+          request_id: APPROVAL_REQ_ID,
+          request_code: "REQ-2026-009",
+          notification_type: "APPROVAL_TASK_ASSIGNED",
+          title: "Bạn có phiếu mua sắm cần duyệt",
+          body: "Tổ trưởng đã trình duyệt đề xuất mua máy tính",
+          deep_link_path: null,
+          is_read: false,
+          created_at: "2026-12-15T10:00:00Z",
+        },
+      ],
+    },
+  });
+  assert.ok(projected);
+  assert.equal(projected.items[0].deep_link_path, `/approvals?requestId=${APPROVAL_REQ_ID}`);
+
+  const mergedOnlyApproval = mergeUnifiedNotifications(null, null, projected);
+  assert.equal(mergedOnlyApproval.unread_count, 1);
+  assert.equal(mergedOnlyApproval.items[0].source, "approval");
+
+  const calls = [];
+  let approvalUnread = 1;
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    const method = init?.method ?? "GET";
+    calls.push({ url: urlStr, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (urlStr.startsWith("/api/direct-entry/")) {
+      return Response.json({ ok: false, code: "FORBIDDEN" }, { status: 403 });
+    }
+    if (urlStr.startsWith("/api/crm/")) {
+      return Response.json({ ok: false, code: "NOT_FOUND" }, { status: 404 });
+    }
+    if (urlStr.startsWith("/api/approvals/notifications")) {
+      if (method === "GET") {
+        return Response.json(
+          {
+            ok: true,
+            data: {
+              unread_count: approvalUnread,
+              items: [
+                {
+                  notification_id: APPROVAL_NOTIF_ID,
+                  request_id: APPROVAL_REQ_ID,
+                  request_code: "REQ-2026-009",
+                  notification_type: "APPROVAL_TASK_ASSIGNED",
+                  title: "Bạn có phiếu mua sắm cần duyệt",
+                  body: "Tổ trưởng đã trình duyệt đề xuất mua máy tính",
+                  deep_link_path: `/approvals?requestId=${APPROVAL_REQ_ID}`,
+                  is_read: approvalUnread === 0,
+                  created_at: "2026-12-15T10:00:00Z",
+                },
+              ],
+            },
+          },
+          { status: 200 },
+        );
+      }
+      approvalUnread = 0;
+      return Response.json({ ok: true, data: { unread_count: 0, marked_count: 1 } }, { status: 200 });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const handle = mount(TransferNotificationsControl);
+  await handle.flush();
+  const nodes = collectNodes(handle.tree);
+  assert.equal(
+    textOf(nodes.find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "1",
+  );
+  assert.match(textOf(handle.tree), /Cần bạn duyệt/);
+  assert.match(textOf(handle.tree), /REQ-2026-009/);
+  const footerLink = nodes.find((n) => n.type?.name === "Link");
+  assert.ok(footerLink);
+  assert.equal(footerLink.props.href, "/approvals");
+
+  // Trigger bi:approval-notifications-changed event
+  const countBeforeEvent = calls.filter((c) => c.method === "GET").length;
+  windowStub.dispatchEvent({ type: APPROVAL_NOTIFICATIONS_CHANGED_EVENT });
+  await handle.flush();
+  const countAfterEvent = calls.filter((c) => c.method === "GET").length;
+  assert.ok(countAfterEvent > countBeforeEvent);
+
+  // Click approval notification item -> marks read + navigates
+  const approvalItem = collectNodes(handle.tree).find(
+    (n) => n.type?.name === "DropdownMenu.Item" && typeof n.props.onSelect === "function",
+  );
+  assert.ok(approvalItem);
+  approvalItem.props.onSelect({ preventDefault() {} });
+  await handle.flush();
+  assert.deepEqual(pushedUrls, [`/approvals?requestId=${APPROVAL_REQ_ID}`]);
+  const postCall = calls.find(
+    (c) => c.method === "POST" && c.url === "/api/approvals/notifications",
+  );
+  assert.ok(postCall);
+  assert.deepEqual(postCall.body, { notification_id: APPROVAL_NOTIF_ID });
 
   handle.unmount();
 });

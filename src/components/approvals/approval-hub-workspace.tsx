@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  ArrowLeftRight,
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
+  Plus,
   RefreshCw,
   Search,
   XCircle,
@@ -16,12 +18,15 @@ import {
   APPROVAL_DEFAULT_LIMIT,
   projectApprovalCountsResult,
   projectApprovalInboxResult,
+  projectApprovalTemplatesResult,
   type ApprovalCountsResult,
   type ApprovalInboxItem,
   type ApprovalInboxResult,
   type ApprovalInboxTab,
-  type ApprovalSourceKind,
+  type ApprovalRequestRecord,
+  type ApprovalTemplate,
 } from "@/lib/approvals/contract";
+import { APPROVAL_NOTIFICATIONS_CHANGED_EVENT } from "@/components/app-shell/transfer-notifications-control";
 import { formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -42,7 +47,6 @@ import { StatusBanner } from "@/components/ui/status-banner";
 import { cn } from "@/lib/utils";
 import {
   APPROVAL_SOURCE_FILTER_OPTIONS,
-  APPROVAL_SOURCE_LABELS,
   APPROVAL_TAB_ITEMS,
   buildApprovalHubPageHref,
   buildApprovalInboxApiUrl,
@@ -50,20 +54,27 @@ import {
   collectProjectFilterOptions,
   extractMetaDisplayRows,
   formatApprovalAmountVnd,
+  isDynamicEngineInboxItem,
   parseApprovalHubTabParam,
+  resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
   resolveAvailableQuickActions,
   type QuickActionIntent,
 } from "./approval-hub-ui-model";
+import { ApprovalCreateDialog } from "./approval-create-dialog";
+import { ApprovalDelegationsDialog } from "./approval-delegations-dialog";
+import { ApprovalDynamicDetailDrawer } from "./approval-dynamic-detail-drawer";
 import styles from "./approval-hub.module.css";
 
 export type ApprovalHubWorkspaceProps = {
   initialTab?: ApprovalInboxTab;
-  initialSourceKind?: ApprovalSourceKind | null;
+  initialSourceKind?: string | null;
   initialProjectId?: string | null;
   initialSearch?: string | null;
+  initialRequestId?: string | null;
   initialInbox?: ApprovalInboxResult | null;
   initialCounts?: ApprovalCountsResult | null;
+  initialTemplates?: ApprovalTemplate[] | null;
   initialError?: string | null;
 };
 
@@ -95,8 +106,10 @@ export function ApprovalHubWorkspace({
   initialSourceKind = null,
   initialProjectId = null,
   initialSearch = null,
+  initialRequestId = null,
   initialInbox = null,
   initialCounts = null,
+  initialTemplates = null,
   initialError = null,
 }: ApprovalHubWorkspaceProps) {
   const router = useRouter();
@@ -106,9 +119,7 @@ export function ApprovalHubWorkspace({
   const [tabState, setTabState] = useState<ApprovalInboxTab>(initialTab);
   const urlTabParam = searchParams.get("tab");
   const tab = urlTabParam ? parseApprovalHubTabParam(urlTabParam) : tabState;
-  const [sourceKind, setSourceKind] = useState<ApprovalSourceKind | "">(
-    initialSourceKind ?? "",
-  );
+  const [sourceKind, setSourceKind] = useState<string>(initialSourceKind ?? "");
   const [projectId, setProjectId] = useState<string>(initialProjectId ?? "");
   const [searchInput, setSearchInput] = useState<string>(initialSearch ?? "");
   const [appliedSearch, setAppliedSearch] = useState<string>(initialSearch ?? "");
@@ -116,10 +127,37 @@ export function ApprovalHubWorkspace({
 
   const [inbox, setInbox] = useState<ApprovalInboxResult | null>(initialInbox);
   const [counts, setCounts] = useState<ApprovalCountsResult | null>(initialCounts);
+  const [templates, setTemplates] = useState<ApprovalTemplate[]>(
+    initialTemplates ?? [],
+  );
   const [loading, setLoading] = useState<boolean>(initialInbox === null && !initialError);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
 
+  const urlRequestIdParam = searchParams.get("requestId");
   const [selectedItem, setSelectedItem] = useState<ApprovalInboxItem | null>(null);
+  const [dynamicRequestIdState, setDynamicRequestIdState] = useState<string | null>(
+    initialRequestId,
+  );
+  const [dismissedUrlRequestId, setDismissedUrlRequestId] = useState<string | null>(
+    null,
+  );
+  const dynamicRequestId =
+    dynamicRequestIdState ??
+    (urlRequestIdParam && urlRequestIdParam !== dismissedUrlRequestId
+      ? urlRequestIdParam
+      : null);
+  const setDynamicRequestId = useCallback((nextId: string | null) => {
+    setDynamicRequestIdState(nextId);
+    if (nextId === null && urlRequestIdParam) {
+      setDismissedUrlRequestId(urlRequestIdParam);
+    }
+  }, [urlRequestIdParam]);
+
+  const [createOpen, setCreateOpen] = useState<boolean>(false);
+  const [editingRequest, setEditingRequest] =
+    useState<ApprovalRequestRecord | null>(null);
+  const [delegationsOpen, setDelegationsOpen] = useState<boolean>(false);
+
   const [quickNote, setQuickNote] = useState<string>("");
   const [quickBusy, setQuickBusy] = useState<boolean>(false);
   const [quickError, setQuickError] = useState<string | null>(null);
@@ -127,10 +165,30 @@ export function ApprovalHubWorkspace({
   const requestSeqRef = useRef<number>(0);
   const didHydrateRef = useRef<boolean>(initialInbox !== null || initialError !== null);
 
+  useEffect(() => {
+    if (templates.length > 0) return;
+    let cancelled = false;
+    void fetch("/api/approvals/templates", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { ok?: boolean; data?: unknown } | null) => {
+        if (cancelled || !json?.ok) return;
+        const projected = projectApprovalTemplatesResult(json.data);
+        if (projected) setTemplates(projected);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [templates.length]);
+
   const fetchHubData = useCallback(
     async (opts: {
       targetTab: ApprovalInboxTab;
-      targetSourceKind: ApprovalSourceKind | "";
+      targetSourceKind: string;
       targetProjectId: string;
       targetSearch: string;
       targetOffset: number;
@@ -258,6 +316,12 @@ export function ApprovalHubWorkspace({
   };
 
   const handleOpenDetail = (item: ApprovalInboxItem) => {
+    if (isDynamicEngineInboxItem(item)) {
+      setSelectedItem(null);
+      setDynamicRequestId(item.source_id);
+      return;
+    }
+    setDynamicRequestId(null);
     setSelectedItem(item);
     setQuickNote("");
     setQuickError(null);
@@ -366,17 +430,42 @@ export function ApprovalHubWorkspace({
         }
         description="Gom toàn bộ yêu cầu nghỉ phép, giải trình chấm công, ứng lương NLĐ, khiếu nại nguồn tuyển, chỉnh sửa hồ sơ và báo cáo công việc về một hộp thư duy nhất."
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            loading={loading}
-            data-testid="approval-hub-refresh-btn"
-            onClick={handleRefresh}
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Làm mới</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="approval-hub-create-btn"
+              onClick={() => {
+                setEditingRequest(null);
+                setCreateOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tạo đề xuất mới</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="approval-hub-delegations-btn"
+              onClick={() => setDelegationsOpen(true)}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Ủy quyền duyệt</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={loading}
+              data-testid="approval-hub-refresh-btn"
+              onClick={handleRefresh}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Làm mới</span>
+            </Button>
+          </div>
         }
       />
 
@@ -489,7 +578,7 @@ export function ApprovalHubWorkspace({
               value={sourceKind}
               onChange={(event) => {
                 didHydrateRef.current = false;
-                setSourceKind(event.target.value as ApprovalSourceKind | "");
+                setSourceKind(event.target.value);
                 setOffset(0);
               }}
             >
@@ -629,7 +718,7 @@ export function ApprovalHubWorkspace({
                     </td>
                     <td data-label="Loại" className={DATA_TABLE_TD_CLASS}>
                       <StatusBadge tone="neutral">
-                        {APPROVAL_SOURCE_LABELS[item.source_kind]}
+                        {resolveApprovalSourceLabel(item.source_kind)}
                       </StatusBadge>
                     </td>
                     <td data-label="Người gửi" className={DATA_TABLE_TD_CLASS}>
@@ -690,7 +779,7 @@ export function ApprovalHubWorkspace({
         title={selectedItem ? selectedItem.title : "Chi tiết phiếu phê duyệt"}
         description={
           selectedItem
-            ? `${APPROVAL_SOURCE_LABELS[selectedItem.source_kind]} · ${selectedItem.status_label}`
+            ? `${resolveApprovalSourceLabel(selectedItem.source_kind)} · ${selectedItem.status_label}`
             : undefined
         }
       >
@@ -698,7 +787,7 @@ export function ApprovalHubWorkspace({
           <div className={styles.drawerBody}>
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge tone="neutral">
-                {APPROVAL_SOURCE_LABELS[selectedItem.source_kind]}
+                {resolveApprovalSourceLabel(selectedItem.source_kind)}
               </StatusBadge>
               <StatusBadge
                 tone={resolveApprovalStatusTone(selectedItem.status_code)}
@@ -841,6 +930,45 @@ export function ApprovalHubWorkspace({
           </div>
         ) : null}
       </FormDialog>
+
+      <ApprovalCreateDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        templates={templates}
+        editingRequest={editingRequest}
+        onCompleted={(reqId) => {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(APPROVAL_NOTIFICATIONS_CHANGED_EVENT));
+          }
+          setDynamicRequestId(reqId);
+          handleRefresh();
+        }}
+      />
+
+      <ApprovalDynamicDetailDrawer
+        requestId={dynamicRequestId}
+        open={dynamicRequestId !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setDynamicRequestId(null);
+        }}
+        onMutated={() => {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(APPROVAL_NOTIFICATIONS_CHANGED_EVENT));
+          }
+          handleRefresh();
+        }}
+        onEditRequest={(req) => {
+          setEditingRequest(req);
+          setCreateOpen(true);
+        }}
+        onOpenRelatedRequest={(relatedId) => setDynamicRequestId(relatedId)}
+      />
+
+      <ApprovalDelegationsDialog
+        open={delegationsOpen}
+        onOpenChange={setDelegationsOpen}
+        templates={templates}
+      />
     </PageShell>
   );
 }

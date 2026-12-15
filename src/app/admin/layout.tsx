@@ -37,8 +37,21 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     adminNavigationEnabled: true,
   }).catch(() => null);
 
+  let effectiveDecision = decision;
+  if (decision === "ACCESS_DENIED" && navActor?.hasApprovalConfigAdminAccess === true) {
+    const headerStore = await headers();
+    const requestPath = resolveSafeAdminLoginNext(headerStore.get("x-hrp-request-path"));
+    if (
+      requestPath === "/admin/approvals" ||
+      requestPath.startsWith("/admin/approvals/") ||
+      requestPath.startsWith("/admin/approvals?")
+    ) {
+      effectiveDecision = "ALLOW";
+    }
+  }
+
   let content: ReactNode;
-  switch (decision) {
+  switch (effectiveDecision) {
     case "ACCOUNT_UNAVAILABLE":
       content = <AccountUnavailable />;
       break;

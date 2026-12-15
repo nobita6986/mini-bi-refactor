@@ -1,0 +1,1176 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Play,
+  Plus,
+  Rocket,
+  Save,
+  Trash2,
+} from "lucide-react";
+
+import type {
+  ApprovalAssigneeDirectory,
+  ApprovalDryRunResult,
+  ApprovalTemplate,
+  ApprovalWorkflowVersion,
+} from "@/lib/approvals/contract";
+import {
+  APPROVAL_ASSIGNEE_SOURCES,
+  APPROVAL_CONSENSUS_MODES,
+  APPROVAL_NODE_TYPES,
+  APPROVAL_RESUBMIT_MODES,
+  validateWorkflowNodes,
+  type ApprovalAssigneePolicy,
+  type ApprovalAssigneeSource,
+  type ApprovalConsensusMode,
+  type ApprovalNodeType,
+  type ApprovalResubmitMode,
+  type ApprovalWorkflowNode,
+} from "@/lib/approvals/workflow-validator";
+import { StatusBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useNotify } from "@/components/ui/notify-provider";
+import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { StatusBanner } from "@/components/ui/status-banner";
+import {
+  APPROVAL_ASSIGNEE_SOURCE_LABELS,
+  APPROVAL_CONSENSUS_LABELS,
+  APPROVAL_NODE_TYPE_LABELS,
+  APPROVAL_RESUBMIT_LABELS,
+  RUN_IF_FIELD_OPTIONS,
+  RUN_IF_OP_OPTIONS,
+  buildRunIfExpression,
+  createEmptyWorkflowNode,
+  parseSimpleRunIfExpression,
+} from "./approval-hub-ui-model";
+import styles from "./approval-hub.module.css";
+
+function AssigneePolicyEditor({
+  idPrefix,
+  label,
+  policy,
+  allowNone = false,
+  directory,
+  onChange,
+}: {
+  idPrefix: string;
+  label: string;
+  policy: ApprovalAssigneePolicy | null;
+  allowNone?: boolean;
+  directory: ApprovalAssigneeDirectory;
+  onChange: (next: ApprovalAssigneePolicy | null) => void;
+}) {
+  const source = policy?.source ?? "";
+  const [userSearch, setUserSearch] = useState("");
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return directory.users.slice(0, 40);
+    return directory.users
+      .filter(
+        (u) =>
+          (u.display_name ?? "").toLowerCase().includes(q) ||
+          (u.employee_code ?? "").toLowerCase().includes(q),
+      )
+      .slice(0, 40);
+  }, [directory.users, userSearch]);
+
+  const handleSourceChange = (nextSource: string) => {
+    if (!nextSource) {
+      onChange(null);
+      return;
+    }
+    const typed = nextSource as ApprovalAssigneeSource;
+    if (typed === "SPECIFIC_USERS") {
+      onChange({ source: "SPECIFIC_USERS", user_ids: policy?.user_ids ?? [] });
+    } else if (typed === "USER_GROUP") {
+      const firstGroup = directory.groups[0];
+      onChange({
+        source: "USER_GROUP",
+        group_code: firstGroup?.code ?? "",
+        ...(firstGroup?.group_id ? { group_id: firstGroup.group_id } : {}),
+      });
+    } else if (typed === "MODULE_ROLE") {
+      const firstRole = directory.module_roles[0];
+      onChange({
+        source: "MODULE_ROLE",
+        module_code: firstRole?.module_code ?? "approvals",
+        role_code: firstRole?.role_code ?? "APPROVAL_FINANCE_REVIEWER",
+      });
+    } else {
+      onChange({ source: typed });
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl border border-border bg-surface-muted p-3">
+      <div className={styles.filterField}>
+        <label htmlFor={`${idPrefix}-source`} className={styles.filterLabel}>
+          {label}
+        </label>
+        <select
+          id={`${idPrefix}-source`}
+          className={styles.filterControl}
+          value={source}
+          onChange={(e) => handleSourceChange(e.target.value)}
+        >
+          {allowNone ? <option value="">Không cấu hình</option> : null}
+          {APPROVAL_ASSIGNEE_SOURCES.map((src) => (
+            <option key={src} value={src}>
+              {APPROVAL_ASSIGNEE_SOURCE_LABELS[src]}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {policy?.source === "SPECIFIC_USERS" ? (
+        <div className="space-y-2">
+          <input
+            type="search"
+            className={styles.filterControl}
+            placeholder="Tìm nhân sự theo tên hoặc mã HRP..."
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+          />
+          <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface p-2">
+            {filteredUsers.map((u) => {
+              const checked = (policy.user_ids ?? []).includes(u.app_user_id);
+              return (
+                <label
+                  key={u.app_user_id}
+                  className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-surface-hover"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      const prevIds = policy.user_ids ?? [];
+                      const nextIds = e.target.checked
+                        ? [...prevIds, u.app_user_id]
+                        : prevIds.filter((id) => id !== u.app_user_id);
+                      onChange({ source: "SPECIFIC_USERS", user_ids: nextIds });
+                    }}
+                  />
+                  <span className="truncate font-medium text-foreground">
+                    {u.display_name || u.app_user_id}
+                  </span>
+                  {u.employee_code ? (
+                    <span className="text-[11px] text-muted tabular-nums">
+                      {u.employee_code}
+                    </span>
+                  ) : null}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {policy?.source === "USER_GROUP" ? (
+        <select
+          aria-label={`${label} - Nhóm quyền`}
+          className={styles.filterControl}
+          value={policy.group_code ?? ""}
+          onChange={(e) => {
+            const grp = directory.groups.find((g) => g.code === e.target.value);
+            onChange({
+              source: "USER_GROUP",
+              group_code: e.target.value,
+              ...(grp?.group_id ? { group_id: grp.group_id } : {}),
+            });
+          }}
+        >
+          <option value="">-- Chọn nhóm quyền --</option>
+          {directory.groups.map((g) => (
+            <option key={g.group_id} value={g.code}>
+              {g.name} ({g.code})
+            </option>
+          ))}
+        </select>
+      ) : null}
+
+      {policy?.source === "MODULE_ROLE" ? (
+        <select
+          aria-label={`${label} - Vai trò phân hệ`}
+          className={styles.filterControl}
+          value={`${policy.module_code ?? "approvals"}:${policy.role_code ?? ""}`}
+          onChange={(e) => {
+            const [mod, role] = e.target.value.split(":");
+            onChange({
+              source: "MODULE_ROLE",
+              module_code: mod || "approvals",
+              role_code: role || "",
+            });
+          }}
+        >
+          {directory.module_roles.map((r) => (
+            <option
+              key={`${r.module_code}:${r.role_code}`}
+              value={`${r.module_code}:${r.role_code}`}
+            >
+              {r.label} ({r.role_code})
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </div>
+  );
+}
+
+export function ApprovalWorkflowBuilder({
+  initialTemplates,
+  initialDirectory,
+  initialVersions = [],
+  initialDryRun = null,
+}: {
+  initialTemplates: ApprovalTemplate[];
+  initialDirectory: ApprovalAssigneeDirectory;
+  initialVersions?: ApprovalWorkflowVersion[];
+  initialDryRun?: ApprovalDryRunResult | null;
+}) {
+  const notify = useNotify();
+  const [templates] = useState<ApprovalTemplate[]>(initialTemplates);
+  const [directory] = useState<ApprovalAssigneeDirectory>(initialDirectory);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
+    initialTemplates[0]?.template_id ?? "",
+  );
+  const [versions, setVersions] = useState<ApprovalWorkflowVersion[]>(initialVersions);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>(
+    initialVersions[0]?.version_id ?? "",
+  );
+  const [versionTitle, setVersionTitle] = useState<string>(
+    initialVersions[0]?.title ?? "",
+  );
+  const [nodes, setNodes] = useState<ApprovalWorkflowNode[]>(
+    initialVersions[0]?.nodes_json ?? [],
+  );
+  const [selectedNodeIdx, setSelectedNodeIdx] = useState<number>(0);
+
+  const [dryRunProjectId, setDryRunProjectId] = useState<string>("");
+  const [dryRunRequesterId, setDryRunRequesterId] = useState<string>(
+    initialDirectory.users[0]?.app_user_id ?? "",
+  );
+  const [dryRunAmount, setDryRunAmount] = useState<string>("5000000");
+  const [dryRunCompensation, setDryRunCompensation] = useState<string>("0");
+  const [dryRunSettlementMode, setDryRunSettlementMode] =
+    useState<string>("RECEIPT_SETTLEMENT");
+  const [dryRunResult, setDryRunResult] = useState<ApprovalDryRunResult | null>(
+    initialDryRun,
+  );
+
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const selectedTemplate = useMemo(
+    () => templates.find((t) => t.template_id === selectedTemplateId) ?? null,
+    [templates, selectedTemplateId],
+  );
+  const selectedVersion = useMemo(
+    () => versions.find((v) => v.version_id === selectedVersionId) ?? null,
+    [versions, selectedVersionId],
+  );
+
+  const loadVersionsForTemplate = useCallback(async (tplId: string) => {
+    if (!tplId) return;
+    setLoadingVersions(true);
+    setErrorMsg(null);
+    setDryRunResult(null);
+    try {
+      const res = await fetch(
+        `/api/admin/approvals/templates/${encodeURIComponent(tplId)}/versions`,
+        { method: "GET", credentials: "same-origin", cache: "no-store" },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { versions?: ApprovalWorkflowVersion[] };
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !Array.isArray(json.data?.versions)) {
+        setErrorMsg(json?.message ?? "Không thể tải danh sách phiên bản quy trình.");
+        return;
+      }
+      const list = json.data.versions;
+      setVersions(list);
+      const preferred =
+        list.find((v) => v.status === "DRAFT") ??
+        list.find((v) => v.status === "PUBLISHED") ??
+        list[0];
+      if (preferred) {
+        setSelectedVersionId(preferred.version_id);
+        setVersionTitle(preferred.title ?? "");
+        setNodes(preferred.nodes_json);
+        setSelectedNodeIdx(0);
+      } else {
+        setSelectedVersionId("");
+        setVersionTitle("");
+        setNodes([]);
+      }
+    } catch {
+      setErrorMsg("Mất kết nối khi tải phiên bản quy trình.");
+    } finally {
+      setLoadingVersions(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedTemplateId || initialVersions.length > 0) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void loadVersionsForTemplate(selectedTemplateId);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTemplateId, initialVersions.length, loadVersionsForTemplate]);
+
+  const validation = useMemo(
+    () =>
+      validateWorkflowNodes(nodes, {
+        isSpendingFlow: Boolean(selectedTemplate?.is_spending_flow),
+      }),
+    [nodes, selectedTemplate?.is_spending_flow],
+  );
+
+  const activeNode = nodes[selectedNodeIdx] ?? null;
+  const activeRunIf = useMemo(
+    () => parseSimpleRunIfExpression(activeNode?.run_if_json),
+    [activeNode?.run_if_json],
+  );
+
+  const updateActiveNode = (patch: Partial<ApprovalWorkflowNode>) => {
+    setNodes((prev) =>
+      prev.map((n, idx) => (idx === selectedNodeIdx ? { ...n, ...patch } : n)),
+    );
+  };
+
+  const insertNodeAt = (index: number) => {
+    const newNode = createEmptyWorkflowNode(nodes.length + 1);
+    setNodes((prev) => {
+      const next = [...prev];
+      next.splice(index, 0, newNode);
+      return next;
+    });
+    setSelectedNodeIdx(index);
+  };
+
+  const moveNode = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= nodes.length) return;
+    setNodes((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+    setSelectedNodeIdx(target);
+  };
+
+  const duplicateNode = (index: number) => {
+    const source = nodes[index];
+    if (!source) return;
+    const copy: ApprovalWorkflowNode = {
+      ...source,
+      node_key: `${source.node_key}_copy_${Math.random().toString(36).slice(2, 5)}`,
+      title: `${source.title} (Bản sao)`,
+    };
+    setNodes((prev) => {
+      const next = [...prev];
+      next.splice(index + 1, 0, copy);
+      return next;
+    });
+    setSelectedNodeIdx(index + 1);
+  };
+
+  const removeNode = (index: number) => {
+    if (nodes.length <= 1) return;
+    setNodes((prev) => prev.filter((_, i) => i !== index));
+    setSelectedNodeIdx((prev) => Math.max(0, Math.min(prev, nodes.length - 2)));
+  };
+
+  const handleSaveDraft = async (): Promise<string | null> => {
+    if (!selectedTemplate || busy) return null;
+    if (!validation.ok) {
+      setErrorMsg(validation.message);
+      return null;
+    }
+
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const isExistingDraft = selectedVersion?.status === "DRAFT";
+      const endpoint = isExistingDraft
+        ? `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersion.version_id)}`
+        : `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions`;
+      const method = isExistingDraft ? "PATCH" : "POST";
+
+      const res = await fetch(endpoint, {
+        method,
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({
+          ...(isExistingDraft ? {} : { version_id: null }),
+          title: versionTitle.trim() || `Phiên bản nháp (${nodes.length} bước)`,
+          nodes_json: validation.nodes,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: ApprovalWorkflowVersion;
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        setErrorMsg(json?.message ?? "Không thể lưu bản nháp quy trình.");
+        return null;
+      }
+      notify.success({ title: `Đã lưu bản nháp v${json.data.version_no}` });
+      await loadVersionsForTemplate(selectedTemplate.template_id);
+      setSelectedVersionId(json.data.version_id);
+      return json.data.version_id;
+    } catch {
+      setErrorMsg("Mất kết nối khi lưu bản nháp quy trình.");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDryRun = async () => {
+    if (!selectedTemplate || !selectedVersionId || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersionId)}/dry-run`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            context: {
+              project_id: dryRunProjectId.trim() || null,
+              requester_app_user_id: dryRunRequesterId || null,
+              amount_vnd: Number(dryRunAmount) || 0,
+              compensation_amount_vnd: Number(dryRunCompensation) || 0,
+              settlement_mode: dryRunSettlementMode,
+            },
+          }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: ApprovalDryRunResult;
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        setErrorMsg(json?.message ?? "Không chạy thử được Dry-run.");
+        return;
+      }
+      setDryRunResult(json.data);
+    } catch {
+      setErrorMsg("Mất kết nối khi chạy thử Dry-run.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!selectedTemplate || !selectedVersionId || busy) return;
+    if (!validation.ok) {
+      setErrorMsg(validation.message);
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersionId)}/publish`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: ApprovalWorkflowVersion;
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        setErrorMsg(json?.message ?? "Không thể xuất bản phiên bản quy trình.");
+        return;
+      }
+      notify.success({
+        title: `Đã xuất bản v${json.data.version_no} cho ${selectedTemplate.name}`,
+      });
+      await loadVersionsForTemplate(selectedTemplate.template_id);
+    } catch {
+      setErrorMsg("Mất kết nối khi xuất bản quy trình.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <PageShell dataTestId="approval-workflow-builder">
+      <PageHeader
+        eyebrow="Quản trị quy trình"
+        title="Cấu hình phê duyệt động"
+        description="Thiết kế chuỗi Node phê duyệt theo mẫu nghiệp vụ, kiểm tra rào chắn BoD và chạy thử Dry-run xem đích danh người nhận task trước khi xuất bản."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={busy}
+              data-testid="builder-save-draft-btn"
+              onClick={() => void handleSaveDraft()}
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Lưu bản nháp</span>
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={busy}
+              disabled={!selectedVersionId || !validation.ok}
+              data-testid="builder-publish-btn"
+              onClick={() => void handlePublish()}
+            >
+              <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Xuất bản phiên bản</span>
+            </Button>
+          </div>
+        }
+      />
+
+      {/* Template & Version Toolbar */}
+      <section className="grid grid-cols-1 gap-3 rounded-[22px] border border-border bg-surface p-4 shadow-[var(--shadow-card)] lg:grid-cols-3">
+        <div className={styles.filterField}>
+          <label htmlFor="builder-template-select" className={styles.filterLabel}>
+            Mẫu quy trình
+          </label>
+          <select
+            id="builder-template-select"
+            data-testid="builder-template-select"
+            className={styles.filterControl}
+            value={selectedTemplateId}
+            onChange={(e) => {
+              setSelectedTemplateId(e.target.value);
+              void loadVersionsForTemplate(e.target.value);
+            }}
+          >
+            {templates.map((t) => (
+              <option key={t.template_id} value={t.template_id}>
+                {t.name} ({t.template_code})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className={styles.filterField}>
+          <label htmlFor="builder-version-select" className={styles.filterLabel}>
+            Phiên bản {loadingVersions ? "(đang tải...)" : ""}
+          </label>
+          <select
+            id="builder-version-select"
+            data-testid="builder-version-select"
+            className={styles.filterControl}
+            value={selectedVersionId}
+            onChange={(e) => {
+              const ver = versions.find((v) => v.version_id === e.target.value);
+              setSelectedVersionId(e.target.value);
+              if (ver) {
+                setVersionTitle(ver.title ?? "");
+                setNodes(ver.nodes_json);
+                setSelectedNodeIdx(0);
+              }
+            }}
+          >
+            {versions.map((v) => (
+              <option key={v.version_id} value={v.version_id}>
+                v{v.version_no} · {v.status} {v.title ? `— ${v.title}` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className={styles.filterField}>
+          <label htmlFor="builder-version-title" className={styles.filterLabel}>
+            Tên phiên bản nháp
+          </label>
+          <input
+            id="builder-version-title"
+            type="text"
+            className={styles.filterControl}
+            placeholder="VD: Bổ sung bước Kế toán trưởng"
+            value={versionTitle}
+            onChange={(e) => setVersionTitle(e.target.value)}
+          />
+        </div>
+      </section>
+
+      {!validation.ok ? (
+        <StatusBanner
+          tone="error"
+          role="alert"
+          dataTestId="builder-validation-banner"
+          title="Rào chắn quy trình"
+        >
+          <p className="text-xs">{validation.message}</p>
+        </StatusBanner>
+      ) : null}
+
+      {errorMsg ? (
+        <StatusBanner tone="error" role="alert">
+          <p className="text-xs">{errorMsg}</p>
+        </StatusBanner>
+      ) : null}
+
+      {/* Main 2-column Builder: Vertical Pipeline + Node Config */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <section
+          aria-label="Chuỗi Node dọc"
+          data-testid="builder-node-pipeline"
+          className="space-y-2 rounded-[22px] border border-border bg-surface p-4 shadow-[var(--shadow-card)]"
+        >
+          <div className="flex items-center justify-between gap-2 pb-1">
+            <h2 className="text-sm font-semibold text-[var(--navy)]">
+              Chuỗi Node xử lý ({nodes.length})
+            </h2>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="builder-add-node-top"
+              onClick={() => insertNodeAt(0)}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Thêm đầu luồng</span>
+            </Button>
+          </div>
+
+          {nodes.map((node, index) => {
+            const isSelected = index === selectedNodeIdx;
+            return (
+              <div key={`${node.node_key}-${index}`} className="space-y-2">
+                <div
+                  data-testid={`builder-node-card-${index}`}
+                  className={
+                    isSelected
+                      ? "rounded-xl border-2 border-primary bg-[var(--selected-bg)] p-3"
+                      : "rounded-xl border border-border bg-surface p-3 hover:border-primary/40"
+                  }
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() => setSelectedNodeIdx(index)}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-surface-muted text-xs font-bold text-[var(--navy)] tabular-nums">
+                          {index + 1}
+                        </span>
+                        <span className="text-sm font-semibold text-[var(--navy)]">
+                          {node.title}
+                        </span>
+                        {node.requires_bod_role ? (
+                          <StatusBadge tone="primary">BoD</StatusBadge>
+                        ) : null}
+                        {node.run_if_json ? (
+                          <StatusBadge tone="info">Có điều kiện</StatusBadge>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs text-muted">
+                        {APPROVAL_NODE_TYPE_LABELS[node.node_type]} ·{" "}
+                        {node.assignee_policy
+                          ? APPROVAL_ASSIGNEE_SOURCE_LABELS[node.assignee_policy.source]
+                          : "Hệ thống AI"}
+                      </p>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Di chuyển lên node ${index + 1}`}
+                        disabled={index === 0}
+                        onClick={() => moveNode(index, -1)}
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Di chuyển xuống node ${index + 1}`}
+                        disabled={index === nodes.length - 1}
+                        onClick={() => moveNode(index, 1)}
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Nhân bản node ${index + 1}`}
+                        onClick={() => duplicateNode(index)}
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Xóa node ${index + 1}`}
+                        disabled={nodes.length <= 1}
+                        onClick={() => removeNode(index)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    data-testid={`builder-insert-after-${index}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-3 py-1 text-[11px] font-medium text-muted hover:border-primary hover:text-primary"
+                    onClick={() => insertNodeAt(index + 1)}
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <span>Thêm node ở đây</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        {/* Selected Node Configuration Panel */}
+        <section
+          aria-label="Cấu hình Node"
+          data-testid="builder-node-config"
+          className="space-y-3 rounded-[22px] border border-border bg-surface p-4 shadow-[var(--shadow-card)]"
+        >
+          <h2 className="text-sm font-semibold text-[var(--navy)]">
+            Cấu hình bước #{selectedNodeIdx + 1}
+          </h2>
+
+          {activeNode ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className={styles.filterField}>
+                  <label htmlFor="node-title" className={styles.filterLabel}>
+                    Tên bước
+                  </label>
+                  <input
+                    id="node-title"
+                    type="text"
+                    className={styles.filterControl}
+                    value={activeNode.title}
+                    onChange={(e) => updateActiveNode({ title: e.target.value })}
+                  />
+                </div>
+                <div className={styles.filterField}>
+                  <label htmlFor="node-key" className={styles.filterLabel}>
+                    Mã node (duy nhất)
+                  </label>
+                  <input
+                    id="node-key"
+                    type="text"
+                    className={styles.filterControl}
+                    value={activeNode.node_key}
+                    onChange={(e) => updateActiveNode({ node_key: e.target.value })}
+                  />
+                </div>
+
+                <div className={styles.filterField}>
+                  <label htmlFor="node-type" className={styles.filterLabel}>
+                    Loại Node
+                  </label>
+                  <select
+                    id="node-type"
+                    className={styles.filterControl}
+                    value={activeNode.node_type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ApprovalNodeType;
+                      updateActiveNode({
+                        node_type: nextType,
+                        requires_bod_role:
+                          nextType === "APPROVAL" ? activeNode.requires_bod_role : false,
+                      });
+                    }}
+                  >
+                    {APPROVAL_NODE_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {APPROVAL_NODE_TYPE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={styles.filterField}>
+                  <label htmlFor="node-consensus" className={styles.filterLabel}>
+                    Chế độ đồng thuận
+                  </label>
+                  <select
+                    id="node-consensus"
+                    className={styles.filterControl}
+                    value={activeNode.consensus_mode}
+                    onChange={(e) =>
+                      updateActiveNode({
+                        consensus_mode: e.target.value as ApprovalConsensusMode,
+                      })
+                    }
+                  >
+                    {APPROVAL_CONSENSUS_MODES.map((m) => (
+                      <option key={m} value={m}>
+                        {APPROVAL_CONSENSUS_LABELS[m]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={styles.filterField}>
+                  <label htmlFor="node-resubmit" className={styles.filterLabel}>
+                    Khi nộp lại sau yêu cầu sửa
+                  </label>
+                  <select
+                    id="node-resubmit"
+                    className={styles.filterControl}
+                    value={activeNode.resubmit_mode}
+                    onChange={(e) =>
+                      updateActiveNode({
+                        resubmit_mode: e.target.value as ApprovalResubmitMode,
+                      })
+                    }
+                  >
+                    {APPROVAL_RESUBMIT_MODES.map((r) => (
+                      <option key={r} value={r}>
+                        {APPROVAL_RESUBMIT_LABELS[r]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={styles.filterField}>
+                  <label htmlFor="node-sla" className={styles.filterLabel}>
+                    Hạn SLA (giờ · 1..720)
+                  </label>
+                  <input
+                    id="node-sla"
+                    type="number"
+                    min={1}
+                    max={720}
+                    className={styles.filterControl}
+                    value={activeNode.sla_hours ?? ""}
+                    onChange={(e) =>
+                      updateActiveNode({
+                        sla_hours: e.target.value
+                          ? Math.max(1, Math.min(720, Math.round(Number(e.target.value))))
+                          : null,
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="builder-node-bod-checkbox"
+                    checked={activeNode.requires_bod_role}
+                    disabled={activeNode.node_type !== "APPROVAL"}
+                    onChange={(e) =>
+                      updateActiveNode({ requires_bod_role: e.target.checked })
+                    }
+                  />
+                  <span>Bước duyệt BoD bắt buộc (requires_bod_role)</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeNode.forbid_self_approval ?? true}
+                    onChange={(e) =>
+                      updateActiveNode({ forbid_self_approval: e.target.checked })
+                    }
+                  />
+                  <span>Cấm tự phê duyệt</span>
+                </label>
+              </div>
+
+              {activeNode.node_type !== "AI_PRECHECK" ? (
+                <>
+                  <AssigneePolicyEditor
+                    idPrefix={`node-${selectedNodeIdx}-primary`}
+                    label="Người xử lý chính (Assignee)"
+                    policy={activeNode.assignee_policy}
+                    directory={directory}
+                    onChange={(next) => updateActiveNode({ assignee_policy: next })}
+                  />
+                  <AssigneePolicyEditor
+                    idPrefix={`node-${selectedNodeIdx}-fallback`}
+                    label="Người dự phòng (Fallback nếu thiếu người chính)"
+                    policy={activeNode.fallback_assignee_policy}
+                    allowNone
+                    directory={directory}
+                    onChange={(next) =>
+                      updateActiveNode({ fallback_assignee_policy: next })
+                    }
+                  />
+                </>
+              ) : null}
+
+              {/* Run-if visual picker */}
+              <div className="space-y-2 rounded-xl border border-border bg-surface-muted p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--navy)]">
+                    Điều kiện chạy bước (run_if)
+                  </span>
+                  {activeNode.run_if_json ? (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-primary hover:underline"
+                      onClick={() => updateActiveNode({ run_if_json: null })}
+                    >
+                      Xóa điều kiện
+                    </button>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <select
+                    aria-label="Trường điều kiện"
+                    className={styles.filterControl}
+                    value={activeRunIf?.field ?? ""}
+                    onChange={(e) => {
+                      const f = e.target.value;
+                      if (!f) {
+                        updateActiveNode({ run_if_json: null });
+                        return;
+                      }
+                      updateActiveNode({
+                        run_if_json: buildRunIfExpression(
+                          f,
+                          activeRunIf?.op ?? ">",
+                          activeRunIf?.value ?? "0",
+                        ),
+                      });
+                    }}
+                  >
+                    <option value="">Luôn chạy (không điều kiện)</option>
+                    {RUN_IF_FIELD_OPTIONS.map((opt) => (
+                      <option key={opt.field} value={opt.field}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Toán tử điều kiện"
+                    className={styles.filterControl}
+                    value={activeRunIf?.op ?? ">"}
+                    disabled={!activeRunIf?.field}
+                    onChange={(e) => {
+                      if (!activeRunIf?.field) return;
+                      updateActiveNode({
+                        run_if_json: buildRunIfExpression(
+                          activeRunIf.field,
+                          e.target.value as "==" | "!=" | ">" | ">=" | "<" | "<=",
+                          activeRunIf.value,
+                        ),
+                      });
+                    }}
+                  >
+                    {RUN_IF_OP_OPTIONS.map((opt) => (
+                      <option key={opt.op} value={opt.op}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    aria-label="Giá trị so sánh"
+                    className={styles.filterControl}
+                    placeholder="Giá trị (VD: 0)"
+                    value={activeRunIf?.value ?? ""}
+                    disabled={!activeRunIf?.field}
+                    onChange={(e) => {
+                      if (!activeRunIf?.field) return;
+                      updateActiveNode({
+                        run_if_json: buildRunIfExpression(
+                          activeRunIf.field,
+                          activeRunIf.op,
+                          e.target.value,
+                        ),
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">Chọn một bước ở cột trái để cấu hình.</p>
+          )}
+        </section>
+      </div>
+
+      {/* Dry-run Simulator */}
+      <section
+        aria-label="Chạy thử Dry-run"
+        data-testid="builder-dry-run-panel"
+        className="space-y-3 rounded-[22px] border border-border bg-surface p-4 shadow-[var(--shadow-card)]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--navy)]">
+              Chạy thử định tuyến (Dry-run Simulator)
+            </h2>
+            <p className="text-xs text-muted">
+              Mô phỏng trước ai sẽ nhận task ở từng bước và bước nào bị bỏ qua trước khi xuất bản.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={busy}
+            disabled={!selectedVersionId}
+            data-testid="builder-dry-run-btn"
+            onClick={() => void handleDryRun()}
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Chạy thử Dry-run</span>
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <div className={styles.filterField}>
+            <label htmlFor="dryrun-requester" className={styles.filterLabel}>
+              Người đề xuất
+            </label>
+            <select
+              id="dryrun-requester"
+              className={styles.filterControl}
+              value={dryRunRequesterId}
+              onChange={(e) => setDryRunRequesterId(e.target.value)}
+            >
+              {directory.users.map((u) => (
+                <option key={u.app_user_id} value={u.app_user_id}>
+                  {u.display_name || u.app_user_id}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className={styles.filterField}>
+            <label htmlFor="dryrun-project" className={styles.filterLabel}>
+              Mã dự án
+            </label>
+            <input
+              id="dryrun-project"
+              type="text"
+              className={styles.filterControl}
+              placeholder="VD: PRJ_ALPHA"
+              value={dryRunProjectId}
+              onChange={(e) => setDryRunProjectId(e.target.value)}
+            />
+          </div>
+          <div className={styles.filterField}>
+            <label htmlFor="dryrun-amount" className={styles.filterLabel}>
+              Số tiền đề xuất (VNĐ)
+            </label>
+            <input
+              id="dryrun-amount"
+              type="number"
+              className={styles.filterControl}
+              value={dryRunAmount}
+              onChange={(e) => setDryRunAmount(e.target.value)}
+            />
+          </div>
+          <div className={styles.filterField}>
+            <label htmlFor="dryrun-comp" className={styles.filterLabel}>
+              Tiền chi bù (VNĐ)
+            </label>
+            <input
+              id="dryrun-comp"
+              type="number"
+              className={styles.filterControl}
+              value={dryRunCompensation}
+              onChange={(e) => setDryRunCompensation(e.target.value)}
+            />
+          </div>
+          <div className={styles.filterField}>
+            <label htmlFor="dryrun-settlement" className={styles.filterLabel}>
+              Chế độ hoàn ứng
+            </label>
+            <select
+              id="dryrun-settlement"
+              className={styles.filterControl}
+              value={dryRunSettlementMode}
+              onChange={(e) => setDryRunSettlementMode(e.target.value)}
+            >
+              <option value="RECEIPT_SETTLEMENT">Hoàn hóa đơn</option>
+              <option value="NONE">Không hoàn hóa đơn</option>
+            </select>
+          </div>
+        </div>
+
+        {dryRunResult ? (
+          <div
+            data-testid="builder-dry-run-results"
+            className="space-y-2 border-t border-border pt-3"
+          >
+            {dryRunResult.steps.map((step) => (
+              <div
+                key={step.node_key}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-muted px-3 py-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-[var(--navy)]">
+                      #{step.node_position} {step.title}
+                    </span>
+                    <StatusBadge tone={step.will_run ? "success" : "neutral"}>
+                      {step.will_run ? "Sẽ chạy" : `SKIPPED (${step.skip_reason ?? "FALSE"})`}
+                    </StatusBadge>
+                    {step.requires_bod_role ? (
+                      <StatusBadge tone="primary">BoD</StatusBadge>
+                    ) : null}
+                  </div>
+                  {step.assignees.length > 0 ? (
+                    <p className="text-foreground">
+                      Người nhận:{" "}
+                      {step.assignees
+                        .map(
+                          (a) =>
+                            `${a.display_name || a.app_user_id}${
+                              a.employee_code ? ` (${a.employee_code})` : ""
+                            }${a.delegated_from_app_user_id ? " [Ủy quyền]" : ""}`,
+                        )
+                        .join(", ")}
+                    </p>
+                  ) : step.will_run ? (
+                    <p className="text-rose-600 dark:text-rose-300">
+                      Cảnh báo: Chưa resolve được người nhận task
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </PageShell>
+  );
+}

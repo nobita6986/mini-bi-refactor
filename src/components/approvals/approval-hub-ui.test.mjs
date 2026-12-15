@@ -138,10 +138,14 @@ export function useSearchParams() { return new URLSearchParams(); }`,
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 export const AlertCircle = makeIcon("AlertCircle");
 export const AlertTriangle = makeIcon("AlertTriangle");
+export const ArrowDown = makeIcon("ArrowDown");
 export const ArrowLeftRight = makeIcon("ArrowLeftRight");
 export const ArrowRight = makeIcon("ArrowRight");
+export const ArrowUp = makeIcon("ArrowUp");
+export const Ban = makeIcon("Ban");
 export const Banknote = makeIcon("Banknote");
 export const BarChart3 = makeIcon("BarChart3");
+export const BellRing = makeIcon("BellRing");
 export const Briefcase = makeIcon("Briefcase");
 export const Building2 = makeIcon("Building2");
 export const Calendar = makeIcon("Calendar");
@@ -156,6 +160,8 @@ export const ClipboardCheck = makeIcon("ClipboardCheck");
 export const ClipboardList = makeIcon("ClipboardList");
 export const Clock = makeIcon("Clock");
 export const Copy = makeIcon("Copy");
+export const Download = makeIcon("Download");
+export const Edit3 = makeIcon("Edit3");
 export const ExternalLink = makeIcon("ExternalLink");
 export const Factory = makeIcon("Factory");
 export const FileCheck2 = makeIcon("FileCheck2");
@@ -181,14 +187,19 @@ export const Network = makeIcon("Network");
 export const Newspaper = makeIcon("Newspaper");
 export const NotebookPen = makeIcon("NotebookPen");
 export const Palette = makeIcon("Palette");
+export const Paperclip = makeIcon("Paperclip");
 export const PenLine = makeIcon("PenLine");
 export const Phone = makeIcon("Phone");
 export const PhoneCall = makeIcon("PhoneCall");
 export const Pin = makeIcon("Pin");
 export const PinOff = makeIcon("PinOff");
+export const Play = makeIcon("Play");
 export const Plus = makeIcon("Plus");
 export const Receipt = makeIcon("Receipt");
 export const RefreshCw = makeIcon("RefreshCw");
+export const Rocket = makeIcon("Rocket");
+export const RotateCcw = makeIcon("RotateCcw");
+export const Save = makeIcon("Save");
 export const ScanSearch = makeIcon("ScanSearch");
 export const Search = makeIcon("Search");
 export const Send = makeIcon("Send");
@@ -199,6 +210,7 @@ export const SlidersHorizontal = makeIcon("SlidersHorizontal");
 export const Sparkles = makeIcon("Sparkles");
 export const Store = makeIcon("Store");
 export const Tag = makeIcon("Tag");
+export const Trash2 = makeIcon("Trash2");
 export const UserCheck = makeIcon("UserCheck");
 export const UserPlus = makeIcon("UserPlus");
 export const Users = makeIcon("Users");
@@ -227,6 +239,13 @@ export const Popover = {
   Trigger: ({ children }) => children,
   Portal: ({ children }) => createElement(Fragment, null, children),
   Content: ({ children, ...props }) => createElement("div", props, children),
+};
+export const DropdownMenu = {
+  Root: ({ children }) => createElement(Fragment, null, children),
+  Trigger: ({ children }) => children,
+  Portal: ({ children }) => createElement(Fragment, null, children),
+  Content: ({ children, ...props }) => createElement("div", props, children),
+  Item: ({ children }) => createElement(Fragment, null, children),
 };`,
         shortCircuit: true,
       };
@@ -259,17 +278,34 @@ export const Popover = {
 const React = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { ApprovalHubWorkspace } = await import("@/components/approvals/approval-hub-workspace");
+const { ApprovalCreateDialog } = await import("@/components/approvals/approval-create-dialog");
+const { ApprovalDelegationsDialog } = await import("@/components/approvals/approval-delegations-dialog");
+const { ApprovalDynamicDetailDrawer } = await import(
+  "@/components/approvals/approval-dynamic-detail-drawer"
+);
+const { ApprovalWorkflowBuilder } = await import(
+  "@/components/approvals/approval-workflow-builder"
+);
 const {
   buildApprovalHubPageHref,
   buildApprovalInboxApiUrl,
   buildQuickActionRequest,
+  buildRunIfExpression,
   collectProjectFilterOptions,
+  computeProcurementItemsTotal,
+  computeSettlementDelta,
+  createEmptyWorkflowNode,
+  extractDynamicBlueprintSteps,
   extractMetaDisplayRows,
   formatApprovalAmountVnd,
+  isDynamicEngineInboxItem,
   parseApprovalHubTabParam,
+  parseSimpleRunIfExpression,
+  resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
   resolveAvailableQuickActions,
 } = await import("@/components/approvals/approval-hub-ui-model");
+const { validateWorkflowNodes } = await import("@/lib/approvals/workflow-validator");
 const { CURRENT_NAV_ENTRIES } = await import("@/lib/navigation/registry");
 const { decideNavEntryVisibility } = await import("@/lib/navigation/registry-capability");
 const { HomeWorkspace } = await import("@/components/home/home-workspace");
@@ -742,5 +778,552 @@ describe("Approval Hub Phase 1 SSR & Home Integration", () => {
     assert.ok(cssSource.includes("var(--surface)"));
     assert.ok(cssSource.includes("var(--navy)"));
     assert.ok(cssSource.includes("var(--primary)"));
+  });
+});
+
+describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
+  it("computes procurement totals, settlement deltas, dynamic stepper steps, and run_if expressions", () => {
+    assert.equal(
+      computeProcurementItemsTotal([
+        { title: "Laptop", qty: 2, unit_price_vnd: 15000000 },
+        { title: "Màn hình", qty: 1, unit_price_vnd: 4500000 },
+      ]),
+      34500000,
+    );
+
+    assert.deepEqual(computeSettlementDelta(5000000, 6200000), {
+      deltaVnd: 1200000,
+      kind: "SUPPLEMENT",
+    });
+    assert.deepEqual(computeSettlementDelta(5000000, 4200000), {
+      deltaVnd: -800000,
+      kind: "REFUND",
+    });
+    assert.deepEqual(computeSettlementDelta(5000000, 5000000), {
+      deltaVnd: 0,
+      kind: "BALANCED",
+    });
+
+    const expr = buildRunIfExpression("amount_vnd", ">", "5000000");
+    assert.deepEqual(expr, { ">": [{ var: "amount_vnd" }, 5000000] });
+    assert.deepEqual(parseSimpleRunIfExpression(expr), {
+      field: "amount_vnd",
+      op: ">",
+      value: "5000000",
+    });
+    assert.equal(parseSimpleRunIfExpression(null), null);
+
+    assert.equal(
+      isDynamicEngineInboxItem(makeSampleItem({ source_kind: "PROCUREMENT_EXPENSE" })),
+      true,
+    );
+    assert.equal(
+      isDynamicEngineInboxItem(makeSampleItem({ source_kind: "STAFF_SALARY_ADVANCE" })),
+      true,
+    );
+    assert.equal(
+      isDynamicEngineInboxItem(makeSampleItem({ source_kind: "LEAVE_REQUEST" })),
+      false,
+    );
+    assert.equal(resolveApprovalSourceLabel("PROCUREMENT_EXPENSE"), "Mua sắm & Chi tiêu");
+
+    const steps = extractDynamicBlueprintSteps(
+      {
+        request_id: "88888888-8888-4888-8888-888888888888",
+        request_code: "REQ-2026-009",
+        template_id: "11111111-1111-4111-8111-111111111111",
+        template_code: "PROCUREMENT_EXPENSE",
+        template_name: "Mua sắm & Chi tiêu",
+        workflow_version_id: "22222222-2222-4222-8222-222222222222",
+        title: "Mua sắm",
+        description: null,
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+        requester_app_user_id: "44444444-4444-4444-8444-444444444444",
+        requester_name: "Nguyễn Văn A",
+        requester_employee_code: "HRP-001",
+        amount_vnd: "18000000",
+        disbursed_amount_vnd: null,
+        settled_amount_vnd: null,
+        settlement_delta_vnd: null,
+        settlement_mode: "RECEIPT_SETTLEMENT",
+        compensation_amount_vnd: null,
+        early_close_on_disburse: false,
+        parent_request_id: null,
+        status: "IN_PROGRESS",
+        current_iteration: 1,
+        current_node_key: "node_2",
+        version: 2,
+        payload_json: {},
+        blueprint_snapshot: [
+          {
+            node_key: "node_1",
+            node_position: 1,
+            title: "Trưởng bộ phận",
+            node_type: "APPROVAL",
+            requires_bod_role: false,
+            consensus_mode: "PARALLEL_ANY",
+          },
+          {
+            node_key: "node_2",
+            node_position: 2,
+            title: "Giám đốc duyệt chi",
+            node_type: "APPROVAL",
+            requires_bod_role: true,
+            consensus_mode: "PARALLEL_ANY",
+          },
+          {
+            node_key: "node_3",
+            node_position: 3,
+            title: "Kế toán giải ngân",
+            node_type: "ACTION_DISBURSE",
+            requires_bod_role: false,
+            consensus_mode: "PARALLEL_ANY",
+          },
+        ],
+        submitted_at: "2026-12-15T01:00:00.000Z",
+        disbursed_at: null,
+        closed_at: null,
+        created_at: "2026-12-15T01:00:00.000Z",
+        updated_at: "2026-12-15T03:00:00.000Z",
+      },
+      [
+        {
+          task_id: "77777777-7777-4777-8777-777777777777",
+          request_id: "88888888-8888-4888-8888-888888888888",
+          iteration_no: 1,
+          node_key: "node_1",
+          node_position: 1,
+          node_title: "Trưởng bộ phận",
+          node_type: "APPROVAL",
+          consensus_mode: "PARALLEL_ANY",
+          assignee_app_user_id: "99999999-9999-4999-8999-999999999999",
+          assignee_name: "Nguyễn Quản Lý",
+          delegated_from_app_user_id: null,
+          delegated_from_name: null,
+          status: "APPROVED",
+          decision_note: "Đồng ý",
+          decided_at: "2026-12-15T03:00:00.000Z",
+          can_act: false,
+          allowed_actions: [],
+        },
+        {
+          task_id: "77777777-7777-4777-8777-777777777778",
+          request_id: "88888888-8888-4888-8888-888888888888",
+          iteration_no: 1,
+          node_key: "node_2",
+          node_position: 2,
+          node_title: "Giám đốc duyệt chi",
+          node_type: "APPROVAL",
+          consensus_mode: "PARALLEL_ANY",
+          assignee_app_user_id: "99999999-9999-4999-8999-999999999998",
+          assignee_name: "Giám đốc A",
+          delegated_from_app_user_id: null,
+          delegated_from_name: null,
+          status: "PENDING",
+          decision_note: null,
+          decided_at: null,
+          can_act: true,
+          allowed_actions: ["APPROVE", "RETURN", "REJECT"],
+        },
+      ],
+    );
+
+    assert.equal(steps.length, 3);
+    assert.equal(steps[0].isCurrent, false);
+    assert.equal(steps[0].tasks.length, 1);
+    assert.equal(steps[1].isCurrent, true);
+    assert.equal(steps[1].requires_bod_role, true);
+    assert.equal(steps[2].isCurrent, false);
+  });
+
+  it("validates BoD spending guardrail in workflow-validator before builder publish", () => {
+    const nodeWithoutBod = createEmptyWorkflowNode(1);
+    nodeWithoutBod.title = "Kế toán trưởng";
+    nodeWithoutBod.requires_bod_role = false;
+
+    const bad = validateWorkflowNodes([nodeWithoutBod], { isSpendingFlow: true });
+    assert.equal(bad.ok, false);
+    if (!bad.ok) {
+      assert.equal(bad.code, "APPROVAL_SPENDING_REQUIRES_BOD");
+    }
+
+    const bodNode = createEmptyWorkflowNode(2);
+    bodNode.title = "Ban Giám đốc duyệt";
+    bodNode.requires_bod_role = true;
+    const good = validateWorkflowNodes([nodeWithoutBod, bodNode], {
+      isSpendingFlow: true,
+    });
+    assert.equal(good.ok, true);
+  });
+
+  it("renders SSR Create dialog, Dynamic Detail Drawer (disburse + settlement + parent link), Delegations, and Workflow Builder with Dry-run", () => {
+    const sampleTemplates = [
+      {
+        template_id: "11111111-1111-4111-8111-111111111111",
+        template_code: "PROCUREMENT_EXPENSE",
+        name: "Đề xuất mua sắm / chi phí",
+        description: "Mua sắm tài sản và chi phí vận hành",
+        is_spending_flow: true,
+        supports_settlement: true,
+        supports_disbursement: true,
+        is_system_legacy: false,
+        is_active: true,
+        active_version_id: "22222222-2222-4222-8222-222222222222",
+      },
+    ];
+
+    const workspaceHtml = renderToStaticMarkup(
+      React.createElement(ApprovalHubWorkspace, {
+        initialTab: "ACTION_REQUIRED",
+        initialInbox: {
+          total_count: 1,
+          limit: 50,
+          offset: 0,
+          has_more: false,
+          items: [
+            makeSampleItem({
+              source_kind: "PROCUREMENT_EXPENSE",
+              source_id: "33333333-3333-4333-8333-333333333333",
+              title: "Mua sắm laptop · REQ-001",
+              amount_vnd: "18000000",
+            }),
+          ],
+        },
+        initialCounts: makeSampleCounts(),
+        initialTemplates: sampleTemplates,
+      }),
+    );
+    assert.ok(workspaceHtml.includes("Tạo đề xuất mới"));
+    assert.ok(workspaceHtml.includes("Ủy quyền duyệt"));
+    assert.ok(workspaceHtml.includes("Mua sắm laptop"));
+    assert.ok(workspaceHtml.includes("Mua sắm &amp; Chi tiêu"));
+
+    const createHtml = renderToStaticMarkup(
+      React.createElement(ApprovalCreateDialog, {
+        open: true,
+        onOpenChange: () => {},
+        templates: sampleTemplates,
+        onCompleted: () => {},
+      }),
+    );
+    assert.ok(createHtml.includes("Tạo đề xuất phê duyệt mới"));
+    assert.ok(createHtml.includes("Bảng hạng mục mua sắm / chi tiêu"));
+    assert.ok(createHtml.includes("Gửi phê duyệt"));
+
+    const detailHtml = renderToStaticMarkup(
+      React.createElement(ApprovalDynamicDetailDrawer, {
+        requestId: "33333333-3333-4333-8333-333333333333",
+        open: true,
+        onOpenChange: () => {},
+        onMutated: () => {},
+        onOpenRelatedRequest: () => {},
+        initialDetail: {
+          request: {
+            request_id: "33333333-3333-4333-8333-333333333333",
+            request_code: "REQ-2026-009",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            template_code: "PROCUREMENT_EXPENSE",
+            template_name: "Đề xuất mua sắm / chi phí",
+            workflow_version_id: "22222222-2222-4222-8222-222222222222",
+            title: "Mua sắm thiết bị văn phòng",
+            description: "Mua màn hình cho team",
+            project_id: "PRJ_ALPHA",
+            project_name: "Dự án Alpha",
+            requester_app_user_id: "44444444-4444-4444-8444-444444444444",
+            requester_name: "Nguyễn Văn A",
+            requester_employee_code: "HRP-001",
+            amount_vnd: "5000000",
+            disbursed_amount_vnd: "5000000",
+            settled_amount_vnd: "6200000",
+            settlement_delta_vnd: "1200000",
+            settlement_mode: "RECEIPT_SETTLEMENT",
+            compensation_amount_vnd: null,
+            early_close_on_disburse: false,
+            parent_request_id: "33333333-3333-4333-8333-333333333330",
+            status: "IN_PROGRESS",
+            current_iteration: 1,
+            current_node_key: "n2",
+            version: 4,
+            payload_json: {},
+            form_data: {
+              items: [
+                {
+                  title: "Màn hình 27 inch",
+                  qty: 1,
+                  unit_price_vnd: 5000000,
+                },
+              ],
+            },
+            blueprint_snapshot: [
+              {
+                node_key: "n1",
+                node_position: 1,
+                title: "BoD duyệt chi",
+                node_type: "APPROVAL",
+                requires_bod_role: true,
+                consensus_mode: "PARALLEL_ANY",
+                run_if: null,
+              },
+              {
+                node_key: "n2",
+                node_position: 2,
+                title: "Nộp chứng từ quyết toán",
+                node_type: "ACTION_SUBMIT_EVIDENCE",
+                requires_bod_role: false,
+                consensus_mode: "PARALLEL_ANY",
+                run_if: null,
+              },
+            ],
+            submitted_at: "2026-12-15T01:00:00.000Z",
+            disbursed_at: "2026-12-15T05:00:00.000Z",
+            closed_at: null,
+            created_at: "2026-12-15T01:00:00.000Z",
+            updated_at: "2026-12-15T05:00:00.000Z",
+          },
+          iterations: [
+            {
+              iteration_id: "12121212-1212-4121-8121-121212121212",
+              iteration_no: 1,
+              status: "IN_PROGRESS",
+              submitted_at: "2026-12-15T01:00:00.000Z",
+              completed_at: null,
+              summary: null,
+            },
+          ],
+          tasks: [
+            {
+              task_id: "55555555-5555-4555-8555-555555555551",
+              request_id: "33333333-3333-4333-8333-333333333333",
+              iteration_no: 1,
+              node_key: "n2",
+              node_position: 2,
+              node_title: "Nộp chứng từ quyết toán",
+              node_type: "ACTION_SUBMIT_EVIDENCE",
+              consensus_mode: "PARALLEL_ANY",
+              assignee_app_user_id: "44444444-4444-4444-8444-444444444444",
+              assignee_name: "Nguyễn Văn A",
+              assignee_code: "HRP-001",
+              delegated_from_app_user_id: null,
+              resolved_source_kind: "REQUESTER",
+              status: "PENDING",
+              skip_reason: null,
+              due_at: null,
+              decision_note: null,
+              decided_at: null,
+              ai_verdict: null,
+              ai_review_summary: null,
+            },
+          ],
+          events: [
+            {
+              event_id: "66666666-6666-4666-8666-666666666661",
+              event_type: "COMMENT",
+              actor_kind: "USER",
+              actor_app_user_id: "44444444-4444-4444-8444-444444444444",
+              actor_name: "Nguyễn Văn A",
+              node_key: "n2",
+              note: "Đã mua xong, chuẩn bị nộp hóa đơn",
+              payload: {},
+              created_at: "2026-12-15T06:00:00.000Z",
+            },
+          ],
+          attachments: [
+            {
+              attachment_id: "77777777-7777-4777-8777-777777777771",
+              request_id: "33333333-3333-4333-8333-333333333333",
+              task_id: null,
+              attachment_kind: "INVOICE_RECEIPT",
+              file_name: "hoa-don-vat.pdf",
+              mime_type: "application/pdf",
+              byte_size: 20480,
+              sha256: "abc",
+              uploaded_by_app_user_id: "44444444-4444-4444-8444-444444444444",
+              uploaded_by_name: "Nguyễn Văn A",
+              created_at: "2026-12-15T06:05:00.000Z",
+            },
+          ],
+          child_requests: [
+            {
+              request_id: "33333333-3333-4333-8333-333333333339",
+              request_code: "REQ-2026-010",
+              template_code: "PROCUREMENT_EXPENSE",
+              title: "Đề xuất chi bổ sung chênh lệch",
+              status: "IN_PROGRESS",
+              amount_vnd: "1200000",
+              created_at: "2026-12-15T07:00:00.000Z",
+            },
+          ],
+          my_pending_task: {
+            task_id: "55555555-5555-4555-8555-555555555551",
+            request_id: "33333333-3333-4333-8333-333333333333",
+            iteration_no: 1,
+            node_key: "n2",
+            node_position: 2,
+            node_title: "Nộp chứng từ quyết toán",
+            node_type: "ACTION_SUBMIT_EVIDENCE",
+            consensus_mode: "PARALLEL_ANY",
+            assignee_app_user_id: "44444444-4444-4444-8444-444444444444",
+            assignee_name: "Nguyễn Văn A",
+            assignee_code: "HRP-001",
+            delegated_from_app_user_id: null,
+            resolved_source_kind: "REQUESTER",
+            status: "PENDING",
+            skip_reason: null,
+            due_at: null,
+            decision_note: null,
+            decided_at: null,
+            ai_verdict: null,
+            ai_review_summary: null,
+          },
+          allowed_actions: ["COMMENT", "UPLOAD_ATTACHMENT", "SUBMIT_EVIDENCE"],
+        },
+      }),
+    );
+    assert.ok(detailHtml.includes("REQ-2026-009"));
+    assert.ok(detailHtml.includes("Xem phiếu gốc"));
+    assert.ok(detailHtml.includes("REQ-2026-010"));
+    assert.ok(detailHtml.includes("hoa-don-vat.pdf"));
+    assert.ok(detailHtml.includes("Nộp chứng từ quyết toán"));
+    assert.ok(detailHtml.includes("Quyết toán chứng từ"));
+
+    const delegationsHtml = renderToStaticMarkup(
+      React.createElement(ApprovalDelegationsDialog, {
+        open: true,
+        onOpenChange: () => {},
+        templates: sampleTemplates,
+      }),
+    );
+    assert.ok(delegationsHtml.includes("Ủy quyền phê duyệt"));
+
+    const invalidNode = createEmptyWorkflowNode(1);
+    invalidNode.requires_bod_role = false;
+    const builderHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: {
+          users: [
+            {
+              app_user_id: "44444444-4444-4444-8444-444444444444",
+              display_name: "Giám đốc Nguyễn",
+              employee_code: "HRP-001",
+              department_name: "Ban Giám đốc",
+            },
+          ],
+          groups: [{ group_id: "1", code: "BOD", name: "Ban Giám đốc" }],
+          module_roles: [{ module_code: "approvals", role_code: "BOD", label: "Ban Giám đốc" }],
+        },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222222",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 1,
+            title: "Bản nháp thiếu BoD",
+            status: "DRAFT",
+            nodes_json: [invalidNode],
+            published_at: null,
+            created_at: "2026-12-15T01:00:00.000Z",
+            updated_at: "2026-12-15T01:00:00.000Z",
+          },
+        ],
+        initialDryRun: {
+          version_id: "22222222-2222-4222-8222-222222222222",
+          template_code: "PROCUREMENT_EXPENSE",
+          steps: [
+            {
+              node_key: "node_1",
+              node_position: 1,
+              title: "Bước 1",
+              node_type: "APPROVE",
+              requires_bod_role: true,
+              consensus_mode: "ANY_ONE",
+              will_run: true,
+              skip_reason: null,
+              assignees: [
+                {
+                  app_user_id: "44444444-4444-4444-8444-444444444444",
+                  display_name: "Giám đốc Nguyễn",
+                  employee_code: "HRP-001",
+                  delegated_from_app_user_id: null,
+                  resolved_source_kind: "SPECIFIC_USERS",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    assert.ok(builderHtml.includes("Cấu hình phê duyệt động"));
+    assert.ok(builderHtml.includes("Rào chắn quy trình"));
+    assert.ok(builderHtml.includes("Giám đốc Nguyễn"));
+  });
+
+  it("gates admin-approvals nav entry and /admin/approvals page while staying free of forbidden APIs", () => {
+    const adminApprovalsEntry = CURRENT_NAV_ENTRIES.find(
+      (entry) => entry.id === "admin-approvals",
+    );
+    assert.ok(adminApprovalsEntry);
+    assert.equal(adminApprovalsEntry.path, "/admin/approvals");
+    assert.equal(adminApprovalsEntry.group, "admin");
+
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: adminApprovalsEntry.capability,
+        actor: { capabilities: [], scopes: [], hasApprovalConfigAdminAccess: true },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      true,
+    );
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: adminApprovalsEntry.capability,
+        actor: { capabilities: [], scopes: [] },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      false,
+    );
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: adminApprovalsEntry.capability,
+        actor: {
+          capabilities: [],
+          scopes: [],
+          hasApprovalConfigAdminAccess: true,
+          partner_account: { partner_kind: "VENDOR", must_change_password: false },
+        },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      false,
+    );
+
+    const adminPageSource = readFileSync(
+      new URL("../../app/admin/approvals/page.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.ok(adminPageSource.includes("can_config_workflows"));
+    assert.ok(adminPageSource.includes("ApprovalWorkflowBuilder"));
+
+    for (const relPath of [
+      "./approval-create-dialog.tsx",
+      "./approval-dynamic-detail-drawer.tsx",
+      "./approval-delegations-dialog.tsx",
+      "./approval-workflow-builder.tsx",
+    ]) {
+      const src = readFileSync(new URL(relPath, import.meta.url), "utf8");
+      for (const forbidden of [
+        "localStorage",
+        "sessionStorage",
+        "window.confirm",
+        "transition-all",
+        "animate-spin",
+        "animate-bounce",
+        "animate-ping",
+      ]) {
+        assert.equal(src.includes(forbidden), false, `${relPath} has ${forbidden}`);
+      }
+    }
   });
 });

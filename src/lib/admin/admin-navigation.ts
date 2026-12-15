@@ -226,6 +226,10 @@ export function resolveAdminBreadcrumbs(
     return [{ label: "Công & Phép" }, { label: "Báo cáo chấm công HRP" }];
   }
 
+  if (path === "/admin/approvals" || path.startsWith("/admin/approvals/")) {
+    return [{ label: "Quản trị" }, { label: "Cấu hình phê duyệt" }];
+  }
+
   if (path === "/admin/settings" || path.startsWith("/admin/settings/")) {
     return [
       { label: "Quản trị" },

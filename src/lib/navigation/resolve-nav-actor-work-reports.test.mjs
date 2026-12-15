@@ -215,6 +215,16 @@ function createHarness() {
         hasReconciliationAccess: async () => ({ ok: true, data: false }),
       }),
     },
+    "@/lib/approvals/repository": {
+      createApprovalRepository: () => ({
+        getActorAccess: async () => ({
+          ok: true,
+          data: {
+            can_config_workflows: false,
+          },
+        }),
+      }),
+    },
     "@/lib/crm/crm-repository": {
       createCrmRepository: () => ({
         getActorAccess: async () => ({

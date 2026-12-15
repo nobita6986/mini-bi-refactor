@@ -36,6 +36,7 @@ import {
 } from "@/lib/auth/direct-entry-page-access";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { resolveSessionWithBoundedRetry } from "@/lib/auth/direct-entry-session-retry";
+import { createApprovalRepository } from "@/lib/approvals/repository";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { createChangeRequestReadRepository } from "@/lib/direct-entry/change-request-read-repository";
 import { createCrmRepository } from "@/lib/crm/crm-repository";
@@ -47,6 +48,7 @@ import { createSubmissionRepository } from "@/lib/work-reports/submission-reposi
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
+  adminAuthorityNavPredicate,
   hasActiveDepartmentHeadRole,
   type NavActorProjection,
   salaryAdvanceNavPredicate,
@@ -403,6 +405,31 @@ export const resolveCrmAccessForRequest = cache(
   },
 );
 
+export const resolveApprovalConfigAccessForRequest = cache(
+  async (): Promise<{ canConfigWorkflows: boolean }> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return { canConfigWorkflows: false };
+    }
+    try {
+      const access = await createApprovalRepository().getActorAccess({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      return {
+        canConfigWorkflows: access.ok && access.data.can_config_workflows === true,
+      };
+    } catch {
+      return { canConfigWorkflows: false };
+    }
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -469,6 +496,7 @@ export const resolveNavActorForAppShell = cache(
       salaryAdvanceAccess,
       workerAttendanceAccess,
       crmAccess,
+      approvalConfigAccess,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -498,6 +526,10 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       directEntryApiEnabled
         ? resolveCrmAccessForRequest()
+        : Promise.resolve(null),
+      (directEntryApiEnabled || input.adminNavigationEnabled) &&
+      !adminAuthorityNavPredicate(projection)
+        ? resolveApprovalConfigAccessForRequest()
         : Promise.resolve(null),
     ]);
 
@@ -546,6 +578,9 @@ export const resolveNavActorForAppShell = cache(
       if (crmAccess.canViewBodAnalytics) {
         projection.hasCrmBodAnalyticsAccess = true;
       }
+    }
+    if (approvalConfigAccess?.canConfigWorkflows) {
+      projection.hasApprovalConfigAdminAccess = true;
     }
     return projection;
   },

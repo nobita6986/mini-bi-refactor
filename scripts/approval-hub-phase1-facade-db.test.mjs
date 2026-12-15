@@ -816,6 +816,8 @@ describe(
         CRM_DISPUTE: 0,
         CHANGE_REQUEST: 0,
         WORK_REPORT: 0,
+        PROCUREMENT_EXPENSE: 0,
+        STAFF_SALARY_ADVANCE: 0,
       });
 
       const ar = await listInbox(client, STAFF_A, { tab: "ACTION_REQUIRED" });

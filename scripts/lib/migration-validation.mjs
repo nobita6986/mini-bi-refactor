@@ -1130,6 +1130,49 @@ export const APPROVAL_HUB_PHASE1_INTERNAL_SIGNATURES = Object.freeze([
   "public.approval__internal_user_summary(uuid)",
   "public.approval__internal_inbox_rows(uuid, uuid, text, text, text)",
 ]);
+export const APPROVAL_HUB_PHASE2_MIGRATION_NAME =
+  "20261215150000_approval_hub_phase2_dynamic_workflow_engine.sql";
+export const APPROVAL_HUB_PHASE2_RPC_SIGNATURES = Object.freeze([
+  "public.approval_get_actor_access_v1(text, uuid)",
+  "public.approval_list_templates_v1(text, uuid, boolean)",
+  "public.approval_admin_list_versions_v1(text, uuid, uuid)",
+  "public.approval_admin_upsert_draft_version_v1(text, uuid, uuid, uuid, text, jsonb)",
+  "public.approval_admin_publish_version_v1(text, uuid, uuid)",
+  "public.approval_admin_dry_run_version_v1(text, uuid, uuid, jsonb)",
+  "public.approval_admin_list_assignee_directory_v1(text, uuid)",
+  "public.approval_create_or_update_request_v1(text, uuid, uuid, integer, text, text, text, uuid, numeric, text, jsonb, text)",
+  "public.approval_submit_request_v1(text, uuid, uuid, integer, text)",
+  "public.approval_withdraw_request_v1(text, uuid, uuid, integer, text)",
+  "public.approval_get_request_detail_v1(text, uuid, uuid)",
+  "public.approval_decide_task_v1(text, uuid, uuid, uuid, integer, text, text, text, jsonb)",
+  "public.approval_add_comment_v1(text, uuid, uuid, text)",
+  "public.approval_register_attachment_v1(text, uuid, uuid, uuid, text, text, text, text, integer, text)",
+  "public.approval_get_attachment_meta_v1(text, uuid, uuid)",
+  "public.approval_delete_attachment_v1(text, uuid, uuid)",
+  "public.approval_list_delegations_v1(text, uuid, boolean)",
+  "public.approval_upsert_delegation_v1(text, uuid, uuid, text, date, date, text, text)",
+  "public.approval_list_notifications_v1(text, uuid, integer)",
+  "public.approval_mark_notifications_read_v1(text, uuid, uuid, boolean)",
+  "public.approval_resolve_push_targets_internal_v1(uuid[])",
+]);
+export const APPROVAL_HUB_PHASE2_INTERNAL_SIGNATURES = Object.freeze([
+  "public.approval__internal_append_only_guard()",
+  "public.approval__internal_guard_delegation_cycle()",
+  "public.approval__internal_actor_access(uuid)",
+  "public.approval__internal_assert_config_admin(text, uuid)",
+  "public.approval__internal_normalize_blueprint(jsonb)",
+  "public.approval__internal_validate_json_logic(jsonb, integer)",
+  "public.approval__internal_eval_json_logic_value(jsonb, jsonb, integer)",
+  "public.approval__internal_eval_run_if(jsonb, jsonb)",
+  "public.approval__internal_validate_workflow_nodes(uuid, jsonb, boolean)",
+  "public.approval__internal_resolve_node_assignees(jsonb, text, uuid, text)",
+  "public.approval__internal_build_request_ctx(approval_requests)",
+  "public.approval__internal_request_json(approval_requests)",
+  "public.approval__internal_can_view_request(uuid, approval_requests)",
+  "public.approval__internal_notify_users(uuid, uuid, uuid[], text, text, text, uuid)",
+  "public.approval__internal_advance_request(uuid, integer, integer, uuid)",
+  "public.approval__internal_dynamic_inbox_rows(uuid, uuid, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1573,6 +1616,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     approvalHubPhase1Applied: has(
       APPROVAL_HUB_PHASE1_MIGRATION_NAME,
     ),
+    approvalHubPhase2Applied: has(
+      APPROVAL_HUB_PHASE2_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1693,6 +1739,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmPushNotificationsApplied = false,
     crmVendorOffboardingPmHybridApplied = false,
     approvalHubPhase1Applied = false,
+    approvalHubPhase2Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1924,6 +1971,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
       : []),
     ...(approvalHubPhase1Applied ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES : []),
+    ...(approvalHubPhase2Applied ? APPROVAL_HUB_PHASE2_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
