@@ -12,6 +12,7 @@ import {
 import type { PushRepository } from "./push-repository.ts";
 
 export const DEFAULT_PUSH_TIMEOUT_MS = 3_000;
+export const DEFAULT_APNS_BUNDLE_ID = "com.aistudio.minibi.hrpbia";
 const TOKEN_CACHE_TTL_MS = 50 * 60 * 1000; // 50 minutes (both OAuth2 & APNs JWT live 60m)
 const FCM_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FCM_MESSAGING_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
@@ -181,7 +182,7 @@ export function resolveFcmConfig(env: NodeJS.ProcessEnv): FcmConfig | null {
 export function resolveApnsConfig(env: NodeJS.ProcessEnv): ApnsConfig | null {
   const teamId = (env.APNS_TEAM_ID ?? "").trim();
   const keyId = (env.APNS_KEY_ID ?? "").trim();
-  const bundleId = (env.APNS_BUNDLE_ID ?? "").trim();
+  const bundleId = (env.APNS_BUNDLE_ID ?? "").trim() || DEFAULT_APNS_BUNDLE_ID;
   const rawKey = (env.APNS_PRIVATE_KEY ?? "").trim();
   const b64Key = (env.APNS_PRIVATE_KEY_BASE64 ?? "").trim();
   const privateKeyPem = rawKey
@@ -190,7 +191,7 @@ export function resolveApnsConfig(env: NodeJS.ProcessEnv): ApnsConfig | null {
       ? normalizePem(decodeBase64Utf8(b64Key) ?? "")
       : "";
 
-  if (!teamId || !keyId || !bundleId || !privateKeyPem) {
+  if (!teamId || !keyId || !privateKeyPem) {
     return null;
   }
   return { teamId, keyId, bundleId, privateKeyPem };
@@ -284,7 +285,10 @@ async function getFcmAccessToken(
     },
     timeoutMs,
   );
-  if (!res.ok) return null;
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
 
   const json = (await res.json()) as Record<string, unknown>;
   const accessToken = typeof json.access_token === "string" ? json.access_token.trim() : "";
@@ -458,8 +462,7 @@ function isApnsInvalidTokenResponse(status: number, rawBody: string): {
   if (
     status === 410 ||
     reason === "BadDeviceToken" ||
-    reason === "Unregistered" ||
-    reason === "DeviceTokenNotForTopic"
+    reason === "Unregistered"
   ) {
     return { invalid: true, reason };
   }
@@ -472,28 +475,45 @@ export function defaultApnsHttp2Transport(
   return new Promise((resolve, reject) => {
     let settled = false;
     const session = http2.connect(input.authority);
+    let req: http2.ClientHttp2Stream | null = null;
 
-    const finish = (fn: () => void) => {
+    const finish = (fn: () => void, forceDestroy = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        session.close();
-      } catch {
-        // ignore close errors
+      if (forceDestroy) {
+        try {
+          req?.destroy();
+        } catch {
+          // ignore destroy errors
+        }
+        try {
+          session.destroy();
+        } catch {
+          // ignore destroy errors
+        }
+      } else {
+        try {
+          session.close();
+        } catch {
+          // ignore close errors
+        }
       }
       fn();
     };
 
     const timer = setTimeout(() => {
-      finish(() => reject(new Error("APNS_TIMEOUT")));
+      finish(() => reject(new Error("APNS_TIMEOUT")), true);
     }, input.timeoutMs);
 
-    session.once("error", (err) => {
-      finish(() => reject(err));
+    session.on("error", (err) => {
+      finish(() => reject(err), true);
+    });
+    session.once("close", () => {
+      finish(() => reject(new Error("APNS_SESSION_CLOSED")), true);
     });
 
-    const req = session.request({
+    req = session.request({
       ":method": "POST",
       ":path": input.path,
       ...input.headers,
@@ -504,12 +524,7 @@ export function defaultApnsHttp2Transport(
     const chunks: Buffer[] = [];
 
     req.setTimeout(input.timeoutMs, () => {
-      try {
-        req.close(http2.constants.NGHTTP2_CANCEL);
-      } catch {
-        // ignore
-      }
-      finish(() => reject(new Error("APNS_TIMEOUT")));
+      finish(() => reject(new Error("APNS_TIMEOUT")), true);
     });
 
     req.once("response", (responseHeaders) => {
@@ -520,10 +535,17 @@ export function defaultApnsHttp2Transport(
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
     });
     req.once("end", () => {
-      finish(() => resolve({ status, body: Buffer.concat(chunks).toString("utf8") }));
+      finish(() => resolve({ status, body: Buffer.concat(chunks).toString("utf8") }), false);
     });
-    req.once("error", (err) => {
-      finish(() => reject(err));
+    req.on("error", (err) => {
+      finish(() => reject(err), true);
+    });
+    req.once("close", () => {
+      if (status > 0) {
+        finish(() => resolve({ status, body: Buffer.concat(chunks).toString("utf8") }), false);
+      } else {
+        finish(() => reject(new Error("APNS_STREAM_CLOSED")), true);
+      }
     });
 
     req.end(input.body, "utf8");
@@ -553,6 +575,7 @@ async function sendToFcmDevice(params: {
       params.timeoutMs,
     );
     if (res.ok) {
+      await res.body?.cancel().catch(() => {});
       return { ok: true, invalidToken: false, status: res.status };
     }
     const rawBody = await res.text().catch(() => "");

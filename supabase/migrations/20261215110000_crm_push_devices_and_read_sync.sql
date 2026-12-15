@@ -286,12 +286,17 @@ as $function$
           pg_catalog.regexp_replace(
             pg_catalog.regexp_replace(
               pg_catalog.regexp_replace(
-                pg_catalog.regexp_replace(p_text, '[\x00-\x1F\x7F]+', ' ', 'g'),
-                '(\+84|84|0)([\s.\-()]*[0-9]){8,11}',
+                pg_catalog.regexp_replace(
+                  pg_catalog.regexp_replace(p_text, '[\x00-\x1F\x7F]+', ' ', 'g'),
+                  '(?<![0-9])[0-9]{9,}(?![0-9])',
+                  '***',
+                  'g'
+                ),
+                '(?<![0-9])(?:\(\s*\+?84\s*\)|\+?84|\(\s*0\s*\)|0)(?:[\s.\-()]{0,2}[35789](?:[\s.\-()]{0,2}[0-9]){8}|[\s.\-()]{0,2}2(?:[\s.\-()]{0,2}[0-9]){9})(?![0-9])',
                 '***',
                 'g'
               ),
-              '[0-9]{9,}',
+              '(?<![0-9])0(?:[\s.\-]?[0-9]){11}(?![0-9])',
               '***',
               'g'
             ),
@@ -526,6 +531,7 @@ declare
   v_cycle public.crm_care_cycles%rowtype;
   v_cycle_found boolean := false;
   v_is_assigned_to_me boolean := false;
+  v_max_read_at timestamptz;
   v_target_read_at timestamptz;
   v_final_read_at timestamptz;
   v_unread_count integer := 0;
@@ -578,11 +584,20 @@ begin
     raise exception 'CRM_FORBIDDEN' using errcode = '42501';
   end if;
 
-  v_target_read_at := coalesce(
-    p_read_through_at,
-    greatest(v_conv.last_message_at, coalesce(v_conv.last_customer_message_at, v_conv.last_message_at)),
-    v_now
+  v_max_read_at := greatest(
+    v_now,
+    v_conv.last_message_at,
+    coalesce(v_conv.last_customer_message_at, v_conv.last_message_at)
   );
+
+  if p_read_through_at is null then
+    v_target_read_at := coalesce(
+      greatest(v_conv.last_message_at, coalesce(v_conv.last_customer_message_at, v_conv.last_message_at)),
+      v_now
+    );
+  else
+    v_target_read_at := least(p_read_through_at, v_max_read_at);
+  end if;
 
   insert into public.crm_inbox_read_watermarks (
     app_user_id,
@@ -728,6 +743,13 @@ begin
       from public.direct_entry_app_users u
      where v_event_type = 'crm_inbox_message'
        and v_should_alert_managers
+       and u.enabled = true
+       and exists (
+         select 1
+           from public.user_push_devices d0
+          where d0.app_user_id = u.app_user_id
+            and d0.active = true
+       )
        and public.crm__internal_user_can_manage_crm(u.app_user_id)
        and not public.partner__internal_is_partner_app_user(u.app_user_id)
        and not public.worker_account__internal_is_worker_app_user(u.app_user_id)

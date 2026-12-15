@@ -5,7 +5,10 @@ import { describe, it } from "node:test";
 import { scrubPushPreview } from "./push-contract.ts";
 import {
   clearPushSenderCachesForTest,
+  DEFAULT_APNS_BUNDLE_ID,
+  defaultApnsHttp2Transport,
   dispatchCrmInboxPush,
+  resolveApnsConfig,
   signApnsJwt,
   signFcmServiceAccountJwt,
 } from "./push-sender.ts";
@@ -36,7 +39,7 @@ function makeBaseEnv(overrides = {}) {
     FCM_PRIVATE_KEY_BASE64: Buffer.from(rsaPrivKey, "utf8").toString("base64"),
     APNS_TEAM_ID: "TEAM123456",
     APNS_KEY_ID: "KEY9876543",
-    APNS_BUNDLE_ID: "vn.hrpartner.bi",
+    APNS_BUNDLE_ID: "com.aistudio.minibi.hrpbia",
     APNS_PRIVATE_KEY_BASE64: Buffer.from(ecPrivKey, "utf8").toString("base64"),
     ...overrides,
   };
@@ -82,14 +85,31 @@ function makeMockRepo(targets, overrides = {}) {
 }
 
 describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
-  it("1. scrubPushPreview redacts all phone/CCCD patterns and enforces <= 120 chars", () => {
+  it("1. scrubPushPreview redacts phones/CCCDs while preserving salary ranges and dates, bounded <= 120 chars", () => {
+    // Salary ranges & interview timestamps MUST remain 100% intact
+    assert.equal(
+      scrubPushPreview("Lương 10.000.000 - 12.000.000 đ"),
+      "Lương 10.000.000 - 12.000.000 đ",
+    );
+    assert.equal(
+      scrubPushPreview("Lịch hẹn 2026-12-15 08:30"),
+      "Lịch hẹn 2026-12-15 08:30",
+    );
+
+    // Phones, formatted phones, formatted CCCD-12, and 9-16+ digit strings MUST become ***
+    assert.equal(scrubPushPreview("0912.345.678"), "***");
+    assert.equal(scrubPushPreview("0912 345 678"), "***");
+    assert.equal(scrubPushPreview("038 123 456 789"), "***");
+    assert.equal(scrubPushPreview("0123456789012345"), "***");
+
     const scrubbed = scrubPushPreview(
-      "Liên hệ 0912345678 hoặc 0912.345.678 hoặc +84 988-777-666, CCCD 001200012345 nhé!\n\tCảm ơn",
+      "Liên hệ 0912345678 hoặc 0912.345.678 hoặc +84 988-777-666, CCCD 001200012345 nhé!\n\tLương 10.000.000 đ",
     );
     assert.doesNotMatch(scrubbed, /\d{9,}/);
     assert.doesNotMatch(scrubbed, /0912/);
     assert.doesNotMatch(scrubbed, /988/);
     assert.doesNotMatch(scrubbed, /001200012345/);
+    assert.match(scrubbed, /Lương 10\.000\.000 đ/);
     assert.match(scrubbed, /\*\*\*/);
 
     const longText = "Tin nhắn tư vấn tuyển dụng công nhân sản xuất tại Bắc Ninh ".repeat(5);
@@ -98,7 +118,15 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
     assert.ok(truncated.endsWith("…"));
   });
 
-  it("2. Signs valid RS256 FCM JWT and IEEE-P1363 ES256 APNs JWT", () => {
+  it("2. Signs valid RS256 FCM JWT, IEEE-P1363 ES256 APNs JWT, and defaults APNS_BUNDLE_ID", () => {
+    const fallbackApns = resolveApnsConfig({
+      APNS_TEAM_ID: "TEAM123456",
+      APNS_KEY_ID: "KEY9876543",
+      APNS_PRIVATE_KEY_BASE64: Buffer.from(ecPrivKey, "utf8").toString("base64"),
+    });
+    assert.equal(fallbackApns?.bundleId, DEFAULT_APNS_BUNDLE_ID);
+    assert.equal(DEFAULT_APNS_BUNDLE_ID, "com.aistudio.minibi.hrpbia");
+
     const nowMs = Date.UTC(2026, 11, 15, 4, 0, 0);
     const fcmJwt = signFcmServiceAccountJwt(
       {
@@ -120,7 +148,7 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
       {
         teamId: "TEAM123456",
         keyId: "KEY9876543",
-        bundleId: "vn.hrpartner.bi",
+        bundleId: DEFAULT_APNS_BUNDLE_ID,
         privateKeyPem: ecPrivKey,
       },
       nowMs,
@@ -226,7 +254,7 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
     assert.equal(apnsCalls[0].authority, "https://api.sandbox.push.apple.com");
     assert.equal(apnsCalls[0].headers["apns-push-type"], "alert");
     assert.equal(apnsCalls[0].headers["apns-priority"], "10");
-    assert.equal(apnsCalls[0].headers["apns-topic"], "vn.hrpartner.bi");
+    assert.equal(apnsCalls[0].headers["apns-topic"], "com.aistudio.minibi.hrpbia");
     assert.equal(apnsCalls[0].parsedBody.aps.category, "CRM_INBOX_REPLY");
     assert.equal(apnsCalls[0].parsedBody.aps.badge, 3);
     assert.equal(apnsCalls[0].parsedBody.aps["thread-id"], CONV_ID);
@@ -253,11 +281,12 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
     });
   });
 
-  it("4. Auto-deactivates dead tokens on FCM UNREGISTERED and APNs 410 / BadDeviceToken", async () => {
+  it("4. Auto-deactivates dead tokens on FCM UNREGISTERED and APNs 410 / BadDeviceToken, but preserves DeviceTokenNotForTopic", async () => {
     clearPushSenderCachesForTest();
     const deadFcm = "fcm_dead_token_0123456789abcdefghijklmnopqrstuvwxyz01";
     const deadApns410 = "apns_dead_410_0123456789abcdefghijklmnopqrstuvwxyz01";
     const deadApnsBad = "apns_bad_dev_0123456789abcdefghijklmnopqrstuvwxyz01";
+    const wrongTopicApns = "apns_wrong_topic_0123456789abcdefghijklmnopqrstuvwxyz";
 
     const { repository, deactivatedCalls } = makeMockRepo([
       {
@@ -290,6 +319,16 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
         conversation_unread_count: 1,
         can_quick_reply: false,
       },
+      {
+        app_user_id: USER_ID,
+        platform: "ios_apns",
+        device_id: "ios-wrong-topic-1",
+        push_token: wrongTopicApns,
+        apns_environment: "production",
+        unread_count: 1,
+        conversation_unread_count: 1,
+        can_quick_reply: false,
+      },
     ]);
 
     const fetchImpl = async (url) => {
@@ -312,6 +351,9 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
       if (req.path.includes(deadApns410)) {
         return { status: 410, body: JSON.stringify({ reason: "Unregistered" }) };
       }
+      if (req.path.includes(wrongTopicApns)) {
+        return { status: 400, body: JSON.stringify({ reason: "DeviceTokenNotForTopic" }) };
+      }
       return { status: 400, body: JSON.stringify({ reason: "BadDeviceToken" }) };
     };
 
@@ -320,10 +362,10 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
       { repository, env: makeBaseEnv(), fetchImpl, apnsTransport },
     );
 
-    assert.equal(res.attempted, 3);
+    assert.equal(res.attempted, 4);
     assert.equal(res.sent, 0);
-    assert.equal(res.failed, 3);
-    assert.equal(res.deactivated, 3);
+    assert.equal(res.failed, 4);
+    assert.equal(res.deactivated, 3, "DeviceTokenNotForTopic must NOT deactivate valid user token");
     assert.equal(deactivatedCalls.length, 1);
     assert.deepEqual([...deactivatedCalls[0]].sort(), [deadApnsBad, deadApns410, deadFcm].sort());
   });
@@ -382,5 +424,21 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
     assert.equal(timeoutRes.attempted, 1);
     assert.equal(timeoutRes.failed, 1);
     assert.equal(timeoutRes.sent, 0);
+
+    // defaultApnsHttp2Transport rejects cleanly without unhandled error/crash on refused port
+    await assert.rejects(
+      defaultApnsHttp2Transport({
+        authority: "http://127.0.0.1:1",
+        path: "/3/device/test_token",
+        headers: {
+          authorization: "bearer x",
+          "apns-topic": DEFAULT_APNS_BUNDLE_ID,
+          "apns-push-type": "alert",
+          "apns-priority": "10",
+        },
+        body: "{}",
+        timeoutMs: 300,
+      }),
+    );
   });
 });

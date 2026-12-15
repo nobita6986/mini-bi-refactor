@@ -324,7 +324,8 @@ export function parseMarkConversationReadRequest(
 }
 
 /**
- * Scrub phone numbers / CCCD-like 9–12+ digit sequences from push text and bound length <= 120 chars.
+ * Scrub phone numbers / CCCD-like 9–12+ digit sequences from push text without mangling
+ * salary amounts (e.g. 10.000.000) or timestamps (e.g. 2026-12-15 08:30), bounded <= 120 chars.
  */
 export function scrubPushPreview(
   text: string | null | undefined,
@@ -334,10 +335,15 @@ export function scrubPushPreview(
   const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : PUSH_PREVIEW_MAX_LENGTH;
   const cleaned = text
     .replace(/[\x00-\x1F\x7F]+/g, " ")
-    // Formatted Vietnamese phone patterns (+84/84/0 with optional separators, 9-12 digits total)
-    .replace(/(?:\+84|84|0)(?:[\s.\-()]*\d){8,11}/g, "***")
-    // Any remaining contiguous 9-12+ digit sequence (phone numbers, CCCD, bank accounts)
-    .replace(/\d{9,}/g, "***")
+    // 1. Any contiguous 9+ digit sequence (phones, CCCD-12, CMND-9, bank accounts)
+    .replace(/(?<![0-9])[0-9]{9,}(?![0-9])/g, "***")
+    // 2. Formatted Vietnamese phone numbers (+84/84/0 + mobile [35789] or landline 2, bounded separators)
+    .replace(
+      /(?<![0-9])(?:\(\s*\+?84\s*\)|\+?84|\(\s*0\s*\)|0)(?:[\s.\-()]{0,2}[35789](?:[\s.\-()]{0,2}[0-9]){8}|[\s.\-()]{0,2}2(?:[\s.\-()]{0,2}[0-9]){9})(?![0-9])/g,
+      "***",
+    )
+    // 3. Formatted 12-digit CCCD starting with 0 (e.g. 038 123 456 789)
+    .replace(/(?<![0-9])0(?:[\s.\-]?[0-9]){11}(?![0-9])/g, "***")
     .replace(/\s+/g, " ")
     .trim();
 

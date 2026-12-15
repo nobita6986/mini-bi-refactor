@@ -486,5 +486,80 @@ describe("Push Devices, Read Sync API, Host Routing & CRM Webhook Hooks", () => 
     assert.equal(readSynced[0].p_conversation_id, CONVERSATION_ID);
     assert.equal(dispatched.length, 4);
     assert.equal(dispatched[3].event_type, "crm_inbox_sync");
+
+    // E. Replayed outbound agent message MUST NOT re-trigger markConversationRead or crm_inbox_sync
+    const replayMsgRepo = createCrmInboxRepository(async (fn) => {
+      if (fn === "crm_get_conversation_thread_v1") {
+        return {
+          data: {
+            conversation: {
+              conversation_id: CONVERSATION_ID,
+              channel_account_id: CHANNEL_ID,
+              channel_kind: "FACEBOOK_PAGE",
+              external_user_id: "psid_1",
+              contact_id: CONTACT_ID,
+              care_cycle_id: CYCLE_ID,
+              last_customer_message_at: now.toISOString(),
+            },
+            cycle: { care_cycle_id: CYCLE_ID, queue_state: "ASSIGNED" },
+            free_window_open: true,
+            api_window_open: true,
+            phone_masked: false,
+          },
+          error: null,
+        };
+      }
+      if (fn === "crm_peek_idempotency_v1") return { data: { found: false }, error: null };
+      if (fn === "crm_get_channel_credentials_internal_v1") {
+        return {
+          data: {
+            items: [
+              {
+                channel_account_id: CHANNEL_ID,
+                channel_kind: "FACEBOOK_PAGE",
+                external_account_id: "fb_page_1",
+                app_id: "app_1",
+                encrypted_access_token: encFbToken,
+                encrypted_refresh_token: null,
+                active: true,
+                version: 1,
+              },
+            ],
+          },
+          error: null,
+        };
+      }
+      return {
+        data: {
+          message_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          conversation_id: CONVERSATION_ID,
+          delivery_status: "SENT",
+          created_at: now.toISOString(),
+          replayed: true,
+        },
+        error: null,
+      };
+    });
+    const replayRes = await handlePostCrmInboxConversationMessage(
+      makeReq(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+        headers: { "idempotency-key": "idem-msg-push-replay-1" },
+        body: { body_text: "Chào bạn, bên mình đang tuyển nhé!" },
+      }),
+      CONVERSATION_ID,
+      "true",
+      {
+        resolveSession: async () => makeSession(),
+        repository: replayMsgRepo,
+        pushRepository: pushRepo,
+        dispatchPush: throwingDispatch,
+        env: { CRM_CHANNEL_TOKEN_ENCRYPTION_KEY: TEST_CRYPTO_KEY },
+        now: () => now,
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ recipient_id: "psid_1", message_id: "fb_out_1" }), { status: 200 }),
+      },
+    );
+    assert.equal(replayRes.status, 200);
+    assert.equal(readSynced.length, 1, "replayed outbound message must not re-call markConversationRead");
+    assert.equal(dispatched.length, 4, "replayed outbound message must not re-dispatch crm_inbox_sync");
   });
 });

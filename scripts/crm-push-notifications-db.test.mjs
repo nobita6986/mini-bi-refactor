@@ -445,9 +445,9 @@ describe(
       const tempToken = "fcm_temp_dead_token_1234567890123456789012345678901";
 
       await serviceRpc(client, "push_device_upsert_v1", [MANAGER.auth, MANAGER.app, "android_fcm", "mgr-android-01", mgrToken, "production", "vn.hrpartner.bi", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
-      await serviceRpc(client, "push_device_upsert_v1", [ADMIN_USER.auth, ADMIN_USER.app, "ios_apns", "adm-ios-00001", admToken, "production", "vn.hrpartner.bi", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
+      await serviceRpc(client, "push_device_upsert_v1", [ADMIN_USER.auth, ADMIN_USER.app, "ios_apns", "adm-ios-00001", admToken, "production", "com.aistudio.minibi.hrpbia", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
       await serviceRpc(client, "push_device_upsert_v1", [BOD_VIEWER.auth, BOD_VIEWER.app, "android_fcm", "bod-android-01", bodToken, "production", "vn.hrpartner.bi", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
-      await serviceRpc(client, "push_device_upsert_v1", [AGENT_A.auth, AGENT_A.app, "ios_apns", "agent-a-ios-01", agentAIosToken, "sandbox", "vn.hrpartner.bi", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
+      await serviceRpc(client, "push_device_upsert_v1", [AGENT_A.auth, AGENT_A.app, "ios_apns", "agent-a-ios-01", agentAIosToken, "sandbox", "com.aistudio.minibi.hrpbia", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
       await serviceRpc(client, "push_device_upsert_v1", [AGENT_B.auth, AGENT_B.app, "android_fcm", "agent-b-temp-01", tempToken, "production", "vn.hrpartner.bi", "1.0.2"], ["text", "uuid", "text", "text", "text", "text", "text", "text"]);
 
       // Deactivate dead token internally
@@ -589,6 +589,29 @@ describe(
       );
       assert.equal(markOlder.read_through_at, markResA.read_through_at);
       assert.equal(markOlder.unread_count, 0);
+
+      // Future-clock clamp check: passing year 2099 MUST be clamped to <= now so future inbound messages still count!
+      const futureRes = await serviceRpc(
+        client,
+        "crm_inbox_mark_conversation_read_v1",
+        [AGENT_A.auth, AGENT_A.app, assignedConvId, "2099-01-01T00:00:00Z"],
+        ["text", "uuid", "uuid", "timestamptz"],
+      );
+      assert.ok(
+        Date.parse(futureRes.read_through_at) < Date.parse("2030-01-01T00:00:00Z"),
+        `future p_read_through_at must be clamped (got ${futureRes.read_through_at})`,
+      );
+      assert.equal(futureRes.unread_count, 0);
+
+      // SQL scrub parity check: salary & date preserved while phone/CCCD masked
+      const { rows: [scrubRow] } = await client.query(
+        `select public.crm__internal_scrub_push_text('Lương 10.000.000 - 12.000.000 đ', 120) as salary,
+                public.crm__internal_scrub_push_text('Lịch hẹn 2026-12-15 08:30', 120) as appt,
+                public.crm__internal_scrub_push_text('0912.345.678 / 038 123 456 789 / 0123456789012345', 120) as pii`,
+      );
+      assert.equal(scrubRow.salary, "Lương 10.000.000 - 12.000.000 đ");
+      assert.equal(scrubRow.appt, "Lịch hẹn 2026-12-15 08:30");
+      assert.equal(scrubRow.pii, "*** / *** / ***");
 
       // After mark-read: Agent A sees unread_count = 0, sla_breached STILL true, exact same JSON keys!
       const listAfterA = await serviceRpc(

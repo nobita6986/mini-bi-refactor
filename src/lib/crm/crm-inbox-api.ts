@@ -849,7 +849,7 @@ export async function handlePostCrmInboxConversationMessage(
   });
   if (!recordRes.ok) return crmInboxError(recordRes.code);
 
-  if (recordRes.data.delivery_status !== "FAILED") {
+  if (recordRes.data.delivery_status !== "FAILED" && recordRes.data.replayed !== true) {
     if (dependencies.pushRepository) {
       try {
         await dependencies.pushRepository.markConversationRead({
@@ -1231,6 +1231,7 @@ async function ingestParsedWebhookEvents(
 ): Promise<{ ok: true; processed: number; deduplicated: number } | { ok: false; code: CrmInboxErrorCode }> {
   let processed = 0;
   let deduplicated = 0;
+  const pushEvents: DispatchCrmInboxPushInput[] = [];
 
   for (const event of events) {
     const verifiedTrackingRef = resolveVerifiedWebhookTrackingRef(event.tracking_ref, options);
@@ -1266,24 +1267,28 @@ async function ingestParsedWebhookEvents(
         event.sender_kind === "INBOUND_CUSTOMER" &&
         typeof res.data.conversation_id === "string"
       ) {
-        await triggerBestEffortCrmPush(
-          {
-            event_type: "crm_inbox_message",
-            conversation_id: res.data.conversation_id,
-            message_id: res.data.message_id ?? null,
-            message_preview: fallbackPreviewForWebhookEvent(event),
-            sent_at: event.event_at ?? (options?.now ?? new Date()).toISOString(),
-          },
-          {
-            pushRepository: options?.pushRepository,
-            dispatchPush: options?.dispatchPush,
-            env: options?.env,
-            fetchImpl: options?.fetchImpl,
-            now: options?.now ? () => options.now! : undefined,
-          },
-        );
+        pushEvents.push({
+          event_type: "crm_inbox_message",
+          conversation_id: res.data.conversation_id,
+          message_id: res.data.message_id ?? null,
+          message_preview: fallbackPreviewForWebhookEvent(event),
+          sent_at: event.event_at ?? (options?.now ?? new Date()).toISOString(),
+        });
       }
     }
+  }
+
+  if (pushEvents.length > 0) {
+    const pushDeps = {
+      pushRepository: options?.pushRepository,
+      dispatchPush: options?.dispatchPush,
+      env: options?.env,
+      fetchImpl: options?.fetchImpl,
+      now: options?.now ? () => options.now! : undefined,
+    };
+    await Promise.allSettled(
+      pushEvents.map((pushEvent) => triggerBestEffortCrmPush(pushEvent, pushDeps)),
+    );
   }
 
   return { ok: true, processed, deduplicated };
