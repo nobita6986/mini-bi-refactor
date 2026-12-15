@@ -661,7 +661,12 @@ begin
     p_raw_context => v_raw
   );
 
-  if (v_ingested->>'dedup_outcome') in ('NEW_CONTACT_AND_CYCLE', 'REUSED_CONTACT_NEW_CYCLE', 'REQUEUED_EXPIRED_ASSIGNED_CYCLE')
+  if (v_ingested->>'dedup_outcome') in (
+       'NEW_CONTACT_AND_CYCLE',
+       'REUSED_CONTACT_NEW_CYCLE',
+       'REQUEUED_EXPIRED_ASSIGNED_CYCLE',
+       'ATTACHED_TO_QUEUED_CYCLE'
+     )
      and (v_ingested->>'queue_state') = 'QUEUED'
      and v_channel in ('ZALO_OA', 'FACEBOOK', 'OTHER') then
     select p.*
@@ -3690,6 +3695,10 @@ begin
         on op.person_id = public.crm__internal_resolve_active_person_id(u.app_user_id)
      where u.enabled = true
        and not public.direct_entry_authz__internal_is_external_account(u.app_user_id)
+       and (
+         v_can_manage_telesale
+         or public.crm__internal_user_can_operate_leads(u.app_user_id)
+       )
     ) r;
 
   return pg_catalog.jsonb_build_object(
@@ -4254,6 +4263,7 @@ declare
   v_cycle public.crm_care_cycles%rowtype;
   v_has_phone boolean;
   v_recruiter_id uuid;
+  v_brief_creator_uid uuid;
   v_proj_id text;
   v_target_user_id uuid;
   v_route_kind text;
@@ -4270,6 +4280,8 @@ declare
   v_remaining_queued_count integer := 0;
   v_remaining_actionable_count integer := 0;
   v_processed_count integer := 0;
+  v_planned_count integer := 0;
+  v_has_more boolean := false;
 
   v_plan_cycle_ids uuid[] := array[]::uuid[];
   v_plan_route_kinds text[] := array[]::text[];
@@ -4278,6 +4290,7 @@ declare
   v_plan_recruiter_ids uuid[] := array[]::uuid[];
   v_idx integer;
   v_plan_cycle_id uuid;
+  v_locked_cycle_id uuid;
   v_plan_route text;
   v_plan_user_id uuid;
   v_plan_project_id text;
@@ -4506,8 +4519,15 @@ begin
          and coalesce(v_cycle.acquisition_source_channel, v_cycle.latest_source_channel) = 'WEB_PORTAL'
          and v_cycle.reclaimed_to_pool_count = 0
          and v_cycle.target_project_id is not null then
+        v_brief_creator_uid := null;
+        if v_cycle.target_brief_id is not null then
+          select b.created_by_app_user_id
+            into v_brief_creator_uid
+            from public.recruitment_project_briefs b
+           where b.brief_id = v_cycle.target_brief_id;
+        end if;
         v_target_user_id := public.crm__internal_resolve_web_lead_priority_pm(
-          v_cycle.target_project_id, null
+          v_cycle.target_project_id, v_brief_creator_uid
         );
         if v_target_user_id is not null then
           v_route_kind := 'WEB_PM';
@@ -4568,7 +4588,9 @@ begin
     );
   end if;
 
-  -- Execute Phase 1: lock & plan up to p_batch_limit actionable rows via FOR UPDATE SKIP LOCKED
+  -- Execute Phase 1: read-only planning (NO table-wide FOR UPDATE lock).
+  -- Plans up to p_batch_limit actionable rows and probes 1 extra actionable row
+  -- (p_batch_limit + 1) to determine v_has_more in strict O(batch) time.
   for v_cycle in
     select c.*
       from public.crm_care_cycles c
@@ -4660,11 +4682,11 @@ begin
               c.latest_source_at asc nulls last,
               c.created_at asc,
               c.care_cycle_id asc
-     for update of c skip locked
   loop
     v_route_kind := null;
     v_target_user_id := null;
     v_recruiter_id := null;
+    v_brief_creator_uid := null;
     v_proj_id := null;
 
     select exists (
@@ -4678,7 +4700,9 @@ begin
       if p_archive_no_phone then
         v_route_kind := 'ARCHIVE_NO_PHONE';
       else
-        v_skipped_no_phone_count := v_skipped_no_phone_count + 1;
+        if v_planned_count < p_batch_limit then
+          v_skipped_no_phone_count := v_skipped_no_phone_count + 1;
+        end if;
         continue;
       end if;
     else
@@ -4708,10 +4732,6 @@ begin
           v_proj_id, null, v_pm_batch_map
         );
         if v_target_user_id is not null then
-          v_pm_batch_map := v_pm_batch_map || pg_catalog.jsonb_build_object(
-            v_target_user_id::text,
-            coalesce((v_pm_batch_map->>(v_target_user_id::text))::integer, 0) + 1
-          );
           v_route_kind := 'VENDOR_PM';
         end if;
       elsif v_cycle.offboarding_origin_kind is null
@@ -4719,8 +4739,14 @@ begin
          and v_cycle.reclaimed_to_pool_count = 0
          and v_cycle.target_project_id is not null then
         v_proj_id := v_cycle.target_project_id;
+        if v_cycle.target_brief_id is not null then
+          select b.created_by_app_user_id
+            into v_brief_creator_uid
+            from public.recruitment_project_briefs b
+           where b.brief_id = v_cycle.target_brief_id;
+        end if;
         v_target_user_id := public.crm__internal_resolve_web_lead_priority_pm(
-          v_proj_id, null
+          v_proj_id, v_brief_creator_uid
         );
         if v_target_user_id is not null then
           v_route_kind := 'WEB_PM';
@@ -4734,32 +4760,58 @@ begin
         if v_target_user_id is not null
            and (v_cycle.previous_assigned_app_user_id is null
                 or v_target_user_id is distinct from v_cycle.previous_assigned_app_user_id) then
-          v_telesale_batch_map := v_telesale_batch_map || pg_catalog.jsonb_build_object(
-            v_target_user_id::text,
-            coalesce((v_telesale_batch_map->>(v_target_user_id::text))::integer, 0) + 1
-          );
           v_route_kind := 'TELESALE';
         end if;
       end if;
     end if;
 
     if v_route_kind is not null then
+      if v_planned_count >= p_batch_limit then
+        -- Found actionable row #(p_batch_limit + 1): stop immediately with v_has_more = true
+        v_has_more := true;
+        exit;
+      end if;
+
+      if v_route_kind = 'VENDOR_PM' then
+        v_pm_batch_map := v_pm_batch_map || pg_catalog.jsonb_build_object(
+          v_target_user_id::text,
+          coalesce((v_pm_batch_map->>(v_target_user_id::text))::integer, 0) + 1
+        );
+      elsif v_route_kind = 'TELESALE' then
+        v_telesale_batch_map := v_telesale_batch_map || pg_catalog.jsonb_build_object(
+          v_target_user_id::text,
+          coalesce((v_telesale_batch_map->>(v_target_user_id::text))::integer, 0) + 1
+        );
+      end if;
+
       v_plan_cycle_ids := array_append(v_plan_cycle_ids, v_cycle.care_cycle_id);
       v_plan_route_kinds := array_append(v_plan_route_kinds, v_route_kind);
       v_plan_user_ids := array_append(v_plan_user_ids, v_target_user_id);
       v_plan_project_ids := array_append(v_plan_project_ids, v_proj_id);
       v_plan_recruiter_ids := array_append(v_plan_recruiter_ids, v_recruiter_id);
-      exit when coalesce(pg_catalog.array_length(v_plan_cycle_ids, 1), 0) >= p_batch_limit;
+      v_planned_count := v_planned_count + 1;
     end if;
   end loop;
 
-  -- Execute Phase 2: apply all planned updates & append-only assignment events
-  for v_idx in 1..coalesce(pg_catalog.array_length(v_plan_cycle_ids, 1), 0) loop
+  -- Execute Phase 2: lock ONLY the <= p_batch_limit planned rows via per-row FOR UPDATE SKIP LOCKED
+  for v_idx in 1..v_planned_count loop
     v_plan_cycle_id := v_plan_cycle_ids[v_idx];
     v_plan_route := v_plan_route_kinds[v_idx];
     v_plan_user_id := v_plan_user_ids[v_idx];
     v_plan_project_id := v_plan_project_ids[v_idx];
     v_plan_recruiter_id := v_plan_recruiter_ids[v_idx];
+
+    select c.care_cycle_id
+      into v_locked_cycle_id
+      from public.crm_care_cycles c
+     where c.care_cycle_id = v_plan_cycle_id
+       and c.queue_state = 'QUEUED'
+       and not c.archived_to_stop_care
+     for update skip locked;
+
+    if not found then
+      continue;
+    end if;
 
     if v_plan_route = 'ARCHIVE_NO_PHONE' then
       -- Move to Stop Care WITHOUT setting crm_contacts.do_not_contact so future phone leads reopen cleanly
@@ -4940,176 +4992,98 @@ begin
     end if;
   end loop;
 
-  -- Execute Phase 3: read-only post-batch scan to compute exact remaining_actionable_count & has_more
-  v_pm_batch_map := '{}'::jsonb;
-  v_telesale_batch_map := '{}'::jsonb;
-  for v_cycle in
-    select c.*
-      from public.crm_care_cycles c
-      join public.crm_contacts ct
-        on ct.contact_id = c.contact_id
-      left join public.worker_profiles wp
-        on wp.worker_id = ct.worker_id
-     where c.queue_state = 'QUEUED'
-       and not c.archived_to_stop_care
-       and (
-         v_pool_bucket = 'ALL'
-         or (v_pool_bucket = 'VENDOR_OFFBOARDING' and c.offboarding_origin_kind = 'VENDOR')
-         or (v_pool_bucket = 'GENERAL' and c.offboarding_origin_kind is distinct from 'VENDOR')
-       )
-       and (v_source_channel is null or c.latest_source_channel = v_source_channel)
-       and (v_offboarding_origin_kind is null or c.offboarding_origin_kind = v_offboarding_origin_kind)
-       and (
-         v_project_id is null
-         or c.target_project_id = v_project_id
-         or c.offboarding_last_project_id = v_project_id
-       )
-       and (
-         p_industrial_park_id is null
-         or c.target_industrial_park_id = p_industrial_park_id
-         or ct.desired_industrial_park_id = p_industrial_park_id
-         or (
-           c.target_project_id is not null
-           and exists (
-             select 1
-               from public.recruitment_project_briefs b
-              where b.project_id = c.target_project_id
-                and b.industrial_park_id = p_industrial_park_id
-           )
-         )
-         or (
-           c.offboarding_last_project_id is not null
-           and exists (
-             select 1
-               from public.recruitment_project_briefs b
-              where b.project_id = c.offboarding_last_project_id
-                and b.industrial_park_id = p_industrial_park_id
-           )
-         )
-       )
-       and (
-         p_min_off_days is null
-         or (
-           c.offboarding_last_off_date is not null
-           and c.offboarding_last_off_date <= v_auth_date - p_min_off_days
-         )
-       )
-       and (
-         v_search_folded is null
-         or ct.full_name_folded like '%' || v_search_folded || '%'
-         or (
-           wp.worker_code is not null
-           and pg_catalog.lower(wp.worker_code) like '%' || v_search_folded || '%'
-         )
-         or (
-           c.offboarding_leave_reason is not null
-           and public.crm__internal_fold_vietnamese(c.offboarding_leave_reason) like '%' || v_search_folded || '%'
-         )
-         or (
-           c.offboarding_partner_name is not null
-           and public.crm__internal_fold_vietnamese(c.offboarding_partner_name) like '%' || v_search_folded || '%'
-         )
-         or exists (
+  -- Execute Phase 3: single lightweight COUNT(*) for remaining_queued_count.
+  -- v_has_more was already determined in O(batch) via Phase 1's (p_batch_limit + 1) lookahead.
+  select pg_catalog.count(*)::integer
+    into v_remaining_queued_count
+    from public.crm_care_cycles c
+    join public.crm_contacts ct
+      on ct.contact_id = c.contact_id
+    left join public.worker_profiles wp
+      on wp.worker_id = ct.worker_id
+   where c.queue_state = 'QUEUED'
+     and not c.archived_to_stop_care
+     and (
+       v_pool_bucket = 'ALL'
+       or (v_pool_bucket = 'VENDOR_OFFBOARDING' and c.offboarding_origin_kind = 'VENDOR')
+       or (v_pool_bucket = 'GENERAL' and c.offboarding_origin_kind is distinct from 'VENDOR')
+     )
+     and (v_source_channel is null or c.latest_source_channel = v_source_channel)
+     and (v_offboarding_origin_kind is null or c.offboarding_origin_kind = v_offboarding_origin_kind)
+     and (
+       v_project_id is null
+       or c.target_project_id = v_project_id
+       or c.offboarding_last_project_id = v_project_id
+     )
+     and (
+       p_industrial_park_id is null
+       or c.target_industrial_park_id = p_industrial_park_id
+       or ct.desired_industrial_park_id = p_industrial_park_id
+       or (
+         c.target_project_id is not null
+         and exists (
            select 1
-             from public.crm_lead_sources ls
-            where ls.care_cycle_id = c.care_cycle_id
-              and ls.source_channel = 'OFFBOARDING'
-              and public.crm__internal_fold_vietnamese(
-                coalesce(ls.raw_context->>'vendor_name', ls.raw_context->>'collaborator_name', '')
-              ) like '%' || v_search_folded || '%'
-         )
-         or (
-           v_search_digits is not null
-           and pg_catalog.char_length(v_search_digits) >= 3
-           and exists (
-             select 1
-               from public.crm_contact_phones cp
-              where cp.contact_id = ct.contact_id
-                and cp.active = true
-                and cp.phone_normalized like '%' || v_search_digits || '%'
-           )
+             from public.recruitment_project_briefs b
+            where b.project_id = c.target_project_id
+              and b.industrial_park_id = p_industrial_park_id
          )
        )
-     order by c.reapplied_after_dnc desc,
-              c.latest_source_at asc nulls last,
-              c.created_at asc,
-              c.care_cycle_id asc
-  loop
-    v_remaining_queued_count := v_remaining_queued_count + 1;
-    v_route_kind := null;
-    v_target_user_id := null;
-    v_recruiter_id := null;
-    v_proj_id := null;
+       or (
+         c.offboarding_last_project_id is not null
+         and exists (
+           select 1
+             from public.recruitment_project_briefs b
+            where b.project_id = c.offboarding_last_project_id
+              and b.industrial_park_id = p_industrial_park_id
+         )
+       )
+     )
+     and (
+       p_min_off_days is null
+       or (
+         c.offboarding_last_off_date is not null
+         and c.offboarding_last_off_date <= v_auth_date - p_min_off_days
+       )
+     )
+     and (
+       v_search_folded is null
+       or ct.full_name_folded like '%' || v_search_folded || '%'
+       or (
+         wp.worker_code is not null
+         and pg_catalog.lower(wp.worker_code) like '%' || v_search_folded || '%'
+       )
+       or (
+         c.offboarding_leave_reason is not null
+         and public.crm__internal_fold_vietnamese(c.offboarding_leave_reason) like '%' || v_search_folded || '%'
+       )
+       or (
+         c.offboarding_partner_name is not null
+         and public.crm__internal_fold_vietnamese(c.offboarding_partner_name) like '%' || v_search_folded || '%'
+       )
+       or exists (
+         select 1
+           from public.crm_lead_sources ls
+          where ls.care_cycle_id = c.care_cycle_id
+            and ls.source_channel = 'OFFBOARDING'
+            and public.crm__internal_fold_vietnamese(
+              coalesce(ls.raw_context->>'vendor_name', ls.raw_context->>'collaborator_name', '')
+            ) like '%' || v_search_folded || '%'
+       )
+       or (
+         v_search_digits is not null
+         and pg_catalog.char_length(v_search_digits) >= 3
+         and exists (
+           select 1
+             from public.crm_contact_phones cp
+            where cp.contact_id = ct.contact_id
+              and cp.active = true
+              and cp.phone_normalized like '%' || v_search_digits || '%'
+         )
+       )
+     );
 
-    select exists (
-      select 1
-        from public.crm_contact_phones cp
-       where cp.contact_id = v_cycle.contact_id
-         and cp.active = true
-    ) into v_has_phone;
-
-    if not v_has_phone then
-      if p_archive_no_phone then
-        v_route_kind := 'ARCHIVE_NO_PHONE';
-      end if;
-    else
-      if v_cycle.offboarding_origin_kind in ('HRP_DIRECT', 'HRP_CTV')
-         and v_cycle.reclaimed_to_pool_count = 0 then
-        select e.recruiter_id
-          into v_recruiter_id
-          from public.crm_lead_sources ls
-          join public.direct_entries e
-            on e.entry_id = ls.offboarding_entry_id
-         where ls.care_cycle_id = v_cycle.care_cycle_id
-           and ls.offboarding_entry_id is not null
-         order by ls.captured_at desc, ls.lead_source_id desc
-         limit 1;
-        if v_recruiter_id is not null
-           and public.crm__internal_resolve_offboarding_priority_recruiter(v_recruiter_id) is not null then
-          v_route_kind := 'ORIGINAL_RECRUITER';
-        end if;
-      elsif v_cycle.offboarding_origin_kind = 'VENDOR'
-         and v_cycle.reclaimed_to_pool_count = 0 then
-        v_proj_id := coalesce(v_cycle.offboarding_last_project_id, v_cycle.target_project_id);
-        v_target_user_id := public.crm__internal_resolve_vendor_offboarding_priority_pm(
-          v_proj_id, null, v_pm_batch_map
-        );
-        if v_target_user_id is not null then
-          v_pm_batch_map := v_pm_batch_map || pg_catalog.jsonb_build_object(
-            v_target_user_id::text,
-            coalesce((v_pm_batch_map->>(v_target_user_id::text))::integer, 0) + 1
-          );
-          v_route_kind := 'VENDOR_PM';
-        end if;
-      elsif v_cycle.offboarding_origin_kind is null
-         and coalesce(v_cycle.acquisition_source_channel, v_cycle.latest_source_channel) = 'WEB_PORTAL'
-         and v_cycle.reclaimed_to_pool_count = 0
-         and v_cycle.target_project_id is not null then
-        if public.crm__internal_resolve_web_lead_priority_pm(v_cycle.target_project_id, null) is not null then
-          v_route_kind := 'WEB_PM';
-        end if;
-      end if;
-
-      if v_route_kind is null and p_dispatch_residual_to_telesale then
-        v_target_user_id := public.crm__internal_pick_weighted_agent(
-          v_cycle.previous_assigned_app_user_id, null, v_telesale_batch_map
-        );
-        if v_target_user_id is not null
-           and (v_cycle.previous_assigned_app_user_id is null
-                or v_target_user_id is distinct from v_cycle.previous_assigned_app_user_id) then
-          v_telesale_batch_map := v_telesale_batch_map || pg_catalog.jsonb_build_object(
-            v_target_user_id::text,
-            coalesce((v_telesale_batch_map->>(v_target_user_id::text))::integer, 0) + 1
-          );
-          v_route_kind := 'TELESALE';
-        end if;
-      end if;
-    end if;
-
-    if v_route_kind is not null then
-      v_remaining_actionable_count := v_remaining_actionable_count + 1;
-    end if;
-  end loop;
+  v_has_more := (v_has_more and v_remaining_queued_count > 0);
+  v_remaining_actionable_count := case when v_has_more then v_remaining_queued_count else 0 end;
 
   v_result := pg_catalog.jsonb_build_object(
     'dry_run', false,
@@ -5123,7 +5097,7 @@ begin
     'skipped_no_phone_count', v_skipped_no_phone_count,
     'remaining_queued_count', v_remaining_queued_count,
     'remaining_actionable_count', v_remaining_actionable_count,
-    'has_more', (v_remaining_actionable_count > 0),
+    'has_more', v_has_more,
     'active_telesale_count', v_active_telesale_count
   );
 

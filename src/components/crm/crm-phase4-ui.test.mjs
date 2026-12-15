@@ -297,12 +297,11 @@ const {
   parseMinOffDaysInput,
   resolveManagementVisibleTabs,
 } = await import("@/components/crm/crm-management-workspace");
-const { CrmProjectFilterCombobox, sortCrmProjectsVi } = await import(
-  "@/components/crm/crm-project-filter-combobox"
-);
-const { filterCatalogSearchOptions } = await import(
-  "@/lib/direct-entry/catalog-search"
-);
+const {
+  CrmProjectFilterCombobox,
+  filterCrmProjectOptions,
+  sortCrmProjectsVi,
+} = await import("@/components/crm/crm-project-filter-combobox");
 const { moveTypeaheadIndex, typeaheadKeyAction } = await import(
   "@/lib/direct-entry/typeahead"
 );
@@ -4405,27 +4404,26 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       ["FULIAN-BG", "DONG-A", "M-TECH-BN"],
     );
 
-    const searchable = sorted.map((p) => ({
-      value: p.project_id,
-      label: `${p.display_name} (${p.project_id})`,
-    }));
-
-    // Diacritic-insensitive search by code & Vietnamese name
+    // Direct filterCrmProjectOptions test: diacritic-insensitive search by code & Vietnamese name
     assert.deepEqual(
-      filterCatalogSearchOptions(searchable, "m-tech").map((o) => o.value),
+      filterCrmProjectOptions(projects, "m-tech", null).map((o) => o.project_id),
       ["M-TECH-BN"],
     );
     assert.deepEqual(
-      filterCatalogSearchOptions(searchable, "fulian").map((o) => o.value),
+      filterCrmProjectOptions(projects, "fulian", null).map((o) => o.project_id),
       ["FULIAN-BG"],
     );
     assert.deepEqual(
-      filterCatalogSearchOptions(searchable, "dong a dien tu").map((o) => o.value),
+      filterCrmProjectOptions(projects, "dong a dien tu", null).map((o) => o.project_id),
       ["DONG-A"],
     );
     assert.deepEqual(
-      filterCatalogSearchOptions(searchable, "bac ninh").map((o) => o.value),
+      filterCrmProjectOptions(projects, "bac ninh", null).map((o) => o.project_id),
       ["M-TECH-BN"],
+    );
+    assert.equal(
+      filterCrmProjectOptions(projects, "", "Tất cả dự án")[0]?.project_id,
+      "",
     );
 
     // Keyboard navigation & IME guard
@@ -4466,8 +4464,12 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
         onChange() {},
       }),
     );
-    assert.match(requiredHtml, /data-testid="crm-drawer-tier1-project"/);
-    assert.match(requiredHtml, /aria-required="true"/);
+    const reqTriggerBtn = requiredHtml.match(
+      /<button[^>]*data-testid="crm-drawer-tier1-project"[^>]*>/,
+    );
+    assert.ok(reqTriggerBtn, "Expected trigger button for required project combobox");
+    assert.match(reqTriggerBtn[0], /role="combobox"/);
+    assert.match(reqTriggerBtn[0], /aria-required="true"/);
     assert.doesNotMatch(requiredHtml, /data-testid="crm-drawer-tier1-project-clear"/);
 
     // Guard: ZERO native <select> elements render catalogs?.projects across ALL 6 CRM files!

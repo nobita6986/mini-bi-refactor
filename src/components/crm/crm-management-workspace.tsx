@@ -1437,6 +1437,7 @@ export function CrmManagementWorkspace({
     let totalTelesale = 0;
     let totalArchivedNoPhone = 0;
     let batchesDone = 0;
+    let lastHasMore = false;
     const maxBatches = 100;
 
     try {
@@ -1496,7 +1497,8 @@ export function CrmManagementWorkspace({
           totalTarget: dynamicTarget,
         });
 
-        if (!res.data.has_more || res.data.processed_count === 0) {
+        lastHasMore = Boolean(res.data.has_more);
+        if (!lastHasMore || res.data.processed_count === 0) {
           break;
         }
       }
@@ -1510,7 +1512,15 @@ export function CrmManagementWorkspace({
       if (totalArchivedNoPhone > 0) {
         parts.push(`Dọn thiếu SĐT: ${totalArchivedNoPhone}`);
       }
-      if (totalProcessed > 0) {
+      if (lastHasMore && batchesDone >= maxBatches) {
+        notify.warning({
+          title: `Đã xử lý ${totalProcessed} hồ sơ (đạt giới hạn ${maxBatches} lô/lượt)`,
+          description:
+            parts.length > 0
+              ? `Vẫn còn hồ sơ phù hợp cần xử lý tiếp — vui lòng bấm chạy thêm lượt nữa. (${parts.join(" · ")})`
+              : "Vẫn còn hồ sơ phù hợp cần xử lý tiếp — vui lòng bấm chạy thêm lượt nữa.",
+        });
+      } else if (totalProcessed > 0) {
         notify.success({
           title: `Đã làm sạch & phân phối ${totalProcessed} hồ sơ theo quy tắc`,
           description: parts.length > 0 ? parts.join(" · ") : undefined,

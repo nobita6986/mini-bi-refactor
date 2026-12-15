@@ -142,6 +142,7 @@ const CASTS = {
   ],
   actorPair: ["uuid", "uuid"],
   listWeights: ["uuid", "uuid"],
+  createPost: ["uuid", "uuid", "jsonb", "text"],
   upsertWeightV1: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text"],
   upsertWeightV2: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text", "boolean"],
   updatePolicyV1: [
@@ -703,6 +704,10 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     const bodList = await rpcOn(db, "crm_list_dispatch_weights_v1", [actors.bod.auth, actors.bod.app], CASTS.listWeights);
     assert.equal(bodList.can_edit_weights, true);
     assert.equal(bodList.can_manage_telesale, false, "CRM_BOD_VIEWER must NOT have can_manage_telesale");
+    const bodIdsBefore = new Set(bodList.items.map((i) => i.app_user_id));
+    assert.ok(!bodIdsBefore.has(actors.plainStaffA.app), "CRM_BOD_VIEWER must NOT see non-CRM non-Telesale staff (prevents PT400 on save)");
+    assert.ok(!bodIdsBefore.has(actors.plainStaffB.app), "CRM_BOD_VIEWER must NOT see non-CRM non-Telesale staff");
+    assert.ok(bodIdsBefore.has(actors.agentOnly.app), "CRM_BOD_VIEWER must still see base CRM staff");
 
     // 1D. Negative validations: external & disabled accounts rejected; BoD cannot toggle is_telesale; Agent denied
     for (const badTarget of [actors.partner, actors.workerUser, actors.hrpDisabled]) {
@@ -732,7 +737,7 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       /CRM_FORBIDDEN/,
     );
 
-    // 1E. CRM_MANAGER activates plainStaffA (weight=2), CRM_ADMIN activates plainStaffB (weight=1, max_open_assigned=2)
+    // 1E. CRM_MANAGER activates plainStaffA (weight=2) first -> verify BoD now sees plainStaffA but STILL NOT plainStaffB
     const upA = await setTelesaleWeight(actors.manager, actors.plainStaffA, {
       weight: 2,
       enabled: true,
@@ -742,6 +747,12 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.equal(upA.weight.is_telesale, true);
     assert.equal(Number(upA.weight.allocation_weight), 2);
 
+    const bodListAfterA = await rpcOn(db, "crm_list_dispatch_weights_v1", [actors.bod.auth, actors.bod.app], CASTS.listWeights);
+    const bodIdsAfterA = new Set(bodListAfterA.items.map((i) => i.app_user_id));
+    assert.ok(bodIdsAfterA.has(actors.plainStaffA.app), "CRM_BOD_VIEWER must see plainStaffA once enabled as Telesale");
+    assert.ok(!bodIdsAfterA.has(actors.plainStaffB.app), "CRM_BOD_VIEWER must still exclude non-CRM plainStaffB");
+
+    // CRM_ADMIN activates plainStaffB (weight=1, max_open_assigned=2)
     const upB = await setTelesaleWeight(actors.admin, actors.plainStaffB, {
       weight: 1,
       enabled: true,
@@ -886,6 +897,58 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       assert.equal(cRow.assignment_origin, "WEIGHTED_AUTO_DISPATCH");
       extLeads.push(ing.care_cycle_id);
     }
+
+    // 2A-bis. ATTACHED_TO_QUEUED_CYCLE: existing contact already QUEUED submits new Ads form -> auto-assigns to Telesale!
+    //         Meanwhile an already ASSIGNED cycle is NOT stolen on duplicate Ads form.
+    await updatePolicyV3(actors.admin, { auto_assign_ads_lead_to_telesale: false });
+    const queuedFirst = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("ads_q_first"), "FACEBOOK", "Khách Đang Queued", "0982000291",
+        null, null, null, null, null, null, null, null, null, "{}",
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(queuedFirst.queue_state, "QUEUED");
+    extLeads.push(queuedFirst.care_cycle_id);
+
+    await updatePolicyV3(actors.admin, { auto_assign_ads_lead_to_telesale: true });
+    const attachedQueued = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("ads_q_reapply"), "ZALO_OA", "Khách Đang Queued", "0982000291",
+        null, null, null, null, null, null, null, null, null, "{}",
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(attachedQueued.dedup_outcome, "ATTACHED_TO_QUEUED_CYCLE");
+    assert.equal(attachedQueued.care_cycle_id, queuedFirst.care_cycle_id);
+    assert.equal(attachedQueued.queue_state, "ASSIGNED", "ATTACHED_TO_QUEUED_CYCLE must auto-dispatch to Telesale");
+    assert.ok(
+      attachedQueued.assigned_app_user_id === actors.plainStaffA.app ||
+        attachedQueued.assigned_app_user_id === actors.plainStaffB.app,
+    );
+
+    // Duplicate Ads form for an ALREADY ASSIGNED cycle must keep original assignee untouched
+    const existingOwner = attachedQueued.assigned_app_user_id;
+    const dupAssigned = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("ads_a_dup"), "FACEBOOK", "Khách Đang Queued", "0982000291",
+        null, null, null, null, null, null, null, null, null, "{}",
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(dupAssigned.care_cycle_id, queuedFirst.care_cycle_id);
+    assert.equal(dupAssigned.queue_state, "ASSIGNED");
+    const { rows: [dupCycleDb] } = await db.query(
+      "select assigned_app_user_id::text from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [queuedFirst.care_cycle_id],
+    );
+    assert.equal(dupCycleDb.assigned_app_user_id, existingOwner, "Protected ASSIGNED cycle must not be stolen");
 
     // 2B. Zalo OA & Facebook Page inbound customer webhooks -> auto-assign cycle + conversation + push targets!
     for (const [chKind, extAcc, extUser, mid] of [
@@ -1399,6 +1462,152 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.equal(reopened.dedup_outcome, "REUSED_CONTACT_NEW_CYCLE", "Previously phone-less Stop Care contact must reopen cleanly when phone arrives");
     assert.equal(reopened.contact_id, cNoPhone.cycle.contact_id);
     assert.equal(reopened.queue_state, "ASSIGNED");
+
+    // 4G. Should Fix #2 + Must Fix #3 lookahead verification:
+    //     (a) WEB_PORTAL with target_brief_id on 2-PM project (PROJ_TLS_2PM) honors brief creator PM (pmMultiB)
+    //         even when pmMultiA has much higher weight (5.0 vs 1.0)!
+    //     (b) With archive_no_phone = false and 1 actionable + 1 phone-less row, batch_limit = 1 finishes with
+    //         processed_count = 1, has_more = false, remaining_actionable_count = 0, remaining_queued_count = 1.
+    await db.query(
+      "update public.crm_care_cycles set queue_state = 'CLOSED', stage = 'CLOSED_NO_CONVERT', priority_reclaim_due_at = null, closed_at = now() where queue_state in ('QUEUED', 'ASSIGNED')",
+    );
+    await updatePolicyV3(actors.admin, {
+      auto_assign_offboarding_to_recruiter: false,
+      auto_assign_web_lead_to_pm: false,
+      auto_assign_vendor_offboarding_to_pm: false,
+      auto_weighted_dispatch_enabled: false,
+      auto_assign_ads_lead_to_telesale: false,
+    });
+    const { rows: [parkRow] } = await db.query(
+      "select industrial_park_id::text from public.industrial_parks where active = true limit 1",
+    );
+    assert.ok(parkRow?.industrial_park_id, "Active industrial park must exist");
+    const briefCreated = await rpcOn(
+      db,
+      "recruitment_post_create",
+      [
+        actors.pmMultiB.auth,
+        actors.pmMultiB.app,
+        JSON.stringify({
+          project_id: "PROJ_TLS_2PM",
+          industrial_park_id: parkRow.industrial_park_id,
+          general: {
+            customer_name: "Khách Hàng Brief Creator PMB",
+            investment_origin: "Nhật Bản",
+            manufacturing_industry: "Điện tử",
+            job_description: "Lắp ráp linh kiện",
+            environment_types: ["CLEAN_ROOM"],
+            work_postures: ["SITTING"],
+            shift_pattern: "TWO_SHIFTS",
+            shift_details: "Ca ngày 08h-20h",
+            manager_name: "PM B",
+            manager_phone: "0911222352",
+            labor_type_keys: ["CHINH_THUC"],
+            supply_schedule_text: "Đón cổng 07h30",
+            expected_headcount: 50,
+          },
+          candidate: {
+            age_min: 18,
+            age_max: 40,
+            gender_requirement: "ANY",
+            education_requirement: "SECONDARY",
+            experience_required: false,
+            experience_details: null,
+            accept_former_customer_workers: true,
+            entry_assessment_text: null,
+            other_requirements_text: null,
+          },
+          compensation: {
+            base_salary_vnd: "6800000",
+            base_salary_conditions: "Đủ 26 công",
+            attendance_bonus_vnd: "500000",
+            attendance_bonus_conditions: "Không nghỉ",
+            living_allowance_vnd: "800000",
+            living_allowance_conditions: "Nhà ở",
+            seniority_allowance_vnd: null,
+            seniority_allowance_conditions: null,
+            eyesight_allowance_vnd: null,
+            eyesight_allowance_conditions: null,
+            other_allowance_text: null,
+            average_income_min_vnd: "9000000",
+            average_income_max_vnd: "12000000",
+            salary_payment_schedule: "Ngày 10",
+            salary_advance_available: false,
+            salary_advance_amount_vnd: null,
+            salary_advance_schedule: null,
+            weekly_salary_available: false,
+            weekly_salary_payment_schedule: null,
+            day_shift_8h_vnd: null,
+            day_shift_11h_vnd: null,
+            night_shift_8h_vnd: null,
+            night_shift_11h_vnd: null,
+            sunday_day_11h_vnd: null,
+            sunday_night_11h_vnd: null,
+            holiday_day_11h_vnd: null,
+            holiday_night_11h_vnd: null,
+            ppe_provided: true,
+            ppe_details: "Áo phòng sạch",
+            other_benefits: "Hỗ trợ KTX",
+          },
+          documents: {
+            require_original_cccd_and_copy: true,
+            require_certified_resume: false,
+            require_health_certificate_within_6_months: true,
+            require_photo_3x4: true,
+            require_degree_or_certificate: false,
+            require_social_insurance_book: false,
+            require_other_documents: false,
+            other_documents_text: null,
+          },
+        }),
+        nextUuid(),
+      ],
+      CASTS.createPost,
+    );
+    const briefIdPmB = briefCreated.post.brief_id;
+    assert.ok(briefIdPmB);
+
+    // Give pmMultiA 5.0 weight vs pmMultiB 1.0 weight so ONLY brief-creator preference picks pmMultiB!
+    await setTelesaleWeight(actors.admin, actors.pmMultiA, { weight: 5, enabled: true, maxOpen: null, isTelesale: false });
+    await setTelesaleWeight(actors.admin, actors.pmMultiB, { weight: 1, enabled: true, maxOpen: null, isTelesale: false });
+
+    const cWebBrief = await ingestWebPortalLead({
+      fullName: "Pool Web Brief Creator PMB",
+      phone: "0984000488",
+      projectId: "PROJ_TLS_2PM",
+    });
+    await db.query(
+      "update public.crm_care_cycles set target_brief_id = $2::uuid where care_cycle_id = $1::uuid",
+      [cWebBrief.care_cycle_id, briefIdPmB],
+    );
+
+    const cNoPhoneSkip = await triggerOffboarding({
+      projectId: "PROJ_TLS_2PM",
+      displayName: "Pool NoPhone Unactionable",
+      phone: null,
+      cccd: "001095004589",
+    });
+    assert.equal(cNoPhoneSkip.cycle.queue_state, "QUEUED");
+
+    const edgeBatch = await rpcOn(
+      db,
+      "crm_cleanup_pool_by_standard_rules_v1",
+      [actors.manager.auth, actors.manager.app, false, true, false, 1, nextIdem("clean_edge"), "ALL", null, null, null, null, null, null],
+      CASTS.cleanupStandard,
+    );
+    assert.equal(edgeBatch.processed_count, 1);
+    assert.equal(edgeBatch.to_web_pm_count, 1);
+    assert.equal(edgeBatch.has_more, false, "Lookahead must detect 0 remaining actionable rows when only phone-less unactionable row remains");
+    assert.equal(edgeBatch.remaining_actionable_count, 0);
+    assert.equal(edgeBatch.remaining_queued_count, 1);
+
+    const { rows: [cWebBriefAfter] } = await db.query(
+      "select queue_state, assigned_app_user_id::text, assignment_origin from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [cWebBrief.care_cycle_id],
+    );
+    assert.equal(cWebBriefAfter.queue_state, "ASSIGNED");
+    assert.equal(cWebBriefAfter.assignment_origin, "PRIORITY_WEB_PROJECT_PM");
+    assert.equal(cWebBriefAfter.assigned_app_user_id, actors.pmMultiB.app, "Cleanup WEB_PORTAL must honor target_brief_id creator PM (pmMultiB)");
   });
 
   it("5. Preserves backward compatibility for v1/v2 policy & v1 dispatch-weight RPCs with zero PGRST203 overloads", async () => {

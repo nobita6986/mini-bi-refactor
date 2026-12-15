@@ -284,11 +284,13 @@ export function CrmProjectFilterCombobox({
             ref={assignTriggerRef}
             id={baseId}
             type="button"
+            role="combobox"
             disabled={disabled}
             aria-label={selectedLabel ? `${ariaLabel}: ${selectedLabel}` : ariaLabel}
             aria-haspopup="listbox"
             aria-expanded={open}
-            aria-controls={open ? listboxId : undefined}
+            aria-controls={listboxId}
+            aria-required={required ? "true" : undefined}
             title={selectedLabel || triggerPlaceholder}
             data-testid={dataTestId}
             data-has-selection={hasSelection ? "true" : undefined}
