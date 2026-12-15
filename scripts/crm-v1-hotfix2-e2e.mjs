@@ -2169,11 +2169,11 @@ try {
 
   // Also check /crm/management?tab=settings for ZERO raw "Cooldown"
   await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=settings`);
-  await tabMgr.waitForText("Thời gian chờ gọi lại sau nghỉ việc");
+  await tabMgr.waitForText("Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc");
   const settingsCooldownAudit = await tabMgr.evalJs(`(() => {
     const body = document.body?.innerText || "";
     return {
-      hasWaitCallSettingsLabel: body.includes("Thời gian chờ gọi lại sau nghỉ việc"),
+      hasWaitCallSettingsLabel: body.includes("Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc"),
       hasRawCooldown: /cooldown/i.test(body),
     };
   })()`);
