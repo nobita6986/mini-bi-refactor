@@ -31,6 +31,7 @@ import {
   CRM_MUTABLE_STAGES,
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
+  formatCrmAssignmentOriginLabel,
   formatCrmAttemptOutcomeLabel,
   type AcknowledgeIntakeMismatchResult,
   type CrmAccess,
@@ -1789,6 +1790,18 @@ export function CrmLeadsWorkspace({
                               </div>
                             ) : null}
 
+                            {item.assignment_origin === "PRIORITY_OFFBOARDING_VENDOR_PM" ? (
+                              <div>
+                                <StatusBadge
+                                  tone="info"
+                                  className="text-[10px]"
+                                  dataTestId="crm-leads-vendor-pm-origin-badge"
+                                >
+                                  {formatCrmAssignmentOriginLabel(item.assignment_origin)}
+                                </StatusBadge>
+                              </div>
+                            ) : null}
+
                             <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                               <span
                                 className={cn(
@@ -2111,6 +2124,14 @@ export function CrmLeadsWorkspace({
                               {originBadge ? (
                                 <StatusBadge tone={originBadge.tone}>
                                   {originBadge.label}
+                                </StatusBadge>
+                              ) : null}
+                              {item.assignment_origin === "PRIORITY_OFFBOARDING_VENDOR_PM" ? (
+                                <StatusBadge
+                                  tone="info"
+                                  dataTestId="crm-leads-vendor-pm-origin-badge"
+                                >
+                                  {formatCrmAssignmentOriginLabel(item.assignment_origin)}
                                 </StatusBadge>
                               ) : null}
                             </div>

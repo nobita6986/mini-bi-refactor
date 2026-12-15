@@ -284,6 +284,7 @@ const {
   CrmManagementWorkspace,
   WEIGHTS_PAGE_SIZE,
   WEIGHTS_UNASSIGNED_DEPT_VALUE,
+  buildCommonPoolAssignLastProjectPmBody,
   buildCommonPoolAutoDispatchBody,
   buildMoveToStopCareBody,
   extractWeightDepartmentOptions,
@@ -384,6 +385,9 @@ const SAMPLE_POLICY = {
   auto_assign_web_lead_to_pm: true,
   web_lead_pm_priority_days: 3,
   auto_weighted_dispatch_enabled: true,
+  auto_assign_vendor_offboarding_to_pm: true,
+  vendor_offboarding_pm_priority_days: 7,
+  vendor_offboarding_pm_daily_cap: 15,
   version: 5,
   updated_by_app_user_id: null,
   updated_at: "2026-12-10T02:00:00.000Z",
@@ -567,6 +571,10 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(adminHtml, /data-testid="crm-policy-auto-web-pm"/);
     assert.match(adminHtml, /Tự giao đơn Web cho QLDA dự án/);
     assert.match(adminHtml, /data-testid="crm-policy-x2-days"/);
+    assert.match(adminHtml, /data-testid="crm-policy-auto-vendor-pm"/);
+    assert.match(adminHtml, /Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất/);
+    assert.match(adminHtml, /data-testid="crm-policy-x3-days"/);
+    assert.match(adminHtml, /data-testid="crm-policy-x3-daily-cap"/);
     assert.match(adminHtml, /data-testid="crm-policy-auto-weighted"/);
     assert.match(adminHtml, /Tự động chia Lead rơi về Kho chung theo Trọng số/);
 
@@ -579,6 +587,16 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.ok(x2Admin);
     assert.doesNotMatch(x2Admin[0], /\bdisabled\b/);
     assert.match(x2Admin[0], /value="3"/);
+
+    const x3Admin = adminHtml.match(/<input[^>]*data-testid="crm-policy-x3-days"[^>]*>/);
+    assert.ok(x3Admin);
+    assert.doesNotMatch(x3Admin[0], /\bdisabled\b/);
+    assert.match(x3Admin[0], /value="7"/);
+
+    const x3CapAdmin = adminHtml.match(/<input[^>]*data-testid="crm-policy-x3-daily-cap"[^>]*>/);
+    assert.ok(x3CapAdmin);
+    assert.doesNotMatch(x3CapAdmin[0], /\bdisabled\b/);
+    assert.match(x3CapAdmin[0], /value="15"/);
 
     // Non-admin manager sees disabled inputs
     const managerHtml = renderWithNotify(
@@ -602,13 +620,22 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     const x1Manager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x1-days"[^>]*>/);
     assert.ok(x1Manager);
     assert.match(x1Manager[0], /\bdisabled\b/);
+    const x3Manager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x3-days"[^>]*>/);
+    assert.ok(x3Manager);
+    assert.match(x3Manager[0], /\bdisabled\b/);
+    const x3CapManager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x3-daily-cap"[^>]*>/);
+    assert.ok(x3CapManager);
+    assert.match(x3CapManager[0], /\bdisabled\b/);
 
-    // Verify PATCH payload includes all 5 new fields
+    // Verify PATCH payload includes all 8 priority/dispatch fields (X1, X2, X3, daily cap, weighted)
     const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
     assert.match(mgmtSrc, /auto_assign_offboarding_to_recruiter:/);
     assert.match(mgmtSrc, /recruiter_offboarding_priority_days:/);
     assert.match(mgmtSrc, /auto_assign_web_lead_to_pm:/);
     assert.match(mgmtSrc, /web_lead_pm_priority_days:/);
+    assert.match(mgmtSrc, /auto_assign_vendor_offboarding_to_pm:/);
+    assert.match(mgmtSrc, /vendor_offboarding_pm_priority_days:/);
+    assert.match(mgmtSrc, /vendor_offboarding_pm_daily_cap:/);
     assert.match(mgmtSrc, /auto_weighted_dispatch_enabled:/);
   });
 
@@ -628,6 +655,17 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
 
     assert.match(html, /data-testid="crm-auto-dispatch-weighted-btn"/);
     assert.match(html, /Chia tự động theo Trọng số/);
+    assert.match(html, /data-testid="crm-assign-last-project-pm-btn"/);
+    assert.match(html, /Giao về QLDA dự án gần nhất/);
+    const assignLastPmBtnEmpty = html.match(
+      /<button[^>]*data-testid="crm-assign-last-project-pm-btn"[^>]*>/,
+    );
+    assert.ok(assignLastPmBtnEmpty, "Expected Giao về QLDA dự án gần nhất button");
+    assert.match(
+      assignLastPmBtnEmpty[0],
+      /\bdisabled\b/,
+      "Header Giao về QLDA dự án gần nhất button must be disabled when queue total_count === 0",
+    );
     const countInput = html.match(
       /<input[^>]*data-testid="crm-auto-dispatch-count-input"[^>]*>/,
     );
@@ -671,8 +709,56 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       idempotency_key: "autodispatch_test_1",
     });
 
+    const lastPmPayload = buildCommonPoolAssignLastProjectPmBody({
+      filters: {
+        source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "prj-a",
+        industrial_park_id: "ip-1",
+        min_off_days: "30",
+        only_with_phone: true,
+        search: "Thành Công",
+      },
+      claimCount: 25,
+      selectedCycleIds: [],
+      idempotencyKey: "assign_last_pm_test_1",
+    });
+    assert.deepEqual(lastPmPayload, {
+      action: "ASSIGN_TO_LAST_PROJECT_PM",
+      care_cycle_ids: null,
+      claim_count: 25,
+      pool_bucket: "ALL",
+      source_channel: "OFFBOARDING",
+      offboarding_origin_kind: "VENDOR",
+      project_id: "prj-a",
+      industrial_park_id: "ip-1",
+      min_off_days: 30,
+      only_with_phone: true,
+      search: "Thành Công",
+      idempotency_key: "assign_last_pm_test_1",
+    });
+
+    const lastPmSelectedPayload = buildCommonPoolAssignLastProjectPmBody({
+      filters: {
+        source_channel: "",
+        offboarding_origin_kind: "",
+        project_id: "",
+        industrial_park_id: "",
+        min_off_days: "",
+        only_with_phone: true,
+        search: "",
+      },
+      claimCount: 20,
+      selectedCycleIds: [CYCLE_ID],
+      idempotencyKey: "assign_last_pm_test_2",
+    });
+    assert.deepEqual(lastPmSelectedPayload.care_cycle_ids, [CYCLE_ID]);
+    assert.equal(lastPmSelectedPayload.action, "ASSIGN_TO_LAST_PROJECT_PM");
+
     const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
     assert.match(mgmtSrc, /action:\s*"AUTO_DISPATCH_WEIGHTED"/);
+    assert.match(mgmtSrc, /action:\s*"ASSIGN_TO_LAST_PROJECT_PM"/);
+    assert.match(mgmtSrc, /skipped_no_pm_count/);
     assert.match(mgmtSrc, /dispatched_count/);
     assert.match(mgmtSrc, /skipped_count/);
   });
@@ -713,6 +799,20 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.equal(expiredBadge.tone, "danger");
     assert.match(expiredBadge.label, /Ưu tiên QLDA dự án · Quá hạn ưu tiên/);
 
+    const vendorPmBadge = formatPriorityCountdownBadge(
+      {
+        assignment_origin: "PRIORITY_OFFBOARDING_VENDOR_PM",
+        priority_reclaim_due_at: "2026-12-17T02:00:00.000Z",
+      },
+      nowMs,
+    );
+    assert.ok(vendorPmBadge);
+    assert.equal(vendorPmBadge.tone, "info");
+    assert.equal(
+      vendorPmBadge.label,
+      "Ưu tiên QLDA dự án gần nhất (NLĐ Vendor nghỉ) · còn 7 ngày",
+    );
+
     assert.equal(formatPriorityCountdownBadge({ priority_reclaim_due_at: null }, nowMs), null);
 
     assert.match(
@@ -722,6 +822,10 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(
       formatReclaimReasonLabel("PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") ?? "",
       /Hết hạn ưu tiên QLDA dự án/,
+    );
+    assert.match(
+      formatReclaimReasonLabel("PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_VENDOR_PM") ?? "",
+      /Hết hạn ưu tiên QLDA dự án gần nhất \(NLĐ Vendor nghỉ/,
     );
     assert.equal(
       formatReclaimReasonLabel("Ứng viên đổi ý sang dự án Bắc Ninh"),

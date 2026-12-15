@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import {
   CRM_AGENT_STOP_CARE_REASON_CODES,
+  CRM_ASSIGNMENT_ORIGINS,
+  CRM_ASSIGN_ACTIONS,
   CRM_NOTIFICATION_KINDS,
   CRM_OFFBOARDING_ORIGIN_KINDS,
   CRM_POOL_VIEWS,
@@ -17,6 +19,7 @@ import {
   crmHttpStatusForError,
   crmPmPendingHandoffsListResponseSchema,
   crmTodayWorkspaceSchema,
+  formatCrmAssignmentOriginLabel,
   normalizeCrmCccd12,
   normalizeCrmPhone,
   parseAcknowledgeIntakeMismatchBody,
@@ -717,7 +720,91 @@ test("Phase 4 parsers validate 5 new policy fields, RELEASE_TO_QUEUE, AUTO_DISPA
     assert.equal(polOk.data.auto_assign_web_lead_to_pm, true);
     assert.equal(polOk.data.web_lead_pm_priority_days, 5);
     assert.equal(polOk.data.auto_weighted_dispatch_enabled, true);
+    assert.equal(polOk.data.auto_assign_vendor_offboarding_to_pm, null);
+    assert.equal(polOk.data.vendor_offboarding_pm_priority_days, null);
+    assert.equal(polOk.data.vendor_offboarding_pm_daily_cap, null);
   }
+  const polVendorPmOk = parseUpdatePolicyBody(
+    {
+      expected_version: 3,
+      lead_protection_window_days: 30,
+      appointment_protection_grace_days: 7,
+      handoff_auto_match_days: 7,
+      unworked_reclaim_hours: 24,
+      default_offboarding_cooldown_days: 14,
+      recare_cooldown_after_closed_cycle_days: 30,
+      excluded_leave_reason_keywords: ["sa thải"],
+      allow_agent_self_claim_queue: false,
+      auto_assign_vendor_offboarding_to_pm: false,
+      vendor_offboarding_pm_priority_days: 14,
+      vendor_offboarding_pm_daily_cap: 25,
+    },
+    "idem-pol-vendor-pm",
+  );
+  assert.equal(polVendorPmOk.ok, true);
+  if (polVendorPmOk.ok) {
+    assert.equal(polVendorPmOk.data.auto_assign_vendor_offboarding_to_pm, false);
+    assert.equal(polVendorPmOk.data.vendor_offboarding_pm_priority_days, 14);
+    assert.equal(polVendorPmOk.data.vendor_offboarding_pm_daily_cap, 25);
+  }
+  for (const badOverride of [
+    { vendor_offboarding_pm_priority_days: 0 },
+    { vendor_offboarding_pm_priority_days: 91 },
+    { vendor_offboarding_pm_daily_cap: 0 },
+    { vendor_offboarding_pm_daily_cap: 201 },
+  ]) {
+    assert.equal(
+      parseUpdatePolicyBody(
+        {
+          expected_version: 3,
+          lead_protection_window_days: 30,
+          appointment_protection_grace_days: 7,
+          handoff_auto_match_days: 7,
+          unworked_reclaim_hours: 24,
+          default_offboarding_cooldown_days: 14,
+          recare_cooldown_after_closed_cycle_days: 30,
+          excluded_leave_reason_keywords: [],
+          allow_agent_self_claim_queue: false,
+          ...badOverride,
+        },
+        "idem-pol-vendor-pm-bad",
+      ).ok,
+      false,
+    );
+  }
+  assert.ok(CRM_ASSIGNMENT_ORIGINS.includes("PRIORITY_OFFBOARDING_VENDOR_PM"));
+  assert.equal(
+    formatCrmAssignmentOriginLabel("PRIORITY_OFFBOARDING_VENDOR_PM"),
+    "Ưu tiên QLDA dự án gần nhất (NLĐ Vendor nghỉ)",
+  );
+  assert.ok(CRM_ASSIGN_ACTIONS.includes("ASSIGN_TO_LAST_PROJECT_PM"));
+  const assignLastPmDefault = parseAssignOrClaimCyclesBody(
+    { action: "ASSIGN_TO_LAST_PROJECT_PM", offboarding_origin_kind: "VENDOR", project_id: "PRJ-01" },
+    "idem-last-pm-1",
+  );
+  assert.equal(assignLastPmDefault.ok, true);
+  if (assignLastPmDefault.ok) {
+    assert.equal(assignLastPmDefault.data.action, "ASSIGN_TO_LAST_PROJECT_PM");
+    assert.equal(assignLastPmDefault.data.claim_count, 20);
+    assert.equal(assignLastPmDefault.data.only_with_phone, true);
+    assert.equal(assignLastPmDefault.data.pool_bucket, "ALL");
+    assert.equal(assignLastPmDefault.data.offboarding_origin_kind, "VENDOR");
+    assert.equal(assignLastPmDefault.data.project_id, "PRJ-01");
+  }
+  assert.equal(
+    parseAssignOrClaimCyclesBody(
+      { action: "ASSIGN_TO_LAST_PROJECT_PM", care_cycle_ids: [CYCLE_ID], claim_count: 50 },
+      "idem-last-pm-2",
+    ).ok,
+    true,
+  );
+  assert.equal(
+    parseAssignOrClaimCyclesBody(
+      { action: "ASSIGN_TO_LAST_PROJECT_PM", claim_count: 201 },
+      "idem-last-pm-3",
+    ).ok,
+    false,
+  );
   assert.equal(
     parseUpdatePolicyBody(
       {

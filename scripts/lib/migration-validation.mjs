@@ -1111,6 +1111,14 @@ export const CRM_PUSH_NOTIFICATIONS_INTERNAL_SIGNATURES = Object.freeze([
   "public.crm__internal_count_unread_conversations_for_user(uuid, boolean)",
   "public.crm__internal_scrub_push_text(text, integer)",
 ]);
+export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME =
+  "20261215133000_crm_vendor_offboarding_pm_hybrid_dispatch.sql";
+export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES = Object.freeze([
+  "public.crm_update_policy_settings_v2(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text, boolean, integer, boolean, integer, boolean, boolean, integer, integer)",
+]);
+export const CRM_VENDOR_OFFBOARDING_PM_HYBRID_INTERNAL_SIGNATURES = Object.freeze([
+  "public.crm__internal_resolve_vendor_offboarding_priority_pm(text, integer, jsonb)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1548,6 +1556,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmPushNotificationsApplied: has(
       CRM_PUSH_NOTIFICATIONS_MIGRATION_NAME,
     ),
+    crmVendorOffboardingPmHybridApplied: has(
+      CRM_VENDOR_OFFBOARDING_PM_HYBRID_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1666,6 +1677,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     projectHub360MediaApplied = false,
     securityAuditHardeningApplied = false,
     crmPushNotificationsApplied = false,
+    crmVendorOffboardingPmHybridApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1893,6 +1905,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(projectHub360MediaApplied ? PROJECT_HUB_360_MEDIA_RPC_SIGNATURES : []),
     ...(securityAuditHardeningApplied ? SECURITY_AUDIT_HARDENING_RPC_SIGNATURES : []),
     ...(crmPushNotificationsApplied ? CRM_PUSH_NOTIFICATIONS_RPC_SIGNATURES : []),
+    ...(crmVendorOffboardingPmHybridApplied
+      ? CRM_VENDOR_OFFBOARDING_PM_HYBRID_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

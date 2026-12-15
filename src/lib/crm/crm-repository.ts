@@ -567,7 +567,7 @@ export function createCrmRepository(
     },
 
     updatePolicySettings(input) {
-      return callCrmRpc(rpc, "crm_update_policy_settings_v1", {
+      return callCrmRpc(rpc, "crm_update_policy_settings_v2", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_expected_version: input.expected_version,
@@ -586,6 +586,12 @@ export function createCrmRepository(
         p_auto_assign_web_lead_to_pm: input.auto_assign_web_lead_to_pm,
         p_web_lead_pm_priority_days: input.web_lead_pm_priority_days,
         p_auto_weighted_dispatch_enabled: input.auto_weighted_dispatch_enabled,
+        p_auto_assign_vendor_offboarding_to_pm:
+          input.auto_assign_vendor_offboarding_to_pm ?? null,
+        p_vendor_offboarding_pm_priority_days:
+          input.vendor_offboarding_pm_priority_days ?? null,
+        p_vendor_offboarding_pm_daily_cap:
+          input.vendor_offboarding_pm_daily_cap ?? null,
       });
     },
 

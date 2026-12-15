@@ -2525,12 +2525,38 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         [actors.agent2.app, { weight: 1.0, maxOpen: 200, note: "Active for vendor test" }],
       ]),
     );
-    await updatePolicy(actors.crmAdmin, {
-      auto_assign_offboarding_to_recruiter: true,
-      recruiter_offboarding_priority_days: 7,
-      auto_weighted_dispatch_enabled: true,
-      reason: "Enable weighted dispatch for Vendor isolation test",
-    });
+    // Disable Migration #351 Vendor->PM auto-assign here so this sub-test specifically verifies
+    // QUEUED VENDOR_OFFBOARDING pool isolation & Manager-only locks even when weighted auto-dispatch is ON.
+    const polBeforeVendIso = (
+      await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.crmAdmin.auth, actors.crmAdmin.app], CASTS.getPolicy)
+    ).policy;
+    await rpcOn(
+      db,
+      "crm_update_policy_settings_v2",
+      [
+        actors.crmAdmin.auth, actors.crmAdmin.app, polBeforeVendIso.version,
+        polBeforeVendIso.lead_protection_window_days,
+        polBeforeVendIso.appointment_protection_grace_days,
+        polBeforeVendIso.handoff_auto_match_days,
+        polBeforeVendIso.unworked_reclaim_hours,
+        polBeforeVendIso.default_offboarding_cooldown_days,
+        polBeforeVendIso.recare_cooldown_after_closed_cycle_days,
+        polBeforeVendIso.excluded_leave_reason_keywords,
+        polBeforeVendIso.allow_agent_self_claim_queue,
+        "Enable weighted dispatch & disable Vendor->PM auto-assign for Vendor pool isolation test",
+        nextIdem("pol_vend_iso"),
+        true, 7,
+        polBeforeVendIso.auto_assign_web_lead_to_pm,
+        polBeforeVendIso.web_lead_pm_priority_days,
+        true,
+        false, null, null,
+      ],
+      [
+        "uuid", "uuid", "integer", "integer", "integer", "integer", "integer", "integer", "integer",
+        "text[]", "boolean", "text", "text", "boolean", "integer", "boolean", "integer", "boolean",
+        "boolean", "integer", "integer",
+      ],
+    );
 
     const vPhoneTrig = "0981000201";
     const wVendorTrig = await createWorkerProfile({ displayName: "Lê Vendor Trigger", phone: vPhoneTrig, cccd: "079200092001" });

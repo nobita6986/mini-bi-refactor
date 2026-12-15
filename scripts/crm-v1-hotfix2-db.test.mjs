@@ -2921,8 +2921,9 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       ["mkt", "0978200012", "079200072012", mktAgent],
     ]) {
       const wV = await createWorkerProfile({ displayName: `Vendor Giao ${key}`, phone, cccd });
+      // Use PROJ_HF2_B (0 PMs) so Migration #351 Vendor->PM auto-assign leaves cycle QUEUED for explicit ASSIGN
       await createSubmittedEntry({
-        projectId: "PROJ_HF2_A", displayName: `Vendor Giao ${key}`, phone, cccd, workerId: wV.workerId,
+        projectId: "PROJ_HF2_B", displayName: `Vendor Giao ${key}`, phone, cccd, workerId: wV.workerId,
         firstWorkDate: work45Ago, recruiterId: recVendorId, providerType: "vendor", vendorId: "hf2_vnd",
         entryTeamId: sysVendorTeamId,
         statusEvents: [
