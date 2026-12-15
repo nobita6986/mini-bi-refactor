@@ -42,7 +42,7 @@ export function TopNavHeaderBar({
           logoHeight={navigation.brand.logoHeight}
           className="h-6 w-auto xl:h-7 2xl:h-9"
           allowPreview={navigation.brand.allowPreview}
-          showName
+          showName={false}
         />
       </Link>
 

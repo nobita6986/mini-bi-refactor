@@ -121,6 +121,10 @@ test("public partner portal serves the header logo from its static asset path", 
   assert.match(logo[0], /\bdefaultLogoSrc=\{navigation\.brand\.logoSrc\}/);
   assert.match(logo[0], /\bfallbackLogoSrc=\{navigation\.brand\.fallbackLogoSrc\}/);
   assert.match(logo[0], /\ballowPreview=\{navigation\.brand\.allowPreview\}/);
+  assert.match(logo[0], /\bshowName=\{false\}/);
+  for (const sbLogo of sidebarShellSource.match(/<BiBrandLogo\b[\s\S]*?\/>/g) ?? []) {
+    assert.match(sbLogo, /\bshowName=\{false\}/);
+  }
 });
 
 test("app-shell.tsx: actor prop là NavActorProjection tối thiểu, không nhận auth_subject/email", () => {
