@@ -64,6 +64,7 @@ import {
 import { ApprovalCreateDialog } from "./approval-create-dialog";
 import { ApprovalDelegationsDialog } from "./approval-delegations-dialog";
 import { ApprovalDynamicDetailDrawer } from "./approval-dynamic-detail-drawer";
+import { ApprovalReconCreateDialog } from "./approval-recon-create-dialog";
 import styles from "./approval-hub.module.css";
 
 export type ApprovalHubWorkspaceProps = {
@@ -154,6 +155,7 @@ export function ApprovalHubWorkspace({
   }, [urlRequestIdParam]);
 
   const [createOpen, setCreateOpen] = useState<boolean>(false);
+  const [reconCreateOpen, setReconCreateOpen] = useState<boolean>(false);
   const [editingRequest, setEditingRequest] =
     useState<ApprovalRequestRecord | null>(null);
   const [delegationsOpen, setDelegationsOpen] = useState<boolean>(false);
@@ -443,6 +445,16 @@ export function ApprovalHubWorkspace({
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Tạo đề xuất mới</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="approval-hub-recon-create-btn"
+              onClick={() => setReconCreateOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tạo yêu cầu đối soát công</span>
             </Button>
             <Button
               type="button"
@@ -968,6 +980,18 @@ export function ApprovalHubWorkspace({
         open={delegationsOpen}
         onOpenChange={setDelegationsOpen}
         templates={templates}
+      />
+
+      <ApprovalReconCreateDialog
+        open={reconCreateOpen}
+        onOpenChange={setReconCreateOpen}
+        onCompleted={() => {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(APPROVAL_NOTIFICATIONS_CHANGED_EVENT));
+          }
+          handleRefresh();
+        }}
+        onOpenRequest={(reqId) => setDynamicRequestId(reqId)}
       />
     </PageShell>
   );

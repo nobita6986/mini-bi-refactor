@@ -62,6 +62,8 @@ export const APPROVAL_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
   })),
   { value: "PROCUREMENT_EXPENSE", label: APPROVAL_SOURCE_LABELS.PROCUREMENT_EXPENSE },
   { value: "STAFF_SALARY_ADVANCE", label: APPROVAL_SOURCE_LABELS.STAFF_SALARY_ADVANCE },
+  { value: "WORKDAY_RECONCILIATION", label: APPROVAL_SOURCE_LABELS.WORKDAY_RECONCILIATION },
+  { value: "WORKER_DISPUTE", label: APPROVAL_SOURCE_LABELS.WORKER_DISPUTE },
 ];
 
 export const APPROVAL_TAB_ITEMS: ReadonlyArray<{
@@ -699,4 +701,264 @@ export function createEmptyWorkflowNode(index: number): ApprovalWorkflowNode {
     run_if_json: null,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4A Workday Reconciliation & Worker Dispute UI Helpers
+// ---------------------------------------------------------------------------
+
+export type WorkdayReconDecisionCode =
+  | "PENDING"
+  | "REJECT"
+  | "FORWARD_PARTNER"
+  | "COMPENSATE"
+  | "NEED_INFO";
+
+export const WORKDAY_RECON_DECISION_META: Readonly<
+  Record<
+    WorkdayReconDecisionCode,
+    { label: string; tone: ApprovalStatusBadgeTone }
+  >
+> = {
+  PENDING: { label: "Chờ Kế toán rà soát", tone: "warning" },
+  REJECT: { label: "Từ chối / Bảo lưu bảng công", tone: "danger" },
+  FORWARD_PARTNER: { label: "Chuyển đối tác xác minh", tone: "info" },
+  COMPENSATE: { label: "Duyệt chi bù công", tone: "success" },
+  NEED_INFO: { label: "Yêu cầu bổ sung chứng từ", tone: "warning" },
+};
+
+export const WORKDAY_RECON_REASON_OPTIONS: ReadonlyArray<{
+  code: string;
+  label: string;
+}> = [
+  { code: "WORKDAY_MISMATCH", label: "Sai lệch số công thực tế với bảng công đối tác" },
+  { code: "MISSING_WORKDAYS", label: "Thiếu ngày công / thiếu tên trên bảng công đối tác" },
+  { code: "OVERTIME_MISMATCH", label: "Sai lệch công CN / ngày lễ / giờ tăng ca" },
+  { code: "TEMPORARY_LOAN_MISSING", label: "Công nhân tăng cường chưa được tách đúng dự án" },
+  { code: "OTHER", label: "Chênh lệch đối soát khác" },
+];
+
+export type WorkdayWorkerSearchOption = {
+  worker_id: string;
+  worker_code: string;
+  full_name: string;
+  entry_id: string;
+  assignment_kind: string;
+  join_date: string | null;
+  leave_date: string | null;
+};
+
+export type WorkdayReconBatchRowDraft = {
+  project_id: string;
+  worker_id: string;
+  worker_label: string;
+  entry_id: string | null;
+  reason_code: string;
+  reason_text: string;
+  note: string;
+};
+
+export function buildWorkdayReconBatchPayload(input: {
+  periodId: string;
+  rows: readonly WorkdayReconBatchRowDraft[];
+  idempotencyKey: string;
+}):
+  | {
+      ok: true;
+      body: {
+        period_id: string;
+        rows: Array<{
+          project_id: string;
+          worker_id: string;
+          entry_id: string | null;
+          reason_code: string;
+          reason_text: string;
+          note: string | null;
+        }>;
+        idempotency_key: string;
+      };
+    }
+  | { ok: false; message: string } {
+  const periodId = input.periodId.trim();
+  if (!periodId) {
+    return { ok: false, message: "Vui lòng chọn kỳ đối soát công." };
+  }
+  if (!Array.isArray(input.rows) || input.rows.length === 0) {
+    return { ok: false, message: "Vui lòng thêm ít nhất 1 công nhân cần đối soát." };
+  }
+  const normalizedRows: Array<{
+    project_id: string;
+    worker_id: string;
+    entry_id: string | null;
+    reason_code: string;
+    reason_text: string;
+    note: string | null;
+  }> = [];
+  for (let i = 0; i < input.rows.length; i += 1) {
+    const row = input.rows[i];
+    if (!row.project_id.trim()) {
+      return { ok: false, message: `Dòng #${i + 1}: Vui lòng chọn dự án.` };
+    }
+    if (!row.worker_id.trim()) {
+      return { ok: false, message: `Dòng #${i + 1}: Vui lòng chọn công nhân.` };
+    }
+    const reasonText = row.reason_text.trim();
+    if (reasonText.length < 3) {
+      return {
+        ok: false,
+        message: `Dòng #${i + 1}: Vui lòng nhập lý do đối soát tối thiểu 3 ký tự.`,
+      };
+    }
+    normalizedRows.push({
+      project_id: row.project_id.trim(),
+      worker_id: row.worker_id.trim(),
+      entry_id: row.entry_id ? row.entry_id.trim() : null,
+      reason_code: row.reason_code.trim() || "WORKDAY_MISMATCH",
+      reason_text: reasonText,
+      note: row.note.trim() ? row.note.trim() : null,
+    });
+  }
+  return {
+    ok: true,
+    body: {
+      period_id: periodId,
+      rows: normalizedRows,
+      idempotency_key: input.idempotencyKey.trim(),
+    },
+  };
+}
+
+export type WorkdayReconPartnerRow = {
+  row_id?: string;
+  sheet_name?: string | null;
+  row_index?: number | null;
+  company_raw?: string | null;
+  join_date?: string | null;
+  leave_date?: string | null;
+  prev_month_workdays?: number | string | null;
+  hc_workdays?: number | string | null;
+  cn_workdays?: number | string | null;
+  holiday_workdays?: number | string | null;
+  total_workdays?: number | string | null;
+  total_hours?: number | string | null;
+  match_tier?: string | null;
+};
+
+export type WorkdayReconBiContext = {
+  worker_id?: string;
+  worker_code?: string | null;
+  full_name?: string | null;
+  entry_id?: string | null;
+  assignment_kind?: string | null;
+  bi_join_date?: string | null;
+  bi_leave_date?: string | null;
+  bi_attendance_days?: number | null;
+  bi_workdays?: number | null;
+};
+
+export type WorkdayReconItemView = {
+  item_id: string;
+  request_id: string;
+  period_id: string;
+  project_id: string;
+  worker_id: string;
+  worker_code?: string | null;
+  worker_name?: string | null;
+  entry_id?: string | null;
+  payroll_row_id?: string | null;
+  policy_id?: string | null;
+  policy_version?: number | null;
+  reason_code: string;
+  reason_text: string;
+  note?: string | null;
+  engine_result_json?: Record<string, unknown> | null;
+  policy_snapshot_json?: Record<string, unknown> | null;
+  decision_code: WorkdayReconDecisionCode;
+  compensation_amount_vnd: string | number;
+  decision_note?: string | null;
+  decided_at?: string | null;
+  is_stale?: boolean;
+};
+
+export type WorkdayReconDetailPayload = {
+  period?: {
+    period_id?: string;
+    period_code?: string;
+    label?: string;
+    default_start_date?: string;
+    default_end_date?: string;
+    status?: string;
+  } | null;
+  batch_status?: string | null;
+  items: WorkdayReconItemView[];
+  partner_rows_by_worker: Record<string, WorkdayReconPartnerRow[]>;
+  policy_by_item?: Record<string, Record<string, unknown>>;
+  bi_context_by_worker?: Record<string, WorkdayReconBiContext>;
+  can_review_items: boolean;
+  can_export_partner: boolean;
+};
+
+export function isWorkdayReconTemplate(
+  templateCode: string | null | undefined,
+): boolean {
+  return (
+    templateCode === "WORKDAY_RECONCILIATION" || templateCode === "WORKER_DISPUTE"
+  );
+}
+
+export function summarizePartnerRowsForWorker(
+  rows: readonly WorkdayReconPartnerRow[] | null | undefined,
+): {
+  rowCount: number;
+  totalPrevMonthWorkdays: number;
+  totalHcWorkdays: number;
+  totalCnWorkdays: number;
+  totalHolidayWorkdays: number;
+  totalWorkdays: number;
+  totalHours: number;
+  rows: readonly WorkdayReconPartnerRow[];
+} {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  let totalPrevMonthWorkdays = 0;
+  let totalHcWorkdays = 0;
+  let totalCnWorkdays = 0;
+  let totalHolidayWorkdays = 0;
+  let totalWorkdays = 0;
+  let totalHours = 0;
+  const toNum = (v: unknown) => {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+  for (const r of safeRows) {
+    totalPrevMonthWorkdays += toNum(r.prev_month_workdays);
+    totalHcWorkdays += toNum(r.hc_workdays);
+    totalCnWorkdays += toNum(r.cn_workdays);
+    totalHolidayWorkdays += toNum(r.holiday_workdays);
+    totalWorkdays += toNum(r.total_workdays);
+    totalHours += toNum(r.total_hours);
+  }
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    rowCount: safeRows.length,
+    totalPrevMonthWorkdays: round2(totalPrevMonthWorkdays),
+    totalHcWorkdays: round2(totalHcWorkdays),
+    totalCnWorkdays: round2(totalCnWorkdays),
+    totalHolidayWorkdays: round2(totalHolidayWorkdays),
+    totalWorkdays: round2(totalWorkdays),
+    totalHours: round2(totalHours),
+    rows: safeRows,
+  };
+}
+
+export function extractScenarioBadgesFromReconItem(
+  item: WorkdayReconItemView,
+): string[] {
+  const engine = item.engine_result_json;
+  if (!engine || typeof engine !== "object") return [];
+  const raw =
+    (Array.isArray(engine.scenario_codes) ? engine.scenario_codes : null) ??
+    (Array.isArray(engine.scenarios) ? engine.scenarios : null);
+  if (!raw) return [];
+  return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+}
+
 

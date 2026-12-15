@@ -658,6 +658,21 @@ export type WorkdayRowListResult = {
   rows: WorkdayImportRowRecord[];
 };
 
+export type WorkdayWorkerSearchItem = {
+  worker_id: string;
+  worker_code: string;
+  full_name: string;
+  entry_id: string;
+  assignment_kind: string;
+  join_date: string | null;
+  leave_date: string | null;
+};
+
+export type WorkdayWorkerSearchResult = {
+  project_id: string;
+  workers: WorkdayWorkerSearchItem[];
+};
+
 /**
  * Normalizes Vietnamese text into a deterministic ASCII lowercase matching key
  * (NFC -> NFD -> strip combining marks -> đ/Đ -> punctuation collapsed).

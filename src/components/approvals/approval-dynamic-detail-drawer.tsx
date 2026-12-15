@@ -31,9 +31,12 @@ import {
   computeSettlementDelta,
   extractDynamicBlueprintSteps,
   formatApprovalAmountVnd,
+  isWorkdayReconTemplate,
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
+  type WorkdayReconDetailPayload,
 } from "./approval-hub-ui-model";
+import { ApprovalReconComparisonSection } from "./approval-recon-comparison-section";
 import styles from "./approval-hub.module.css";
 
 function newUuidKey(): string {
@@ -49,6 +52,7 @@ export function ApprovalDynamicDetailDrawer({
   open,
   onOpenChange,
   initialDetail = null,
+  initialReconData = null,
   onMutated,
   onEditRequest,
   onOpenRelatedRequest,
@@ -57,6 +61,7 @@ export function ApprovalDynamicDetailDrawer({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialDetail?: ApprovalRequestDetailResult | null;
+  initialReconData?: WorkdayReconDetailPayload | null;
   onMutated: () => void;
   onEditRequest: (request: ApprovalRequestRecord) => void;
   onOpenRelatedRequest?: (relatedRequestId: string) => void;
@@ -65,6 +70,11 @@ export function ApprovalDynamicDetailDrawer({
   const [detail, setDetail] = useState<ApprovalRequestDetailResult | null>(initialDetail);
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [reconData, setReconData] = useState<WorkdayReconDetailPayload | null>(
+    initialReconData,
+  );
+  const [reconLoading, setReconLoading] = useState<boolean>(false);
+  const [reconError, setReconError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -90,6 +100,31 @@ export function ApprovalDynamicDetailDrawer({
     setEarlyCloseOnDisburse(Boolean(next.request.early_close_on_disburse));
     setDecisionNote("");
     setActionError(null);
+  }, []);
+
+  const loadReconItems = useCallback(async (targetId: string) => {
+    setReconLoading(true);
+    setReconError(null);
+    try {
+      const res = await fetch(
+        `/api/approvals/requests/${encodeURIComponent(targetId)}/recon-items`,
+        { method: "GET", credentials: "same-origin", cache: "no-store" },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: WorkdayReconDetailPayload;
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        setReconError(json?.message ?? "Không tải được chứng từ đối chiếu 2 cột.");
+        return;
+      }
+      setReconData(json.data);
+    } catch {
+      setReconError("Mất kết nối khi tải dữ liệu đối chiếu 2 cột.");
+    } finally {
+      setReconLoading(false);
+    }
   }, []);
 
   const loadDetail = useCallback(
@@ -119,6 +154,11 @@ export function ApprovalDynamicDetailDrawer({
         }
         setDetail(projected);
         syncFormDefaults(projected);
+        if (isWorkdayReconTemplate(projected.request.template_code)) {
+          void loadReconItems(targetId);
+        } else {
+          setReconData(null);
+        }
       } catch {
         if (seq === seqRef.current) {
           setLoadError("Mất kết nối khi tải chi tiết phiếu.");
@@ -127,7 +167,7 @@ export function ApprovalDynamicDetailDrawer({
         if (seq === seqRef.current) setLoading(false);
       }
     },
-    [syncFormDefaults],
+    [syncFormDefaults, loadReconItems],
   );
 
   useEffect(() => {
@@ -534,6 +574,20 @@ export function ApprovalDynamicDetailDrawer({
                 })}
               </div>
             </div>
+          ) : null}
+
+          {isWorkdayReconTemplate(req.template_code) ? (
+            <ApprovalReconComparisonSection
+              requestId={req.request_id}
+              requestStatus={req.status}
+              reconData={reconData}
+              loading={reconLoading}
+              errorMsg={reconError}
+              onMutated={() => {
+                void loadDetail(req.request_id);
+                onMutated();
+              }}
+            />
           ) : null}
 
           {/* Dynamic Node Stepper */}

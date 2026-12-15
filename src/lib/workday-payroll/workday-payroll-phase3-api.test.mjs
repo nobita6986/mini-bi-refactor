@@ -11,6 +11,7 @@ import {
   handlePublishWorkdayBatch,
   handleRejectWorkdayBatch,
   handleRematchWorkdayBatch,
+  handleSearchWorkdayWorkers,
   handleUploadWorkdayBatch,
   handleUpsertCompanyAlias,
   handleUpsertRecruiterAlias,
@@ -415,6 +416,28 @@ function createMockRepo(actorMode = "manager", sharedStore = null) {
         },
       };
     },
+    async searchWorkers({ project_id }) {
+      if (!isManager && project_id !== "PRJ-OWN") {
+        return { ok: false, code: "WORKDAY_FORBIDDEN" };
+      }
+      return {
+        ok: true,
+        data: {
+          project_id,
+          workers: [
+            {
+              worker_id: WORKER_ID_1,
+              worker_code: "NLD-001",
+              full_name: "Nguyễn Văn An",
+              entry_id: "99999999-9999-4999-8999-999999999999",
+              assignment_kind: "PRIMARY",
+              join_date: "2026-10-01",
+              leave_date: null,
+            },
+          ],
+        },
+      };
+    },
   };
 }
 
@@ -670,6 +693,19 @@ test("RBAC: QLDA/Recruiter read-only succeeds on own project and gets 403 on wri
     ROW_ID_1,
   );
   assert.equal(qldaConfirm.status, 403);
+
+  const searchOwn = await handleSearchWorkdayWorkers(
+    new Request(`${ORIGIN}/api/workday-payroll/workers?projectId=PRJ-OWN&search=An`),
+    qldaDeps,
+  );
+  assert.equal(searchOwn.status, 200);
+  assert.equal((await searchOwn.json()).data.workers.length, 1);
+
+  const searchOther = await handleSearchWorkdayWorkers(
+    new Request(`${ORIGIN}/api/workday-payroll/workers?projectId=PRJ-OTHER`),
+    qldaDeps,
+  );
+  assert.equal(searchOther.status, 403);
 });
 
 test("createWorkdayPayrollRepository maps RPC responses cleanly", async () => {

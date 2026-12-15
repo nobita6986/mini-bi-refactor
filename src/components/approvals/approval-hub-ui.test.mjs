@@ -167,6 +167,7 @@ export const Factory = makeIcon("Factory");
 export const FileCheck2 = makeIcon("FileCheck2");
 export const FileDiff = makeIcon("FileDiff");
 export const FileSpreadsheet = makeIcon("FileSpreadsheet");
+export const FileText = makeIcon("FileText");
 export const FileWarning = makeIcon("FileWarning");
 export const GitCompareArrows = makeIcon("GitCompareArrows");
 export const GitMerge = makeIcon("GitMerge");
@@ -178,6 +179,7 @@ export const LayoutGrid = makeIcon("LayoutGrid");
 export const LayoutTemplate = makeIcon("LayoutTemplate");
 export const ListChecks = makeIcon("ListChecks");
 export const Lock = makeIcon("Lock");
+export const LogIn = makeIcon("LogIn");
 export const MapPin = makeIcon("MapPin");
 export const MessageSquare = makeIcon("MessageSquare");
 export const MessageSquarePlus = makeIcon("MessageSquarePlus");
@@ -211,6 +213,7 @@ export const Sparkles = makeIcon("Sparkles");
 export const Store = makeIcon("Store");
 export const Tag = makeIcon("Tag");
 export const Trash2 = makeIcon("Trash2");
+export const User = makeIcon("User");
 export const UserCheck = makeIcon("UserCheck");
 export const UserPlus = makeIcon("UserPlus");
 export const Users = makeIcon("Users");
@@ -286,24 +289,34 @@ const { ApprovalDynamicDetailDrawer } = await import(
 const { ApprovalWorkflowBuilder } = await import(
   "@/components/approvals/approval-workflow-builder"
 );
+const { ApprovalReconCreateDialog } = await import(
+  "@/components/approvals/approval-recon-create-dialog"
+);
+const { WorkerDisputesPanel } = await import(
+  "@/components/worker-portal/worker-disputes-panel"
+);
 const {
   buildApprovalHubPageHref,
   buildApprovalInboxApiUrl,
   buildQuickActionRequest,
   buildRunIfExpression,
+  buildWorkdayReconBatchPayload,
   collectProjectFilterOptions,
   computeProcurementItemsTotal,
   computeSettlementDelta,
   createEmptyWorkflowNode,
   extractDynamicBlueprintSteps,
   extractMetaDisplayRows,
+  extractScenarioBadgesFromReconItem,
   formatApprovalAmountVnd,
   isDynamicEngineInboxItem,
+  isWorkdayReconTemplate,
   parseApprovalHubTabParam,
   parseSimpleRunIfExpression,
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
   resolveAvailableQuickActions,
+  summarizePartnerRowsForWorker,
 } = await import("@/components/approvals/approval-hub-ui-model");
 const { validateWorkflowNodes } = await import("@/lib/approvals/workflow-validator");
 const { CURRENT_NAV_ENTRIES } = await import("@/lib/navigation/registry");
@@ -1321,6 +1334,374 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
         "animate-spin",
         "animate-bounce",
         "animate-ping",
+      ]) {
+        assert.equal(src.includes(forbidden), false, `${relPath} has ${forbidden}`);
+      }
+    }
+  });
+});
+
+describe("Approval Hub Phase 4A Reconciliation & Worker Portal Disputes", () => {
+  it("validates recon batch payloads, detects WORKDAY_RECONCILIATION/WORKER_DISPUTE, and sums multi-row partner details", () => {
+    assert.equal(isWorkdayReconTemplate("WORKDAY_RECONCILIATION"), true);
+    assert.equal(isWorkdayReconTemplate("WORKER_DISPUTE"), true);
+    assert.equal(isWorkdayReconTemplate("PROCUREMENT_EXPENSE"), false);
+
+    const bad = buildWorkdayReconBatchPayload({
+      periodId: "22222222-2222-4222-8222-222222222222",
+      rows: [
+        {
+          project_id: "PRJ_ALPHA",
+          worker_id: "",
+          worker_label: "",
+          entry_id: null,
+          reason_code: "WORKDAY_MISMATCH",
+          reason_text: "Thiếu 2 công",
+          note: "",
+        },
+      ],
+      idempotencyKey: "idem-recon-1",
+    });
+    assert.equal(bad.ok, false);
+
+    const good = buildWorkdayReconBatchPayload({
+      periodId: "22222222-2222-4222-8222-222222222222",
+      rows: [
+        {
+          project_id: "PRJ_ALPHA",
+          worker_id: "55555555-5555-4555-8555-555555555555",
+          worker_label: "Nguyễn Văn Công",
+          entry_id: "66666666-6666-4666-8666-666666666666",
+          reason_code: "MISSING_WORKDAYS",
+          reason_text: "Thiếu 2 ngày công HC",
+          note: "Đã check chấm công",
+        },
+        {
+          project_id: "PRJ_BETA",
+          worker_id: "55555555-5555-4555-8555-555555555556",
+          worker_label: "Trần Thị B",
+          entry_id: null,
+          reason_code: "OVERTIME_MISMATCH",
+          reason_text: "Sai giờ tăng ca CN",
+          note: "",
+        },
+      ],
+      idempotencyKey: "idem-recon-2",
+    });
+    assert.equal(good.ok, true);
+    if (good.ok) {
+      assert.equal(good.body.rows.length, 2);
+      assert.equal(good.body.rows[0].project_id, "PRJ_ALPHA");
+      assert.equal(good.body.rows[1].project_id, "PRJ_BETA");
+    }
+
+    const summary = summarizePartnerRowsForWorker([
+      {
+        row_id: "r1",
+        sheet_name: "To1",
+        row_index: 5,
+        prev_month_workdays: 2,
+        hc_workdays: 10,
+        cn_workdays: 1,
+        holiday_workdays: 0,
+        total_workdays: 13,
+        total_hours: 104,
+      },
+      {
+        row_id: "r2",
+        sheet_name: "To2",
+        row_index: 8,
+        prev_month_workdays: 0,
+        hc_workdays: 11,
+        cn_workdays: 2,
+        holiday_workdays: 1,
+        total_workdays: 14,
+        total_hours: 112,
+      },
+    ]);
+    assert.equal(summary.rowCount, 2);
+    assert.equal(summary.totalHcWorkdays, 21);
+    assert.equal(summary.totalCnWorkdays, 3);
+    assert.equal(summary.totalHolidayWorkdays, 1);
+    assert.equal(summary.totalWorkdays, 27);
+    assert.equal(summary.totalHours, 216);
+
+    assert.deepEqual(
+      extractScenarioBadgesFromReconItem({
+        item_id: "i1",
+        request_id: "r1",
+        period_id: "p1",
+        project_id: "PRJ_ALPHA",
+        worker_id: "w1",
+        reason_code: "WORKDAY_MISMATCH",
+        reason_text: "Lệch công",
+        decision_code: "PENDING",
+        compensation_amount_vnd: 0,
+        engine_result_json: { scenario_codes: ["JOB-02", "PAY-01"] },
+      }),
+      ["JOB-02", "PAY-01"],
+    );
+  });
+
+  it("renders + Tạo yêu cầu đối soát công modal (0 file input) and 2-column comparison drawer with multi-row partner summary & partner export", () => {
+    const wsHtml = renderToStaticMarkup(
+      React.createElement(ApprovalHubWorkspace, {
+        initialTab: "ACTION_REQUIRED",
+        initialInbox: { total_count: 0, limit: 50, offset: 0, has_more: false, items: [] },
+        initialCounts: makeSampleCounts(),
+      }),
+    );
+    assert.ok(wsHtml.includes("Tạo yêu cầu đối soát công"));
+
+    const reconCreateHtml = renderToStaticMarkup(
+      React.createElement(ApprovalReconCreateDialog, {
+        open: true,
+        onOpenChange: () => {},
+        initialPeriods: [
+          {
+            period_id: "22222222-2222-4222-8222-222222222222",
+            period_code: "2026-10",
+            label: "Kỳ công Tháng 10/2026",
+            status: "OPEN",
+          },
+        ],
+        initialProjects: [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+        onCompleted: () => {},
+      }),
+    );
+    assert.ok(reconCreateHtml.includes("Tạo yêu cầu đối soát công"));
+    assert.ok(reconCreateHtml.includes("Kỳ công Tháng 10/2026"));
+    assert.equal(reconCreateHtml.includes('type="file"'), false);
+
+    const reqId = "99999999-9999-4999-8999-999999999991";
+    const workerId = "55555555-5555-4555-8555-555555555555";
+    const drawerHtml = renderToStaticMarkup(
+      React.createElement(ApprovalDynamicDetailDrawer, {
+        requestId: reqId,
+        open: true,
+        onOpenChange: () => {},
+        onMutated: () => {},
+        initialDetail: {
+          request: {
+            request_id: reqId,
+            request_code: "DX-2026-401",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            template_code: "WORKDAY_RECONCILIATION",
+            template_name: "Đối soát công & lương",
+            workflow_version_id: "22222222-2222-4222-8222-222222222222",
+            title: "Đối soát công Dự án Alpha · Tháng 10",
+            description: null,
+            project_id: "PRJ_ALPHA",
+            project_name: "Dự án Alpha",
+            requester_app_user_id: "44444444-4444-4444-8444-444444444444",
+            requester_name: "Trần QLDA",
+            requester_employee_code: "QLDA-01",
+            amount_vnd: "0",
+            disbursed_amount_vnd: null,
+            settled_amount_vnd: null,
+            settlement_delta_vnd: null,
+            settlement_mode: "NONE",
+            compensation_amount_vnd: "350000",
+            early_close_on_disburse: false,
+            parent_request_id: null,
+            status: "IN_PROGRESS",
+            current_iteration: 1,
+            current_node_key: "accountant_review",
+            version: 1,
+            payload_json: {},
+            form_data: {},
+            blueprint_snapshot: [],
+            submitted_at: "2026-12-15T01:00:00.000Z",
+            disbursed_at: null,
+            closed_at: null,
+            created_at: "2026-12-15T01:00:00.000Z",
+            updated_at: "2026-12-15T01:00:00.000Z",
+          },
+          iterations: [],
+          tasks: [],
+          events: [],
+          attachments: [],
+          child_requests: [],
+          my_pending_task: null,
+          allowed_actions: ["COMMENT"],
+        },
+        initialReconData: {
+          period: {
+            period_id: "22222222-2222-4222-8222-222222222222",
+            period_code: "2026-10",
+            label: "Kỳ công Tháng 10/2026",
+            status: "OPEN",
+          },
+          batch_status: "PUBLISHED",
+          items: [
+            {
+              item_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              request_id: reqId,
+              period_id: "22222222-2222-4222-8222-222222222222",
+              project_id: "PRJ_ALPHA",
+              worker_id: workerId,
+              worker_code: "CN-001",
+              worker_name: "Nguyễn Văn Công",
+              reason_code: "WORKDAY_MISMATCH",
+              reason_text: "Lệch 2 công HC so với chấm công BI",
+              decision_code: "COMPENSATE",
+              compensation_amount_vnd: "350000",
+              engine_result_json: { scenario_codes: ["JOB-02", "PAY-01"] },
+              policy_snapshot_json: {
+                cutoff_start_day: 25,
+                carryover_prev_month_days: 6,
+                daily_standard_rate_vnd: 350000,
+              },
+            },
+          ],
+          partner_rows_by_worker: {
+            [workerId]: [
+              {
+                row_id: "r1",
+                sheet_name: "Bang_Cong_A",
+                row_index: 3,
+                prev_month_workdays: 2,
+                hc_workdays: 10,
+                cn_workdays: 1,
+                holiday_workdays: 0,
+                total_workdays: 13,
+                total_hours: 104,
+                match_tier: "CONFIRMED_MANUAL",
+              },
+              {
+                row_id: "r2",
+                sheet_name: "Bang_Cong_B",
+                row_index: 9,
+                prev_month_workdays: 0,
+                hc_workdays: 9,
+                cn_workdays: 2,
+                holiday_workdays: 0,
+                total_workdays: 11,
+                total_hours: 88,
+                match_tier: "AUTO_DETERMINISTIC",
+              },
+            ],
+          },
+          bi_context_by_worker: {
+            [workerId]: {
+              worker_id: workerId,
+              worker_code: "CN-001",
+              full_name: "Nguyễn Văn Công",
+              assignment_kind: "TEMPORARY_LOAN",
+              bi_join_date: "2026-10-01",
+              bi_leave_date: null,
+              bi_attendance_days: 26,
+            },
+          },
+          can_review_items: true,
+          can_export_partner: true,
+        },
+      }),
+    );
+
+    assert.ok(drawerHtml.includes("Đối chiếu chứng từ 2 cột"));
+    assert.ok(drawerHtml.includes("TEMPORARY_LOAN"));
+    assert.ok(drawerHtml.includes("Bang_Cong_A"));
+    assert.ok(drawerHtml.includes("Bang_Cong_B"));
+    assert.ok(drawerHtml.includes("Tổng hợp (2 dòng)"));
+    assert.ok(drawerHtml.includes("JOB-02"));
+    assert.ok(drawerHtml.includes("PAY-01"));
+    assert.ok(drawerHtml.includes("Chốt từ ngày 25"));
+    assert.ok(drawerHtml.includes("Lưu kết luận"));
+    assert.ok(drawerHtml.includes(`/api/approvals/requests/${reqId}/partner-export`));
+  });
+
+  it("renders Worker Portal disputes panel showing strictly verified payroll rows and keeping UI hygiene", () => {
+    const workerHtml = renderToStaticMarkup(
+      React.createElement(WorkerDisputesPanel, {
+        mode: "payroll",
+        initialData: {
+          worker: {
+            worker_account_id: "wa-1",
+            worker_id: "w-1",
+            worker_code: "CN-001",
+            display_name: "Nguyễn Văn Công",
+          },
+          periods: [
+            {
+              period_id: "22222222-2222-4222-8222-222222222222",
+              period_code: "2026-10",
+              label: "Kỳ công Tháng 10/2026",
+              status: "OPEN",
+            },
+          ],
+          episodes: [
+            {
+              entry_id: "e-1",
+              employee_code: "NV-01",
+              project_id: "PRJ_ALPHA",
+              project_name: "Dự án Alpha",
+              assignment_kind: "PRIMARY",
+              first_work_date: "2026-10-01",
+              verified_payroll_rows: [
+                {
+                  row_id: "vr-1",
+                  period_code: "2026-10",
+                  period_label: "Tháng 10/2026",
+                  hc_workdays: 22,
+                  cn_workdays: 2,
+                  holiday_workdays: 0,
+                  total_workdays: 24,
+                  total_hours: 192,
+                  match_tier: "CONFIRMED_MANUAL",
+                },
+                {
+                  row_id: "unverified-should-hide",
+                  period_code: "2026-10",
+                  period_label: "Chưa xác minh",
+                  hc_workdays: 99,
+                  cn_workdays: 0,
+                  holiday_workdays: 0,
+                  total_workdays: 99,
+                  total_hours: 999,
+                  match_tier: "AMBIGUOUS",
+                },
+              ],
+            },
+          ],
+          disputes: [
+            {
+              request_id: "d-1",
+              request_code: "DX-2026-888",
+              status: "COMPLETED",
+              project_id: "PRJ_ALPHA",
+              project_name: "Dự án Alpha",
+              reason_text: "Thiếu 2 công tăng ca",
+              compensation_amount_vnd: "500000",
+              created_at: "2026-12-15T05:00:00.000Z",
+            },
+          ],
+        },
+      }),
+    );
+
+    assert.ok(workerHtml.includes("Công đối chiếu đã xác minh"));
+    assert.ok(workerHtml.includes("Tháng 10/2026"));
+    assert.equal(workerHtml.includes("999h"), false);
+    assert.ok(workerHtml.includes("DX-2026-888"));
+    assert.ok(workerHtml.includes("500.000"));
+    assert.ok(workerHtml.includes("Gửi khiếu nại"));
+
+    for (const relPath of [
+      "./approval-recon-create-dialog.tsx",
+      "./approval-recon-comparison-section.tsx",
+      "../worker-portal/worker-disputes-panel.tsx",
+    ]) {
+      const src = readFileSync(new URL(relPath, import.meta.url), "utf8");
+      for (const forbidden of [
+        "localStorage",
+        "sessionStorage",
+        "window.confirm",
+        "transition-all",
+        "animate-spin",
+        "animate-bounce",
+        "animate-ping",
+        "extracted_cccd_hash",
       ]) {
         assert.equal(src.includes(forbidden), false, `${relPath} has ${forbidden}`);
       }

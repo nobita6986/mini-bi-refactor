@@ -95,6 +95,7 @@ import {
   APPROVAL_HUB_PHASE1_RPC_SIGNATURES,
   APPROVAL_HUB_PHASE2_RPC_SIGNATURES,
   WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES,
+  APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1806,6 +1807,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.workdayPayrollPhase3Applied
         ? WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.approvalWorkdayPhase4aApplied
+        ? APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

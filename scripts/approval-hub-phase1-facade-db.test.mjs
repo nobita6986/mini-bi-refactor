@@ -818,6 +818,8 @@ describe(
         WORK_REPORT: 0,
         PROCUREMENT_EXPENSE: 0,
         STAFF_SALARY_ADVANCE: 0,
+        WORKDAY_RECONCILIATION: 0,
+        WORKER_DISPUTE: 0,
       });
 
       const ar = await listInbox(client, STAFF_A, { tab: "ACTION_REQUIRED" });

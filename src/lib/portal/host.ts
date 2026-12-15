@@ -24,8 +24,10 @@ const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
 const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
 const workerReadApis =
-  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36}))\/?$/;
-const workerWriteApis = /^\/api\/worker\/attendance\/punch\/?$/;
+  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36})\/?$/;
+const workerWriteApis =
+  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments)\/?$/;
+const workerDisputesApi = /^\/api\/worker\/disputes\/?$/;
 
 const partnerPages = /^\/partner(?:\/(?:recruitment|workers|finance|profile|change-password))?\/?$/;
 const partnerActivatePage = /^\/activate\/?$/;
@@ -60,6 +62,7 @@ export type PortalRouteAction =
   | "portal-auth-write"
   | "worker-read"
   | "worker-write"
+  | "worker-disputes"
   | "partner-read"
   | "partner-write"
   | "partner-profile"
@@ -218,6 +221,7 @@ export function portalRoute(
   }
 
   if (workerEnabled) {
+    if (workerDisputesApi.test(path)) return "worker-disputes";
     if (workerWriteApis.test(path)) return "worker-write";
     if (workerPages.test(path) || workerReadApis.test(path)) return "worker-read";
   }
@@ -320,6 +324,8 @@ export function resolvePortalProxyDecision(input: {
     action === "partner-write"
   ) {
     methodAllowed = upperMethod === "POST";
+  } else if (action === "worker-disputes") {
+    methodAllowed = isReadMethod || upperMethod === "POST";
   } else if (action === "partner-profile") {
     methodAllowed = isReadMethod || upperMethod === "PATCH";
   } else if (action !== "deny") {

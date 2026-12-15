@@ -1077,3 +1077,37 @@ export async function handleConfirmWorkdayRowMatch(
     batch: sanitizeBatch(res.data.batch),
   });
 }
+
+export async function handleSearchWorkdayWorkers(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+
+  const url = parseUrl(request);
+  const projectId = (
+    url?.searchParams.get("projectId") ??
+    url?.searchParams.get("project_id") ??
+    ""
+  ).trim();
+  if (!projectId) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const search = url?.searchParams.get("search")?.trim() || null;
+  const limitRaw = url?.searchParams.get("limit");
+  const limit = limitRaw ? Number(limitRaw) : 20;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const res = await dependencies.repository.searchWorkers({
+    ...actorRes.actor,
+    project_id: projectId,
+    search,
+    limit,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk(res.data);
+}

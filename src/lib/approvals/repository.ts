@@ -22,6 +22,13 @@ import {
   projectApprovalTemplatesResult,
   projectApprovalTemplateVersionsResult,
   projectApprovalVersionEnvelope,
+  projectWorkdayPartnerExportPayload,
+  projectWorkdayReconBatchSubmitResult,
+  projectWorkdayReconItemsResult,
+  projectWorkdayReconReviewResult,
+  projectWorkerPortalDisputeCreateResult,
+  projectWorkerPortalDisputeDetailResult,
+  projectWorkerPortalDisputesListResult,
   type ApprovalActorAccess,
   type ApprovalAssigneeDirectory,
   type ApprovalAttachmentInternalMeta,
@@ -49,6 +56,16 @@ import {
   type UpsertDelegationBody,
   type UpsertWorkflowVersionBody,
   type WithdrawRequestBody,
+  type WorkdayPartnerExportPayload,
+  type WorkdayReconBatchSubmitResult,
+  type WorkdayReconItemsResult,
+  type WorkdayReconReviewResult,
+  type WorkerPortalCreateDisputeBody,
+  type WorkerPortalDisputeCreateResult,
+  type WorkerPortalDisputeDetailResult,
+  type WorkerPortalDisputesListResult,
+  type SubmitWorkdayReconBody,
+  type ReviewWorkdayReconItemBody,
 } from "./contract.ts";
 
 export type ApprovalActorRef = {
@@ -143,10 +160,54 @@ export type ApprovalRepository = {
   resolvePushTargets(
     appUserIds: string[],
   ): Promise<ApprovalOutcome<ApprovalPushTarget[]>>;
+  submitWorkdayReconciliationBatch(
+    input: ApprovalActorRef & SubmitWorkdayReconBody,
+  ): Promise<ApprovalOutcome<WorkdayReconBatchSubmitResult>>;
+  listWorkdayReconItems(
+    input: ApprovalActorRef & { request_id: string },
+  ): Promise<ApprovalOutcome<WorkdayReconItemsResult>>;
+  reviewWorkdayReconItem(
+    input: ApprovalActorRef & {
+      item_id: string;
+      engine_result_json?: Record<string, unknown> | null;
+      policy_snapshot_json?: Record<string, unknown> | null;
+      policy_id?: string | null;
+      policy_version?: number | null;
+    } & ReviewWorkdayReconItemBody,
+  ): Promise<ApprovalOutcome<WorkdayReconReviewResult>>;
+  getWorkdayPartnerExport(
+    input: ApprovalActorRef & { request_id: string },
+  ): Promise<ApprovalOutcome<WorkdayPartnerExportPayload>>;
+};
+
+export type WorkerDisputesRepository = {
+  listWorkerPortalDisputes(input: {
+    auth_subject: string;
+    period_id: string | null;
+  }): Promise<ApprovalOutcome<WorkerPortalDisputesListResult>>;
+  getWorkerPortalDispute(input: {
+    auth_subject: string;
+    request_id: string;
+  }): Promise<ApprovalOutcome<WorkerPortalDisputeDetailResult>>;
+  createWorkerPortalDispute(
+    input: { auth_subject: string } & WorkerPortalCreateDisputeBody,
+  ): Promise<ApprovalOutcome<WorkerPortalDisputeCreateResult>>;
+  registerWorkerDisputeAttachment(input: {
+    auth_subject: string;
+    request_id: string;
+    attachment_kind: string;
+    file_name: string;
+    mime_type: string;
+    storage_key: string;
+    byte_size: number;
+    sha256: string;
+  }): Promise<ApprovalOutcome<ApprovalAttachmentInternalMeta>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["APPROVAL_FORBIDDEN", "APPROVAL_FORBIDDEN"],
+  ["WORKDAY_FORBIDDEN", "APPROVAL_FORBIDDEN"],
+  ["WORKER_PORTAL_FORBIDDEN", "APPROVAL_FORBIDDEN"],
   ["Direct entry actor mapping", "ACTOR_NOT_AVAILABLE"],
   ["ACTOR_NOT_AVAILABLE", "ACTOR_NOT_AVAILABLE"],
   ["APPROVAL_INVALID_QUERY", "APPROVAL_INVALID_QUERY"],
@@ -157,7 +218,12 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["VERSION_CONFLICT", "VERSION_CONFLICT"],
   ["IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
   ["APPROVAL_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["APPROVAL_REQUEST_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["WORKER_DISPUTE_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_INPUT_INVALID", "APPROVAL_INPUT_INVALID"],
+  ["WORKDAY_INVALID_INPUT", "APPROVAL_INPUT_INVALID"],
+  ["WORKDAY_PERIOD_NOT_FOUND", "APPROVAL_INPUT_INVALID"],
+  ["WORKER_DISPUTE_INVALID_INPUT", "APPROVAL_INPUT_INVALID"],
 ];
 
 export function classifyApprovalError(
@@ -535,6 +601,145 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_app_user_ids: appUserIds,
         },
         projectApprovalPushTargetsResult,
+      );
+    },
+
+    submitWorkdayReconciliationBatch(input) {
+      return call(
+        "approval_submit_workday_reconciliation_batch_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_rows: input.rows,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkdayReconBatchSubmitResult,
+      );
+    },
+
+    listWorkdayReconItems(input) {
+      return call(
+        "approval_list_workday_recon_items_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+        },
+        projectWorkdayReconItemsResult,
+      );
+    },
+
+    reviewWorkdayReconItem(input) {
+      return call(
+        "approval_review_workday_recon_item_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_item_id: input.item_id,
+          p_decision_code: input.decision_code,
+          p_compensation_amount_vnd: input.compensation_amount_vnd,
+          p_decision_note: input.decision_note,
+          p_engine_result_json: input.engine_result_json ?? null,
+          p_policy_snapshot_json: input.policy_snapshot_json ?? null,
+          p_policy_id: input.policy_id ?? null,
+          p_policy_version: input.policy_version ?? null,
+        },
+        projectWorkdayReconReviewResult,
+      );
+    },
+
+    getWorkdayPartnerExport(input) {
+      return call(
+        "approval_get_workday_partner_export_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+        },
+        projectWorkdayPartnerExportPayload,
+      );
+    },
+  };
+}
+
+export function createWorkerDisputesRepository(rpc?: ApprovalRpc): WorkerDisputesRepository {
+  const callRpc = rpc ?? serviceRoleRpc();
+
+  async function call<T>(
+    name: string,
+    args: Record<string, unknown>,
+    project: (data: unknown) => T | null,
+  ): Promise<ApprovalOutcome<T>> {
+    try {
+      const { data, error } = await callRpc(name, args);
+      if (error) {
+        return { ok: false, code: classifyApprovalError(error) };
+      }
+      const projected = project(data);
+      if (projected === null) {
+        return { ok: false, code: "APPROVAL_UNAVAILABLE" };
+      }
+      return { ok: true, data: projected };
+    } catch {
+      return { ok: false, code: "APPROVAL_UNAVAILABLE" };
+    }
+  }
+
+  return {
+    listWorkerPortalDisputes(input) {
+      return call(
+        "worker_portal_list_disputes_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_period_id: input.period_id,
+        },
+        projectWorkerPortalDisputesListResult,
+      );
+    },
+
+    getWorkerPortalDispute(input) {
+      return call(
+        "worker_portal_get_dispute_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_request_id: input.request_id,
+        },
+        projectWorkerPortalDisputeDetailResult,
+      );
+    },
+
+    createWorkerPortalDispute(input) {
+      return call(
+        "worker_portal_create_dispute_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_entry_id: input.entry_id,
+          p_period_id: input.period_id,
+          p_reason_code: input.reason_code,
+          p_reason_text: input.reason_text,
+          p_expected_workdays: input.expected_workdays,
+          p_note: input.note,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkerPortalDisputeCreateResult,
+      );
+    },
+
+    registerWorkerDisputeAttachment(input) {
+      return call(
+        "worker_portal_register_dispute_attachment_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_request_id: input.request_id,
+          p_attachment_kind: input.attachment_kind,
+          p_file_name: input.file_name,
+          p_mime_type: input.mime_type,
+          p_storage_key: input.storage_key,
+          p_byte_size: input.byte_size,
+          p_sha256: input.sha256,
+        },
+        projectApprovalAttachmentInternalMeta,
       );
     },
   };

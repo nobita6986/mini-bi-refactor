@@ -13,6 +13,7 @@ import type {
   WorkdayReconPolicy,
   WorkdayReconPolicyRule,
   WorkdayRowListResult,
+  WorkdayWorkerSearchResult,
 } from "./contract.ts";
 
 export type WorkdayActorRef = {
@@ -152,6 +153,9 @@ export type WorkdayPayrollRepository = {
   confirmRowMatch(
     input: WorkdayActorRef & { row_id: string; worker_id: string },
   ): Promise<WorkdayOutcome<{ row: Partial<WorkdayImportRowRecord>; batch: WorkdayImportBatch }>>;
+  searchWorkers(
+    input: WorkdayActorRef & { project_id: string; search?: string | null; limit?: number },
+  ): Promise<WorkdayOutcome<WorkdayWorkerSearchResult>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
@@ -507,6 +511,20 @@ export function createWorkdayPayrollRepository(
           p_worker_id: input.worker_id,
         },
         (d) => d as { row: Partial<WorkdayImportRowRecord>; batch: WorkdayImportBatch },
+      );
+    },
+
+    searchWorkers(input) {
+      return invoke(
+        "workday_payroll_search_workers_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_search: input.search ?? null,
+          p_limit: input.limit ?? 20,
+        },
+        (d) => d as WorkdayWorkerSearchResult,
       );
     },
   };

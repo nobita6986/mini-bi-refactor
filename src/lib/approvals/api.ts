@@ -26,19 +26,28 @@ import {
   parseDryRunBody,
   parseIncludeInactiveQuery,
   parseMarkNotificationsReadBody,
+  parseReviewWorkdayReconItemBody,
   parseSubmitRequestBody,
+  parseSubmitWorkdayReconBody,
   parseUpdateRequestBody,
   parseUpsertDelegationBody,
   parseUpsertWorkflowVersionBody,
   parseWithdrawRequestBody,
   stripAttachmentStorageKey,
   type ApprovalErrorCode,
+  type WorkdayReconItemsResult,
+  type WorkdayReconItemRecord,
 } from "./contract.ts";
 import {
   dispatchApprovalTaskPush,
   type DispatchApprovalTaskPushInput,
 } from "./push-bridge.ts";
 import type { ApprovalActorRef, ApprovalRepository } from "./repository.ts";
+import type { WorkdayParseIssue, WorkdayReconPolicy } from "../workday-payroll/contract.ts";
+import {
+  buildItemReconEvaluation,
+  buildPartnerExportWorkbook,
+} from "../workday-payroll/recon-service.ts";
 
 const DISALLOWED_AUTHORITY_HEADERS = [
   "x-app-user-id",
@@ -1074,4 +1083,309 @@ export async function handleGetAdminApprovalAssigneeDirectory(
   return executeWithActor(dependencies, (actor) =>
     dependencies.repository.listAssigneeDirectory(actor),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4A Workday Reconciliation & Partner Export Endpoints
+// ---------------------------------------------------------------------------
+
+function extractPolicyForItem(
+  rawPolicy: Record<string, unknown> | undefined,
+  item: WorkdayReconItemRecord,
+): WorkdayReconPolicy | null {
+  if (!rawPolicy || typeof rawPolicy.policy_id !== "string" || !rawPolicy.policy_id) {
+    return null;
+  }
+  const cutoff =
+    typeof rawPolicy.cutoff_start_day === "number" && Number.isSafeInteger(rawPolicy.cutoff_start_day)
+      ? rawPolicy.cutoff_start_day
+      : 1;
+  const carryover =
+    typeof rawPolicy.carryover_prev_month_days === "number" &&
+    Number.isSafeInteger(rawPolicy.carryover_prev_month_days)
+      ? rawPolicy.carryover_prev_month_days
+      : 0;
+  return {
+    policy_id: rawPolicy.policy_id,
+    project_id: typeof rawPolicy.project_id === "string" ? rawPolicy.project_id : item.project_id,
+    labor_type:
+      typeof rawPolicy.labor_type === "string" && rawPolicy.labor_type ? rawPolicy.labor_type : "CHINH_THUC",
+    version:
+      typeof rawPolicy.version === "number" && Number.isSafeInteger(rawPolicy.version)
+        ? rawPolicy.version
+        : item.policy_version ?? 1,
+    effective_from:
+      typeof rawPolicy.effective_from === "string" ? rawPolicy.effective_from : "2026-01-01",
+    effective_to: typeof rawPolicy.effective_to === "string" ? rawPolicy.effective_to : null,
+    cutoff_start_day: cutoff,
+    carryover_prev_month_days: carryover,
+    daily_standard_rate_vnd: (() => {
+      if (rawPolicy.daily_standard_rate_vnd === undefined || rawPolicy.daily_standard_rate_vnd === null) {
+        return null;
+      }
+      const parsedRate = Number(rawPolicy.daily_standard_rate_vnd);
+      return Number.isFinite(parsedRate) ? parsedRate : null;
+    })(),
+    rules: Array.isArray(rawPolicy.rules)
+      ? (rawPolicy.rules as WorkdayReconPolicy["rules"])
+      : [],
+  };
+}
+
+function evaluateReconItemWithContext(
+  data: WorkdayReconItemsResult,
+  item: WorkdayReconItemRecord,
+  compensationAmountOverride?: number,
+) {
+  if (!data.period) return null;
+  const rawPolicy = data.policy_by_item[item.item_id] ?? item.policy_snapshot_json;
+  const policy = extractPolicyForItem(rawPolicy, item);
+  const partnerRows = (data.partner_rows_by_worker[item.worker_id] ?? []).map((row) => ({
+    ...row,
+    parse_issues: row.parse_issues as WorkdayParseIssue[],
+  }));
+  const biCtx = data.bi_context_by_worker[item.worker_id];
+  return buildItemReconEvaluation({
+    requesterChannel: data.request.template_code === "WORKER_DISPUTE" ? "WORKER" : "STAFF",
+    period: data.period,
+    policy,
+    batchStatus: data.batch_status,
+    partnerRows,
+    biWorker: biCtx
+      ? {
+          worker_id: biCtx.worker_id,
+          worker_code: biCtx.worker_code,
+          full_name: biCtx.full_name,
+          project_id: item.project_id,
+          episodes: biCtx.episodes,
+          attendance_dates: biCtx.attendance_dates,
+        }
+      : {
+          worker_id: item.worker_id,
+          worker_code: item.worker_code,
+          full_name: item.worker_name,
+          project_id: item.project_id,
+          episodes: [],
+          attendance_dates: [],
+        },
+    compensationAmountVnd: compensationAmountOverride ?? Number(item.compensation_amount_vnd),
+  });
+}
+
+export async function handleSubmitWorkdayReconciliation(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseSubmitWorkdayReconBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+  const idem = resolveIdempotencyKey(request, parsed.value.idempotency_key);
+  if (!idem.ok) return idem.response;
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let outcome;
+  try {
+    outcome = await dependencies.repository.submitWorkdayReconciliationBatch({
+      ...actor.actor,
+      ...parsed.value,
+      idempotency_key: idem.key,
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!outcome.ok) return approvalError(outcome.code);
+
+  for (const createdReq of outcome.data.requests) {
+    if (createdReq.new_task_assignee_ids.length > 0) {
+      await triggerPushFailOpen(dependencies, {
+        request_id: createdReq.request_id,
+        request_code: createdReq.request_code,
+        title: `Đối soát công ${createdReq.project_name ?? createdReq.project_id}`,
+        current_node_title: "Kế toán dự án đối soát",
+        assignee_app_user_ids: createdReq.new_task_assignee_ids,
+      });
+    }
+  }
+
+  return approvalOk(outcome.data, 201);
+}
+
+export async function handleListWorkdayReconItems(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const url = parseRequestUrl(request);
+  if (!url || !url.searchParams.keys().next().done) {
+    return approvalError("APPROVAL_INVALID_QUERY");
+  }
+
+  return executeWithActor(dependencies, async (actor) => {
+    const res = await dependencies.repository.listWorkdayReconItems({
+      ...actor,
+      request_id: requestId.toLowerCase(),
+    });
+    if (!res.ok) return res;
+
+    const enrichedItems = res.data.items.map((item) => {
+      const built = evaluateReconItemWithContext(res.data, item);
+      if (!built) return item;
+      return {
+        ...item,
+        engine_result_json:
+          Object.keys(item.engine_result_json).length > 0
+            ? item.engine_result_json
+            : built.engine_result_json,
+        policy_snapshot_json:
+          Object.keys(item.policy_snapshot_json).length > 0
+            ? item.policy_snapshot_json
+            : built.policy_snapshot_json,
+        computed_evaluation: built.engine_result_json,
+      };
+    });
+
+    return {
+      ok: true,
+      data: {
+        ...res.data,
+        items: enrichedItems,
+      },
+    };
+  });
+}
+
+export async function handleReviewWorkdayReconItem(
+  request: Request,
+  requestId: string,
+  itemId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId) || !isApprovalUuid(itemId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseReviewWorkdayReconItemBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  const normalizedReqId = requestId.toLowerCase();
+  const normalizedItemId = itemId.toLowerCase();
+
+  let listRes;
+  try {
+    listRes = await dependencies.repository.listWorkdayReconItems({
+      ...actor.actor,
+      request_id: normalizedReqId,
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!listRes.ok) return approvalError(listRes.code);
+
+  const targetItem = listRes.data.items.find(
+    (it) => it.item_id.toLowerCase() === normalizedItemId,
+  );
+  if (!targetItem) {
+    return approvalError("APPROVAL_NOT_FOUND");
+  }
+
+  const built = evaluateReconItemWithContext(
+    listRes.data,
+    targetItem,
+    parsed.value.compensation_amount_vnd,
+  );
+
+  const rawPol = listRes.data.policy_by_item[targetItem.item_id] ?? targetItem.policy_snapshot_json;
+  const policyId =
+    rawPol && typeof rawPol.policy_id === "string" && isApprovalUuid(rawPol.policy_id)
+      ? rawPol.policy_id
+      : targetItem.policy_id;
+  const policyVersion =
+    rawPol && typeof rawPol.version === "number" && Number.isSafeInteger(rawPol.version)
+      ? rawPol.version
+      : targetItem.policy_version;
+
+  let reviewRes;
+  try {
+    reviewRes = await dependencies.repository.reviewWorkdayReconItem({
+      ...actor.actor,
+      item_id: normalizedItemId,
+      ...parsed.value,
+      engine_result_json: built?.engine_result_json ?? targetItem.engine_result_json,
+      policy_snapshot_json: built?.policy_snapshot_json ?? targetItem.policy_snapshot_json,
+      policy_id: policyId ?? null,
+      policy_version: policyVersion ?? null,
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!reviewRes.ok) return approvalError(reviewRes.code);
+
+  return approvalOk(reviewRes.data, 200);
+}
+
+export async function handleExportWorkdayPartnerXlsx(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const url = parseRequestUrl(request);
+  if (!url || !url.searchParams.keys().next().done) {
+    return approvalError("APPROVAL_INVALID_QUERY");
+  }
+
+  const actor = await resolveApprovalActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  let exportRes;
+  try {
+    exportRes = await dependencies.repository.getWorkdayPartnerExport({
+      ...actor.actor,
+      request_id: requestId.toLowerCase(),
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+  if (!exportRes.ok) return approvalError(exportRes.code);
+
+  try {
+    const workbook = await buildPartnerExportWorkbook({
+      period_code: exportRes.data.period_code,
+      request: exportRes.data.request,
+      rows: exportRes.data.rows,
+    });
+    return new Response(Buffer.from(workbook.bytes), {
+      status: 200,
+      headers: {
+        ...workbook.headers,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
 }

@@ -346,6 +346,14 @@ export function ProjectHubWorkforceTab({
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               Bảng công &amp; Đối soát
             </Link>
+            <Link
+              href={`/approvals?tab=ACTION_REQUIRED&projectId=${encodedId}`}
+              className={buttonClasses({ variant: "outline", size: "sm" })}
+              data-testid="workforce-link-approvals"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Duyệt &amp; Khiếu nại công
+            </Link>
           </div>
         </div>
 
@@ -628,6 +636,14 @@ export function ProjectHubFinanceTab({
             >
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               Bảng công &amp; Đối soát
+            </Link>
+            <Link
+              href={`/approvals?tab=ACTION_REQUIRED${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`}
+              className={buttonClasses({ variant: "outline", size: "sm" })}
+              data-testid="finance-link-approvals"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Duyệt / Đối soát công
             </Link>
           </div>
         </div>

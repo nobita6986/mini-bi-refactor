@@ -1206,6 +1206,23 @@ export const WORKDAY_PAYROLL_PHASE3_INTERNAL_SIGNATURES = Object.freeze([
   "public.workday_payroll__internal_recompute_batch_state(uuid)",
   "public.workday_payroll__internal_batch_json(payroll_import_batches)",
 ]);
+export const APPROVAL_WORKDAY_PHASE4A_MIGRATION_NAME =
+  "20261215170000_approval_workday_phase4a_recon_and_worker_disputes.sql";
+export const APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES = Object.freeze([
+  "public.approval_submit_workday_reconciliation_batch_v1(text, uuid, uuid, jsonb, text)",
+  "public.approval_list_workday_recon_items_v1(text, uuid, uuid)",
+  "public.approval_review_workday_recon_item_v1(text, uuid, uuid, text, numeric, text, jsonb, jsonb, uuid, integer)",
+  "public.approval_get_workday_partner_export_v1(text, uuid, uuid)",
+  "public.workday_payroll_search_workers_v1(text, uuid, text, text, integer)",
+  "public.worker_portal_list_disputes_v1(text, uuid)",
+  "public.worker_portal_get_dispute_v1(text, uuid)",
+  "public.worker_portal_create_dispute_v1(text, uuid, uuid, text, text, numeric, text, text)",
+  "public.worker_portal_register_dispute_attachment_v1(text, uuid, text, text, text, text, integer, text)",
+]);
+export const APPROVAL_WORKDAY_PHASE4A_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_portal__internal_assert_worker_actor(text)",
+  "public.worker_portal__internal_resolve_worker_id(worker_accounts)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1655,6 +1672,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workdayPayrollPhase3Applied: has(
       WORKDAY_PAYROLL_PHASE3_MIGRATION_NAME,
     ),
+    approvalWorkdayPhase4aApplied: has(
+      APPROVAL_WORKDAY_PHASE4A_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1777,6 +1797,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     approvalHubPhase1Applied = false,
     approvalHubPhase2Applied = false,
     workdayPayrollPhase3Applied = false,
+    approvalWorkdayPhase4aApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2010,6 +2031,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(approvalHubPhase1Applied ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES : []),
     ...(approvalHubPhase2Applied ? APPROVAL_HUB_PHASE2_RPC_SIGNATURES : []),
     ...(workdayPayrollPhase3Applied ? WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES : []),
+    ...(approvalWorkdayPhase4aApplied ? APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

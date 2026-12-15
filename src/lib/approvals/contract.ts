@@ -2432,3 +2432,1353 @@ export function projectApprovalPushTargetsResult(value: unknown): ApprovalPushTa
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4A Workday Reconciliation & Worker Portal Disputes Contracts
+// ---------------------------------------------------------------------------
+
+export const APPROVAL_RECON_DECISION_CODES = [
+  "PENDING",
+  "REJECT",
+  "FORWARD_PARTNER",
+  "COMPENSATE",
+  "NEED_INFO",
+] as const;
+export type ApprovalReconDecisionCode = (typeof APPROVAL_RECON_DECISION_CODES)[number];
+
+export const APPROVAL_RECON_REVIEW_DECISIONS = [
+  "REJECT",
+  "FORWARD_PARTNER",
+  "COMPENSATE",
+  "NEED_INFO",
+] as const;
+export type ApprovalReconReviewDecision = (typeof APPROVAL_RECON_REVIEW_DECISIONS)[number];
+
+export type SubmitWorkdayReconRowInput = {
+  project_id: string;
+  worker_id: string;
+  entry_id: string | null;
+  reason_code: string;
+  reason_text: string;
+  note: string | null;
+};
+
+export type SubmitWorkdayReconBody = {
+  period_id: string;
+  rows: SubmitWorkdayReconRowInput[];
+  idempotency_key: string | null;
+};
+
+export type ReviewWorkdayReconItemBody = {
+  decision_code: ApprovalReconReviewDecision;
+  compensation_amount_vnd: number;
+  decision_note: string | null;
+};
+
+export type WorkerPortalCreateDisputeBody = {
+  entry_id: string;
+  period_id: string;
+  reason_code: string;
+  reason_text: string;
+  expected_workdays: number | null;
+  note: string | null;
+  idempotency_key: string | null;
+};
+
+export type WorkdayReconBatchSubmittedItem = {
+  item_id: string;
+  project_id: string;
+  worker_id: string;
+  reason_code: string;
+  reason_text: string;
+};
+
+export type WorkdayReconBatchRequestSummary = {
+  request_id: string;
+  request_code: string;
+  project_id: string;
+  project_name: string | null;
+  status: string;
+  item_count: number;
+  compensation_amount_vnd: string;
+  new_task_assignee_ids: string[];
+  items: WorkdayReconBatchSubmittedItem[];
+};
+
+export type WorkdayReconBatchSubmitResult = {
+  batch_submission_id: string;
+  period_id: string;
+  requests: WorkdayReconBatchRequestSummary[];
+};
+
+export type WorkdayReconPeriodSummary = {
+  period_id: string;
+  period_code: string;
+  label: string;
+  default_start_date: string;
+  default_end_date: string;
+  status: string;
+};
+
+export type WorkdayReconBatchStatusSummary = {
+  batch_id: string;
+  revision: number;
+  status: string;
+  is_stale: boolean;
+  published_at: string | null;
+};
+
+export type WorkdayReconPartnerRow = {
+  row_id: string;
+  batch_id: string;
+  sheet_name: string;
+  row_index: number;
+  company_raw: string;
+  worker_name_raw: string;
+  join_date: string | null;
+  leave_date: string | null;
+  prev_month_workdays: string | null;
+  hc_workdays: string | null;
+  cn_workdays: string | null;
+  holiday_workdays: string | null;
+  total_workdays: string | null;
+  total_hours: string | null;
+  recruiter_raw: string;
+  match_tier: string;
+  match_score: string | null;
+  has_extracted_cccd: boolean;
+  parse_issues: unknown[];
+  is_stale: boolean;
+};
+
+export type WorkdayReconBiEpisode = {
+  entry_id: string;
+  project_id: string;
+  assignment_kind: string;
+  join_date: string | null;
+  leave_date: string | null;
+  status: string;
+};
+
+export type WorkdayReconBiContext = {
+  worker_id: string;
+  worker_code: string | null;
+  full_name: string;
+  episodes: WorkdayReconBiEpisode[];
+  attendance_dates: string[];
+};
+
+export type WorkdayReconItemRecord = {
+  item_id: string;
+  request_id: string;
+  period_id: string;
+  project_id: string;
+  project_name: string | null;
+  worker_id: string;
+  worker_code: string | null;
+  worker_name: string;
+  masked_cccd: string | null;
+  entry_id: string | null;
+  payroll_row_id: string | null;
+  policy_id: string | null;
+  policy_version: number | null;
+  reason_code: string;
+  reason_text: string;
+  note: string | null;
+  engine_result_json: Record<string, unknown>;
+  policy_snapshot_json: Record<string, unknown>;
+  decision_code: string;
+  compensation_amount_vnd: string;
+  decision_note: string | null;
+  decided_by_app_user_id: string | null;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  is_stale: boolean;
+  created_at: string;
+  updated_at: string;
+  computed_evaluation?: Record<string, unknown>;
+};
+
+export type WorkdayReconItemsResult = {
+  request: ApprovalRequestRecord;
+  period: WorkdayReconPeriodSummary | null;
+  batch_status: WorkdayReconBatchStatusSummary | null;
+  items: WorkdayReconItemRecord[];
+  partner_rows_by_worker: Record<string, WorkdayReconPartnerRow[]>;
+  policy_by_item: Record<string, Record<string, unknown>>;
+  bi_context_by_worker: Record<string, WorkdayReconBiContext>;
+  can_review_items: boolean;
+  can_export_partner: boolean;
+};
+
+export type WorkdayReconReviewResult = {
+  item: {
+    item_id: string;
+    request_id: string;
+    decision_code: string;
+    compensation_amount_vnd: string;
+    decision_note: string | null;
+    decided_by_app_user_id: string | null;
+    decided_at: string | null;
+    updated_at: string;
+  };
+  request_compensation_amount_vnd: string;
+};
+
+export type WorkdayPartnerExportRow = {
+  period_code: string;
+  request_code: string;
+  project_name: string;
+  worker_code: string;
+  worker_name: string;
+  bi_join_date: string | null;
+  bi_leave_date: string | null;
+  payroll_workdays: string;
+  bi_workdays: string;
+  discrepancy_workdays: string;
+  scenario_codes: string[];
+  decision_code: string;
+  decision_label: string;
+  note: string | null;
+};
+
+export type WorkdayPartnerExportPayload = {
+  request: ApprovalRequestRecord;
+  period_code: string;
+  rows: WorkdayPartnerExportRow[];
+};
+
+export type WorkerPortalVerifiedPayrollRow = {
+  row_id: string;
+  period_id?: string;
+  period_code?: string;
+  total_workdays: string | null;
+  hc_workdays: string | null;
+  cn_workdays: string | null;
+  holiday_workdays: string | null;
+  prev_month_workdays: string | null;
+  total_hours: string | null;
+  match_tier: string;
+};
+
+export type WorkerPortalEpisodeSummary = {
+  entry_id: string;
+  employee_code: string | null;
+  project_id: string;
+  project_name: string | null;
+  assignment_kind: string;
+  first_work_date: string | null;
+  verified_payroll_rows: WorkerPortalVerifiedPayrollRow[];
+};
+
+export type WorkerPortalDisputeSummary = {
+  request_id: string;
+  request_code: string;
+  period_id: string | null;
+  period_code: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  status: string;
+  title: string;
+  current_node_key: string | null;
+  current_node_title: string | null;
+  compensation_amount_vnd: string;
+  disbursed_amount_vnd: string | null;
+  reason_code?: string | null;
+  reason_text?: string | null;
+  decision_code?: string | null;
+  decision_note?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkerPortalDisputesListResult = {
+  worker: {
+    worker_account_id: string;
+    worker_id: string | null;
+    worker_code: string | null;
+    display_name: string;
+  };
+  periods: WorkdayReconPeriodSummary[];
+  episodes: WorkerPortalEpisodeSummary[];
+  disputes: WorkerPortalDisputeSummary[];
+};
+
+export type WorkerPortalDisputeDetailResult = {
+  dispute: WorkerPortalDisputeSummary;
+  items: Array<{
+    item_id: string;
+    entry_id: string | null;
+    reason_code: string;
+    reason_text: string;
+    note: string | null;
+    decision_code: string;
+    compensation_amount_vnd: string;
+    decision_note: string | null;
+    decided_at: string | null;
+    is_stale: boolean;
+    created_at: string;
+  }>;
+  timeline: Array<{
+    event_id: string;
+    event_type: string;
+    node_key: string | null;
+    comment_text: string | null;
+    created_at: string;
+  }>;
+  verified_payroll_rows: WorkerPortalVerifiedPayrollRow[];
+  attachments: ApprovalAttachmentRecord[];
+};
+
+export type WorkerPortalDisputeCreateResult = {
+  dispute: {
+    request_id: string;
+    request_code: string;
+    status: string;
+    project_id: string | null;
+    period_id: string | null;
+    new_task_assignee_ids: string[];
+    created_at: string;
+  };
+  item: {
+    item_id: string;
+    decision_code: string;
+  };
+};
+
+const SUBMIT_RECON_ALLOWED_KEYS = new Set(["period_id", "rows", "idempotency_key"]);
+const SUBMIT_RECON_ROW_ALLOWED_KEYS = new Set([
+  "project_id",
+  "worker_id",
+  "entry_id",
+  "reason_code",
+  "reason_text",
+  "note",
+]);
+const REASON_CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,47}$/;
+
+export function parseSubmitWorkdayReconBody(
+  body: unknown,
+): ApprovalParsed<SubmitWorkdayReconBody> {
+  if (!isRecord(body)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  if (Object.keys(body).some((k) => !SUBMIT_RECON_ALLOWED_KEYS.has(k))) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+
+  const period_id = isApprovalUuid(body.period_id) ? body.period_id.toLowerCase() : null;
+  const idempotency_key =
+    body.idempotency_key === undefined || body.idempotency_key === null
+      ? null
+      : isApprovalUuid(body.idempotency_key)
+        ? body.idempotency_key.toLowerCase()
+        : undefined;
+  if (!period_id || idempotency_key === undefined || !Array.isArray(body.rows)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  if (body.rows.length === 0 || body.rows.length > 200) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+
+  const rows: SubmitWorkdayReconRowInput[] = [];
+  for (const rawRow of body.rows) {
+    if (!isRecord(rawRow)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    if (Object.keys(rawRow).some((k) => !SUBMIT_RECON_ROW_ALLOWED_KEYS.has(k))) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    const project_id =
+      typeof rawRow.project_id === "string" && APPROVAL_PROJECT_ID_PATTERN.test(rawRow.project_id.trim())
+        ? rawRow.project_id.trim()
+        : null;
+    const worker_id = isApprovalUuid(rawRow.worker_id) ? rawRow.worker_id.toLowerCase() : null;
+    const entry_id =
+      rawRow.entry_id === undefined || rawRow.entry_id === null || rawRow.entry_id === ""
+        ? null
+        : isApprovalUuid(rawRow.entry_id)
+          ? rawRow.entry_id.toLowerCase()
+          : undefined;
+    const reason_code_raw = normalizeSingleLineText(rawRow.reason_code, 48);
+    const reason_code = reason_code_raw ? reason_code_raw.toUpperCase() : "WORKDAY_MISMATCH";
+    const reason_text = normalizeMultilineText(rawRow.reason_text, 1000);
+    const note = normalizeMultilineText(rawRow.note, APPROVAL_NOTE_MAX_LENGTH);
+
+    if (
+      !project_id ||
+      !worker_id ||
+      entry_id === undefined ||
+      !REASON_CODE_PATTERN.test(reason_code) ||
+      !reason_text ||
+      reason_text.length < 2 ||
+      note === undefined
+    ) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+
+    rows.push({
+      project_id,
+      worker_id,
+      entry_id,
+      reason_code,
+      reason_text,
+      note,
+    });
+  }
+
+  return { ok: true, value: { period_id, rows, idempotency_key } };
+}
+
+const REVIEW_RECON_ITEM_ALLOWED_KEYS = new Set([
+  "decision_code",
+  "compensation_amount_vnd",
+  "decision_note",
+]);
+
+export function parseReviewWorkdayReconItemBody(
+  body: unknown,
+): ApprovalParsed<ReviewWorkdayReconItemBody> {
+  if (!isRecord(body)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  if (Object.keys(body).some((k) => !REVIEW_RECON_ITEM_ALLOWED_KEYS.has(k))) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  const decision_code = isOneOf(body.decision_code, APPROVAL_RECON_REVIEW_DECISIONS)
+    ? body.decision_code
+    : null;
+  const compensation_amount_vnd =
+    body.compensation_amount_vnd === undefined || body.compensation_amount_vnd === null
+      ? 0
+      : parseNonNegAmountVnd(body.compensation_amount_vnd);
+  const decision_note = normalizeMultilineText(body.decision_note, APPROVAL_NOTE_MAX_LENGTH);
+
+  if (!decision_code || compensation_amount_vnd === null || decision_note === undefined) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  if (decision_code === "COMPENSATE" && compensation_amount_vnd <= 0) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  if ((decision_code === "REJECT" || decision_code === "NEED_INFO") && !decision_note) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+
+  return {
+    ok: true,
+    value: {
+      decision_code,
+      compensation_amount_vnd: decision_code === "COMPENSATE" ? compensation_amount_vnd : 0,
+      decision_note,
+    },
+  };
+}
+
+export function parseWorkerPortalDisputesQuery(
+  url: URL,
+): ApprovalParsed<{ period_id: string | null }> {
+  const seen = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    if (key !== "period_id" || seen.has(key)) {
+      return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+    }
+    seen.add(key);
+  }
+  const rawPeriod = url.searchParams.get("period_id");
+  if (rawPeriod === null || rawPeriod.trim() === "") {
+    return { ok: true, value: { period_id: null } };
+  }
+  if (!isApprovalUuid(rawPeriod.trim())) {
+    return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+  }
+  return { ok: true, value: { period_id: rawPeriod.trim().toLowerCase() } };
+}
+
+const WORKER_CREATE_DISPUTE_ALLOWED_KEYS = new Set([
+  "entry_id",
+  "period_id",
+  "reason_code",
+  "reason_text",
+  "expected_workdays",
+  "note",
+  "idempotency_key",
+]);
+
+export function parseWorkerPortalCreateDisputeBody(
+  body: unknown,
+): ApprovalParsed<WorkerPortalCreateDisputeBody> {
+  if (!isRecord(body)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  if (Object.keys(body).some((k) => !WORKER_CREATE_DISPUTE_ALLOWED_KEYS.has(k))) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  const entry_id = isApprovalUuid(body.entry_id) ? body.entry_id.toLowerCase() : null;
+  const period_id = isApprovalUuid(body.period_id) ? body.period_id.toLowerCase() : null;
+  const reasonCodeRaw = normalizeSingleLineText(body.reason_code, 48);
+  const reason_code = reasonCodeRaw ? reasonCodeRaw.toUpperCase() : "WORKDAY_DISPUTE";
+  const reason_text = normalizeMultilineText(body.reason_text, 1000);
+  const note = normalizeMultilineText(body.note, APPROVAL_NOTE_MAX_LENGTH);
+  const idempotency_key =
+    body.idempotency_key === undefined || body.idempotency_key === null
+      ? null
+      : isApprovalUuid(body.idempotency_key)
+        ? body.idempotency_key.toLowerCase()
+        : undefined;
+
+  let expected_workdays: number | null = null;
+  if (body.expected_workdays !== undefined && body.expected_workdays !== null) {
+    if (
+      typeof body.expected_workdays !== "number" ||
+      !Number.isFinite(body.expected_workdays) ||
+      body.expected_workdays < 0 ||
+      body.expected_workdays > 60
+    ) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    expected_workdays = body.expected_workdays;
+  }
+
+  if (
+    !entry_id ||
+    !period_id ||
+    !REASON_CODE_PATTERN.test(reason_code) ||
+    !reason_text ||
+    reason_text.length < 2 ||
+    note === undefined ||
+    idempotency_key === undefined
+  ) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+
+  return {
+    ok: true,
+    value: {
+      entry_id,
+      period_id,
+      reason_code,
+      reason_text,
+      expected_workdays,
+      note,
+      idempotency_key,
+    },
+  };
+}
+
+export function projectWorkdayReconBatchSubmitResult(
+  value: unknown,
+): WorkdayReconBatchSubmitResult | null {
+  if (!isRecord(value)) return null;
+  const batch_submission_id = isApprovalUuid(value.batch_submission_id)
+    ? value.batch_submission_id
+    : null;
+  const period_id = isApprovalUuid(value.period_id) ? value.period_id : null;
+  if (!batch_submission_id || !period_id || !Array.isArray(value.requests)) return null;
+
+  const requests: WorkdayReconBatchRequestSummary[] = [];
+  for (const rawReq of value.requests) {
+    if (!isRecord(rawReq)) return null;
+    const request_id = isApprovalUuid(rawReq.request_id) ? rawReq.request_id : null;
+    const request_code = str(rawReq.request_code);
+    const project_id = str(rawReq.project_id);
+    const project_name = nullableStr(rawReq.project_name);
+    const status = str(rawReq.status);
+    const item_count = nonNegInt(rawReq.item_count);
+    const compensation_amount_vnd = decimalStringOrZero(rawReq.compensation_amount_vnd);
+    const rawIds = rawReq.new_task_assignee_ids ?? [];
+    if (
+      !request_id ||
+      !request_code ||
+      !project_id ||
+      project_name === undefined ||
+      !status ||
+      item_count === null ||
+      compensation_amount_vnd === null ||
+      !Array.isArray(rawIds) ||
+      !Array.isArray(rawReq.items)
+    ) {
+      return null;
+    }
+    const new_task_assignee_ids: string[] = [];
+    for (const id of rawIds) {
+      if (!isApprovalUuid(id)) return null;
+      new_task_assignee_ids.push(id);
+    }
+    const items: WorkdayReconBatchSubmittedItem[] = [];
+    for (const rawIt of rawReq.items) {
+      if (!isRecord(rawIt)) return null;
+      const item_id = isApprovalUuid(rawIt.item_id) ? rawIt.item_id : null;
+      const pid = str(rawIt.project_id);
+      const worker_id = isApprovalUuid(rawIt.worker_id) ? rawIt.worker_id : null;
+      const reason_code = str(rawIt.reason_code);
+      const reason_text = str(rawIt.reason_text);
+      if (!item_id || !pid || !worker_id || !reason_code || !reason_text) return null;
+      items.push({ item_id, project_id: pid, worker_id, reason_code, reason_text });
+    }
+    requests.push({
+      request_id,
+      request_code,
+      project_id,
+      project_name,
+      status,
+      item_count,
+      compensation_amount_vnd,
+      new_task_assignee_ids,
+      items,
+    });
+  }
+
+  return { batch_submission_id, period_id, requests };
+}
+
+function projectReconPeriodSummary(value: unknown): WorkdayReconPeriodSummary | null {
+  if (!isRecord(value)) return null;
+  const period_id = isApprovalUuid(value.period_id) ? value.period_id : null;
+  const period_code = str(value.period_code);
+  const label = str(value.label);
+  const default_start_date = str(value.default_start_date);
+  const default_end_date = str(value.default_end_date);
+  const status = str(value.status);
+  if (!period_id || !period_code || !label || !default_start_date || !default_end_date || !status) {
+    return null;
+  }
+  return { period_id, period_code, label, default_start_date, default_end_date, status };
+}
+
+function projectReconPartnerRow(value: unknown): WorkdayReconPartnerRow | null {
+  if (!isRecord(value)) return null;
+  const row_id = isApprovalUuid(value.row_id) ? value.row_id : null;
+  const batch_id = isApprovalUuid(value.batch_id) ? value.batch_id : null;
+  const sheet_name = str(value.sheet_name) ?? "";
+  const row_index = nonNegInt(value.row_index);
+  const company_raw = typeof value.company_raw === "string" ? value.company_raw : "";
+  const worker_name_raw = str(value.worker_name_raw);
+  const join_date = nullableStr(value.join_date);
+  const leave_date = nullableStr(value.leave_date);
+  const prev_month_workdays = nullableDecimalString(value.prev_month_workdays);
+  const hc_workdays = nullableDecimalString(value.hc_workdays);
+  const cn_workdays = nullableDecimalString(value.cn_workdays);
+  const holiday_workdays = nullableDecimalString(value.holiday_workdays);
+  const total_workdays = nullableDecimalString(value.total_workdays);
+  const total_hours = nullableDecimalString(value.total_hours);
+  const recruiter_raw = typeof value.recruiter_raw === "string" ? value.recruiter_raw : "";
+  const match_tier = str(value.match_tier);
+  const match_score = nullableDecimalString(value.match_score);
+  const has_extracted_cccd = boolOr(value.has_extracted_cccd, false);
+  const parse_issues = Array.isArray(value.parse_issues) ? value.parse_issues : [];
+  const is_stale = boolOr(value.is_stale, false);
+
+  if (
+    !row_id ||
+    !batch_id ||
+    row_index === null ||
+    !worker_name_raw ||
+    join_date === undefined ||
+    leave_date === undefined ||
+    prev_month_workdays === undefined ||
+    hc_workdays === undefined ||
+    cn_workdays === undefined ||
+    holiday_workdays === undefined ||
+    total_workdays === undefined ||
+    total_hours === undefined ||
+    !match_tier ||
+    match_score === undefined ||
+    has_extracted_cccd === null ||
+    is_stale === null
+  ) {
+    return null;
+  }
+
+  return {
+    row_id,
+    batch_id,
+    sheet_name,
+    row_index,
+    company_raw,
+    worker_name_raw,
+    join_date,
+    leave_date,
+    prev_month_workdays,
+    hc_workdays,
+    cn_workdays,
+    holiday_workdays,
+    total_workdays,
+    total_hours,
+    recruiter_raw,
+    match_tier,
+    match_score,
+    has_extracted_cccd,
+    parse_issues,
+    is_stale,
+  };
+}
+
+export function projectWorkdayReconItemsResult(value: unknown): WorkdayReconItemsResult | null {
+  if (!isRecord(value)) return null;
+  const request = projectApprovalRequestRecord(value.request);
+  if (!request) return null;
+
+  const period =
+    value.period === undefined || value.period === null
+      ? null
+      : projectReconPeriodSummary(value.period);
+  if (value.period !== undefined && value.period !== null && !period) return null;
+
+  let batch_status: WorkdayReconBatchStatusSummary | null = null;
+  if (value.batch_status !== undefined && value.batch_status !== null) {
+    if (!isRecord(value.batch_status)) return null;
+    const batch_id = isApprovalUuid(value.batch_status.batch_id) ? value.batch_status.batch_id : null;
+    const revision = nonNegInt(value.batch_status.revision);
+    const status = str(value.batch_status.status);
+    const is_stale = boolOr(value.batch_status.is_stale, false);
+    const published_at = nullableStr(value.batch_status.published_at);
+    if (!batch_id || revision === null || !status || is_stale === null || published_at === undefined) {
+      return null;
+    }
+    batch_status = { batch_id, revision, status, is_stale, published_at };
+  }
+
+  if (!Array.isArray(value.items)) return null;
+  const items: WorkdayReconItemRecord[] = [];
+  for (const rawIt of value.items) {
+    if (!isRecord(rawIt)) return null;
+    const item_id = isApprovalUuid(rawIt.item_id) ? rawIt.item_id : null;
+    const request_id = isApprovalUuid(rawIt.request_id) ? rawIt.request_id : null;
+    const period_id = isApprovalUuid(rawIt.period_id) ? rawIt.period_id : null;
+    const project_id = str(rawIt.project_id);
+    const project_name = nullableStr(rawIt.project_name);
+    const worker_id = isApprovalUuid(rawIt.worker_id) ? rawIt.worker_id : null;
+    const worker_code = nullableStr(rawIt.worker_code);
+    const worker_name = str(rawIt.worker_name);
+    const masked_cccd = nullableStr(rawIt.masked_cccd);
+    const entry_id =
+      rawIt.entry_id === undefined || rawIt.entry_id === null
+        ? null
+        : isApprovalUuid(rawIt.entry_id)
+          ? rawIt.entry_id
+          : undefined;
+    const payroll_row_id =
+      rawIt.payroll_row_id === undefined || rawIt.payroll_row_id === null
+        ? null
+        : isApprovalUuid(rawIt.payroll_row_id)
+          ? rawIt.payroll_row_id
+          : undefined;
+    const policy_id =
+      rawIt.policy_id === undefined || rawIt.policy_id === null
+        ? null
+        : isApprovalUuid(rawIt.policy_id)
+          ? rawIt.policy_id
+          : undefined;
+    const policy_version = nullableNonNegInt(rawIt.policy_version);
+    const reason_code = str(rawIt.reason_code);
+    const reason_text = str(rawIt.reason_text);
+    const note = nullableStr(rawIt.note);
+    const engine_result_json = isRecord(rawIt.engine_result_json) ? rawIt.engine_result_json : {};
+    const policy_snapshot_json = isRecord(rawIt.policy_snapshot_json) ? rawIt.policy_snapshot_json : {};
+    const decision_code = str(rawIt.decision_code);
+    const compensation_amount_vnd = decimalStringOrZero(rawIt.compensation_amount_vnd);
+    const decision_note = nullableStr(rawIt.decision_note);
+    const decided_by_app_user_id =
+      rawIt.decided_by_app_user_id === undefined || rawIt.decided_by_app_user_id === null
+        ? null
+        : isApprovalUuid(rawIt.decided_by_app_user_id)
+          ? rawIt.decided_by_app_user_id
+          : undefined;
+    const decided_by_name = nullableStr(rawIt.decided_by_name);
+    const decided_at = nullableStr(rawIt.decided_at);
+    const is_stale = boolOr(rawIt.is_stale, false);
+    const created_at = str(rawIt.created_at);
+    const updated_at = str(rawIt.updated_at);
+
+    if (
+      !item_id ||
+      !request_id ||
+      !period_id ||
+      !project_id ||
+      project_name === undefined ||
+      !worker_id ||
+      worker_code === undefined ||
+      !worker_name ||
+      masked_cccd === undefined ||
+      entry_id === undefined ||
+      payroll_row_id === undefined ||
+      policy_id === undefined ||
+      policy_version === undefined ||
+      !reason_code ||
+      !reason_text ||
+      note === undefined ||
+      !decision_code ||
+      compensation_amount_vnd === null ||
+      decision_note === undefined ||
+      decided_by_app_user_id === undefined ||
+      decided_by_name === undefined ||
+      decided_at === undefined ||
+      is_stale === null ||
+      !created_at ||
+      !updated_at
+    ) {
+      return null;
+    }
+
+    items.push({
+      item_id,
+      request_id,
+      period_id,
+      project_id,
+      project_name,
+      worker_id,
+      worker_code,
+      worker_name,
+      masked_cccd,
+      entry_id,
+      payroll_row_id,
+      policy_id,
+      policy_version,
+      reason_code,
+      reason_text,
+      note,
+      engine_result_json,
+      policy_snapshot_json,
+      decision_code,
+      compensation_amount_vnd,
+      decision_note,
+      decided_by_app_user_id,
+      decided_by_name,
+      decided_at,
+      is_stale,
+      created_at,
+      updated_at,
+    });
+  }
+
+  const partner_rows_by_worker: Record<string, WorkdayReconPartnerRow[]> = {};
+  if (isRecord(value.partner_rows_by_worker)) {
+    for (const [wid, rawList] of Object.entries(value.partner_rows_by_worker)) {
+      if (!Array.isArray(rawList)) return null;
+      const rows: WorkdayReconPartnerRow[] = [];
+      for (const rawRow of rawList) {
+        const projected = projectReconPartnerRow(rawRow);
+        if (!projected) return null;
+        rows.push(projected);
+      }
+      partner_rows_by_worker[wid] = rows;
+    }
+  }
+
+  const policy_by_item: Record<string, Record<string, unknown>> = {};
+  if (isRecord(value.policy_by_item)) {
+    for (const [iid, rawPol] of Object.entries(value.policy_by_item)) {
+      if (isRecord(rawPol)) policy_by_item[iid] = rawPol;
+    }
+  }
+
+  const bi_context_by_worker: Record<string, WorkdayReconBiContext> = {};
+  if (isRecord(value.bi_context_by_worker)) {
+    for (const [wid, rawCtx] of Object.entries(value.bi_context_by_worker)) {
+      if (!isRecord(rawCtx)) return null;
+      const worker_id = isApprovalUuid(rawCtx.worker_id) ? rawCtx.worker_id : null;
+      const worker_code = nullableStr(rawCtx.worker_code);
+      const full_name = str(rawCtx.full_name) ?? "";
+      if (!worker_id || worker_code === undefined || !Array.isArray(rawCtx.episodes) || !Array.isArray(rawCtx.attendance_dates)) {
+        return null;
+      }
+      const episodes: WorkdayReconBiEpisode[] = [];
+      for (const rawEp of rawCtx.episodes) {
+        if (!isRecord(rawEp)) return null;
+        const entry_id = isApprovalUuid(rawEp.entry_id) ? rawEp.entry_id : null;
+        const project_id = str(rawEp.project_id);
+        const assignment_kind = str(rawEp.assignment_kind) ?? "PRIMARY";
+        const join_date = nullableStr(rawEp.join_date);
+        const leave_date = nullableStr(rawEp.leave_date);
+        const status = str(rawEp.status) ?? "ON";
+        if (!entry_id || !project_id || join_date === undefined || leave_date === undefined) return null;
+        episodes.push({ entry_id, project_id, assignment_kind, join_date, leave_date, status });
+      }
+      const attendance_dates = rawCtx.attendance_dates.filter((d): d is string => typeof d === "string");
+      bi_context_by_worker[wid] = {
+        worker_id,
+        worker_code,
+        full_name,
+        episodes,
+        attendance_dates,
+      };
+    }
+  }
+
+  const can_review_items = boolOr(value.can_review_items, false);
+  const can_export_partner = boolOr(value.can_export_partner, false);
+  if (can_review_items === null || can_export_partner === null) return null;
+
+  return {
+    request,
+    period,
+    batch_status,
+    items,
+    partner_rows_by_worker,
+    policy_by_item,
+    bi_context_by_worker,
+    can_review_items,
+    can_export_partner,
+  };
+}
+
+export function projectWorkdayReconReviewResult(value: unknown): WorkdayReconReviewResult | null {
+  if (!isRecord(value) || !isRecord(value.item)) return null;
+  const it = value.item;
+  const item_id = isApprovalUuid(it.item_id) ? it.item_id : null;
+  const request_id = isApprovalUuid(it.request_id) ? it.request_id : null;
+  const decision_code = str(it.decision_code);
+  const compensation_amount_vnd = decimalStringOrZero(it.compensation_amount_vnd);
+  const decision_note = nullableStr(it.decision_note);
+  const decided_by_app_user_id =
+    it.decided_by_app_user_id === undefined || it.decided_by_app_user_id === null
+      ? null
+      : isApprovalUuid(it.decided_by_app_user_id)
+        ? it.decided_by_app_user_id
+        : undefined;
+  const decided_at = nullableStr(it.decided_at);
+  const updated_at = str(it.updated_at);
+  const request_compensation_amount_vnd = decimalStringOrZero(value.request_compensation_amount_vnd);
+
+  if (
+    !item_id ||
+    !request_id ||
+    !decision_code ||
+    compensation_amount_vnd === null ||
+    decision_note === undefined ||
+    decided_by_app_user_id === undefined ||
+    decided_at === undefined ||
+    !updated_at ||
+    request_compensation_amount_vnd === null
+  ) {
+    return null;
+  }
+
+  return {
+    item: {
+      item_id,
+      request_id,
+      decision_code,
+      compensation_amount_vnd,
+      decision_note,
+      decided_by_app_user_id,
+      decided_at,
+      updated_at,
+    },
+    request_compensation_amount_vnd,
+  };
+}
+
+export function projectWorkdayPartnerExportPayload(
+  value: unknown,
+): WorkdayPartnerExportPayload | null {
+  if (!isRecord(value)) return null;
+  const request = projectApprovalRequestRecord(value.request);
+  const period_code = typeof value.period_code === "string" ? value.period_code : "";
+  if (!request || !Array.isArray(value.rows)) return null;
+
+  const rows: WorkdayPartnerExportRow[] = [];
+  for (const rawRow of value.rows) {
+    if (!isRecord(rawRow)) return null;
+    const worker_code = typeof rawRow.worker_code === "string" ? rawRow.worker_code : "";
+    const worker_name = str(rawRow.worker_name);
+    const project_name = str(rawRow.project_name) ?? "";
+    const request_code = str(rawRow.request_code) ?? request.request_code;
+    const row_period_code = typeof rawRow.period_code === "string" ? rawRow.period_code : period_code;
+    const bi_join_date = nullableStr(rawRow.bi_join_date);
+    const bi_leave_date = nullableStr(rawRow.bi_leave_date);
+    const payroll_workdays = decimalStringOrZero(rawRow.payroll_workdays);
+    const bi_workdays = decimalStringOrZero(rawRow.bi_workdays);
+    const discrepancy_workdays = decimalStringOrZero(rawRow.discrepancy_workdays);
+    const scenario_codes = Array.isArray(rawRow.scenario_codes)
+      ? rawRow.scenario_codes.filter((c): c is string => typeof c === "string")
+      : [];
+    const decision_code = str(rawRow.decision_code) ?? "PENDING";
+    const decision_label = str(rawRow.decision_label) ?? decision_code;
+    const note = nullableStr(rawRow.note);
+
+    if (
+      !worker_name ||
+      bi_join_date === undefined ||
+      bi_leave_date === undefined ||
+      payroll_workdays === null ||
+      bi_workdays === null ||
+      discrepancy_workdays === null ||
+      note === undefined
+    ) {
+      return null;
+    }
+
+    rows.push({
+      period_code: row_period_code,
+      request_code,
+      project_name,
+      worker_code,
+      worker_name,
+      bi_join_date,
+      bi_leave_date,
+      payroll_workdays,
+      bi_workdays,
+      discrepancy_workdays,
+      scenario_codes,
+      decision_code,
+      decision_label,
+      note,
+    });
+  }
+
+  return { request, period_code, rows };
+}
+
+function projectWorkerVerifiedPayrollRow(value: unknown): WorkerPortalVerifiedPayrollRow | null {
+  if (!isRecord(value)) return null;
+  const row_id = isApprovalUuid(value.row_id) ? value.row_id : null;
+  const period_id =
+    value.period_id === undefined || value.period_id === null
+      ? undefined
+      : isApprovalUuid(value.period_id)
+        ? value.period_id
+        : null;
+  const period_code =
+    value.period_code === undefined || value.period_code === null
+      ? undefined
+      : typeof value.period_code === "string"
+        ? value.period_code
+        : null;
+  const total_workdays = nullableDecimalString(value.total_workdays);
+  const hc_workdays = nullableDecimalString(value.hc_workdays);
+  const cn_workdays = nullableDecimalString(value.cn_workdays);
+  const holiday_workdays = nullableDecimalString(value.holiday_workdays);
+  const prev_month_workdays = nullableDecimalString(value.prev_month_workdays);
+  const total_hours = nullableDecimalString(value.total_hours);
+  const match_tier = str(value.match_tier);
+
+  if (
+    !row_id ||
+    period_id === null ||
+    period_code === null ||
+    total_workdays === undefined ||
+    hc_workdays === undefined ||
+    cn_workdays === undefined ||
+    holiday_workdays === undefined ||
+    prev_month_workdays === undefined ||
+    total_hours === undefined ||
+    !match_tier
+  ) {
+    return null;
+  }
+
+  // Strict privacy guard: NEVER expose unverified partner payroll rows on Worker Portal.
+  if (match_tier !== "CONFIRMED_MANUAL" && match_tier !== "AUTO_DETERMINISTIC") {
+    return null;
+  }
+
+  return {
+    row_id,
+    ...(period_id !== undefined ? { period_id } : {}),
+    ...(period_code !== undefined ? { period_code } : {}),
+    total_workdays,
+    hc_workdays,
+    cn_workdays,
+    holiday_workdays,
+    prev_month_workdays,
+    total_hours,
+    match_tier,
+  };
+}
+
+function projectWorkerDisputeSummary(value: unknown): WorkerPortalDisputeSummary | null {
+  if (!isRecord(value)) return null;
+  const request_id = isApprovalUuid(value.request_id) ? value.request_id : null;
+  const request_code = str(value.request_code);
+  const period_id =
+    value.period_id === undefined || value.period_id === null
+      ? null
+      : isApprovalUuid(value.period_id)
+        ? value.period_id
+        : undefined;
+  const period_code = nullableStr(value.period_code);
+  const project_id = nullableStr(value.project_id);
+  const project_name = nullableStr(value.project_name);
+  const status = str(value.status);
+  const title = str(value.title);
+  const current_node_key = nullableStr(value.current_node_key);
+  const current_node_title = nullableStr(value.current_node_title);
+  const compensation_amount_vnd = decimalStringOrZero(value.compensation_amount_vnd);
+  const disbursed_amount_vnd = nullableDecimalString(value.disbursed_amount_vnd);
+  const reason_code = nullableStr(value.reason_code);
+  const reason_text = nullableStr(value.reason_text);
+  const decision_code = nullableStr(value.decision_code);
+  const decision_note = nullableStr(value.decision_note);
+  const created_at = str(value.created_at);
+  const updated_at = str(value.updated_at);
+
+  if (
+    !request_id ||
+    !request_code ||
+    period_id === undefined ||
+    period_code === undefined ||
+    project_id === undefined ||
+    project_name === undefined ||
+    !status ||
+    !title ||
+    current_node_key === undefined ||
+    current_node_title === undefined ||
+    compensation_amount_vnd === null ||
+    disbursed_amount_vnd === undefined ||
+    reason_code === undefined ||
+    reason_text === undefined ||
+    decision_code === undefined ||
+    decision_note === undefined ||
+    !created_at ||
+    !updated_at
+  ) {
+    return null;
+  }
+
+  return {
+    request_id,
+    request_code,
+    period_id,
+    period_code,
+    project_id,
+    project_name,
+    status,
+    title,
+    current_node_key,
+    current_node_title,
+    compensation_amount_vnd,
+    disbursed_amount_vnd,
+    ...(reason_code !== null ? { reason_code } : {}),
+    ...(reason_text !== null ? { reason_text } : {}),
+    ...(decision_code !== null ? { decision_code } : {}),
+    ...(decision_note !== null ? { decision_note } : {}),
+    created_at,
+    updated_at,
+  };
+}
+
+export function projectWorkerPortalDisputesListResult(
+  value: unknown,
+): WorkerPortalDisputesListResult | null {
+  if (!isRecord(value) || !isRecord(value.worker)) return null;
+  const worker_account_id = isApprovalUuid(value.worker.worker_account_id)
+    ? value.worker.worker_account_id
+    : null;
+  const worker_id =
+    value.worker.worker_id === undefined || value.worker.worker_id === null
+      ? null
+      : isApprovalUuid(value.worker.worker_id)
+        ? value.worker.worker_id
+        : undefined;
+  const worker_code = nullableStr(value.worker.worker_code);
+  const display_name = str(value.worker.display_name);
+  if (
+    !worker_account_id ||
+    worker_id === undefined ||
+    worker_code === undefined ||
+    !display_name ||
+    !Array.isArray(value.periods) ||
+    !Array.isArray(value.episodes) ||
+    !Array.isArray(value.disputes)
+  ) {
+    return null;
+  }
+
+  const periods: WorkdayReconPeriodSummary[] = [];
+  for (const rawP of value.periods) {
+    const p = projectReconPeriodSummary(rawP);
+    if (!p) return null;
+    periods.push(p);
+  }
+
+  const episodes: WorkerPortalEpisodeSummary[] = [];
+  for (const rawEp of value.episodes) {
+    if (!isRecord(rawEp)) return null;
+    const entry_id = isApprovalUuid(rawEp.entry_id) ? rawEp.entry_id : null;
+    const employee_code = nullableStr(rawEp.employee_code);
+    const project_id = str(rawEp.project_id);
+    const project_name = nullableStr(rawEp.project_name);
+    const assignment_kind = str(rawEp.assignment_kind) ?? "PRIMARY";
+    const first_work_date = nullableStr(rawEp.first_work_date);
+    if (
+      !entry_id ||
+      employee_code === undefined ||
+      !project_id ||
+      project_name === undefined ||
+      first_work_date === undefined ||
+      !Array.isArray(rawEp.verified_payroll_rows)
+    ) {
+      return null;
+    }
+    const verified_payroll_rows: WorkerPortalVerifiedPayrollRow[] = [];
+    for (const rawPr of rawEp.verified_payroll_rows) {
+      const pr = projectWorkerVerifiedPayrollRow(rawPr);
+      if (pr) verified_payroll_rows.push(pr);
+    }
+    episodes.push({
+      entry_id,
+      employee_code,
+      project_id,
+      project_name,
+      assignment_kind,
+      first_work_date,
+      verified_payroll_rows,
+    });
+  }
+
+  const disputes: WorkerPortalDisputeSummary[] = [];
+  for (const rawD of value.disputes) {
+    const d = projectWorkerDisputeSummary(rawD);
+    if (!d) return null;
+    disputes.push(d);
+  }
+
+  return {
+    worker: { worker_account_id, worker_id, worker_code, display_name },
+    periods,
+    episodes,
+    disputes,
+  };
+}
+
+export function projectWorkerPortalDisputeDetailResult(
+  value: unknown,
+): WorkerPortalDisputeDetailResult | null {
+  if (!isRecord(value)) return null;
+  const dispute = projectWorkerDisputeSummary(value.dispute);
+  if (
+    !dispute ||
+    !Array.isArray(value.items) ||
+    !Array.isArray(value.timeline) ||
+    !Array.isArray(value.verified_payroll_rows)
+  ) {
+    return null;
+  }
+
+  const items: WorkerPortalDisputeDetailResult["items"] = [];
+  for (const rawIt of value.items) {
+    if (!isRecord(rawIt)) return null;
+    const item_id = isApprovalUuid(rawIt.item_id) ? rawIt.item_id : null;
+    const entry_id =
+      rawIt.entry_id === undefined || rawIt.entry_id === null
+        ? null
+        : isApprovalUuid(rawIt.entry_id)
+          ? rawIt.entry_id
+          : undefined;
+    const reason_code = str(rawIt.reason_code);
+    const reason_text = str(rawIt.reason_text);
+    const note = nullableStr(rawIt.note);
+    const decision_code = str(rawIt.decision_code);
+    const compensation_amount_vnd = decimalStringOrZero(rawIt.compensation_amount_vnd);
+    const decision_note = nullableStr(rawIt.decision_note);
+    const decided_at = nullableStr(rawIt.decided_at);
+    const is_stale = boolOr(rawIt.is_stale, false);
+    const created_at = str(rawIt.created_at);
+    if (
+      !item_id ||
+      entry_id === undefined ||
+      !reason_code ||
+      !reason_text ||
+      note === undefined ||
+      !decision_code ||
+      compensation_amount_vnd === null ||
+      decision_note === undefined ||
+      decided_at === undefined ||
+      is_stale === null ||
+      !created_at
+    ) {
+      return null;
+    }
+    items.push({
+      item_id,
+      entry_id,
+      reason_code,
+      reason_text,
+      note,
+      decision_code,
+      compensation_amount_vnd,
+      decision_note,
+      decided_at,
+      is_stale,
+      created_at,
+    });
+  }
+
+  const timeline: WorkerPortalDisputeDetailResult["timeline"] = [];
+  for (const rawEv of value.timeline) {
+    if (!isRecord(rawEv)) return null;
+    const event_id = isApprovalUuid(rawEv.event_id) ? rawEv.event_id : null;
+    const event_type = str(rawEv.event_type);
+    const node_key = nullableStr(rawEv.node_key);
+    const comment_text = nullableStr(rawEv.comment_text);
+    const created_at = str(rawEv.created_at);
+    if (!event_id || !event_type || node_key === undefined || comment_text === undefined || !created_at) {
+      return null;
+    }
+    timeline.push({ event_id, event_type, node_key, comment_text, created_at });
+  }
+
+  const verified_payroll_rows: WorkerPortalVerifiedPayrollRow[] = [];
+  for (const rawPr of value.verified_payroll_rows) {
+    const pr = projectWorkerVerifiedPayrollRow(rawPr);
+    if (pr) verified_payroll_rows.push(pr);
+  }
+
+  const attachments: ApprovalAttachmentRecord[] = [];
+  if (Array.isArray(value.attachments)) {
+    for (const rawAtt of value.attachments) {
+      const att = projectApprovalAttachmentRecord(rawAtt);
+      if (!att) return null;
+      attachments.push(att);
+    }
+  }
+
+  return { dispute, items, timeline, verified_payroll_rows, attachments };
+}
+
+export function projectWorkerPortalDisputeCreateResult(
+  value: unknown,
+): WorkerPortalDisputeCreateResult | null {
+  if (!isRecord(value) || !isRecord(value.dispute) || !isRecord(value.item)) return null;
+  const d = value.dispute;
+  const request_id = isApprovalUuid(d.request_id) ? d.request_id : null;
+  const request_code = str(d.request_code);
+  const status = str(d.status);
+  const project_id = nullableStr(d.project_id);
+  const period_id =
+    d.period_id === undefined || d.period_id === null
+      ? null
+      : isApprovalUuid(d.period_id)
+        ? d.period_id
+        : undefined;
+  const rawIds = d.new_task_assignee_ids ?? [];
+  const created_at = str(d.created_at);
+  const item_id = isApprovalUuid(value.item.item_id) ? value.item.item_id : null;
+  const decision_code = str(value.item.decision_code);
+
+  if (
+    !request_id ||
+    !request_code ||
+    !status ||
+    project_id === undefined ||
+    period_id === undefined ||
+    !Array.isArray(rawIds) ||
+    !created_at ||
+    !item_id ||
+    !decision_code
+  ) {
+    return null;
+  }
+
+  const new_task_assignee_ids: string[] = [];
+  for (const id of rawIds) {
+    if (!isApprovalUuid(id)) return null;
+    new_task_assignee_ids.push(id);
+  }
+
+  return {
+    dispute: {
+      request_id,
+      request_code,
+      status,
+      project_id,
+      period_id,
+      new_task_assignee_ids,
+      created_at,
+    },
+    item: { item_id, decision_code },
+  };
+}
