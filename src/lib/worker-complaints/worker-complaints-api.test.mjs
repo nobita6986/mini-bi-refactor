@@ -8,16 +8,21 @@ import {
   handleBiGetComplaint,
   handleBiGetComplaintPhoto,
   handleBiGetComplaintsAccess,
+  handleBiGetComplaintsAnalytics,
   handleBiListComplaints,
   handleBiUpdateComplaint,
   handleWorkerAddComplaintMessage,
+  handleWorkerAppealComplaint,
   handleWorkerCreateComplaint,
   handleWorkerGetComplaint,
   handleWorkerGetComplaintPhoto,
   handleWorkerListComplaints,
 } from "./api.ts";
 import {
+  parseBiComplaintsAnalyticsQuery,
+  parseBiComplaintsListQuery,
   parseBiUpdateComplaintBody,
+  parseWorkerComplaintAppealBody,
   parseWorkerComplaintCreateFields,
 } from "./contract.ts";
 import {
@@ -664,5 +669,196 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     assert.deepEqual(Object.keys(biMsgJson).sort(), ["idempotent_replay", "message"]);
     assert.equal(biMsgJson.message.visibility, "INTERNAL_ONLY");
     assert.equal(biMsgJson.message.sender_app_user_id, STAFF_UID);
+  });
+
+  it("handles V2 Worker Appeal (201/200/409/403), BI Analytics (200/403/400), extended BI list filters & PATCH V2 governance fields", async () => {
+    // 1. Parsers
+    const badAppeal = parseWorkerComplaintAppealBody({ reason: "Ngan" }, "appeal-idem-0000001");
+    assert.equal(badAppeal.ok, false);
+    const okAppeal = parseWorkerComplaintAppealBody(
+      { reason: "Toi chua hai long voi ket qua xu ly cong ca dem." },
+      "appeal-idem-0000001",
+    );
+    assert.equal(okAppeal.ok, true);
+
+    const okListQ = parseBiComplaintsListQuery(
+      new URL(
+        "https://bi.hrpartner.vn/api/worker-complaints?assignee=unassigned&appealed_only=true&quality_verdict=VALID",
+      ),
+    );
+    assert.equal(okListQ.ok, true);
+    if (okListQ.ok) {
+      assert.equal(okListQ.value.assignee, "unassigned");
+      assert.equal(okListQ.value.appealed_only, true);
+      assert.equal(okListQ.value.quality_verdict, "VALID");
+    }
+
+    const badAnalyticsQ = parseBiComplaintsAnalyticsQuery(
+      new URL("https://bi.hrpartner.vn/api/worker-complaints/analytics?from_date=2026-12-20&to_date=2026-12-01"),
+    );
+    assert.equal(badAnalyticsQ.ok, false);
+
+    const okPatchV2 = parseBiUpdateComplaintBody(
+      {
+        expected_version: 2,
+        claim_self: true,
+        assigned_app_user_id: STAFF_UID,
+        quality_verdict: "VALID",
+        quality_verdict_note: "Da xac minh",
+        target_pm_app_user_id: null,
+      },
+      "patch-v2-idem-000001",
+    );
+    assert.equal(okPatchV2.ok, true);
+    if (okPatchV2.ok) {
+      assert.equal(okPatchV2.value.claim_self, true);
+      assert.equal(okPatchV2.value.has_assigned_app_user_id, true);
+      assert.equal(okPatchV2.value.assigned_app_user_id, STAFF_UID);
+      assert.equal(okPatchV2.value.quality_verdict, "VALID");
+      assert.equal(okPatchV2.value.has_target_pm_app_user_id, true);
+      assert.equal(okPatchV2.value.target_pm_app_user_id, null);
+    }
+
+    // 2. Appeal handler: 201 created, 200 replay, 409 not allowed
+    let appealCall = 0;
+    const appealRepo = {
+      appealWorkerComplaint: async () => {
+        appealCall += 1;
+        if (appealCall === 1) {
+          return {
+            ok: true,
+            data: {
+              idempotent_replay: false,
+              complaint: {
+                ...sampleComplaintDetail(),
+                routing_tier: "HR_BOD_ONLY",
+                is_confidential_to_pm: true,
+                status: "IN_PROGRESS",
+                appeal_count: 1,
+                can_appeal: false,
+                hotline_phone: "0366 060 116",
+                hotline_tel: "0366060116",
+                project_managers: [],
+              },
+            },
+          };
+        }
+        if (appealCall === 2) {
+          return {
+            ok: true,
+            data: {
+              idempotent_replay: true,
+              complaint: {
+                ...sampleComplaintDetail(),
+                routing_tier: "HR_BOD_ONLY",
+                is_confidential_to_pm: true,
+                status: "IN_PROGRESS",
+                appeal_count: 1,
+                can_appeal: false,
+              },
+            },
+          };
+        }
+        return { ok: false, code: "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED" };
+      },
+      getBiComplaintsAnalytics: async () => ({
+        ok: true,
+        data: {
+          range: { from_date: "2026-12-01", to_date: "2026-12-16" },
+          summary: {
+            total: 4,
+            open: 1,
+            in_progress: 1,
+            resolved: 2,
+            rejected: 0,
+            hr_bod_only: 2,
+            appealed: 1,
+            unassigned: 1,
+            verdict_valid: 2,
+            verdict_partially_valid: 0,
+            verdict_unfounded: 0,
+            verdict_spam_duplicate: 0,
+            verdict_unrated: 2,
+            valid_rate_pct: 100,
+            unfounded_or_spam_rate_pct: 0,
+            avg_resolution_hours: 4.5,
+          },
+          project_matrix: [],
+          pm_scorecard: [],
+          worker_quality: [],
+          assignable_staff: [],
+        },
+      }),
+    };
+
+    const mkAppealReq = () =>
+      new Request(`https://hrpartner.vn/api/worker/complaints/${COMPLAINT_ID}/appeal`, {
+        method: "POST",
+        headers: {
+          origin: "https://hrpartner.vn",
+          host: "hrpartner.vn",
+          "content-type": "application/json",
+          "idempotency-key": "appeal-api-test-0001",
+        },
+        body: JSON.stringify({
+          reason: "Toi chua dong y ket qua xu ly cong ca dem ngay 10/12.",
+        }),
+      });
+
+    const appeal201 = await handleWorkerAppealComplaint(mkAppealReq(), COMPLAINT_ID, "true", {
+      resolveSession: workerSession(),
+      repository: appealRepo,
+    });
+    assert.equal(appeal201.status, 201);
+    const appeal201Json = await appeal201.json();
+    assert.equal(appeal201Json.ok, true);
+    assert.equal(appeal201Json.data.idempotent_replay, false);
+    assert.equal(appeal201Json.data.complaint.routing_tier, "HR_BOD_ONLY");
+    assert.equal(appeal201Json.complaint.appeal_count, 1);
+
+    const appeal200 = await handleWorkerAppealComplaint(mkAppealReq(), COMPLAINT_ID, "true", {
+      resolveSession: workerSession(),
+      repository: appealRepo,
+    });
+    assert.equal(appeal200.status, 200);
+    assert.equal((await appeal200.json()).data.idempotent_replay, true);
+
+    const appeal409 = await handleWorkerAppealComplaint(mkAppealReq(), COMPLAINT_ID, "true", {
+      resolveSession: workerSession(),
+      repository: appealRepo,
+    });
+    assert.equal(appeal409.status, 409);
+    const appeal409Json = await appeal409.json();
+    assert.equal(appeal409Json.ok, false);
+    assert.equal(appeal409Json.code, "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED");
+
+    // 3. Analytics handler: 200 for HR/BoD, 403 for PM, 403 for worker account
+    const analytics200 = await handleBiGetComplaintsAnalytics(
+      new Request("https://bi.hrpartner.vn/api/worker-complaints/analytics?from_date=2026-12-01&to_date=2026-12-16"),
+      "true",
+      { resolveSession: staffSession(), repository: appealRepo },
+    );
+    assert.equal(analytics200.status, 200);
+    assert.equal((await analytics200.json()).summary.valid_rate_pct, 100);
+
+    const analytics403Pm = await handleBiGetComplaintsAnalytics(
+      new Request("https://bi.hrpartner.vn/api/worker-complaints/analytics"),
+      "true",
+      {
+        resolveSession: staffSession(),
+        repository: {
+          getBiComplaintsAnalytics: async () => ({ ok: false, code: "WORKER_COMPLAINT_FORBIDDEN" }),
+        },
+      },
+    );
+    assert.equal(analytics403Pm.status, 403);
+    assert.equal((await analytics403Pm.json()).code, "WORKER_COMPLAINT_FORBIDDEN");
+
+    const analytics403Worker = await handleBiGetComplaintsAnalytics(
+      new Request("https://bi.hrpartner.vn/api/worker-complaints/analytics"),
+      "true",
+      { resolveSession: workerSession(), repository: appealRepo },
+    );
+    assert.equal(analytics403Worker.status, 403);
   });
 });

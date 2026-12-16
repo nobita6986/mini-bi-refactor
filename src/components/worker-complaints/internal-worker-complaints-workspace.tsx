@@ -1,16 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
+  BarChart3,
   Camera,
   CheckCircle2,
   EyeOff,
+  ListFilter,
   Lock,
   MessageSquare,
+  Phone,
   RefreshCw,
   Search,
   Send,
   ShieldAlert,
+  UserCheck,
+  UserPlus,
   X,
 } from "lucide-react";
 
@@ -22,24 +28,32 @@ import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { formatWorkerDateVi } from "@/components/worker-portal/worker-portal-shell";
 import type {
+  WorkerComplaintAnalyticsPayload,
   WorkerComplaintBiAccess,
   WorkerComplaintBiDetail,
   WorkerComplaintBiListItem,
   WorkerComplaintBiListPayload,
   WorkerComplaintCategory,
   WorkerComplaintMessageVisibility,
+  WorkerComplaintQualityVerdict,
+  WorkerComplaintQualityVerdictFilter,
   WorkerComplaintRoutingTier,
   WorkerComplaintStatus,
 } from "@/lib/worker-complaints/contract";
 import {
   WORKER_COMPLAINT_CATEGORY_OPTIONS,
+  WORKER_COMPLAINT_QUALITY_VERDICT_OPTIONS,
   computeBiComplaintEscalateFingerprint,
   computeBiComplaintUpdateFingerprint,
+  formatPhoneTelHref,
   getComplaintCategoryLabel,
+  getComplaintQualityVerdictMeta,
   getComplaintRoutingTierMeta,
   getComplaintStatusMeta,
+  isComplaintClosedStatus,
   resolveMemoizedIdempotencyKey,
 } from "@/lib/worker-complaints/ui-model";
+import { InternalWorkerComplaintsAnalytics } from "./internal-worker-complaints-analytics";
 
 const PAGE_LIMIT = 20;
 
@@ -57,12 +71,19 @@ export function InternalWorkerComplaintsWorkspace({
   initialAccess,
   initialData = null,
   initialDetail = null,
+  initialAnalytics = null,
+  initialTab = "list",
 }: {
   initialAccess: WorkerComplaintBiAccess;
   initialData?: WorkerComplaintBiListPayload | null;
   initialDetail?: WorkerComplaintBiDetail | null;
+  initialAnalytics?: WorkerComplaintAnalyticsPayload | null;
+  initialTab?: "list" | "analytics";
 }) {
   const [access, setAccess] = useState<WorkerComplaintBiAccess>(initialAccess);
+  const [activeTab, setActiveTab] = useState<"list" | "analytics">(
+    initialTab === "analytics" && initialAccess.can_view_hr_bod_only ? "analytics" : "list",
+  );
   const [data, setData] = useState<WorkerComplaintBiListPayload | null>(initialData);
   const [loading, setLoading] = useState<boolean>(initialData === null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -74,6 +95,9 @@ export function InternalWorkerComplaintsWorkspace({
   const [projectDraft, setProjectDraft] = useState("");
   const [projectApplied, setProjectApplied] = useState("");
   const [routingFilter, setRoutingFilter] = useState<WorkerComplaintRoutingTier | "">("");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("");
+  const [appealedOnlyFilter, setAppealedOnlyFilter] = useState<boolean>(false);
+  const [qualityFilter, setQualityFilter] = useState<WorkerComplaintQualityVerdictFilter | "">("");
   const [searchDraft, setSearchDraft] = useState("");
   const [searchApplied, setSearchApplied] = useState("");
   const [offset, setOffset] = useState(0);
@@ -85,17 +109,30 @@ export function InternalWorkerComplaintsWorkspace({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<{ url: string; label: string } | null>(null);
 
-  // Update status/resolution state
+  // Update status/resolution + governance state
   const [editStatus, setEditStatus] = useState<WorkerComplaintStatus>(
     initialDetail?.status ?? "OPEN",
   );
   const [editSummary, setEditSummary] = useState<string>(
     initialDetail?.resolution_summary ?? "",
   );
+  const [editAssignee, setEditAssignee] = useState<string>(
+    initialDetail?.assigned_app_user_id ?? "",
+  );
+  const [editQualityVerdict, setEditQualityVerdict] = useState<WorkerComplaintQualityVerdict | "">(
+    initialDetail?.quality_verdict ?? "",
+  );
+  const [editQualityNote, setEditQualityNote] = useState<string>(
+    initialDetail?.quality_verdict_note ?? "",
+  );
+  const [editTargetPm, setEditTargetPm] = useState<string>(
+    initialDetail?.target_pm_app_user_id ?? "",
+  );
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [confirmEscalate, setConfirmEscalate] = useState(false);
   const updateIdemRef = useRef<{ readonly fingerprint: string; readonly key: string } | null>(null);
+  const claimIdemRef = useRef<{ readonly fingerprint: string; readonly key: string } | null>(null);
   const escalateIdemRef = useRef<{ readonly fingerprint: string; readonly key: string } | null>(null);
 
   // Messaging state
@@ -122,10 +159,26 @@ export function InternalWorkerComplaintsWorkspace({
   const categorySelectId = useId();
   const projectFilterId = useId();
   const routingSelectId = useId();
+  const assigneeSelectId = useId();
+  const qualitySelectId = useId();
+  const appealedCheckboxId = useId();
   const searchInputId = useId();
   const editStatusId = useId();
   const editSummaryId = useId();
+  const editAssigneeId = useId();
+  const editQualityVerdictId = useId();
+  const editQualityNoteId = useId();
+  const editTargetPmId = useId();
   const msgBodyId = useId();
+
+  const syncDetailFormState = useCallback((next: WorkerComplaintBiDetail) => {
+    setEditStatus(next.status);
+    setEditSummary(next.resolution_summary ?? "");
+    setEditAssignee(next.assigned_app_user_id ?? "");
+    setEditQualityVerdict(next.quality_verdict ?? "");
+    setEditQualityNote(next.quality_verdict_note ?? "");
+    setEditTargetPm(next.target_pm_app_user_id ?? "");
+  }, []);
 
   const requestList = useCallback(
     async (
@@ -142,6 +195,13 @@ export function InternalWorkerComplaintsWorkspace({
         if (projectApplied.trim()) sp.set("project_id", projectApplied.trim());
         if (routingFilter && (routingFilter !== "HR_BOD_ONLY" || access.can_view_hr_bod_only)) {
           sp.set("routing_tier", routingFilter);
+        }
+        if (assigneeFilter) sp.set("assignee", assigneeFilter);
+        if (appealedOnlyFilter && access.can_view_hr_bod_only) {
+          sp.set("appealed_only", "true");
+        }
+        if (qualityFilter && access.can_view_hr_bod_only) {
+          sp.set("quality_verdict", qualityFilter);
         }
         if (searchApplied.trim()) sp.set("search", searchApplied.trim());
         sp.set("limit", String(PAGE_LIMIT));
@@ -183,6 +243,9 @@ export function InternalWorkerComplaintsWorkspace({
       categoryFilter,
       projectApplied,
       routingFilter,
+      assigneeFilter,
+      appealedOnlyFilter,
+      qualityFilter,
       searchApplied,
       offset,
       access.can_view_hr_bod_only,
@@ -250,6 +313,7 @@ export function InternalWorkerComplaintsWorkspace({
     setMsgError(null);
     setMsgVisibility("PUBLIC");
     updateIdemRef.current = null;
+    claimIdemRef.current = null;
     escalateIdemRef.current = null;
     msgIdemRef.current = null;
     try {
@@ -270,8 +334,7 @@ export function InternalWorkerComplaintsWorkspace({
         return;
       }
       setDetail(json.complaint);
-      setEditStatus(json.complaint.status);
-      setEditSummary(json.complaint.resolution_summary ?? "");
+      syncDetailFormState(json.complaint);
       if (json.access) setAccess(json.access);
     } catch {
       if (seq !== detailSeqRef.current || controller.signal.aborted) return;
@@ -282,22 +345,122 @@ export function InternalWorkerComplaintsWorkspace({
         setDetailLoading(false);
       }
     }
-  }, []);
+  }, [syncDetailFormState]);
+
+  async function handleClaimSelf() {
+    if (!detail || !(detail.can_claim ?? detail.can_update_status) || updateBusy) return;
+    const nextStatus = detail.status === "OPEN" ? "IN_PROGRESS" : null;
+    const fingerprint = computeBiComplaintUpdateFingerprint({
+      complaintId: detail.complaint_id,
+      expectedVersion: detail.version,
+      status: nextStatus,
+      hasResolutionSummary: false,
+      claimSelf: true,
+    });
+    claimIdemRef.current = resolveMemoizedIdempotencyKey(
+      claimIdemRef.current,
+      fingerprint,
+      "bicc",
+    );
+
+    setUpdateBusy(true);
+    setUpdateError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        expected_version: detail.version,
+        claim_self: true,
+      };
+      if (nextStatus) {
+        payload.status = nextStatus;
+      }
+      const res = await fetch(
+        `/api/worker-complaints/${encodeURIComponent(detail.complaint_id)}`,
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": claimIdemRef.current.key,
+          },
+          body: JSON.stringify(payload),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as
+        | { complaint?: WorkerComplaintBiDetail; message?: string }
+        | null;
+      if (!res.ok || !json?.complaint) {
+        setUpdateError(json?.message ?? "Chưa thể nhận xử lý ca này. Vui lòng thử lại.");
+        return;
+      }
+      claimIdemRef.current = null;
+      setDetail(json.complaint);
+      syncDetailFormState(json.complaint);
+      setBanner({
+        tone: "success",
+        text: `Bạn đã nhận xử lý phiếu ${json.complaint.complaint_code}.`,
+      });
+      void fetchList();
+    } catch {
+      setUpdateError("Mất kết nối khi nhận xử lý phiếu.");
+    } finally {
+      setUpdateBusy(false);
+    }
+  }
 
   async function handleSaveUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!detail || !detail.can_update_status || updateBusy) return;
+
+    const canReassign = detail.can_reassign ?? access.can_view_hr_bod_only;
+    const canSetVerdict = detail.can_set_quality_verdict ?? access.can_view_hr_bod_only;
+    const assigneeChanged =
+      canReassign && (editAssignee || null) !== (detail.assigned_app_user_id ?? null);
+    const verdictChanged =
+      canSetVerdict && (editQualityVerdict || null) !== (detail.quality_verdict ?? null);
+    const verdictNoteChanged =
+      canSetVerdict &&
+      (editQualityNote.trim() || null) !== (detail.quality_verdict_note ?? null);
+    const targetPmChanged =
+      canSetVerdict && (editTargetPm || null) !== (detail.target_pm_app_user_id ?? null);
+
     const fingerprint = computeBiComplaintUpdateFingerprint({
       complaintId: detail.complaint_id,
       expectedVersion: detail.version,
       status: editStatus,
       resolutionSummary: editSummary,
+      hasResolutionSummary: true,
+      hasAssignedAppUserId: assigneeChanged,
+      assignedAppUserId: editAssignee || null,
+      hasQualityVerdict: verdictChanged,
+      qualityVerdict: (editQualityVerdict || null) as WorkerComplaintQualityVerdict | null,
+      hasQualityVerdictNote: verdictNoteChanged,
+      qualityVerdictNote: editQualityNote,
+      hasTargetPmAppUserId: targetPmChanged,
+      targetPmAppUserId: editTargetPm || null,
     });
     updateIdemRef.current = resolveMemoizedIdempotencyKey(
       updateIdemRef.current,
       fingerprint,
       "bicu",
     );
+
+    const body: Record<string, unknown> = {
+      expected_version: detail.version,
+      status: editStatus,
+      resolution_summary: editSummary.trim() === "" ? null : editSummary.trim(),
+    };
+    if (assigneeChanged) {
+      body.assigned_app_user_id = editAssignee || null;
+    }
+    if (verdictChanged) {
+      body.quality_verdict = editQualityVerdict || null;
+    }
+    if (verdictNoteChanged) {
+      body.quality_verdict_note = editQualityNote.trim() === "" ? null : editQualityNote.trim();
+    }
+    if (targetPmChanged) {
+      body.target_pm_app_user_id = editTargetPm || null;
+    }
 
     setUpdateBusy(true);
     setUpdateError(null);
@@ -311,11 +474,7 @@ export function InternalWorkerComplaintsWorkspace({
             "Content-Type": "application/json",
             "Idempotency-Key": updateIdemRef.current.key,
           },
-          body: JSON.stringify({
-            expected_version: detail.version,
-            status: editStatus,
-            resolution_summary: editSummary.trim() === "" ? null : editSummary.trim(),
-          }),
+          body: JSON.stringify(body),
         },
       );
       const json = (await res.json().catch(() => null)) as
@@ -323,14 +482,13 @@ export function InternalWorkerComplaintsWorkspace({
         | null;
       if (!res.ok || !json?.complaint) {
         setUpdateError(
-          json?.message ?? "Không cập nhật được trạng thái khiếu nại. Vui lòng thử lại.",
+          json?.message ?? "Không cập nhật được khiếu nại. Vui lòng thử lại.",
         );
         return;
       }
       updateIdemRef.current = null;
       setDetail(json.complaint);
-      setEditStatus(json.complaint.status);
-      setEditSummary(json.complaint.resolution_summary ?? "");
+      syncDetailFormState(json.complaint);
       setBanner({
         tone: "success",
         text: `Đã cập nhật khiếu nại ${json.complaint.complaint_code} sang "${getComplaintStatusMeta(json.complaint.status).label}".`,
@@ -384,6 +542,7 @@ export function InternalWorkerComplaintsWorkspace({
       }
       escalateIdemRef.current = null;
       setDetail(json.complaint);
+      syncDetailFormState(json.complaint);
       setConfirmEscalate(false);
       setBanner({
         tone: "success",
@@ -467,10 +626,51 @@ export function InternalWorkerComplaintsWorkspace({
     setProjectDraft("");
     setProjectApplied("");
     setRoutingFilter("");
+    setAssigneeFilter("");
+    setAppealedOnlyFilter(false);
+    setQualityFilter("");
     setSearchDraft("");
     setSearchApplied("");
     setOffset(0);
   }
+
+  function handleJumpToProjectFromAnalytics(projectId: string) {
+    setProjectDraft(projectId);
+    setProjectApplied(projectId);
+    setOffset(0);
+    setActiveTab("list");
+  }
+
+  const assignableStaff = useMemo(() => data?.assignable_staff ?? [], [data]);
+  const eligibleAssigneesForDetail = useMemo(() => {
+    if (!detail) return assignableStaff;
+    if (detail.routing_tier === "HR_BOD_ONLY") {
+      return assignableStaff.filter((s) => s.is_hr_bod);
+    }
+    return assignableStaff.filter(
+      (s) =>
+        s.is_hr_bod ||
+        (detail.project_id !== null && s.managed_project_ids.includes(detail.project_id)),
+    );
+  }, [assignableStaff, detail]);
+
+  const targetPmOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const pm of detail?.project_managers ?? []) {
+      if (pm.app_user_id) {
+        map.set(pm.app_user_id, pm.display_name);
+      }
+    }
+    for (const staff of assignableStaff) {
+      if (staff.managed_project_ids.length > 0 && !map.has(staff.app_user_id)) {
+        map.set(staff.app_user_id, staff.display_name);
+      }
+    }
+    if (detail?.target_pm_app_user_id && !map.has(detail.target_pm_app_user_id)) {
+      map.set(detail.target_pm_app_user_id, detail.target_pm_display_name ?? detail.target_pm_app_user_id);
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [assignableStaff, detail]);
 
   const counts = data?.counts ?? {
     total: 0,
@@ -486,6 +686,11 @@ export function InternalWorkerComplaintsWorkspace({
 
   const canEscalateDetail = Boolean(
     detail && detail.can_escalate_to_hr_bod && detail.routing_tier !== "HR_BOD_ONLY",
+  );
+  const canClaimDetail = Boolean(detail && (detail.can_claim ?? detail.can_update_status));
+  const canReassignDetail = Boolean(detail && (detail.can_reassign ?? access.can_view_hr_bod_only));
+  const canSetQualityVerdict = Boolean(
+    detail && (detail.can_set_quality_verdict ?? access.can_view_hr_bod_only),
   );
 
   return (
@@ -522,6 +727,54 @@ export function InternalWorkerComplaintsWorkspace({
         </StatusBanner>
       ) : null}
 
+      {/* Top Workspace Tabs: Analytics visible ONLY to HR/BoD/Admin */}
+      {access.can_view_hr_bod_only ? (
+        <div
+          role="tablist"
+          aria-label="Chế độ xem Khiếu nại NLĐ"
+          data-testid="bi-complaints-tabs"
+          className="flex flex-wrap items-center gap-2 border-b border-border/80 pb-3"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "list"}
+            data-testid="bi-complaints-tab-list"
+            onClick={() => setActiveTab("list")}
+            className={
+              activeTab === "list"
+                ? "inline-flex min-h-10 items-center gap-2 rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-on-primary shadow-2xs"
+                : "inline-flex min-h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 py-1.5 text-sm font-medium text-muted hover:text-foreground"
+            }
+          >
+            <ListFilter className="h-4 w-4" aria-hidden />
+            <span>Danh sách khiếu nại</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "analytics"}
+            data-testid="bi-complaints-tab-analytics"
+            onClick={() => setActiveTab("analytics")}
+            className={
+              activeTab === "analytics"
+                ? "inline-flex min-h-10 items-center gap-2 rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-on-primary shadow-2xs"
+                : "inline-flex min-h-10 items-center gap-2 rounded-full border border-border bg-surface px-4 py-1.5 text-sm font-medium text-muted hover:text-foreground"
+            }
+          >
+            <BarChart3 className="h-4 w-4" aria-hidden />
+            <span>Thống kê &amp; Ma trận</span>
+          </button>
+        </div>
+      ) : null}
+
+      {activeTab === "analytics" && access.can_view_hr_bod_only ? (
+        <InternalWorkerComplaintsAnalytics
+          initialAnalytics={initialAnalytics}
+          onSelectProject={handleJumpToProjectFromAnalytics}
+        />
+      ) : (
+        <>
       {/* Summary counters */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5" data-testid="bi-complaints-counts">
         {[
@@ -662,12 +915,65 @@ export function InternalWorkerComplaintsWorkspace({
             </div>
           ) : null}
 
-          <div className={access.can_view_hr_bod_only ? "flex flex-col gap-1 lg:col-span-2" : "flex flex-col gap-1 lg:col-span-3"}>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={assigneeSelectId} className="text-xs font-medium text-muted">
+              Người phụ trách
+            </label>
+            <select
+              id={assigneeSelectId}
+              data-testid="bi-complaints-assignee-filter"
+              value={assigneeFilter}
+              onChange={(e) => {
+                setAssigneeFilter(e.target.value);
+                setOffset(0);
+              }}
+              className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
+            >
+              <option value="">Tất cả người xử lý</option>
+              <option value="unassigned">
+                Chưa ai nhận{typeof counts.unassigned === "number" ? ` (${counts.unassigned})` : ""}
+              </option>
+              <option value="mine">Tôi phụ trách</option>
+              {assignableStaff.map((staff) => (
+                <option key={staff.app_user_id} value={staff.app_user_id}>
+                  {staff.display_name} ({staff.is_hr_bod ? "HR/BĐH" : "QLDA"})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {access.can_view_hr_bod_only ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={qualitySelectId} className="text-xs font-medium text-muted">
+                Đánh giá chất lượng
+              </label>
+              <select
+                id={qualitySelectId}
+                data-testid="bi-complaints-quality-filter"
+                value={qualityFilter}
+                onChange={(e) => {
+                  setQualityFilter(e.target.value as WorkerComplaintQualityVerdictFilter | "");
+                  setOffset(0);
+                }}
+                className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
+              >
+                <option value="">Tất cả đánh giá</option>
+                {WORKER_COMPLAINT_QUALITY_VERDICT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value="UNRATED">Chưa đánh giá</option>
+              </select>
+            </div>
+          ) : null}
+
+          <div className={access.can_view_hr_bod_only ? "flex flex-col gap-1 sm:col-span-2 lg:col-span-4" : "flex flex-col gap-1 sm:col-span-2 lg:col-span-2"}>
             <label htmlFor={searchInputId} className="text-xs font-medium text-muted">
               Tìm kiếm (mã KN, tiêu đề, tên/mã NLĐ)
             </label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
                 <input
                   id={searchInputId}
@@ -678,6 +984,28 @@ export function InternalWorkerComplaintsWorkspace({
                   className="min-h-10 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-sm text-foreground"
                 />
               </div>
+              {access.can_view_hr_bod_only ? (
+                <label
+                  htmlFor={appealedCheckboxId}
+                  data-testid="bi-complaints-appealed-filter"
+                  className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/8 px-3 text-xs font-semibold text-rose-800 dark:text-rose-200"
+                >
+                  <input
+                    id={appealedCheckboxId}
+                    type="checkbox"
+                    checked={appealedOnlyFilter}
+                    onChange={(e) => {
+                      setAppealedOnlyFilter(e.target.checked);
+                      setOffset(0);
+                    }}
+                    className="h-4 w-4 accent-rose-600"
+                  />
+                  <span>
+                    Chỉ ca kháng cáo BĐH
+                    {typeof counts.appealed === "number" ? ` (${counts.appealed})` : ""}
+                  </span>
+                </label>
+              ) : null}
               <Button type="submit" variant="primary" size="sm">
                 Lọc
               </Button>
@@ -712,13 +1040,14 @@ export function InternalWorkerComplaintsWorkspace({
               className="overflow-x-auto rounded-xl border border-border/80"
               aria-busy={loading || undefined}
             >
-              <table className="w-full min-w-[920px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[1080px] border-collapse text-left text-sm">
                 <thead className="bg-surface-muted/70 text-xs font-semibold text-muted">
                   <tr>
                     <th scope="col" className="px-3.5 py-2.5">Mã KN</th>
                     <th scope="col" className="px-3.5 py-2.5">Người lao động</th>
                     <th scope="col" className="px-3.5 py-2.5">Phân loại / Tuyến</th>
                     <th scope="col" className="px-3.5 py-2.5">Dự án</th>
+                    <th scope="col" className="px-3.5 py-2.5">Phụ trách / QLDA</th>
                     <th scope="col" className="px-3.5 py-2.5">Tiêu đề</th>
                     <th scope="col" className="px-3.5 py-2.5">Trạng thái</th>
                     <th scope="col" className="px-3.5 py-2.5">Tệp / Trao đổi</th>
@@ -730,6 +1059,10 @@ export function InternalWorkerComplaintsWorkspace({
                   {items.map((item: WorkerComplaintBiListItem) => {
                     const statusMeta = getComplaintStatusMeta(item.status);
                     const tierMeta = getComplaintRoutingTierMeta(item.routing_tier);
+                    const verdictMeta = access.can_view_hr_bod_only
+                      ? getComplaintQualityVerdictMeta(item.quality_verdict)
+                      : null;
+                    const itemClosed = isComplaintClosedStatus(item.status);
                     return (
                       <tr key={item.complaint_id} className="hover:bg-surface-muted/35">
                         <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-primary">
@@ -753,12 +1086,46 @@ export function InternalWorkerComplaintsWorkspace({
                                 <span>{tierMeta.label}</span>
                               </StatusBadge>
                             ) : null}
+                            {(item.appeal_count ?? 0) >= 1 ? (
+                              <StatusBadge tone="danger" dataTestId={`bi-complaint-appeal-badge-${item.complaint_code}`}>
+                                <AlertTriangle className="h-3 w-3" aria-hidden />
+                                <span>NLĐ kháng cáo BĐH</span>
+                              </StatusBadge>
+                            ) : null}
+                            {verdictMeta ? (
+                              <StatusBadge tone={verdictMeta.tone}>
+                                {verdictMeta.label}
+                              </StatusBadge>
+                            ) : null}
                           </div>
                         </td>
                         <td className="px-3.5 py-2.5 text-xs text-foreground">
                           {item.project_name ?? item.project_id ?? "—"}
                         </td>
-                        <td className="max-w-[300px] px-3.5 py-2.5">
+                        <td className="px-3.5 py-2.5 text-xs" data-testid={`bi-complaint-handler-cell-${item.complaint_code}`}>
+                          <div className="flex flex-col gap-1">
+                            {item.assigned_handler_name ? (
+                              <span className="font-medium text-foreground">
+                                Đang xử lý: {item.assigned_handler_name}
+                              </span>
+                            ) : !itemClosed ? (
+                              <StatusBadge tone="warning">Chưa ai nhận</StatusBadge>
+                            ) : (
+                              <span className="text-muted">—</span>
+                            )}
+                            {item.project_manager_names && item.project_manager_names.length > 0 ? (
+                              <span className="text-[11px] text-muted">
+                                QLDA: {item.project_manager_names.join(", ")}
+                              </span>
+                            ) : null}
+                            {itemClosed && item.resolved_by_name ? (
+                              <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                                Người chốt: {item.resolved_by_name}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="max-w-[260px] px-3.5 py-2.5">
                           <div className="truncate font-semibold text-foreground" title={item.title}>
                             {item.title}
                           </div>
@@ -837,6 +1204,8 @@ export function InternalWorkerComplaintsWorkspace({
           </>
         )}
       </Card>
+        </>
+      )}
 
       {/* Detail & Handling Drawer */}
       <FormDialog
@@ -850,6 +1219,7 @@ export function InternalWorkerComplaintsWorkspace({
             setSelectedId(null);
             setLightboxPhoto(null);
             updateIdemRef.current = null;
+            claimIdemRef.current = null;
             escalateIdemRef.current = null;
             msgIdemRef.current = null;
           }
@@ -889,10 +1259,42 @@ export function InternalWorkerComplaintsWorkspace({
               {detail.project_name ? (
                 <StatusBadge tone="neutral">{detail.project_name}</StatusBadge>
               ) : null}
+              {(detail.appeal_count ?? 0) >= 1 ? (
+                <StatusBadge tone="danger">
+                  <AlertTriangle className="h-3 w-3" aria-hidden />
+                  <span>NLĐ kháng cáo BĐH</span>
+                </StatusBadge>
+              ) : null}
+              {access.can_view_hr_bod_only && detail.quality_verdict ? (
+                <StatusBadge tone={getComplaintQualityVerdictMeta(detail.quality_verdict)?.tone ?? "neutral"}>
+                  {getComplaintQualityVerdictMeta(detail.quality_verdict)?.label}
+                </StatusBadge>
+              ) : null}
               <span className="ml-auto font-mono text-xs text-muted">v{detail.version}</span>
             </div>
 
-            <dl className="grid grid-cols-1 gap-2 rounded-2xl border border-border/70 bg-surface-muted/35 p-3.5 text-xs sm:grid-cols-3">
+            {/* Appeal alert banner */}
+            {detail.appealed_at ? (
+              <div
+                data-testid="bi-complaint-appeal-banner"
+                className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-950 dark:text-rose-100"
+              >
+                <div className="flex flex-wrap items-center gap-2 font-semibold text-rose-800 dark:text-rose-200">
+                  <AlertTriangle className="h-4 w-4" aria-hidden />
+                  <span>NLĐ đã gửi kháng cáo lên Ban Giám đốc (phiếu ẩn hoàn toàn với QLDA)</span>
+                  <span className="ml-auto text-xs font-normal">
+                    {formatWorkerDateVi(detail.appealed_at)}
+                  </span>
+                </div>
+                {detail.appeal_reason ? (
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed">
+                    {detail.appeal_reason}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <dl className="grid grid-cols-1 gap-2.5 rounded-2xl border border-border/70 bg-surface-muted/35 p-3.5 text-xs sm:grid-cols-3">
               <div>
                 <dt className="text-muted">Người lao động</dt>
                 <dd className="mt-0.5 font-semibold text-foreground">
@@ -908,6 +1310,39 @@ export function InternalWorkerComplaintsWorkspace({
               <div>
                 <dt className="text-muted">Cập nhật gần nhất</dt>
                 <dd className="mt-0.5 text-foreground">{formatWorkerDateVi(detail.updated_at)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Người đang phụ trách</dt>
+                <dd className="mt-0.5 font-semibold text-foreground">
+                  {detail.assigned_handler ? (
+                    <span>
+                      {detail.assigned_handler.display_name}{" "}
+                      <span className="font-normal text-muted">
+                        ({detail.assigned_handler.role_label})
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-amber-700 dark:text-amber-300">Chưa ai nhận</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">QLDA dự án</dt>
+                <dd className="mt-0.5 text-foreground">
+                  {detail.project_managers && detail.project_managers.length > 0
+                    ? detail.project_managers
+                        .map((pm) => (pm.phone ? `${pm.display_name} (${pm.phone})` : pm.display_name))
+                        .join(", ")
+                    : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Người chốt kết quả</dt>
+                <dd className="mt-0.5 text-foreground">
+                  {detail.resolved_by_handler
+                    ? `${detail.resolved_by_handler.display_name} (${detail.resolved_by_handler.role_label})`
+                    : "—"}
+                </dd>
               </div>
             </dl>
 
@@ -957,45 +1392,60 @@ export function InternalWorkerComplaintsWorkspace({
               <div className="rounded-2xl border border-border/80 bg-surface-muted/35 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-[var(--navy)]">
-                    Cập nhật trạng thái &amp; kết quả xử lý
+                    Cập nhật trạng thái, phụ trách &amp; quản trị
                   </h3>
-                  {canEscalateDetail ? (
-                    confirmEscalate ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-rose-700 dark:text-rose-300">
-                          Chuyển sang bảo mật HR/BoD (QLDA sẽ bị ẩn)?
-                        </span>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          loading={updateBusy}
-                          data-testid="bi-complaint-escalate-confirm"
-                          onClick={() => void handleEscalateToHrBod()}
-                        >
-                          Xác nhận chuyển cấp
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={updateBusy}
-                          onClick={() => setConfirmEscalate(false)}
-                        >
-                          Hủy
-                        </Button>
-                      </div>
-                    ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canClaimDetail ? (
                       <Button
-                        variant="danger-outline"
+                        type="button"
+                        variant="soft"
                         size="sm"
-                        data-testid="bi-complaint-escalate-btn"
                         disabled={updateBusy}
-                        onClick={() => setConfirmEscalate(true)}
+                        data-testid="bi-complaint-claim-btn"
+                        onClick={() => void handleClaimSelf()}
                       >
-                        <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
-                        <span>Chuyển cấp bảo mật HR/BoD</span>
+                        <UserCheck className="h-3.5 w-3.5" aria-hidden />
+                        <span>Nhận xử lý ca này</span>
                       </Button>
-                    )
-                  ) : null}
+                    ) : null}
+                    {canEscalateDetail ? (
+                      confirmEscalate ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-rose-700 dark:text-rose-300">
+                            Chuyển sang bảo mật HR/BoD (QLDA sẽ bị ẩn)?
+                          </span>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            loading={updateBusy}
+                            data-testid="bi-complaint-escalate-confirm"
+                            onClick={() => void handleEscalateToHrBod()}
+                          >
+                            Xác nhận chuyển cấp
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={updateBusy}
+                            onClick={() => setConfirmEscalate(false)}
+                          >
+                            Hủy
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          variant="danger-outline"
+                          size="sm"
+                          data-testid="bi-complaint-escalate-btn"
+                          disabled={updateBusy}
+                          onClick={() => setConfirmEscalate(true)}
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
+                          <span>Chuyển cấp bảo mật HR/BoD</span>
+                        </Button>
+                      )
+                    ) : null}
+                  </div>
                 </div>
 
                 <form
@@ -1022,6 +1472,30 @@ export function InternalWorkerComplaintsWorkspace({
                         ))}
                       </select>
                     </div>
+
+                    {canReassignDetail ? (
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor={editAssigneeId} className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
+                          <UserPlus className="h-3.5 w-3.5 text-primary" aria-hidden />
+                          <span>Giao người phụ trách</span>
+                        </label>
+                        <select
+                          id={editAssigneeId}
+                          data-testid="bi-complaint-assign-select"
+                          value={editAssignee}
+                          disabled={updateBusy}
+                          onChange={(e) => setEditAssignee(e.target.value)}
+                          className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
+                        >
+                          <option value="">Chưa giao (bỏ trống)</option>
+                          {eligibleAssigneesForDetail.map((staff) => (
+                            <option key={staff.app_user_id} value={staff.app_user_id}>
+                              {staff.display_name} · {staff.role_label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-col gap-1">
@@ -1039,6 +1513,82 @@ export function InternalWorkerComplaintsWorkspace({
                       className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground"
                     />
                   </div>
+
+                  {/* HR/BoD/Admin ONLY: Quality Verdict & Target PM attribution */}
+                  {canSetQualityVerdict ? (
+                    <div
+                      data-testid="bi-complaint-quality-verdict-section"
+                      className="rounded-xl border border-primary/25 bg-surface p-3.5"
+                    >
+                      <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--navy)]">
+                        <Lock className="h-3.5 w-3.5 text-primary" aria-hidden />
+                        <span>Đánh giá chất lượng phiếu (Nội bộ HR / BĐH — QLDA &amp; NLĐ không thấy)</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={editQualityVerdictId} className="text-xs font-medium text-foreground">
+                            Kết luận chất lượng phản ánh
+                          </label>
+                          <select
+                            id={editQualityVerdictId}
+                            data-testid="bi-complaint-quality-verdict-select"
+                            value={editQualityVerdict}
+                            disabled={updateBusy}
+                            onChange={(e) =>
+                              setEditQualityVerdict(
+                                e.target.value as WorkerComplaintQualityVerdict | "",
+                              )
+                            }
+                            className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
+                          >
+                            <option value="">Chưa đánh giá</option>
+                            {WORKER_COMPLAINT_QUALITY_VERDICT_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={editTargetPmId} className="text-xs font-medium text-foreground">
+                            QLDA bị phản ánh đích danh (phục vụ Bảng xếp hạng)
+                          </label>
+                          <select
+                            id={editTargetPmId}
+                            data-testid="bi-complaint-target-pm-select"
+                            value={editTargetPm}
+                            disabled={updateBusy}
+                            onChange={(e) => setEditTargetPm(e.target.value)}
+                            className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
+                          >
+                            <option value="">Không gắn đích danh QLDA</option>
+                            {targetPmOptions.map((pm) => (
+                              <option key={pm.id} value={pm.id}>
+                                {pm.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-col gap-1">
+                        <label htmlFor={editQualityNoteId} className="text-xs font-medium text-foreground">
+                          Ghi chú đánh giá nội bộ
+                        </label>
+                        <textarea
+                          id={editQualityNoteId}
+                          rows={2}
+                          maxLength={2000}
+                          disabled={updateBusy}
+                          value={editQualityNote}
+                          onChange={(e) => setEditQualityNote(e.target.value)}
+                          placeholder="Ví dụ: Đã đối chiếu camera/bảng công xác nhận NLĐ phản ánh đúng..."
+                          className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                        />
+                      </div>
+                    </div>
+                  ) : null}
 
                   {updateError ? (
                     <div
@@ -1099,6 +1649,15 @@ export function InternalWorkerComplaintsWorkspace({
                           <span className="font-semibold text-foreground">
                             {msg.sender_display_label}
                           </span>
+                          {!isWorker && msg.sender_phone && formatPhoneTelHref(msg.sender_phone) ? (
+                            <a
+                              href={formatPhoneTelHref(msg.sender_phone)!}
+                              className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary hover:underline"
+                            >
+                              <Phone className="h-3 w-3" aria-hidden />
+                              <span>{msg.sender_phone}</span>
+                            </a>
+                          ) : null}
                           {isInternal ? (
                             <StatusBadge tone="warning">
                               <EyeOff className="h-3 w-3" aria-hidden />

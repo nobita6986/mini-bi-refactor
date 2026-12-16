@@ -1,5 +1,10 @@
 import { JOB_PORTAL_NAME } from "./brand";
 
+export const BOD_COMPLAINT_HOTLINE = {
+  display: "0366 060 116",
+  tel: "0366060116",
+} as const;
+
 export const HRP_COMPANY_PROFILE = {
   legalName: "CÔNG TY TNHH HRP VIỆT NAM",
   englishName: "HRP VIET NAM COMPANY LIMITED",
@@ -9,7 +14,7 @@ export const HRP_COMPANY_PROFILE = {
     "Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam",
   hotlines: [
     { display: "0211 2216999", tel: "02112216999" },
-    { display: "0964 984 866", tel: "0964984866" },
+    BOD_COMPLAINT_HOTLINE,
   ] as const,
   zaloOaUrl: "https://zalo.me/513711630796103098",
   facebookUrl: "https://www.facebook.com/profile.php?id=61592484350338",

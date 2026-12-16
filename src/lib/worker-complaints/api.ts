@@ -17,8 +17,10 @@ import {
   WORKER_COMPLAINT_MULTIPART_MAX_BYTES,
   WORKER_COMPLAINT_PHOTO_MAX_BYTES,
   parseBiComplaintMessageBody,
+  parseBiComplaintsAnalyticsQuery,
   parseBiComplaintsListQuery,
   parseBiUpdateComplaintBody,
+  parseWorkerComplaintAppealBody,
   parseWorkerComplaintCreateFields,
   parseWorkerComplaintMessageBody,
   parseWorkerComplaintsListQuery,
@@ -79,6 +81,13 @@ function complaintJson(body: unknown, status: number): Response {
 function complaintError(code: WorkerComplaintErrorCode, statusOverride?: number): Response {
   return complaintJson(
     { code, message: workerComplaintErrorMessage(code) },
+    statusOverride ?? workerComplaintHttpStatus(code),
+  );
+}
+
+function appealError(code: WorkerComplaintErrorCode, statusOverride?: number): Response {
+  return complaintJson(
+    { ok: false, code, message: workerComplaintErrorMessage(code) },
     statusOverride ?? workerComplaintHttpStatus(code),
   );
 }
@@ -484,6 +493,80 @@ export async function handleWorkerAddComplaintMessage(
   return complaintJson(outcome.data, outcome.data.idempotent_replay ? 200 : 201);
 }
 
+export async function handleWorkerAppealComplaint(
+  request: Request,
+  complaintId: string,
+  workerPortalEnabled: string | undefined,
+  deps: Pick<WorkerComplaintsApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return appealError("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+  if (workerPortalEnabled !== "true") {
+    return appealError("NOT_FOUND", 404);
+  }
+  if (!isSameOriginAuthRequest(request)) {
+    return appealError("CSRF_REJECTED", 403);
+  }
+  const workerRes = await resolveWorker(deps, workerPortalEnabled);
+  if (!workerRes.ok) {
+    const raw = (await workerRes.response.json().catch(() => null)) as
+      | { code?: WorkerComplaintErrorCode; message?: string }
+      | null;
+    return complaintJson(
+      {
+        ok: false,
+        code: raw?.code ?? "UNAUTHENTICATED",
+        message: raw?.message ?? workerComplaintErrorMessage("UNAUTHENTICATED"),
+      },
+      workerRes.response.status,
+    );
+  }
+
+  if (!isUuid(complaintId)) {
+    return appealError("WORKER_COMPLAINT_NOT_FOUND", 404);
+  }
+
+  const bodyRes = await readBoundedJson(request);
+  if (!bodyRes.ok) {
+    const raw = (await bodyRes.response.json().catch(() => null)) as
+      | { code?: WorkerComplaintErrorCode; message?: string }
+      | null;
+    return complaintJson(
+      {
+        ok: false,
+        code: raw?.code ?? "WORKER_COMPLAINT_INVALID_INPUT",
+        message: raw?.message ?? workerComplaintErrorMessage("WORKER_COMPLAINT_INVALID_INPUT"),
+      },
+      bodyRes.response.status,
+    );
+  }
+
+  const parsed = parseWorkerComplaintAppealBody(
+    bodyRes.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsed.ok) return appealError(parsed.code);
+
+  const outcome = await deps.repository.appealWorkerComplaint({
+    auth_subject: workerRes.worker.auth_subject,
+    app_user_id: workerRes.worker.app_user_id,
+    complaint_id: complaintId.toLowerCase(),
+    reason: parsed.value.reason,
+    idempotency_key: parsed.value.idempotency_key,
+  });
+  if (!outcome.ok) return appealError(outcome.code);
+  return complaintJson(
+    {
+      ok: true,
+      data: outcome.data,
+      idempotent_replay: outcome.data.idempotent_replay,
+      complaint: outcome.data.complaint,
+    },
+    outcome.data.idempotent_replay ? 200 : 201,
+  );
+}
+
 export async function handleWorkerGetComplaintPhoto(
   request: Request,
   complaintId: string,
@@ -691,4 +774,30 @@ export async function handleBiGetComplaintPhoto(
   });
   if (!metaOutcome.ok) return complaintError(metaOutcome.code);
   return streamVerifiedPhoto(metaOutcome.data, deps.storage);
+}
+
+export async function handleBiGetComplaintsAnalytics(
+  request: Request,
+  directEntryApiEnabled: string | undefined,
+  deps: Pick<WorkerComplaintsApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return complaintError("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+  const staffRes = await resolveInternalStaff(deps, directEntryApiEnabled);
+  if (!staffRes.ok) return staffRes.response;
+
+  const url = parseUrl(request);
+  if (!url) return complaintError("WORKER_COMPLAINT_INVALID_INPUT", 400);
+  const query = parseBiComplaintsAnalyticsQuery(url);
+  if (!query.ok) return complaintError(query.code);
+
+  const outcome = await deps.repository.getBiComplaintsAnalytics({
+    auth_subject: staffRes.actor.auth_subject,
+    app_user_id: staffRes.actor.app_user_id,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
+  });
+  if (!outcome.ok) return complaintError(outcome.code);
+  return complaintJson(outcome.data, 200);
 }

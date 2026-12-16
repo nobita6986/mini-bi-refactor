@@ -1251,6 +1251,20 @@ export const WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME =
   "20261216160000_worker_complaints_and_job_referrals.sql";
 export const WORKER_COMPLAINTS_INTAKE_REFINEMENTS_MIGRATION_NAME =
   "20261216200000_worker_complaints_intake_refinements.sql";
+export const WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME =
+  "20261216220000_worker_complaints_governance_appeal_and_analytics.sql";
+export const WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES = Object.freeze([
+  "public.worker_portal_appeal_complaint_v1(uuid, uuid, uuid, text, text)",
+  "public.worker_portal_bi_list_complaints_v2(uuid, uuid, text, text, text, text, text, text, boolean, text, integer, integer)",
+  "public.worker_portal_bi_manage_complaint_v2(uuid, uuid, uuid, integer, text, text, boolean, boolean, uuid, text, text, uuid, text)",
+  "public.worker_portal_bi_complaints_analytics_v1(uuid, uuid, date, date)",
+]);
+export const WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_portal__internal_user_is_hr_bod(uuid)",
+  "public.worker_portal__internal_staff_contact_json(uuid, text, text, text)",
+  "public.worker_portal__internal_complaint_routing_info_json(worker_complaints, text)",
+  "public.worker_portal__internal_assignable_staff_json()",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1739,6 +1753,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerComplaintsAndReferralsApplied: has(
       WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
     ),
+    workerComplaintsGovernanceV2Applied: has(
+      WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1865,6 +1882,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     approvalWorkdayPhase4aApplied = false,
     approvalWorkdayPhase5Applied = false,
     workerComplaintsAndReferralsApplied = false,
+    workerComplaintsGovernanceV2Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2105,6 +2123,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(approvalWorkdayPhase5Applied ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES : []),
     ...(workerComplaintsAndReferralsApplied
       ? WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES
+      : []),
+    ...(workerComplaintsGovernanceV2Applied
+      ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

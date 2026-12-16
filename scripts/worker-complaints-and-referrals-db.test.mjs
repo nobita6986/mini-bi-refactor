@@ -46,6 +46,9 @@ import {
   WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES,
   WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
   WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES,
   WORKER_COMPLAINTS_INTAKE_REFINEMENTS_MIGRATION_NAME,
   runMigrationApply,
 } from "./lib/migration-validation.mjs";
@@ -277,7 +280,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
   let briefAId;
   let slugA;
 
-  async function seedInternalUser(u, empCode, deptId) {
+  async function seedInternalUser(u, empCode, deptId, phone = null) {
     await client.query(`insert into auth.users (id) values ($1::uuid) on conflict do nothing`, [u.sub]);
     await client.query(
       `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
@@ -286,9 +289,9 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     );
     const personId = nextUuid();
     await client.query(
-      `insert into public.organization_persons (person_id, employee_code, full_name, joined_on, status, version)
-       values ($1::uuid, $2, $3, '2025-01-01', 'ACTIVE', 1)`,
-      [personId, empCode, u.name],
+      `insert into public.organization_persons (person_id, employee_code, full_name, phone, joined_on, status, version)
+       values ($1::uuid, $2, $3, $4, '2025-01-01', 'ACTIVE', 1)`,
+      [personId, empCode, u.name, phone],
     );
     await client.query(
       `insert into public.organization_account_person_links (app_user_id, person_id, started_at, reason)
@@ -435,15 +438,15 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     const deptRecId = deptRows.find((d) => d.system_key === "RECRUITMENT")?.id ?? deptRows[0].id;
     const deptHrId = deptRows.find((d) => d.system_key === "HR")?.id ?? deptRecId;
 
-    for (const [u, code, dept] of [
-      [ADMIN, "HRP7001", deptHrId],
-      [HR_VIEWER, "HRP7002", deptHrId],
-      [PM_A, "HRP7003", deptRecId],
-      [PM_B, "HRP7004", deptRecId],
-      [CRM_AGENT, "HRP7005", deptRecId],
-      [PLAIN_STAFF, "HRP7006", deptRecId],
+    for (const [u, code, dept, phone] of [
+      [ADMIN, "HRP7001", deptHrId, "0988777666"],
+      [HR_VIEWER, "HRP7002", deptHrId, "0999888777"],
+      [PM_A, "HRP7003", deptRecId, "0911222333"],
+      [PM_B, "HRP7004", deptRecId, "0922333444"],
+      [CRM_AGENT, "HRP7005", deptRecId, null],
+      [PLAIN_STAFF, "HRP7006", deptRecId, null],
     ]) {
-      await seedInternalUser(u, code, dept);
+      await seedInternalUser(u, code, dept, phone);
     }
 
     // Grant SYSTEM_ADMIN to ADMIN
@@ -614,10 +617,11 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     }
   });
 
-  it("1. Migration hygiene, FORCE RLS, zero direct grants, 15 public RPCs & 8 zero-grant internal helpers", async () => {
+  it("1. Migration hygiene, FORCE RLS, zero direct grants, public RPCs & zero-grant internal helpers (#359/#360/#361)", async () => {
     for (const migName of [
       WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
       WORKER_COMPLAINTS_INTAKE_REFINEMENTS_MIGRATION_NAME,
+      WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME,
     ]) {
       const rawBytes = await readFile(path.join(MIGRATION_DIR, migName));
       assert.equal(rawBytes.includes(0x0d), false, `${migName} must use strict LF (0 CR bytes)`);
@@ -662,9 +666,14 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
 
     assert.equal(WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES.length, 15);
     assert.equal(WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES.length, 8);
+    assert.equal(WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES.length, 4);
+    assert.equal(WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES.length, 4);
 
-    // Verify zero grants on all 8 internal helpers
-    for (const sig of WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES) {
+    // Verify zero grants on all internal helpers (#359 + #361)
+    for (const sig of [
+      ...WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES,
+      ...WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES,
+    ]) {
       const { rows } = await client.query(
         `select has_function_privilege('service_role', $1::regprocedure, 'EXECUTE') as svc,
                 has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') as auth,
@@ -675,8 +684,11 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       assert.deepEqual(rows[0], { svc: false, auth: false, anon: false, pub: false }, `Zero grants required on ${sig}`);
     }
 
-    // Verify service_role-only grants on all 15 public RPCs
-    for (const sig of WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES) {
+    // Verify service_role-only grants on all public RPCs (#359 + #361)
+    for (const sig of [
+      ...WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES,
+      ...WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES,
+    ]) {
       const { rows } = await client.query(
         `select has_function_privilege('service_role', $1::regprocedure, 'EXECUTE') as svc,
                 has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') as auth,
@@ -918,7 +930,8 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       idempotency_key: "smsg-pub-00000000001",
     });
     assert.equal(pubReply.ok, true);
-    assert.equal(pubReply.data.message.sender_display_label, "Nhân sự / Ban Quản trị");
+    assert.equal(pubReply.data.message.sender_display_label, `${HR_VIEWER.name} · Nhân sự / Ban Điều hành`);
+    assert.equal(pubReply.data.message.sender_phone, "0366 060 116");
     assert.equal(pubReply.data.message.sender_app_user_id, HR_VIEWER.uid);
 
     const internalNote = await complaintsRepo.addBiComplaintMessage({
@@ -1252,7 +1265,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.equal(pmEsc.ok, false);
     assert.equal(pmEsc.code, "WORKER_COMPLAINT_FORBIDDEN");
 
-    // 4g. PM_A CAN view & reply to cidNormalA before HR escalates it
+    // 4g. PM_A CAN view & reply to cidNormalA before HR escalates it (with real staff name + direct phone!)
     const pmReply = await complaintsRepo.addBiComplaintMessage({
       auth_subject: PM_A.sub,
       app_user_id: PM_A.uid,
@@ -1262,7 +1275,9 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       idempotency_key: "pm-normal-reply-0001",
     });
     assert.equal(pmReply.ok, true);
-    assert.equal(pmReply.data.message.sender_display_label, "Quản lý dự án");
+    assert.equal(pmReply.data.message.sender_display_label, `${PM_A.name} · Quản lý dự án`);
+    assert.equal(pmReply.data.message.sender_role_label, "Quản lý dự án");
+    assert.equal(pmReply.data.message.sender_phone, "0911222333");
 
     // 4h. HR sees ALL complaints including cidPmCat + photo meta, and escalates cidNormalA -> HR_BOD_ONLY
     const hrList = await complaintsRepo.listBiComplaints({
@@ -1626,5 +1641,345 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     });
     assert.equal(newOnClosedBrief.ok, false);
     assert.equal(newOnClosedBrief.code, "WORKER_REFERRAL_INVALID_INPUT");
+  });
+
+  it("6. Complaints V2 Governance (#361): PM phones, HR/BoD hotline privacy, BoD Appeal isolation, Quality Verdict RBAC & Analytics", async () => {
+    // 6a. Worker creates a PROJECT_AND_HR complaint on PRJ_A (1 active PM -> auto-populates target_pm_app_user_id)
+    const cidV2 = nextUuid();
+    const createdV2 = await complaintsRepo.createWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      category: "ATTENDANCE",
+      title: null,
+      description: "Thieu cong tang ca toi thu 6 o Du an Alpha, mong kiem tra giup.",
+      entry_id: entryW1AId,
+      is_confidential_to_pm: false,
+      photos: [],
+      idempotency_key: "cmp-v2-gov-000000001",
+      complaint_id: cidV2,
+    });
+    assert.equal(createdV2.ok, true);
+    assert.equal(createdV2.data.complaint.hotline_phone, "0366 060 116");
+    assert.equal(createdV2.data.complaint.hotline_tel, "0366060116");
+    assert.equal(createdV2.data.complaint.can_appeal, false);
+    assert.equal(createdV2.data.complaint.appeal_count, 0);
+    assert.equal(createdV2.data.complaint.project_managers?.length, 1);
+    assert.equal(createdV2.data.complaint.project_managers?.[0]?.display_name, PM_A.name);
+    assert.equal(createdV2.data.complaint.project_managers?.[0]?.phone, "0911222333");
+    assert.equal(createdV2.data.complaint.assigned_handler, null);
+
+    // Confidential PROJECT_MANAGER complaint MUST return project_managers = [] on Worker audience!
+    const cidConfV2 = nextUuid();
+    const createdConfV2 = await complaintsRepo.createWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      category: "PROJECT_MANAGER",
+      title: null,
+      description: "Phan anh rieng ve QLDA Du an Alpha de Ban Dieu hanh xem xet.",
+      entry_id: entryW1AId,
+      is_confidential_to_pm: true,
+      photos: [],
+      idempotency_key: "cmp-v2-pmconf-000001",
+      complaint_id: cidConfV2,
+    });
+    assert.equal(createdConfV2.ok, true);
+    assert.deepEqual(createdConfV2.data.complaint.project_managers, [], "HR_BOD_ONLY must NEVER expose project_managers to worker");
+    assert.equal(createdConfV2.data.complaint.hotline_phone, "0366 060 116");
+
+    // HR posts PUBLIC reply on cidConfV2 -> auto-assigns HR_VIEWER AND exposes official hotline 0366 060 116 (NEVER HR personal phone 0999888777!)
+    const hrPubReply = await complaintsRepo.addBiComplaintMessage({
+      auth_subject: HR_VIEWER.sub,
+      app_user_id: HR_VIEWER.uid,
+      complaint_id: cidConfV2,
+      body: "Phong Nhan su da tiep nhan phan anh bao mat cua ban.",
+      visibility: "PUBLIC",
+      idempotency_key: "hr-v2-pub-reply-0001",
+    });
+    assert.equal(hrPubReply.ok, true);
+    assert.equal(hrPubReply.data.message.sender_display_label, `${HR_VIEWER.name} · Nhân sự / Ban Điều hành`);
+    assert.equal(hrPubReply.data.message.sender_phone, "0366 060 116", "HR/BoD personal phone MUST NEVER leak");
+
+    const workerConfDetail = await complaintsRepo.getWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      complaint_id: cidConfV2,
+    });
+    assert.equal(workerConfDetail.ok, true);
+    assert.equal(workerConfDetail.data.complaint.assigned_handler?.display_name, HR_VIEWER.name);
+    assert.equal(workerConfDetail.data.complaint.assigned_handler?.phone, "0366 060 116");
+    assert.equal(
+      JSON.stringify(workerConfDetail.data.complaint).includes("0999888777"),
+      false,
+      "HR personal phone must NEVER appear anywhere in worker detail payload",
+    );
+
+    // 6b. On cidV2: HR sees auto-populated target_pm_app_user_id; PM sees target_pm & quality_verdict masked to null
+    const hrV2Detail = await complaintsRepo.getBiComplaint({
+      auth_subject: HR_VIEWER.sub,
+      app_user_id: HR_VIEWER.uid,
+      complaint_id: cidV2,
+    });
+    assert.equal(hrV2Detail.ok, true);
+    assert.equal(hrV2Detail.data.complaint.target_pm_app_user_id, PM_A.uid);
+    assert.equal(hrV2Detail.data.complaint.can_set_quality_verdict, true);
+    assert.equal(hrV2Detail.data.complaint.can_reassign, true);
+
+    const pmV2Detail = await complaintsRepo.getBiComplaint({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      complaint_id: cidV2,
+    });
+    assert.equal(pmV2Detail.ok, true);
+    assert.equal(pmV2Detail.data.complaint.target_pm_app_user_id, null, "PM must not see target_pm");
+    assert.equal(pmV2Detail.data.complaint.quality_verdict, null, "PM must not see quality_verdict");
+    assert.equal(pmV2Detail.data.complaint.can_set_quality_verdict, false);
+    assert.equal(pmV2Detail.data.complaint.can_reassign, false);
+    assert.equal(pmV2Detail.data.complaint.can_claim, true);
+
+    // 6c. PM blocked (42501 WORKER_COMPLAINT_FORBIDDEN) on quality_verdict, target_pm, reassign, quality filter, and analytics!
+    const pmSetVerdict = await complaintsRepo.updateBiComplaint({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      complaint_id: cidV2,
+      expected_version: 1,
+      status: null,
+      resolution_summary: null,
+      has_resolution_summary: false,
+      escalate_to_hr_bod: false,
+      has_quality_verdict: true,
+      quality_verdict: "UNFOUNDED",
+      idempotency_key: "pm-verdict-forbid-01",
+    });
+    assert.equal(pmSetVerdict.ok, false);
+    assert.equal(pmSetVerdict.code, "WORKER_COMPLAINT_FORBIDDEN");
+
+    const pmReassign = await complaintsRepo.updateBiComplaint({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      complaint_id: cidV2,
+      expected_version: 1,
+      status: null,
+      resolution_summary: null,
+      has_resolution_summary: false,
+      escalate_to_hr_bod: false,
+      has_assigned_app_user_id: true,
+      assigned_app_user_id: HR_VIEWER.uid,
+      idempotency_key: "pm-reassign-forbid01",
+    });
+    assert.equal(pmReassign.ok, false);
+    assert.equal(pmReassign.code, "WORKER_COMPLAINT_FORBIDDEN");
+
+    const pmFilterVerdict = await complaintsRepo.listBiComplaints({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      status: null,
+      category: null,
+      project_id: null,
+      routing_tier: null,
+      search: null,
+      quality_verdict: "VALID",
+      limit: 20,
+      offset: 0,
+    });
+    assert.equal(pmFilterVerdict.ok, false);
+    assert.equal(pmFilterVerdict.code, "WORKER_COMPLAINT_FORBIDDEN");
+
+    const pmAnalytics = await complaintsRepo.getBiComplaintsAnalytics({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      from_date: null,
+      to_date: null,
+    });
+    assert.equal(pmAnalytics.ok, false);
+    assert.equal(pmAnalytics.code, "WORKER_COMPLAINT_FORBIDDEN");
+
+    // 6d. Worker cannot appeal while still OPEN -> WORKER_COMPLAINT_APPEAL_NOT_ALLOWED
+    const earlyAppeal = await complaintsRepo.appealWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      complaint_id: cidV2,
+      reason: "Chua dong ma thu khang cao som len Ban Giam doc.",
+      idempotency_key: "appeal-early-fail-01",
+    });
+    assert.equal(earlyAppeal.ok, false);
+    assert.equal(earlyAppeal.code, "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED");
+
+    // 6e. PM_A claims self & resolves cidV2 -> closed_by_role_kind = 'PM', assigned = PM_A
+    const pmClaim = await complaintsRepo.updateBiComplaint({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      complaint_id: cidV2,
+      expected_version: 1,
+      status: "IN_PROGRESS",
+      resolution_summary: null,
+      has_resolution_summary: false,
+      escalate_to_hr_bod: false,
+      claim_self: true,
+      idempotency_key: "pm-claim-self-v2-001",
+    });
+    assert.equal(pmClaim.ok, true);
+    assert.equal(pmClaim.data.complaint.assigned_app_user_id, PM_A.uid);
+
+    const pmClose = await complaintsRepo.updateBiComplaint({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      complaint_id: cidV2,
+      expected_version: 2,
+      status: "RESOLVED",
+      resolution_summary: "Da giai thich cong tang ca cho NLD.",
+      has_resolution_summary: true,
+      escalate_to_hr_bod: false,
+      idempotency_key: "pm-close-v2-00000001",
+    });
+    assert.equal(pmClose.ok, true);
+    assert.equal(pmClose.data.complaint.closed_by_role_kind, "PM");
+    assert.equal(pmClose.data.complaint.can_appeal, true);
+
+    // 6f. Worker appeals closed cidV2 -> becomes HR_BOD_ONLY, IN_PROGRESS, clears PM assignee, hides from PM_A!
+    const appealed = await complaintsRepo.appealWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      complaint_id: cidV2,
+      reason: "Toi van chua nhan du tien tang ca thu 6, de nghi Ban Giam doc kiem tra lai.",
+      idempotency_key: "appeal-v2-valid-0001",
+    });
+    assert.equal(appealed.ok, true);
+    assert.equal(appealed.data.idempotent_replay, false);
+    assert.equal(appealed.data.complaint.is_confidential_to_pm, true);
+    assert.equal(appealed.data.complaint.routing_tier, "HR_BOD_ONLY");
+    assert.equal(appealed.data.complaint.status, "IN_PROGRESS");
+    assert.equal(appealed.data.complaint.appeal_count, 1);
+    assert.equal(appealed.data.complaint.can_appeal, false);
+    assert.equal(appealed.data.complaint.assigned_handler, null, "PM assignee must be cleared on BoD appeal");
+    assert.deepEqual(appealed.data.complaint.project_managers, [], "Appealed ticket hides QLDA list from worker view");
+    assert.match(appealed.data.complaint.appealed_at ?? "", ISO_MS_UTC_RE);
+    assert.equal(
+      appealed.data.complaint.messages.some((m) =>
+        m.body.startsWith("[Kháng cáo lên Ban Giám đốc] Toi van chua nhan du tien tang ca"),
+      ),
+      true,
+    );
+
+    // Idempotent replay succeeds; conflicting payload fails with IDEMPOTENCY_CONFLICT
+    const appealReplay = await complaintsRepo.appealWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      complaint_id: cidV2,
+      reason: "Toi van chua nhan du tien tang ca thu 6, de nghi Ban Giam doc kiem tra lai.",
+      idempotency_key: "appeal-v2-valid-0001",
+    });
+    assert.equal(appealReplay.ok, true);
+    assert.equal(appealReplay.data.idempotent_replay, true);
+
+    const appealConflict = await complaintsRepo.appealWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      complaint_id: cidV2,
+      reason: "Ly do khang cao hoan toan khac de kiem tra conflict.",
+      idempotency_key: "appeal-v2-valid-0001",
+    });
+    assert.equal(appealConflict.ok, false);
+    assert.equal(appealConflict.code, "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT");
+
+    // Immediately after appeal, PM_A is completely locked out (42501 + absent from list)!
+    const pmAfterAppeal = await complaintsRepo.getBiComplaint({
+      auth_subject: PM_A.sub,
+      app_user_id: PM_A.uid,
+      complaint_id: cidV2,
+    });
+    assert.equal(pmAfterAppeal.ok, false);
+    assert.equal(pmAfterAppeal.code, "WORKER_COMPLAINT_FORBIDDEN");
+
+    // 6g. HR/BoD reassigns cidV2 to HR_VIEWER, sets quality_verdict = 'VALID' + note, and closes -> 2nd appeal blocked!
+    const hrResolveV2 = await complaintsRepo.updateBiComplaint({
+      auth_subject: HR_VIEWER.sub,
+      app_user_id: HR_VIEWER.uid,
+      complaint_id: cidV2,
+      expected_version: appealed.data.complaint.version,
+      status: "RESOLVED",
+      resolution_summary: "Ban Dieu hanh da xac minh va bo sung du cong tang ca.",
+      has_resolution_summary: true,
+      escalate_to_hr_bod: false,
+      has_assigned_app_user_id: true,
+      assigned_app_user_id: HR_VIEWER.uid,
+      has_quality_verdict: true,
+      quality_verdict: "VALID",
+      has_quality_verdict_note: true,
+      quality_verdict_note: "Bang cham cong goc xac nhan NLD phan anh dung.",
+      has_target_pm_app_user_id: true,
+      target_pm_app_user_id: PM_A.uid,
+      idempotency_key: "hr-resolve-v2-000001",
+    });
+    assert.equal(hrResolveV2.ok, true);
+    assert.equal(hrResolveV2.data.complaint.quality_verdict, "VALID");
+    assert.equal(hrResolveV2.data.complaint.quality_verdict_by_app_user_id, HR_VIEWER.uid);
+    assert.equal(hrResolveV2.data.complaint.closed_by_role_kind, "HR_BOD");
+    assert.equal(hrResolveV2.data.complaint.can_appeal, false);
+
+    // 2nd appeal after BoD closes -> WORKER_COMPLAINT_APPEAL_NOT_ALLOWED!
+    const secondAppeal = await complaintsRepo.appealWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      complaint_id: cidV2,
+      reason: "Thu khang cao lan thu hai phai bi chan hoan toan.",
+      idempotency_key: "appeal-v2-second-002",
+    });
+    assert.equal(secondAppeal.ok, false);
+    assert.equal(secondAppeal.code, "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED");
+
+    // 6h. HR filters listBiComplaints by appealed_only=true, assignee=mine, quality_verdict=VALID
+    const hrAppealedList = await complaintsRepo.listBiComplaints({
+      auth_subject: HR_VIEWER.sub,
+      app_user_id: HR_VIEWER.uid,
+      status: null,
+      category: null,
+      project_id: null,
+      routing_tier: null,
+      search: null,
+      assignee: "mine",
+      appealed_only: true,
+      quality_verdict: "VALID",
+      limit: 20,
+      offset: 0,
+    });
+    assert.equal(hrAppealedList.ok, true);
+    assert.equal(hrAppealedList.data.items.some((x) => x.complaint_id === cidV2), true);
+    assert.equal((hrAppealedList.data.counts.appealed ?? 0) >= 1, true);
+    assert.equal(Array.isArray(hrAppealedList.data.assignable_staff), true);
+    assert.equal(
+      hrAppealedList.data.assignable_staff?.some((s) => s.app_user_id === HR_VIEWER.uid && s.is_hr_bod),
+      true,
+    );
+
+    // 6i. HR/BoD Multi-Dimensional Analytics RPC returns accurate matrix, PM scorecard & worker quality!
+    const analytics = await complaintsRepo.getBiComplaintsAnalytics({
+      auth_subject: HR_VIEWER.sub,
+      app_user_id: HR_VIEWER.uid,
+      from_date: null,
+      to_date: null,
+    });
+    assert.equal(analytics.ok, true);
+    assert.equal(analytics.data.summary.appealed >= 1, true);
+    assert.equal(analytics.data.summary.verdict_valid >= 1, true);
+    assert.equal(analytics.data.summary.valid_rate_pct, 100);
+
+    const alphaRow = analytics.data.project_matrix.find((r) => r.project_id === PRJ_A);
+    assert.ok(alphaRow, "PRJ_A must appear in project_matrix");
+    assert.equal(alphaRow.appealed >= 1, true);
+    assert.equal(alphaRow.project_manager >= 2, true);
+    assert.equal(alphaRow.verdict_valid >= 1, true);
+
+    const pmARow = analytics.data.pm_scorecard.find((r) => r.pm_app_user_id === PM_A.uid);
+    assert.ok(pmARow, "PM_A must appear in pm_scorecard");
+    assert.equal(pmARow.pm_phone, "0911222333");
+    assert.equal(pmARow.direct_pm_complaints >= 2, true);
+    assert.equal(pmARow.appealed_complaints >= 1, true);
+    assert.equal(pmARow.verdict_valid >= 1, true);
+
+    const w1Row = analytics.data.worker_quality.find((r) => r.worker_account_id === WORKER_1.waId);
+    assert.ok(w1Row, "WORKER_1 must appear in worker_quality");
+    assert.equal(w1Row.appealed >= 1, true);
+    assert.equal(w1Row.verdict_valid >= 1, true);
+    assert.match(w1Row.last_complaint_at, ISO_MS_UTC_RE);
   });
 });

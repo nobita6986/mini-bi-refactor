@@ -1657,7 +1657,8 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
     assert.match(contactHtml, /MST: 2500754513/);
     assert.match(contactHtml, /Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam/);
     assert.match(contactHtml, /href="tel:02112216999"/);
-    assert.match(contactHtml, /href="tel:0964984866"/);
+    assert.match(contactHtml, /href="tel:0366060116"/);
+    assert.match(contactHtml, /0366 060 116/);
     assert.match(contactHtml, /href="tel:0988111222"/);
     assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866\?openChat=true"/);
     assert.match(contactHtml, /href="mailto:nhanluchrp@gmail\.com"/);
@@ -2556,6 +2557,7 @@ test("portalRoute and resolvePortalProxyDecision isolate worker complaints/refer
     ["/api/worker/complaints", "POST", "worker-complaints"],
     [`/api/worker/complaints/${sampleCid}`, "GET", "worker-read"],
     [`/api/worker/complaints/${sampleCid}/messages`, "POST", "worker-write"],
+    [`/api/worker/complaints/${sampleCid}/appeal`, "POST", "worker-write"],
     [`/api/worker/complaints/${sampleCid}/photos/${samplePid}`, "GET", "worker-read"],
     ["/api/worker/referrals", "GET", "worker-referrals"],
     ["/api/worker/referrals", "POST", "worker-referrals"],
@@ -2581,6 +2583,7 @@ test("portalRoute and resolvePortalProxyDecision isolate worker complaints/refer
     "/worker-complaints",
     "/worker-referrals",
     "/api/worker-complaints/access",
+    "/api/worker-complaints/analytics",
     "/api/worker-complaints",
     `/api/worker-complaints/${sampleCid}`,
     `/api/worker-complaints/${sampleCid}/messages`,

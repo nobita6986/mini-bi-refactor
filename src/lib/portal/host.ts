@@ -26,7 +26,7 @@ const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll
 const workerReadApis =
   /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?)\/?$/;
 const workerWriteApis =
-  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/messages)\/?$/;
+  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/(?:messages|appeal))\/?$/;
 const workerDisputesApi = /^\/api\/worker\/disputes\/?$/;
 const workerComplaintsApi = /^\/api\/worker\/complaints\/?$/;
 const workerReferralsApi = /^\/api\/worker\/referrals\/?$/;

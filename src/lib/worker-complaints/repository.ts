@@ -2,7 +2,9 @@ import "server-only";
 
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
+  WORKER_COMPLAINT_CLEAR_UUID_SENTINEL,
   isPlainObject,
+  projectWorkerComplaintAnalyticsPayload,
   projectWorkerComplaintBiAccess,
   projectWorkerComplaintBiDetail,
   projectWorkerComplaintBiListPayload,
@@ -11,6 +13,7 @@ import {
   projectWorkerComplaintMessage,
   projectWorkerComplaintPhotoMeta,
   projectWorkerComplaintsListPayload,
+  type WorkerComplaintAnalyticsPayload,
   type WorkerComplaintBiAccess,
   type WorkerComplaintBiDetail,
   type WorkerComplaintBiListPayload,
@@ -21,6 +24,8 @@ import {
   type WorkerComplaintMessage,
   type WorkerComplaintMessageVisibility,
   type WorkerComplaintPhotoMeta,
+  type WorkerComplaintQualityVerdict,
+  type WorkerComplaintQualityVerdictFilter,
   type WorkerComplaintRoutingTier,
   type WorkerComplaintStatus,
   type WorkerComplaintsListPayload,
@@ -72,6 +77,13 @@ export type WorkerComplaintsRepository = {
     body: string;
     idempotency_key: string;
   }): Promise<RepoOutcome<{ idempotent_replay: boolean; message: WorkerComplaintMessage }>>;
+  appealWorkerComplaint(input: {
+    auth_subject: string;
+    app_user_id: string;
+    complaint_id: string;
+    reason: string;
+    idempotency_key: string;
+  }): Promise<RepoOutcome<{ idempotent_replay: boolean; complaint: WorkerComplaintDetail }>>;
   getWorkerComplaintPhotoMeta(input: {
     auth_subject: string;
     app_user_id: string;
@@ -92,6 +104,9 @@ export type WorkerComplaintsRepository = {
     project_id: string | null;
     routing_tier: WorkerComplaintRoutingTier | null;
     search: string | null;
+    assignee?: string | null;
+    appealed_only?: boolean;
+    quality_verdict?: WorkerComplaintQualityVerdictFilter | null;
     limit: number;
     offset: number;
   }): Promise<RepoOutcome<WorkerComplaintBiListPayload>>;
@@ -109,6 +124,15 @@ export type WorkerComplaintsRepository = {
     resolution_summary: string | null;
     has_resolution_summary: boolean;
     escalate_to_hr_bod: boolean;
+    claim_self?: boolean;
+    has_assigned_app_user_id?: boolean;
+    assigned_app_user_id?: string | null;
+    has_quality_verdict?: boolean;
+    quality_verdict?: WorkerComplaintQualityVerdict | null;
+    has_quality_verdict_note?: boolean;
+    quality_verdict_note?: string | null;
+    has_target_pm_app_user_id?: boolean;
+    target_pm_app_user_id?: string | null;
     idempotency_key: string | null;
   }): Promise<RepoOutcome<{ complaint: WorkerComplaintBiDetail }>>;
   addBiComplaintMessage(input: {
@@ -125,6 +149,12 @@ export type WorkerComplaintsRepository = {
     complaint_id: string;
     photo_id: string;
   }): Promise<RepoOutcome<WorkerComplaintPhotoMeta>>;
+  getBiComplaintsAnalytics(input: {
+    auth_subject: string;
+    app_user_id: string;
+    from_date: string | null;
+    to_date: string | null;
+  }): Promise<RepoOutcome<WorkerComplaintAnalyticsPayload>>;
 };
 
 const KNOWN_SQL_ERROR_TOKENS: readonly WorkerComplaintErrorCode[] = [
@@ -132,6 +162,7 @@ const KNOWN_SQL_ERROR_TOKENS: readonly WorkerComplaintErrorCode[] = [
   "WORKER_COMPLAINT_NOT_FOUND",
   "WORKER_COMPLAINT_PHOTO_NOT_FOUND",
   "WORKER_COMPLAINT_CLOSED",
+  "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED",
   "WORKER_COMPLAINT_ENTRY_INVALID",
   "WORKER_COMPLAINT_TOO_MANY_PHOTOS",
   "WORKER_COMPLAINT_PHOTO_INVALID",
@@ -278,6 +309,24 @@ export function createWorkerComplaintsRepository(
       );
     },
 
+    appealWorkerComplaint(input) {
+      return callRpc(
+        "worker_portal_appeal_complaint_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_complaint_id: input.complaint_id,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+        },
+        (raw) => {
+          if (!isPlainObject(raw) || typeof raw.idempotent_replay !== "boolean") return null;
+          const complaint = projectWorkerComplaintDetail(raw.complaint);
+          return complaint ? { idempotent_replay: raw.idempotent_replay, complaint } : null;
+        },
+      );
+    },
+
     getWorkerComplaintPhotoMeta(input) {
       return callRpc(
         "worker_portal_get_complaint_photo_meta_v1",
@@ -304,7 +353,7 @@ export function createWorkerComplaintsRepository(
 
     listBiComplaints(input) {
       return callRpc(
-        "worker_portal_bi_list_complaints_v1",
+        "worker_portal_bi_list_complaints_v2",
         {
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
@@ -313,6 +362,9 @@ export function createWorkerComplaintsRepository(
           p_project_id: input.project_id,
           p_routing_tier: input.routing_tier,
           p_search: input.search,
+          p_assignee: input.assignee ?? null,
+          p_appealed_only: input.appealed_only ?? false,
+          p_quality_verdict: input.quality_verdict ?? null,
           p_limit: input.limit,
           p_offset: input.offset,
         },
@@ -339,7 +391,7 @@ export function createWorkerComplaintsRepository(
 
     updateBiComplaint(input) {
       return callRpc(
-        "worker_portal_bi_update_complaint_v1",
+        "worker_portal_bi_manage_complaint_v2",
         {
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
@@ -348,6 +400,17 @@ export function createWorkerComplaintsRepository(
           p_status: input.status,
           p_resolution_summary: input.has_resolution_summary ? (input.resolution_summary ?? "") : null,
           p_escalate_to_hr_bod: input.escalate_to_hr_bod,
+          p_claim_self: input.claim_self ?? false,
+          p_assigned_app_user_id: input.has_assigned_app_user_id
+            ? (input.assigned_app_user_id ?? WORKER_COMPLAINT_CLEAR_UUID_SENTINEL)
+            : null,
+          p_quality_verdict: input.has_quality_verdict ? (input.quality_verdict ?? "") : null,
+          p_quality_verdict_note: input.has_quality_verdict_note
+            ? (input.quality_verdict_note ?? "")
+            : null,
+          p_target_pm_app_user_id: input.has_target_pm_app_user_id
+            ? (input.target_pm_app_user_id ?? WORKER_COMPLAINT_CLEAR_UUID_SENTINEL)
+            : null,
           p_idempotency_key: input.idempotency_key,
         },
         (raw) => {
@@ -387,6 +450,19 @@ export function createWorkerComplaintsRepository(
           p_photo_id: input.photo_id,
         },
         projectWorkerComplaintPhotoMeta,
+      );
+    },
+
+    getBiComplaintsAnalytics(input) {
+      return callRpc(
+        "worker_portal_bi_complaints_analytics_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_from_date: input.from_date,
+          p_to_date: input.to_date,
+        },
+        projectWorkerComplaintAnalyticsPayload,
       );
     },
   };

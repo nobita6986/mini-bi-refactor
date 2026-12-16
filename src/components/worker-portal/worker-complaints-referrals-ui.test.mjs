@@ -677,6 +677,99 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
     assert.match(resolvedHtml, /Đã giải quyết xong\./);
     assert.doesNotMatch(resolvedHtml, /worker-complaint-reply-submit/);
   });
+
+  it("renders V2 transparency routing card (QLDA phones vs HR/BoD hotline 0366 060 116), staff message call links, and BoD Appeal safeguard UI", () => {
+    const normalClosedHtml = renderToStaticMarkup(
+      createElement(WorkerComplaintsWorkspace, {
+        initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
+        initialDetail: {
+          ...SAMPLE_COMPLAINTS_PAYLOAD.items[1],
+          description: "Thiếu 1 công ca đêm ngày 10/12.",
+          hotline_phone: "0366 060 116",
+          hotline_tel: "0366060116",
+          recipients_summary: "Quản lý dự án & Phòng Nhân sự / Ban Điều hành",
+          project_managers: [
+            { display_name: "Nguyễn Quản Lý", role_label: "Quản lý dự án", phone: "0911222333" },
+          ],
+          assigned_handler: {
+            display_name: "Nguyễn Quản Lý",
+            role_label: "Quản lý dự án",
+            phone: "0911222333",
+          },
+          resolved_by_handler: {
+            display_name: "Nguyễn Quản Lý",
+            role_label: "Quản lý dự án",
+            phone: "0911222333",
+          },
+          can_appeal: true,
+          appeal_count: 0,
+          appealed_at: null,
+          appeal_reason: null,
+          photos: [],
+          messages: [
+            {
+              message_id: "50000000-0000-4000-8000-000000000091",
+              sender_kind: "STAFF",
+              sender_display_label: "Nguyễn Quản Lý · Quản lý dự án",
+              sender_role_label: "Quản lý dự án",
+              sender_phone: "0911222333",
+              visibility: "PUBLIC",
+              body: "Anh đã kiểm tra bảng công cho em rồi nhé.",
+              created_at: "2026-12-13T08:00:00.000Z",
+            },
+          ],
+        },
+      }),
+    );
+
+    assert.match(normalClosedHtml, /worker-complaint-routing-card/);
+    assert.match(normalClosedHtml, /Nơi tiếp nhận &amp; Người xử lý/);
+    assert.match(normalClosedHtml, /tel:0366060116/);
+    assert.match(normalClosedHtml, /0366 060 116/);
+    assert.match(normalClosedHtml, /Nguyễn Quản Lý/);
+    assert.match(normalClosedHtml, /tel:0911222333/);
+    assert.match(normalClosedHtml, /worker-complaint-appeal-box/);
+    assert.match(normalClosedHtml, /Chưa thỏa đáng — Gửi lên Ban Giám đốc xem xét/);
+
+    const appealedFinalHtml = renderToStaticMarkup(
+      createElement(WorkerComplaintsWorkspace, {
+        initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
+        initialDetail: {
+          ...SAMPLE_COMPLAINTS_PAYLOAD.items[1],
+          routing_tier: "HR_BOD_ONLY",
+          is_confidential_to_pm: true,
+          description: "Thiếu 1 công ca đêm ngày 10/12.",
+          hotline_phone: "0366 060 116",
+          hotline_tel: "0366060116",
+          recipients_summary: "Ban Điều hành & Phòng Nhân sự (Kháng cáo bảo mật, QLDA không xem được)",
+          project_managers: [],
+          assigned_handler: {
+            display_name: "Phạm Thành Luân",
+            role_label: "Nhân sự / Ban Điều hành",
+            phone: "0366 060 116",
+          },
+          resolved_by_handler: {
+            display_name: "Phạm Thành Luân",
+            role_label: "Nhân sự / Ban Điều hành",
+            phone: "0366 060 116",
+          },
+          can_appeal: false,
+          appeal_count: 1,
+          appealed_at: "2026-12-14T08:00:00.000Z",
+          appeal_reason: "Chưa nhận đủ tiền công tăng ca.",
+          photos: [],
+          messages: [],
+        },
+      }),
+    );
+
+    assert.match(appealedFinalHtml, /Đã chuyển lên Ban Giám đốc \(ẩn với QLDA\)/);
+    assert.doesNotMatch(appealedFinalHtml, /worker-complaint-project-managers/);
+    assert.doesNotMatch(appealedFinalHtml, /worker-complaint-appeal-box/);
+    assert.match(appealedFinalHtml, /worker-complaint-appeal-final/);
+    assert.match(appealedFinalHtml, /Đã được Ban Điều hành xem xét và chốt kết quả/);
+    assert.match(appealedFinalHtml, /Phạm Thành Luân/);
+  });
 });
 
 describe("Worker Referrals UI model & WorkerReferralsWorkspace SSR", () => {

@@ -31,8 +31,8 @@
     ]
   },
   "counts": {
-    "total_observed_api_endpoints": 162,
-    "enforced_active_routes": 145,
+    "total_observed_api_endpoints": 163,
+    "enforced_active_routes": 146,
     "retired_or_dead_client_routes_untracked_by_be_gate": 17,
     "strict_exact_keys_frozen_routes": 10
   },
@@ -3488,6 +3488,25 @@
         ],
         "vieclammienbac-ios": [
           "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/worker/complaints/{complaintId}/appeal",
+      "be_route_file": "src/app/api/worker/complaints/[complaintId]/appeal/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc22"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b26"
         ]
       },
       "strict_exact_keys": false,

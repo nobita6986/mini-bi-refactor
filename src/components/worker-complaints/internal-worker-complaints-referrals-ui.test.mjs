@@ -321,6 +321,209 @@ describe("Internal BI Worker Complaints Workspace SSR & RBAC visibility", () => 
     );
     assert.doesNotMatch(alreadyConfidentialHtml, /bi-complaint-escalate-btn/);
   });
+
+  it("renders V2 governance controls & Analytics tab ONLY for HR/BoD and hides quality verdict + Analytics tab from PM", () => {
+    const pmHtml = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: PM_ACCESS,
+        initialTab: "analytics",
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 1, in_progress: 0, resolved: 0, rejected: 0, unassigned: 1, appealed: 0 },
+          items: [
+            {
+              ...SAMPLE_BI_COMPLAINT_ITEM,
+              status: "OPEN",
+              assigned_handler_name: null,
+              project_manager_names: ["Nguyễn Quản Lý"],
+            },
+          ],
+          access: PM_ACCESS,
+        },
+        initialDetail: {
+          ...SAMPLE_BI_DETAIL,
+          can_escalate_to_hr_bod: false,
+          can_claim: true,
+          can_reassign: false,
+          can_set_quality_verdict: false,
+        },
+      }),
+    );
+
+    // PM MUST NOT see Analytics tab, quality filter, appealed filter, reassign select, or quality verdict panel
+    assert.doesNotMatch(pmHtml, /bi-complaints-tab-analytics/);
+    assert.doesNotMatch(pmHtml, /bi-complaints-analytics-panel/);
+    assert.doesNotMatch(pmHtml, /bi-complaints-quality-filter/);
+    assert.doesNotMatch(pmHtml, /bi-complaints-appealed-filter/);
+    assert.doesNotMatch(pmHtml, /bi-complaint-assign-select/);
+    assert.doesNotMatch(pmHtml, /bi-complaint-quality-verdict-section/);
+    // PM DOES see 1-click claim & Phụ trách / QLDA column with Chưa ai nhận
+    assert.match(pmHtml, /bi-complaint-claim-btn/);
+    assert.match(pmHtml, /Chưa ai nhận/);
+    assert.match(pmHtml, /QLDA: Nguyễn Quản Lý/);
+
+    // HR/BoD sees Tab 1 governance controls (appeal banner, quality verdict, target PM, reassign)
+    const hrTab1Html = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: HR_ACCESS,
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 0, in_progress: 1, resolved: 0, rejected: 0, unassigned: 0, appealed: 1 },
+          items: [
+            {
+              ...SAMPLE_BI_COMPLAINT_ITEM,
+              assigned_handler_name: "Phạm Thành Luân",
+              appeal_count: 1,
+              appealed_at: "2026-12-16T07:00:00.000Z",
+              quality_verdict: "VALID",
+            },
+          ],
+          assignable_staff: [
+            {
+              app_user_id: "70000000-0000-4000-8000-000000000001",
+              display_name: "Phạm Thành Luân",
+              role_label: "Nhân sự / Ban Điều hành",
+              is_hr_bod: true,
+              managed_project_ids: [],
+            },
+          ],
+          access: HR_ACCESS,
+        },
+        initialDetail: {
+          ...SAMPLE_BI_DETAIL,
+          appeal_count: 1,
+          appealed_at: "2026-12-16T07:00:00.000Z",
+          appeal_reason: "Chưa nhận đủ tiền tăng ca theo thỏa thuận.",
+          quality_verdict: "VALID",
+          can_claim: true,
+          can_reassign: true,
+          can_set_quality_verdict: true,
+        },
+      }),
+    );
+
+    assert.match(hrTab1Html, /bi-complaints-tab-analytics/);
+    assert.match(hrTab1Html, /bi-complaints-quality-filter/);
+    assert.match(hrTab1Html, /bi-complaints-appealed-filter/);
+    assert.match(hrTab1Html, /NLĐ kháng cáo BĐH/);
+    assert.match(hrTab1Html, /bi-complaint-appeal-banner/);
+    assert.match(hrTab1Html, /bi-complaint-assign-select/);
+    assert.match(hrTab1Html, /bi-complaint-quality-verdict-section/);
+    assert.match(hrTab1Html, /bi-complaint-target-pm-select/);
+    assert.match(hrTab1Html, /Phản ánh đúng/);
+
+    // HR/BoD Tab 2 Analytics renders Executive KPIs, Project Matrix, PM Scorecard & Worker Quality
+    const hrAnalyticsHtml = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: HR_ACCESS,
+        initialTab: "analytics",
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 0, in_progress: 1, resolved: 0, rejected: 0 },
+          items: [],
+          access: HR_ACCESS,
+        },
+        initialAnalytics: {
+          range: { from_date: "2026-12-01", to_date: "2026-12-16" },
+          summary: {
+            total: 10,
+            open: 2,
+            in_progress: 3,
+            resolved: 4,
+            rejected: 1,
+            hr_bod_only: 4,
+            appealed: 2,
+            unassigned: 1,
+            verdict_valid: 3,
+            verdict_partially_valid: 1,
+            verdict_unfounded: 1,
+            verdict_spam_duplicate: 0,
+            verdict_unrated: 5,
+            valid_rate_pct: 60.0,
+            unfounded_or_spam_rate_pct: 20.0,
+            avg_resolution_hours: 6.5,
+          },
+          project_matrix: [
+            {
+              project_id: "chflex",
+              project_name: "Cty TNHH CH FLEX VINA",
+              total: 6,
+              open: 1,
+              in_progress: 2,
+              resolved: 3,
+              rejected: 0,
+              attendance: 3,
+              payroll_advance: 1,
+              workplace_environment: 1,
+              project_manager: 1,
+              other: 0,
+              appealed: 1,
+              verdict_valid: 2,
+              verdict_partially_valid: 1,
+              verdict_unfounded: 0,
+              verdict_spam_duplicate: 0,
+              verdict_unrated: 3,
+              valid_rate_pct: 66.7,
+            },
+          ],
+          pm_scorecard: [
+            {
+              pm_app_user_id: "70000000-0000-4000-8000-000000000099",
+              pm_display_name: "Nguyễn Quản Lý",
+              pm_phone: "0911222333",
+              managed_project_ids: ["chflex"],
+              managed_project_names: ["Cty TNHH CH FLEX VINA"],
+              direct_pm_complaints: 1,
+              total_project_complaints: 6,
+              appealed_complaints: 1,
+              verdict_valid: 2,
+              verdict_partially_valid: 1,
+              verdict_unfounded: 0,
+              verdict_spam_duplicate: 0,
+              handled_count: 4,
+              avg_resolution_hours: 5.2,
+            },
+          ],
+          worker_quality: [
+            {
+              worker_account_id: "10000000-0000-4000-8000-000000000001",
+              worker_id: "10000000-0000-4000-8000-000000000099",
+              worker_display_name: "Nguyễn Văn An",
+              worker_code: "NLD-001",
+              cccd_masked: "********0123",
+              total: 3,
+              appealed: 1,
+              verdict_valid: 0,
+              verdict_partially_valid: 0,
+              verdict_unfounded: 1,
+              verdict_spam_duplicate: 2,
+              verdict_unrated: 0,
+              valid_rate_pct: 0,
+              unfounded_or_spam_rate_pct: 100,
+              last_complaint_at: "2026-12-16T05:30:00.000Z",
+            },
+          ],
+          assignable_staff: [],
+        },
+      }),
+    );
+
+    assert.match(hrAnalyticsHtml, /bi-complaints-analytics-panel/);
+    assert.match(hrAnalyticsHtml, /bi-analytics-kpi-grid/);
+    assert.match(hrAnalyticsHtml, /bi-analytics-project-matrix/);
+    assert.match(hrAnalyticsHtml, /bi-analytics-project-jump-chflex/);
+    assert.match(hrAnalyticsHtml, /bi-analytics-pm-scorecard/);
+    assert.match(hrAnalyticsHtml, /bi-analytics-worker-quality/);
+    assert.match(hrAnalyticsHtml, /Cảnh báo Sai\/Spam/);
+    assert.match(hrAnalyticsHtml, /60,0%/);
+    assert.match(hrAnalyticsHtml, /6,5 giờ/);
+  });
 });
 
 describe("Internal BI Worker Referrals Workspace SSR, CRM deep links & Nav Predicates", () => {

@@ -6,6 +6,7 @@ import {
   normalizeMultilineText,
   type WorkerComplaintCategory,
   type WorkerComplaintCreateCategory,
+  type WorkerComplaintQualityVerdict,
   type WorkerComplaintRoutingTier,
   type WorkerComplaintStatus,
 } from "./contract.ts";
@@ -63,6 +64,28 @@ export const WORKER_COMPLAINT_ROUTING_TIER_META: Readonly<
   HR_BOD_ONLY: { label: "Bảo mật HR/BoD", tone: "primary" },
 };
 
+export const WORKER_COMPLAINT_QUALITY_VERDICT_META: Readonly<
+  Record<WorkerComplaintQualityVerdict, { readonly label: string; readonly shortLabel: string; readonly tone: BadgeTone }>
+> = {
+  VALID: { label: "Phản ánh đúng", shortLabel: "Đúng", tone: "success" },
+  PARTIALLY_VALID: { label: "Đúng 1 phần", shortLabel: "Đúng 1 phần", tone: "warning" },
+  UNFOUNDED: { label: "Phản ánh sai", shortLabel: "Sai", tone: "danger" },
+  SPAM_DUPLICATE: { label: "Spam & Lặp", shortLabel: "Spam", tone: "danger" },
+};
+
+export const WORKER_COMPLAINT_QUALITY_VERDICT_OPTIONS: ReadonlyArray<{
+  readonly value: WorkerComplaintQualityVerdict;
+  readonly label: string;
+}> = [
+  { value: "VALID", label: "Phản ánh đúng" },
+  { value: "PARTIALLY_VALID", label: "Đúng 1 phần" },
+  { value: "UNFOUNDED", label: "Phản ánh sai" },
+  { value: "SPAM_DUPLICATE", label: "Spam & Lặp" },
+];
+
+export const OFFICIAL_BOD_HOTLINE_DISPLAY = "0366 060 116";
+export const OFFICIAL_BOD_HOTLINE_TEL = "0366060116";
+
 export const WORKER_COMPLAINT_ALLOWED_PHOTO_MIMES = new Set([
   "image/jpeg",
   "image/png",
@@ -98,6 +121,49 @@ export function getComplaintRoutingTierMeta(tier: string): {
       tone: "neutral",
     }
   );
+}
+
+export function getComplaintQualityVerdictMeta(
+  verdict: string | null | undefined,
+): { readonly label: string; readonly shortLabel: string; readonly tone: BadgeTone } | null {
+  if (!verdict) return null;
+  return (
+    WORKER_COMPLAINT_QUALITY_VERDICT_META[verdict as WorkerComplaintQualityVerdict] ?? {
+      label: verdict,
+      shortLabel: verdict,
+      tone: "neutral",
+    }
+  );
+}
+
+export function formatPhoneTelHref(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  const cleaned = phone.replace(/[^\d+]/g, "");
+  return cleaned.length >= 8 ? `tel:${cleaned}` : null;
+}
+
+export function validateWorkerComplaintAppealReason(rawReason: string): string | null {
+  const reason = normalizeMultilineText(rawReason);
+  if (reason.length < 10 || reason.length > 2000) {
+    return "Vui lòng nhập lý do kháng cáo từ 10 đến 2.000 ký tự.";
+  }
+  return null;
+}
+
+export function computeWorkerComplaintAppealFingerprint(input: {
+  readonly complaintId: string;
+  readonly reason: string;
+}): string {
+  return JSON.stringify(["appeal", input.complaintId, normalizeMultilineText(input.reason)]);
+}
+
+export function formatResolutionHoursVi(hours: number | null | undefined): string {
+  if (hours === null || hours === undefined || !Number.isFinite(hours)) return "—";
+  if (hours < 24) {
+    return `${hours.toFixed(1).replace(".", ",")} giờ`;
+  }
+  const days = hours / 24;
+  return `${days.toFixed(1).replace(".", ",")} ngày`;
 }
 
 export function isComplaintClosedStatus(status: WorkerComplaintStatus | string): boolean {
@@ -229,16 +295,36 @@ export async function compressComplaintPhotoForUpload(file: File): Promise<File>
 export function computeBiComplaintUpdateFingerprint(input: {
   readonly complaintId: string;
   readonly expectedVersion: number;
-  readonly status: WorkerComplaintStatus;
-  readonly resolutionSummary: string;
+  readonly status?: WorkerComplaintStatus | null;
+  readonly resolutionSummary?: string;
+  readonly hasResolutionSummary?: boolean;
+  readonly claimSelf?: boolean;
+  readonly hasAssignedAppUserId?: boolean;
+  readonly assignedAppUserId?: string | null;
+  readonly hasQualityVerdict?: boolean;
+  readonly qualityVerdict?: WorkerComplaintQualityVerdict | null;
+  readonly hasQualityVerdictNote?: boolean;
+  readonly qualityVerdictNote?: string;
+  readonly hasTargetPmAppUserId?: boolean;
+  readonly targetPmAppUserId?: string | null;
 }): string {
-  const normalizedSummary = input.resolutionSummary.trim();
+  const normalizedSummary = (input.resolutionSummary ?? "").trim();
+  const normalizedNote = (input.qualityVerdictNote ?? "").trim();
   return JSON.stringify([
     "update",
     input.complaintId,
     input.expectedVersion,
-    input.status,
-    normalizedSummary === "" ? null : normalizedSummary,
+    input.status ?? null,
+    input.hasResolutionSummary === false
+      ? "__omit__"
+      : normalizedSummary === ""
+        ? null
+        : normalizedSummary,
+    Boolean(input.claimSelf),
+    input.hasAssignedAppUserId ? (input.assignedAppUserId ?? null) : "__omit__",
+    input.hasQualityVerdict ? (input.qualityVerdict ?? null) : "__omit__",
+    input.hasQualityVerdictNote ? (normalizedNote === "" ? null : normalizedNote) : "__omit__",
+    input.hasTargetPmAppUserId ? (input.targetPmAppUserId ?? null) : "__omit__",
   ]);
 }
 

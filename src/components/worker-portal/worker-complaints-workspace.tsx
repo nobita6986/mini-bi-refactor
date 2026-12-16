@@ -11,6 +11,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  AlertTriangle,
   Building2,
   Camera,
   Check,
@@ -18,10 +19,12 @@ import {
   Clock,
   Lock,
   MessageSquare,
+  Phone,
   Plus,
   Send,
   ShieldCheck,
   Trash2,
+  UserCheck,
   Wallet,
   X,
   type LucideIcon,
@@ -41,13 +44,18 @@ import {
   type WorkerComplaintsListPayload,
 } from "@/lib/worker-complaints/contract";
 import {
+  OFFICIAL_BOD_HOTLINE_DISPLAY,
+  OFFICIAL_BOD_HOTLINE_TEL,
   compressComplaintPhotoForUpload,
   computeComplaintFormFingerprint,
+  computeWorkerComplaintAppealFingerprint,
   createClientIdempotencyKey,
+  formatPhoneTelHref,
   formatPhotoSizeMb,
   getComplaintCategoryLabel,
   isComplaintClosedStatus,
   validateComplaintPhotoCandidate,
+  validateWorkerComplaintAppealReason,
   validateWorkerComplaintDraft,
 } from "@/lib/worker-complaints/ui-model";
 import {
@@ -206,12 +214,20 @@ export function WorkerComplaintsWorkspace({
   const [replyError, setReplyError] = useState<string | null>(null);
   const replyIdemRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
+  // Appeal to BoD state
+  const [appealOpen, setAppealOpen] = useState(false);
+  const [appealReason, setAppealReason] = useState("");
+  const [appealBusy, setAppealBusy] = useState(false);
+  const [appealError, setAppealError] = useState<string | null>(null);
+  const appealIdemRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
   const categoryGroupId = useId();
   const episodeFieldId = useId();
   const descFieldId = useId();
   const descHintId = useId();
   const photoFieldId = useId();
   const replyFieldId = useId();
+  const appealFieldId = useId();
 
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
@@ -379,6 +395,10 @@ export function WorkerComplaintsWorkspace({
     setReplyBody("");
     setReplyError(null);
     replyIdemRef.current = null;
+    setAppealOpen(false);
+    setAppealReason("");
+    setAppealError(null);
+    appealIdemRef.current = null;
     try {
       const res = await fetch(`/api/worker/complaints/${encodeURIComponent(complaintId)}`, {
         method: "GET",
@@ -615,6 +635,84 @@ export function WorkerComplaintsWorkspace({
     }
   }
 
+  async function handleSubmitAppeal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!detail || appealBusy || !detail.can_appeal) return;
+    const validationErr = validateWorkerComplaintAppealReason(appealReason);
+    if (validationErr) {
+      setAppealError(validationErr);
+      return;
+    }
+
+    const trimmed = appealReason.replace(/\r\n?/g, "\n").trim();
+    const fingerprint = computeWorkerComplaintAppealFingerprint({
+      complaintId: detail.complaint_id,
+      reason: trimmed,
+    });
+    if (!appealIdemRef.current || appealIdemRef.current.fingerprint !== fingerprint) {
+      appealIdemRef.current = {
+        fingerprint,
+        key: createClientIdempotencyKey("wca"),
+      };
+    }
+    const idemKey = appealIdemRef.current.key;
+
+    setAppealBusy(true);
+    setAppealError(null);
+    try {
+      const res = await fetch(
+        `/api/worker/complaints/${encodeURIComponent(detail.complaint_id)}/appeal`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": idemKey,
+          },
+          body: JSON.stringify({ reason: trimmed }),
+        },
+      );
+      if (res.status === 401) {
+        setSelectedId(null);
+        setState({
+          kind: "session_expired",
+          message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+        });
+        return;
+      }
+      const json = (await res.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            data?: { idempotent_replay?: boolean; complaint?: WorkerComplaintDetail };
+            complaint?: WorkerComplaintDetail;
+            code?: string;
+            message?: string;
+          }
+        | null;
+      const updated = json?.data?.complaint ?? json?.complaint ?? null;
+      if (!res.ok || !updated) {
+        if (json?.code === "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT") {
+          appealIdemRef.current = null;
+        }
+        setAppealError(json?.message ?? "Chưa gửi được yêu cầu lên Ban Giám đốc. Bạn thử lại nhé.");
+        return;
+      }
+      setDetail(updated);
+      setAppealOpen(false);
+      setAppealReason("");
+      appealIdemRef.current = null;
+      setBanner({
+        tone: "success",
+        text: `Đã chuyển phiếu ${updated.complaint_code} lên Ban Giám đốc xem xét (ẩn hoàn toàn với Quản lý dự án).`,
+      });
+      void loadComplaints(statusFilter, offset);
+    } catch {
+      setAppealError("Mất kết nối mạng. Bạn hãy bấm gửi lại nhé.");
+    } finally {
+      setAppealBusy(false);
+    }
+  }
+
   const episodes = useMemo(
     () => (state.kind === "loaded" ? state.payload.episodes : []),
     [state],
@@ -824,6 +922,12 @@ export function WorkerComplaintsWorkspace({
                         <span>Gửi riêng cấp trên</span>
                       </StatusBadge>
                     ) : null}
+                    {(item.appeal_count ?? 0) >= 1 ? (
+                      <StatusBadge tone="danger">
+                        <AlertTriangle className="h-3 w-3" aria-hidden />
+                        <span>Đã chuyển Ban Giám đốc</span>
+                      </StatusBadge>
+                    ) : null}
                   </div>
                   <span className="text-xs font-medium text-muted sm:text-sm">
                     {formatWorkerDateVi(item.created_at)}
@@ -840,6 +944,12 @@ export function WorkerComplaintsWorkspace({
                   </span>
                   {item.project_name ? (
                     <span className="text-foreground/90">{item.project_name}</span>
+                  ) : null}
+                  {item.assigned_handler_name ? (
+                    <span className="inline-flex items-center gap-1 text-foreground/90">
+                      <UserCheck className="h-3.5 w-3.5 text-primary" aria-hidden />
+                      <span>Đang xử lý: {item.assigned_handler_name}</span>
+                    </span>
                   ) : null}
                   <span className="inline-flex items-center gap-1.5">
                     <Camera className="h-4 w-4" aria-hidden />
@@ -1175,6 +1285,10 @@ export function WorkerComplaintsWorkspace({
             setSelectedId(null);
             setLightboxPhoto(null);
             replyIdemRef.current = null;
+            setAppealOpen(false);
+            setAppealReason("");
+            setAppealError(null);
+            appealIdemRef.current = null;
           }
         }}
         title={detail ? detail.title : "Chi tiết khiếu nại"}
@@ -1210,8 +1324,129 @@ export function WorkerComplaintsWorkspace({
                   <span>Gửi riêng cấp trên</span>
                 </StatusBadge>
               ) : null}
+              {(detail.appeal_count ?? 0) >= 1 ? (
+                <StatusBadge tone="danger" dataTestId="worker-complaint-appealed-badge">
+                  <AlertTriangle className="h-3 w-3" aria-hidden />
+                  <span>Đã chuyển lên Ban Giám đốc (ẩn với QLDA)</span>
+                </StatusBadge>
+              ) : null}
               {detail.project_name ? (
                 <StatusBadge tone="neutral">{detail.project_name}</StatusBadge>
+              ) : null}
+            </div>
+
+            {/* V2 Transparency: Nơi tiếp nhận & Người xử lý */}
+            <div
+              data-testid="worker-complaint-routing-card"
+              className="rounded-2xl border border-primary/25 bg-[var(--selected-bg)]/55 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--navy)]">
+                  Nơi tiếp nhận &amp; Người xử lý
+                </h3>
+                <a
+                  href={`tel:${detail.hotline_tel ?? OFFICIAL_BOD_HOTLINE_TEL}`}
+                  data-testid="worker-complaint-hotline-link"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/35 bg-surface px-3 py-1 text-xs font-semibold text-primary shadow-2xs transition hover:bg-primary hover:text-on-primary"
+                >
+                  <Phone className="h-3.5 w-3.5" aria-hidden />
+                  <span>Hotline {detail.hotline_phone ?? OFFICIAL_BOD_HOTLINE_DISPLAY}</span>
+                </a>
+              </div>
+
+              {detail.routing_tier === "HR_BOD_ONLY" || detail.is_confidential_to_pm ? (
+                <p className="mt-2 text-sm leading-relaxed text-foreground">
+                  <Lock className="mr-1.5 inline h-4 w-4 text-emerald-700 dark:text-emerald-300" aria-hidden />
+                  Gửi riêng Phòng Nhân sự &amp; Ban Điều hành (Quản lý dự án không xem được) · Hotline{" "}
+                  <a
+                    href={`tel:${detail.hotline_tel ?? OFFICIAL_BOD_HOTLINE_TEL}`}
+                    className="font-semibold text-primary underline underline-offset-2"
+                  >
+                    {detail.hotline_phone ?? OFFICIAL_BOD_HOTLINE_DISPLAY}
+                  </a>
+                </p>
+              ) : (
+                <div className="mt-2 space-y-2 text-sm text-foreground">
+                  <p className="text-muted">
+                    {detail.recipients_summary ?? "Quản lý dự án & Phòng Nhân sự / Ban Điều hành"}
+                  </p>
+                  {detail.project_managers && detail.project_managers.length > 0 ? (
+                    <div className="space-y-1.5" data-testid="worker-complaint-project-managers">
+                      <p className="text-xs font-semibold text-muted">Quản lý dự án tiếp nhận:</p>
+                      <ul className="flex flex-col gap-1.5">
+                        {detail.project_managers.map((pm, idx) => {
+                          const telHref = formatPhoneTelHref(pm.phone);
+                          return (
+                            <li
+                              key={`${pm.display_name}-${idx}`}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface px-3 py-2"
+                            >
+                              <span className="font-medium text-foreground">
+                                {pm.display_name}{" "}
+                                <span className="text-xs font-normal text-muted">
+                                  ({pm.role_label})
+                                </span>
+                              </span>
+                              {telHref && pm.phone ? (
+                                <a
+                                  href={telHref}
+                                  className="inline-flex min-h-8 items-center gap-1 rounded-full bg-emerald-600/12 px-3 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-600/20 dark:text-emerald-200"
+                                >
+                                  <Phone className="h-3.5 w-3.5" aria-hidden />
+                                  <span>Gọi {pm.phone}</span>
+                                </a>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {detail.assigned_handler ? (
+                <div
+                  data-testid="worker-complaint-assigned-handler"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface px-3 py-2 text-sm"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-foreground">
+                    <UserCheck className="h-4 w-4 text-primary" aria-hidden />
+                    <span>
+                      <strong>Đang giải quyết:</strong> {detail.assigned_handler.display_name} (
+                      {detail.assigned_handler.role_label})
+                    </span>
+                  </span>
+                  {formatPhoneTelHref(detail.assigned_handler.phone) &&
+                  detail.assigned_handler.phone ? (
+                    <a
+                      href={formatPhoneTelHref(detail.assigned_handler.phone)!}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary hover:bg-primary/20"
+                    >
+                      <Phone className="h-3.5 w-3.5" aria-hidden />
+                      <span>Gọi {detail.assigned_handler.phone}</span>
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {detailClosed && detail.resolved_by_handler ? (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-sm">
+                  <span className="text-foreground">
+                    <strong>Người chốt kết quả:</strong> {detail.resolved_by_handler.display_name} (
+                    {detail.resolved_by_handler.role_label})
+                  </span>
+                  {formatPhoneTelHref(detail.resolved_by_handler.phone) &&
+                  detail.resolved_by_handler.phone ? (
+                    <a
+                      href={formatPhoneTelHref(detail.resolved_by_handler.phone)!}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full bg-emerald-600/15 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
+                    >
+                      <Phone className="h-3.5 w-3.5" aria-hidden />
+                      <span>Gọi {detail.resolved_by_handler.phone}</span>
+                    </a>
+                  ) : null}
+                </div>
               ) : null}
             </div>
 
@@ -1300,10 +1535,21 @@ export function WorkerComplaintsWorkspace({
                             : "mr-auto max-w-[88%] rounded-2xl border border-border bg-surface px-4 py-3"
                         }
                       >
-                        <div className="flex items-center justify-between gap-3 text-xs text-muted">
-                          <span className="font-semibold text-foreground">
-                            {isWorker ? "Bạn" : msg.sender_display_label}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-foreground">
+                              {isWorker ? "Bạn" : msg.sender_display_label}
+                            </span>
+                            {!isWorker && msg.sender_phone && formatPhoneTelHref(msg.sender_phone) ? (
+                              <a
+                                href={formatPhoneTelHref(msg.sender_phone)!}
+                                className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20"
+                              >
+                                <Phone className="h-3 w-3" aria-hidden />
+                                <span>{msg.sender_phone}</span>
+                              </a>
+                            ) : null}
+                          </div>
                           <span>{formatWorkerDateVi(msg.created_at)}</span>
                         </div>
                         <p className="mt-1 whitespace-pre-wrap text-[15px] leading-relaxed text-foreground">
@@ -1316,11 +1562,123 @@ export function WorkerComplaintsWorkspace({
               )}
 
               {detailClosed ? (
-                <div
-                  data-testid="worker-complaint-reply-closed"
-                  className="rounded-xl border border-border bg-surface-muted px-4 py-3 text-sm text-muted"
-                >
-                  Phiếu này đã đóng ({getWorkerPlainStatusMeta(detail.status).label}), không cần nhắn thêm.
+                <div className="flex flex-col gap-3">
+                  <div
+                    data-testid="worker-complaint-reply-closed"
+                    className="rounded-xl border border-border bg-surface-muted px-4 py-3 text-sm text-muted"
+                  >
+                    Phiếu này đã đóng ({getWorkerPlainStatusMeta(detail.status).label}).
+                  </div>
+
+                  {detail.can_appeal ? (
+                    <div
+                      data-testid="worker-complaint-appeal-box"
+                      className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4"
+                    >
+                      <p className="text-sm font-semibold text-[var(--navy)]">
+                        Chưa hài lòng với kết quả giải quyết?
+                      </p>
+                      <p className="mt-1 text-sm text-muted">
+                        Bạn có thể gửi thẳng phiếu này lên Ban Giám đốc xem xét lại. Phiếu sẽ được
+                        bảo mật và Quản lý dự án sẽ không xem được.
+                      </p>
+
+                      {!appealOpen ? (
+                        <div className="mt-3">
+                          <Button
+                            type="button"
+                            variant="danger-outline"
+                            data-testid="worker-complaint-appeal-toggle-btn"
+                            onClick={() => {
+                              setAppealOpen(true);
+                              setAppealError(null);
+                            }}
+                            className="min-h-11 px-4 text-sm font-semibold"
+                          >
+                            <AlertTriangle className="h-4 w-4" aria-hidden />
+                            <span>Chưa thỏa đáng — Gửi lên Ban Giám đốc xem xét</span>
+                          </Button>
+                        </div>
+                      ) : (
+                        <form
+                          onSubmit={(e) => void handleSubmitAppeal(e)}
+                          data-testid="worker-complaint-appeal-form"
+                          className="mt-3 flex flex-col gap-2.5"
+                          noValidate
+                        >
+                          <label
+                            htmlFor={appealFieldId}
+                            className="text-sm font-semibold text-foreground"
+                          >
+                            Lý do bạn chưa thỏa đáng <span className="text-rose-600">*</span>
+                          </label>
+                          <textarea
+                            id={appealFieldId}
+                            name="appeal_reason"
+                            rows={3}
+                            maxLength={2000}
+                            disabled={appealBusy}
+                            value={appealReason}
+                            onChange={(e) => {
+                              setAppealReason(e.target.value);
+                              if (appealError) setAppealError(null);
+                            }}
+                            placeholder="Ví dụ: Tôi vẫn chưa nhận đủ tiền công ngày 15/12, mong Ban Giám đốc kiểm tra giúp..."
+                            className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+                          />
+                          {appealError ? (
+                            <p
+                              role="alert"
+                              className="text-sm font-medium text-rose-600 dark:text-rose-300"
+                            >
+                              {appealError}
+                            </p>
+                          ) : null}
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={appealBusy}
+                              onClick={() => {
+                                setAppealOpen(false);
+                                setAppealError(null);
+                              }}
+                              className="min-h-11 px-4"
+                            >
+                              Hủy
+                            </Button>
+                            <Button
+                              type="submit"
+                              variant="danger"
+                              loading={appealBusy}
+                              data-testid="worker-complaint-appeal-submit-btn"
+                              className="min-h-11 px-5 font-semibold"
+                            >
+                              <Send className="h-4 w-4" aria-hidden />
+                              <span>{appealBusy ? "Đang gửi…" : "Gửi lên Ban Giám đốc"}</span>
+                            </Button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  ) : (detail.appeal_count ?? 0) >= 1 ? (
+                    <div
+                      data-testid="worker-complaint-appeal-final"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-foreground"
+                    >
+                      <span>
+                        Đã được Ban Điều hành xem xét và chốt kết quả · Hotline{" "}
+                        <strong>{detail.hotline_phone ?? OFFICIAL_BOD_HOTLINE_DISPLAY}</strong>
+                      </span>
+                      <a
+                        href={`tel:${detail.hotline_tel ?? OFFICIAL_BOD_HOTLINE_TEL}`}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-emerald-600/15 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
+                      >
+                        <Phone className="h-3.5 w-3.5" aria-hidden />
+                        <span>Gọi ngay</span>
+                      </a>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <form
