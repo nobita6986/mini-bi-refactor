@@ -14,7 +14,7 @@ import {
 test("satellite compatibility guardrail passes 100% against docs/contracts/satellite-endpoints.json", async () => {
   const result = await verifySatelliteCompat();
   assert.equal(result.ok, true, `Unexpected failures:\n${result.failures.join("\n")}`);
-  assert.equal(result.enforcedCount, 138);
+  assert.equal(result.enforcedCount, 145);
   assert.equal(result.retiredCount, 17);
 });
 

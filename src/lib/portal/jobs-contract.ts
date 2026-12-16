@@ -76,12 +76,14 @@ export const jobDetail = z.strictObject({
 export const QUICK_APPLY_BODY_MAX_BYTES = 4096;
 export const QUICK_APPLY_IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
 export const QUICK_APPLY_PHONE_PATTERN = /^0[0-9]{9,10}$/;
+export const WORKER_REFERRAL_CODE_PATTERN = /^GT-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/;
 const QUICK_APPLY_CONTROL_CHARS = /[\x00-\x1F\x7F]/;
 const QUICK_APPLY_ALLOWED_KEYS = new Set([
   "applicant_name",
   "applicant_phone",
   "idempotency_key",
   "use_worker_profile",
+  "ref_code",
 ]);
 
 export function normalizeApplicantName(raw: string): string | null {
@@ -118,12 +120,14 @@ export type QuickApplyBody = {
   applicant_name: string;
   applicant_phone: string;
   idempotency_key: string;
+  ref_code?: string | null;
 };
 
 export type QuickApplyWorkerProfileBody = {
   use_worker_profile: true;
   applicant_phone: string | null;
   idempotency_key: string;
+  ref_code?: string | null;
 };
 
 export type QuickApplyParseResult =
@@ -188,6 +192,19 @@ export function parseQuickApplyBody(
     return { ok: false, status: 400, code: "INVALID_IDEMPOTENCY_KEY" };
   }
 
+  let parsedRefCode: string | null | undefined = undefined;
+  if (record.ref_code !== undefined) {
+    if (record.ref_code !== null && typeof record.ref_code !== "string") {
+      return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+    }
+    if (typeof record.ref_code === "string") {
+      const normalizedRef = record.ref_code.trim().toUpperCase();
+      parsedRefCode = WORKER_REFERRAL_CODE_PATTERN.test(normalizedRef) ? normalizedRef : null;
+    } else {
+      parsedRefCode = null;
+    }
+  }
+
   const headerKey =
     typeof headerIdempotencyKey === "string" ? headerIdempotencyKey.trim() : "";
   const bodyKey = typeof rawBodyKey === "string" ? rawBodyKey.trim() : "";
@@ -218,6 +235,7 @@ export function parseQuickApplyBody(
         use_worker_profile: true,
         applicant_phone: applicantPhone,
         idempotency_key: idempotencyKey,
+        ...(parsedRefCode !== undefined ? { ref_code: parsedRefCode } : {}),
       },
     };
   }
@@ -248,6 +266,7 @@ export function parseQuickApplyBody(
       applicant_name: applicantName,
       applicant_phone: applicantPhone,
       idempotency_key: idempotencyKey,
+      ...(parsedRefCode !== undefined ? { ref_code: parsedRefCode } : {}),
     },
   };
 }

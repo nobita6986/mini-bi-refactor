@@ -22,12 +22,14 @@ const portalAuthWritePaths = /^\/api\/auth\/(?:login|logout|change-password)\/?$
 const christmasLoginSkinAsset = /^\/skins\/christmas-2006\/[a-z0-9-]+\.(?:jpg|svg|ttf)$/;
 const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
-const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
+const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances|complaints|referrals))?\/?$/;
 const workerReadApis =
-  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36})\/?$/;
+  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?)\/?$/;
 const workerWriteApis =
-  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments)\/?$/;
+  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/messages)\/?$/;
 const workerDisputesApi = /^\/api\/worker\/disputes\/?$/;
+const workerComplaintsApi = /^\/api\/worker\/complaints\/?$/;
+const workerReferralsApi = /^\/api\/worker\/referrals\/?$/;
 
 const partnerPages = /^\/partner(?:\/(?:recruitment|workers|finance|profile|change-password))?\/?$/;
 const partnerActivatePage = /^\/activate\/?$/;
@@ -63,6 +65,8 @@ export type PortalRouteAction =
   | "worker-read"
   | "worker-write"
   | "worker-disputes"
+  | "worker-complaints"
+  | "worker-referrals"
   | "partner-read"
   | "partner-write"
   | "partner-profile"
@@ -222,6 +226,8 @@ export function portalRoute(
 
   if (workerEnabled) {
     if (workerDisputesApi.test(path)) return "worker-disputes";
+    if (workerComplaintsApi.test(path)) return "worker-complaints";
+    if (workerReferralsApi.test(path)) return "worker-referrals";
     if (workerWriteApis.test(path)) return "worker-write";
     if (workerPages.test(path) || workerReadApis.test(path)) return "worker-read";
   }
@@ -324,7 +330,11 @@ export function resolvePortalProxyDecision(input: {
     action === "partner-write"
   ) {
     methodAllowed = upperMethod === "POST";
-  } else if (action === "worker-disputes") {
+  } else if (
+    action === "worker-disputes" ||
+    action === "worker-complaints" ||
+    action === "worker-referrals"
+  ) {
     methodAllowed = isReadMethod || upperMethod === "POST";
   } else if (action === "partner-profile") {
     methodAllowed = isReadMethod || upperMethod === "PATCH";

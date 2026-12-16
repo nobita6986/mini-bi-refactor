@@ -1247,6 +1247,35 @@ export const APPROVAL_WORKDAY_PHASE5_INTERNAL_SIGNATURES = Object.freeze([
   "public.workday_payroll__internal_eval_kpi_rules(jsonb, numeric, numeric, numeric, numeric, numeric, numeric)",
   "public.workday_payroll__internal_kpi_snapshot_json(recruiter_payroll_kpi_snapshots, text, text, text)",
 ]);
+export const WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME =
+  "20261216100000_worker_complaints_and_job_referrals.sql";
+export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
+  "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
+  "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
+  "public.worker_portal_get_complaint_v1(uuid, uuid, uuid)",
+  "public.worker_portal_add_complaint_message_v1(uuid, uuid, uuid, text, text)",
+  "public.worker_portal_get_complaint_photo_meta_v1(uuid, uuid, uuid, uuid)",
+  "public.worker_portal_get_referrals_v1(uuid, uuid, integer, integer)",
+  "public.worker_portal_create_referral_v1(uuid, uuid, text, text, uuid, text, text)",
+  "public.recruitment_post_public_portal_apply_v2(text, text, text, text, text)",
+  "public.worker_portal_bi_get_complaints_access_v1(uuid, uuid)",
+  "public.worker_portal_bi_list_complaints_v1(uuid, uuid, text, text, text, text, text, integer, integer)",
+  "public.worker_portal_bi_get_complaint_v1(uuid, uuid, uuid)",
+  "public.worker_portal_bi_update_complaint_v1(uuid, uuid, uuid, integer, text, text, boolean, text)",
+  "public.worker_portal_bi_add_complaint_message_v1(uuid, uuid, uuid, text, text, text)",
+  "public.worker_portal_bi_get_complaint_photo_meta_v1(uuid, uuid, uuid, uuid)",
+  "public.worker_portal_bi_list_referrals_v1(uuid, uuid, text, text, text, text, integer, integer)",
+]);
+export const WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_portal__internal_generate_referral_code()",
+  "public.worker_portal__internal_trg_worker_accounts_referral_code()",
+  "public.worker_portal__internal_mask_referral_phone(text)",
+  "public.worker_portal__internal_worker_matches_phone(uuid, uuid, text)",
+  "public.worker_portal__internal_derive_referral_progress(uuid)",
+  "public.worker_portal__internal_resolve_bi_actor_access(uuid, uuid)",
+  "public.worker_portal__internal_complaint_detail_json(worker_complaints, text)",
+  "public.worker_portal__internal_route_referral_crm_cycle(jsonb, text, uuid, uuid, uuid, uuid, timestamp with time zone)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1705,6 +1734,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     approvalWorkdayPhase5Applied: has(
       APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME,
     ),
+    workerComplaintsAndReferralsApplied: has(
+      WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1830,6 +1862,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workdayPayrollPhase3Applied = false,
     approvalWorkdayPhase4aApplied = false,
     approvalWorkdayPhase5Applied = false,
+    workerComplaintsAndReferralsApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2068,6 +2101,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(workdayPayrollPhase3Applied ? WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES : []),
     ...(approvalWorkdayPhase4aApplied ? APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES : []),
     ...(approvalWorkdayPhase5Applied ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES : []),
+    ...(workerComplaintsAndReferralsApplied
+      ? WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

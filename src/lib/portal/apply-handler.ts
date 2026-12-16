@@ -32,6 +32,7 @@ export type PublicJobApplyDependencies = {
     applicant_name: string;
     applicant_phone: string;
     idempotency_key: string;
+    ref_code?: string | null;
   }): Promise<PublicJobApplyOutcome>;
 };
 
@@ -191,6 +192,7 @@ export async function handlePublicJobApply(
       applicant_name: applicantName,
       applicant_phone: applicantPhone,
       idempotency_key: parsed.value.idempotency_key,
+      ...(parsed.value.ref_code !== undefined ? { ref_code: parsed.value.ref_code } : {}),
     });
     if (!result.ok) {
       return portalJson({ code: result.code }, result.status);

@@ -2540,3 +2540,110 @@ test("JobDetailModal renders public project media gallery in quick and full mode
   assert.match(detailPageSrc, /getPublicJobProjectMedia\(d\.canonical_slug\)\.catch\(\(\) => null\)/);
   assert.match(detailPageSrc, /initialMedia=\{initialMedia\}/);
 });
+
+test("portalRoute and resolvePortalProxyDecision isolate worker complaints/referrals on portal vs BI hosts", () => {
+  const sampleCid = "11111111-1111-4111-8111-111111111111";
+  const samplePid = "22222222-2222-4222-8222-222222222222";
+
+  // Portal host allows worker pages & APIs ONLY when workerPortalEnabled=true
+  for (const [p, method, expectedAction] of [
+    ["/worker/complaints", "GET", "worker-read"],
+    ["/worker/referrals", "GET", "worker-read"],
+    ["/api/worker/complaints", "GET", "worker-complaints"],
+    ["/api/worker/complaints", "POST", "worker-complaints"],
+    [`/api/worker/complaints/${sampleCid}`, "GET", "worker-read"],
+    [`/api/worker/complaints/${sampleCid}/messages`, "POST", "worker-write"],
+    [`/api/worker/complaints/${sampleCid}/photos/${samplePid}`, "GET", "worker-read"],
+    ["/api/worker/referrals", "GET", "worker-referrals"],
+    ["/api/worker/referrals", "POST", "worker-referrals"],
+  ]) {
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, p, { workerPortalEnabled: true }), expectedAction);
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, p, { workerPortalEnabled: false }), "deny");
+    assert.equal(
+      resolvePortalProxyDecision({
+        host: PUBLIC_JOB_HOST,
+        path: p,
+        method,
+        preview: undefined,
+        workerPortalEnabled: true,
+      }).kind,
+      "next",
+    );
+    // BI host MUST deny portal-only /worker/* & /api/worker/*
+    assert.equal(portalRoute("bi.hrpartner.vn", p, { workerPortalEnabled: true }), "deny");
+  }
+
+  // Public portal host MUST deny internal BI /worker-complaints* & /worker-referrals* routes
+  for (const internalPath of [
+    "/worker-complaints",
+    "/worker-referrals",
+    "/api/worker-complaints/access",
+    "/api/worker-complaints",
+    `/api/worker-complaints/${sampleCid}`,
+    `/api/worker-complaints/${sampleCid}/messages`,
+    `/api/worker-complaints/${sampleCid}/photos/${samplePid}`,
+    "/api/worker-referrals",
+  ]) {
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, internalPath, { workerPortalEnabled: true }), "deny");
+    assert.equal(portalRoute("bi.hrpartner.vn", internalPath, { workerPortalEnabled: true }), "staff");
+  }
+});
+
+test("parseQuickApplyBody & handlePublicJobApply forward valid ref_code, fail-open invalid ref_code, and preserve exact 4 keys", async () => {
+  const valid = parseQuickApplyBody(
+    { applicant_name: "Trần Bình", applicant_phone: "0912345678", ref_code: "  gt-abcd2345  " },
+    "idem_ref_valid_00001",
+  );
+  assert.equal(valid.ok, true);
+  assert.equal(valid.value.ref_code, "GT-ABCD2345");
+
+  const invalidRef = parseQuickApplyBody(
+    { applicant_name: "Trần Bình", applicant_phone: "0912345678", ref_code: "not-a-valid-code!" },
+    "idem_ref_invalid_001",
+  );
+  assert.equal(invalidRef.ok, true);
+  assert.equal(invalidRef.value.ref_code, null);
+
+  let submittedRefCode;
+  const res = await handlePublicJobApply(
+    new Request("https://hrpartner.vn/api/public/jobs/job-ref/apply", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.21",
+        "idempotency-key": "idem_apply_ref_00001",
+      },
+      body: JSON.stringify({
+        applicant_name: "Nguyễn Văn An",
+        applicant_phone: "0912345678",
+        ref_code: "gt-abcd2345",
+      }),
+    }),
+    "job-ref",
+    {
+      submit: async (input) => {
+        submittedRefCode = input.ref_code;
+        return {
+          ok: true,
+          data: {
+            status: "ACCEPTED",
+            application_id: "11111111-1111-4111-8111-111111111111",
+            submitted_at: "2026-12-16T05:00:00.000Z",
+            idempotent_replay: false,
+          },
+        };
+      },
+      rateLimiter: createQuickApplyRateLimiter({ ipLimit: 10, ipSlugLimit: 10, slugPhoneLimit: 10 }),
+    },
+  );
+  assert.equal(res.status, 201);
+  assert.equal(submittedRefCode, "GT-ABCD2345");
+  const json = await res.json();
+  assert.equal(json.schema_version, 1);
+  assert.deepEqual(Object.keys(json.data).sort(), [
+    "application_id",
+    "idempotent_replay",
+    "status",
+    "submitted_at",
+  ]);
+});

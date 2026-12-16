@@ -29,8 +29,8 @@
     ]
   },
   "counts": {
-    "total_observed_api_endpoints": 155,
-    "enforced_active_routes": 138,
+    "total_observed_api_endpoints": 162,
+    "enforced_active_routes": 145,
     "retired_or_dead_client_routes_untracked_by_be_gate": 17,
     "strict_exact_keys_frozen_routes": 10
   },
@@ -3408,6 +3408,143 @@
           "vli-b19",
           "vli-b20",
           "vli-b21"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/complaints",
+      "be_route_file": "src/app/api/worker/complaints/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/worker/complaints",
+      "be_route_file": "src/app/api/worker/complaints/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/complaints/{complaintId}",
+      "be_route_file": "src/app/api/worker/complaints/[complaintId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/worker/complaints/{complaintId}/messages",
+      "be_route_file": "src/app/api/worker/complaints/[complaintId]/messages/route.ts",
+      "be_methods": [
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/complaints/{complaintId}/photos/{photoId}",
+      "be_route_file": "src/app/api/worker/complaints/[complaintId]/photos/[photoId]/route.ts",
+      "be_methods": [
+        "GET"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/worker/referrals",
+      "be_route_file": "src/app/api/worker/referrals/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
+        ]
+      },
+      "strict_exact_keys": false,
+      "status": "active",
+      "host_scope": "portal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/worker/referrals",
+      "be_route_file": "src/app/api/worker/referrals/route.ts",
+      "be_methods": [
+        "GET",
+        "POST"
+      ],
+      "apps": {
+        "vieclammienbac-android": [
+          "vla-vc19"
+        ],
+        "vieclammienbac-ios": [
+          "vli-b24"
         ]
       },
       "strict_exact_keys": false,
