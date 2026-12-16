@@ -53,16 +53,16 @@ export type WorkerPortalTabItem = {
 
 const JOBS_TAB: WorkerPortalTabItem = {
   key: "jobs",
-  label: "Tin tuyển dụng",
-  mobileLabel: "Tuyển dụng",
+  label: "Việc làm",
+  mobileLabel: "Việc làm",
   href: "/viec-lam",
   icon: Briefcase,
 };
 
 const HISTORY_TAB: WorkerPortalTabItem = {
   key: "history",
-  label: "Lịch sử làm việc",
-  mobileLabel: "Lịch sử",
+  label: "Công việc",
+  mobileLabel: "Công việc",
   href: "/worker/history",
   icon: History,
 };
@@ -85,7 +85,7 @@ const PAYROLL_AND_ADVANCES_TABS: readonly WorkerPortalTabItem[] = [
   },
   {
     key: "salary-advances",
-    label: "Lịch sử ứng lương",
+    label: "Ứng lương",
     mobileLabel: "Ứng lương",
     href: "/worker/salary-advances",
     icon: Banknote,
@@ -95,14 +95,14 @@ const PAYROLL_AND_ADVANCES_TABS: readonly WorkerPortalTabItem[] = [
 export const WORKER_PORTAL_UTILITY_TABS: readonly WorkerPortalTabItem[] = [
   {
     key: "referrals",
-    label: "Giới thiệu bạn bè",
+    label: "Giới thiệu",
     mobileLabel: "Giới thiệu",
     href: "/worker/referrals",
     icon: UserPlus,
   },
   {
     key: "complaints",
-    label: "Khiếu nại / Phản ánh",
+    label: "Khiếu nại",
     mobileLabel: "Khiếu nại",
     href: "/worker/complaints",
     icon: MessageSquareWarning,
@@ -356,6 +356,7 @@ export function WorkerPortalShell({
   actions,
   activeTab,
   attendanceEnabled = false,
+  hideHeader = false,
   children,
 }: {
   title: string;
@@ -364,6 +365,7 @@ export function WorkerPortalShell({
   actions?: ReactNode;
   activeTab?: WorkerPortalTabKey;
   attendanceEnabled?: boolean;
+  hideHeader?: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -383,13 +385,15 @@ export function WorkerPortalShell({
         data-ui-panel-motion="true"
         className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pt-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:pt-6 md:pb-8 overflow-x-clip"
       >
-        <PageHeader
-          eyebrow="Cổng Người lao động"
-          title={title}
-          badge={badge}
-          description={description}
-          actions={actions}
-        />
+        {hideHeader ? null : (
+          <PageHeader
+            eyebrow="Cổng Người lao động"
+            title={title}
+            badge={badge}
+            description={description}
+            actions={actions}
+          />
+        )}
 
         <div className="flex flex-col gap-4">{children}</div>
       </div>

@@ -11,20 +11,25 @@ import {
   type FormEvent,
 } from "react";
 import {
+  Building2,
   Camera,
+  Check,
   CheckCircle2,
+  Clock,
   Lock,
   MessageSquare,
   Plus,
   Send,
-  ShieldAlert,
+  ShieldCheck,
   Trash2,
+  Wallet,
   X,
+  type LucideIcon,
 } from "lucide-react";
 
-import { StatusBadge } from "@/components/ui/badge";
+import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
@@ -36,20 +41,16 @@ import {
   type WorkerComplaintsListPayload,
 } from "@/lib/worker-complaints/contract";
 import {
-  WORKER_COMPLAINT_CATEGORY_OPTIONS,
   compressComplaintPhotoForUpload,
   computeComplaintFormFingerprint,
   createClientIdempotencyKey,
   formatPhotoSizeMb,
   getComplaintCategoryLabel,
-  getComplaintRoutingTierMeta,
-  getComplaintStatusMeta,
   isComplaintClosedStatus,
   validateComplaintPhotoCandidate,
   validateWorkerComplaintDraft,
 } from "@/lib/worker-complaints/ui-model";
 import {
-  WorkerPortalEmpty,
   WorkerPortalForbidden,
   WorkerPortalLoading,
   WorkerPortalNetworkError,
@@ -71,7 +72,36 @@ type LocalComplaintPhoto = {
   signature: string;
 };
 
+type WorkerComplaintCategoryCard = {
+  readonly value: WorkerComplaintCreateCategory;
+  readonly label: string;
+  readonly hint: string;
+  readonly icon: LucideIcon;
+  readonly iconTone: string;
+};
+
 const PAGE_LIMIT = 20;
+
+const WORKER_COMPLAINT_PLAIN_STATUS_META: Readonly<
+  Record<WorkerComplaintStatus, { readonly label: string; readonly tone: BadgeTone }>
+> = {
+  OPEN: { label: "Mới gửi", tone: "info" },
+  IN_PROGRESS: { label: "Đang xử lý", tone: "warning" },
+  RESOLVED: { label: "Đã xong", tone: "success" },
+  REJECTED: { label: "Từ chối", tone: "danger" },
+};
+
+function getWorkerPlainStatusMeta(status: string): {
+  readonly label: string;
+  readonly tone: BadgeTone;
+} {
+  return (
+    WORKER_COMPLAINT_PLAIN_STATUS_META[status as WorkerComplaintStatus] ?? {
+      label: status,
+      tone: "neutral",
+    }
+  );
+}
 
 const STATUS_FILTER_PILLS: ReadonlyArray<{
   readonly value: WorkerComplaintStatus | "ALL";
@@ -79,10 +109,41 @@ const STATUS_FILTER_PILLS: ReadonlyArray<{
   readonly countKey: keyof WorkerComplaintsListPayload["counts"];
 }> = [
   { value: "ALL", label: "Tất cả", countKey: "total" },
-  { value: "OPEN", label: "Mới tiếp nhận", countKey: "open" },
+  { value: "OPEN", label: "Mới gửi", countKey: "open" },
   { value: "IN_PROGRESS", label: "Đang xử lý", countKey: "in_progress" },
-  { value: "RESOLVED", label: "Đã giải quyết", countKey: "resolved" },
+  { value: "RESOLVED", label: "Đã xong", countKey: "resolved" },
   { value: "REJECTED", label: "Từ chối", countKey: "rejected" },
+];
+
+const WORKER_COMPLAINT_CATEGORY_CARDS: readonly WorkerComplaintCategoryCard[] = [
+  {
+    value: "ATTENDANCE",
+    label: "Chấm công",
+    hint: "Thiếu công, sai giờ làm",
+    icon: Clock,
+    iconTone: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+  },
+  {
+    value: "PAYROLL_ADVANCE",
+    label: "Lương & Ứng lương",
+    hint: "Sai lương, chậm ứng tiền",
+    icon: Wallet,
+    iconTone: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  },
+  {
+    value: "WORKPLACE_ENVIRONMENT",
+    label: "Môi trường làm việc",
+    hint: "Xưởng, ăn ở, an toàn",
+    icon: Building2,
+    iconTone: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+  },
+  {
+    value: "PROJECT_MANAGER",
+    label: "Quản lý dự án",
+    hint: "Gửi riêng cấp trên (bảo mật)",
+    icon: ShieldCheck,
+    iconTone: "bg-primary/12 text-primary",
+  },
 ];
 
 export function WorkerComplaintsWorkspace({
@@ -131,9 +192,10 @@ export function WorkerComplaintsWorkspace({
   const [replyError, setReplyError] = useState<string | null>(null);
   const replyIdemRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
-  const categoryFieldId = useId();
+  const categoryGroupId = useId();
   const episodeFieldId = useId();
   const descFieldId = useId();
+  const descHintId = useId();
   const photoFieldId = useId();
   const replyFieldId = useId();
 
@@ -157,6 +219,15 @@ export function WorkerComplaintsWorkspace({
   }, []);
 
   const isPmComplaint = category === "PROJECT_MANAGER";
+
+  const openCreateModal = useCallback((nextCategory?: WorkerComplaintCreateCategory) => {
+    if (nextCategory) {
+      setCategory(nextCategory);
+    }
+    setCreateError(null);
+    setPhotoError(null);
+    setCreateOpen(true);
+  }, []);
 
   const fetchComplaintsPage = useCallback(
     async (
@@ -185,7 +256,7 @@ export function WorkerComplaintsWorkspace({
         if (res.status === 403) {
           return {
             kind: "forbidden",
-            message: "Chỉ tài khoản Người lao động đang hoạt động mới được gửi và xem khiếu nại.",
+            message: "Chỉ tài khoản Người lao động đang hoạt động mới dùng được mục này.",
           };
         }
         const json = (await res.json().catch(() => null)) as
@@ -195,7 +266,7 @@ export function WorkerComplaintsWorkspace({
         if (!res.ok || !json || !Array.isArray(json.items)) {
           return {
             kind: "network_error",
-            message: json?.message ?? "Không tải được danh sách khiếu nại lúc này.",
+            message: json?.message ?? "Chưa tải được danh sách khiếu nại. Bạn thử tải lại nhé.",
           };
         }
         return { kind: "loaded", payload: json };
@@ -203,7 +274,7 @@ export function WorkerComplaintsWorkspace({
         if (signal?.aborted) return null;
         return {
           kind: "network_error",
-          message: "Không thể kết nối máy chủ để tải danh sách khiếu nại.",
+          message: "Không có kết nối mạng. Bạn kiểm tra lại mạng rồi thử lại nhé.",
         };
       }
     },
@@ -283,14 +354,14 @@ export function WorkerComplaintsWorkspace({
       if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       if (!res.ok || !json?.complaint) {
         setDetail(null);
-        setDetailError(json?.message ?? "Không tải được chi tiết khiếu nại.");
+        setDetailError(json?.message ?? "Chưa mở được chi tiết phiếu này. Bạn thử lại nhé.");
         return;
       }
       setDetail(json.complaint);
     } catch {
       if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       setDetail(null);
-      setDetailError("Mất kết nối khi tải chi tiết khiếu nại.");
+      setDetailError("Mất kết nối mạng. Bạn thử mở lại nhé.");
     } finally {
       if (seq === detailSeqRef.current && !controller.signal.aborted) {
         setDetailLoading(false);
@@ -412,7 +483,7 @@ export function WorkerComplaintsWorkspace({
         if (json?.code === "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT") {
           createIdemRef.current = null;
         }
-        setCreateError(json?.message ?? "Chưa gửi được khiếu nại. Vui lòng kiểm tra lại và thử lại.");
+        setCreateError(json?.message ?? "Chưa gửi được. Bạn kiểm tra lại rồi bấm gửi nhé.");
         return;
       }
 
@@ -421,7 +492,7 @@ export function WorkerComplaintsWorkspace({
       setCreateOpen(false);
       setBanner({
         tone: "success",
-        text: `Đã tiếp nhận khiếu nại ${created.complaint_code}. Bạn có thể theo dõi tiến độ và trao đổi ngay bên dưới.`,
+        text: `Đã gửi khiếu nại thành công (${created.complaint_code}). Công ty sẽ kiểm tra và trả lời sớm.`,
       });
       setStatusFilter("ALL");
       setOffset(0);
@@ -429,7 +500,7 @@ export function WorkerComplaintsWorkspace({
       setSelectedId(created.complaint_id);
       setDetail(created);
     } catch {
-      setCreateError("Mất kết nối mạng khi gửi khiếu nại. Dữ liệu đã nhập vẫn được giữ nguyên.");
+      setCreateError("Mất kết nối mạng. Nội dung bạn viết vẫn còn nguyên, hãy bấm gửi lại nhé.");
     } finally {
       setCreateBusy(false);
     }
@@ -440,7 +511,7 @@ export function WorkerComplaintsWorkspace({
     if (!detail || replyBusy || isComplaintClosedStatus(detail.status)) return;
     const trimmed = replyBody.replace(/\r\n?/g, "\n").trim();
     if (trimmed.length < 1 || trimmed.length > 4000) {
-      setReplyError("Nội dung phản hồi cần từ 1 đến 4.000 ký tự.");
+      setReplyError("Bạn hãy viết nội dung trước khi gửi (tối đa 4.000 ký tự).");
       return;
     }
 
@@ -476,7 +547,7 @@ export function WorkerComplaintsWorkspace({
         setReplyError(
           typeof json?.message === "string"
             ? json.message
-            : "Chưa gửi được phản hồi. Vui lòng thử lại.",
+            : "Chưa gửi được tin nhắn. Bạn thử lại nhé.",
         );
         return;
       }
@@ -491,7 +562,7 @@ export function WorkerComplaintsWorkspace({
       replyIdemRef.current = null;
       void loadComplaints(statusFilter, offset);
     } catch {
-      setReplyError("Mất kết nối khi gửi phản hồi. Vui lòng thử lại.");
+      setReplyError("Mất kết nối mạng. Bạn thử gửi lại nhé.");
     } finally {
       setReplyBusy(false);
     }
@@ -503,7 +574,19 @@ export function WorkerComplaintsWorkspace({
   );
 
   if (state.kind === "loading") {
-    return <WorkerPortalLoading label="Đang tải danh sách khiếu nại / phản ánh…" />;
+    return (
+      <div className="flex flex-col gap-4">
+        <header className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--navy)] sm:text-3xl">
+            Khiếu nại của tôi
+          </h1>
+          <p className="text-sm text-muted sm:text-base">
+            Gặp vấn đề về chấm công, lương hay công việc? Gửi ngay để công ty hỗ trợ.
+          </p>
+        </header>
+        <WorkerPortalLoading label="Đang tải danh sách khiếu nại…" />
+      </div>
+    );
   }
   if (state.kind === "session_expired") {
     return <WorkerPortalSessionExpired nextPath="/worker/complaints" message={state.message} />;
@@ -526,37 +609,39 @@ export function WorkerComplaintsWorkspace({
   const detailClosed = detail ? isComplaintClosedStatus(detail.status) : false;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="worker-complaints-workspace">
+    <div className="flex flex-col gap-4 sm:gap-5" data-testid="worker-complaints-workspace">
       {banner ? (
         <StatusBanner tone={banner.tone} onDismiss={() => setBanner(null)}>
           {banner.text}
         </StatusBanner>
       ) : null}
 
-      {/* Top action & status filters */}
-      <Card>
-        <CardHeader
-          title="Khiếu nại & Phản ánh của tôi"
-          description="Mọi phản ánh đều được tiếp nhận và theo dõi minh bạch. Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR & Ban Điều hành."
-          action={
-            <Button
-              variant="primary"
-              data-testid="worker-complaint-create-btn"
-              onClick={() => {
-                setCreateError(null);
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" aria-hidden />
-              <span>Gửi khiếu nại mới</span>
-            </Button>
-          }
-        />
+      {/* Single clean header card + plain status filters */}
+      <Card className="p-4 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--navy)] sm:text-3xl">
+              Khiếu nại của tôi
+            </h1>
+            <p className="text-sm text-muted sm:text-base">
+              Gặp vấn đề về chấm công, lương hay công việc? Gửi ngay để công ty hỗ trợ.
+            </p>
+          </div>
+          <Button
+            variant="primary"
+            data-testid="worker-complaint-create-btn"
+            onClick={() => openCreateModal()}
+            className="min-h-11 w-full shrink-0 px-5 text-base font-semibold sm:w-auto"
+          >
+            <Plus className="h-5 w-5" aria-hidden />
+            <span>Gửi khiếu nại</span>
+          </Button>
+        </div>
 
         <div
           role="tablist"
-          aria-label="Lọc theo trạng thái khiếu nại"
-          className="flex flex-wrap items-center gap-2"
+          aria-label="Lọc khiếu nại theo trạng thái"
+          className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4"
         >
           {STATUS_FILTER_PILLS.map((pill) => {
             const active = statusFilter === pill.value;
@@ -574,16 +659,16 @@ export function WorkerComplaintsWorkspace({
                 }}
                 className={
                   active
-                    ? "inline-flex min-h-10 items-center gap-2 rounded-full border border-primary bg-primary px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-on-primary shadow-[0_6px_14px_-8px_var(--primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    : "inline-flex min-h-10 items-center gap-2 rounded-full border border-border bg-surface-muted/60 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    ? "inline-flex min-h-11 items-center gap-2 rounded-full border border-primary bg-primary px-4 py-2 text-sm font-semibold text-on-primary shadow-[0_6px_14px_-8px_var(--primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    : "inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-surface-muted/60 px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 }
               >
                 <span>{pill.label}</span>
                 <span
                   className={
                     active
-                      ? "rounded-full bg-white/20 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
-                      : "rounded-full bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-muted"
+                      ? "rounded-full bg-white/20 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
+                      : "rounded-full bg-surface px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-muted"
                   }
                 >
                   {count}
@@ -594,42 +679,92 @@ export function WorkerComplaintsWorkspace({
         </div>
       </Card>
 
-      {/* Complaints list */}
+      {/* Complaints list or warm empty state */}
       {payload.items.length === 0 ? (
-        <WorkerPortalEmpty
-          title={
-            statusFilter === "ALL"
-              ? "Bạn chưa có khiếu nại / phản ánh nào"
-              : "Không có khiếu nại nào ở trạng thái này"
-          }
-          description={
-            statusFilter === "ALL"
-              ? "Khi gặp vấn đề về chấm công, lương, ứng lương, môi trường làm việc hoặc quản lý dự án, hãy bấm 'Gửi khiếu nại mới' để được hỗ trợ kịp thời."
-              : "Hãy chọn bộ lọc 'Tất cả' để xem các khiếu nại ở trạng thái khác."
-          }
-        />
+        statusFilter === "ALL" ? (
+          <Card className="p-5 sm:p-6" data-testid="worker-complaints-empty-quick-start">
+            <div className="mx-auto max-w-2xl text-center">
+              <h2 className="text-lg font-bold text-[var(--navy)] sm:text-xl">
+                Bạn chưa gửi khiếu nại nào
+              </h2>
+              <p className="mt-1.5 text-sm text-muted sm:text-base">
+                Chọn nhanh vấn đề bạn đang gặp bên dưới để gửi ngay cho công ty:
+              </p>
+            </div>
+
+            <div
+              className="mx-auto mt-5 grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2"
+              data-testid="worker-complaint-quick-categories"
+            >
+              {WORKER_COMPLAINT_CATEGORY_CARDS.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <button
+                    key={card.value}
+                    type="button"
+                    data-testid={`worker-complaint-quick-pick-${card.value}`}
+                    onClick={() => openCreateModal(card.value)}
+                    className="flex min-h-[76px] items-center gap-3.5 rounded-2xl border border-border/80 bg-surface p-4 text-left shadow-[var(--shadow-card)] transition hover:border-primary/60 hover:bg-[var(--selected-bg)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <span
+                      className={`inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${card.iconTone}`}
+                      aria-hidden
+                    >
+                      <Icon className="h-6 w-6" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base font-semibold text-[var(--navy)]">
+                        {card.label}
+                      </span>
+                      <span className="mt-0.5 block text-sm text-muted">
+                        {card.hint}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        ) : (
+          <Card className="p-6 text-center">
+            <p className="text-base font-semibold text-[var(--navy)]">
+              Chưa có phiếu nào ở mục này
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              Bấm nút bên dưới để xem tất cả khiếu nại bạn đã gửi.
+            </p>
+            <div className="mt-4">
+              <Button
+                variant="secondary"
+                className="min-h-11 px-5 text-sm font-semibold"
+                onClick={() => {
+                  setStatusFilter("ALL");
+                  setOffset(0);
+                }}
+              >
+                Xem tất cả
+              </Button>
+            </div>
+          </Card>
+        )
       ) : (
         <div
-          className="grid grid-cols-1 gap-3"
+          className="grid grid-cols-1 gap-3.5"
           aria-busy={listBusy || undefined}
           data-testid="worker-complaints-list"
         >
           {payload.items.map((item: WorkerComplaintListItem) => {
-            const statusMeta = getComplaintStatusMeta(item.status);
-            const routingMeta = getComplaintRoutingTierMeta(item.routing_tier);
+            const statusMeta = getWorkerPlainStatusMeta(item.status);
             const isConfidential =
               item.routing_tier === "HR_BOD_ONLY" || item.is_confidential_to_pm;
             return (
               <article
                 key={item.complaint_id}
                 data-testid={`worker-complaint-card-${item.complaint_code}`}
-                className="rounded-2xl border border-border/80 bg-surface p-4 shadow-[var(--shadow-card)] transition-colors hover:border-primary/45"
+                className="rounded-2xl border border-border/80 bg-surface p-4 shadow-[var(--shadow-card)] transition-colors hover:border-primary/45 sm:p-5"
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-primary">
-                      {item.complaint_code}
-                    </span>
                     <StatusBadge tone={statusMeta.tone} dot>
                       {statusMeta.label}
                     </StatusBadge>
@@ -637,52 +772,53 @@ export function WorkerComplaintsWorkspace({
                       {getComplaintCategoryLabel(item.category)}
                     </StatusBadge>
                     {isConfidential ? (
-                      <StatusBadge tone={routingMeta.tone}>
+                      <StatusBadge tone="success">
                         <Lock className="h-3 w-3" aria-hidden />
-                        <span>{routingMeta.label}</span>
+                        <span>Gửi riêng cấp trên</span>
                       </StatusBadge>
                     ) : null}
                   </div>
-                  <span className="text-xs text-muted">
+                  <span className="text-xs font-medium text-muted sm:text-sm">
                     {formatWorkerDateVi(item.created_at)}
                   </span>
                 </div>
 
-                <h3 className="mt-2 text-base font-semibold text-[var(--navy)]">
+                <h2 className="mt-2.5 text-base font-semibold leading-snug text-[var(--navy)] sm:text-lg">
                   {item.title}
-                </h3>
+                </h2>
 
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted">
+                  <span className="font-mono text-xs font-semibold text-primary">
+                    {item.complaint_code}
+                  </span>
                   {item.project_name ? (
-                    <span>
-                      Dự án: <strong className="font-medium text-foreground">{item.project_name}</strong>
-                    </span>
+                    <span className="text-foreground/90">{item.project_name}</span>
                   ) : null}
-                  <span className="inline-flex items-center gap-1">
-                    <Camera className="h-3.5 w-3.5" aria-hidden />
+                  <span className="inline-flex items-center gap-1.5">
+                    <Camera className="h-4 w-4" aria-hidden />
                     {item.photo_count} ảnh
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <MessageSquare className="h-3.5 w-3.5" aria-hidden />
-                    {item.message_count} phản hồi
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageSquare className="h-4 w-4" aria-hidden />
+                    {item.message_count} tin nhắn
                   </span>
                 </div>
 
                 {item.resolution_summary ? (
-                  <p className="mt-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/8 px-3 py-2 text-xs text-foreground">
-                    <strong className="font-semibold">Kết quả xử lý:</strong>{" "}
+                  <p className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-[15px] leading-relaxed text-foreground">
+                    <strong className="font-semibold">Kết quả:</strong>{" "}
                     {item.resolution_summary}
                   </p>
                 ) : null}
 
-                <div className="mt-3 flex justify-end">
+                <div className="mt-3.5 flex justify-end">
                   <Button
                     variant="soft"
-                    size="sm"
                     data-testid={`worker-complaint-open-${item.complaint_code}`}
                     onClick={() => void loadComplaintDetail(item.complaint_id)}
+                    className="min-h-11 px-4 text-sm font-semibold sm:text-[15px]"
                   >
-                    Xem chi tiết &amp; trao đổi
+                    Xem &amp; nhắn tin
                   </Button>
                 </div>
               </article>
@@ -692,14 +828,15 @@ export function WorkerComplaintsWorkspace({
       )}
 
       {totalPages > 1 ? (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface px-4 py-2.5 text-xs text-muted">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-border/70 bg-surface px-4 py-3 text-sm text-muted">
           <span>
-            Trang {currentPage} / {totalPages} ({payload.total} khiếu nại)
+            Trang {currentPage} / {totalPages}
           </span>
           <div className="flex items-center gap-2">
             <Button
               variant="secondary"
               size="sm"
+              className="min-h-10 px-3.5"
               disabled={offset <= 0 || listBusy}
               onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))}
             >
@@ -708,6 +845,7 @@ export function WorkerComplaintsWorkspace({
             <Button
               variant="secondary"
               size="sm"
+              className="min-h-10 px-3.5"
               disabled={offset + PAGE_LIMIT >= payload.total || listBusy}
               onClick={() => setOffset((prev) => prev + PAGE_LIMIT)}
             >
@@ -717,7 +855,7 @@ export function WorkerComplaintsWorkspace({
         </div>
       ) : null}
 
-      {/* Create Complaint Dialog */}
+      {/* Ultra-simple Creation Modal */}
       <FormDialog
         open={createOpen}
         onOpenChange={(nextOpen) => {
@@ -728,40 +866,97 @@ export function WorkerComplaintsWorkspace({
             setPhotoError(null);
           }
         }}
-        title="Gửi khiếu nại / phản ánh"
-        description={`Mô tả rõ sự việc và đính kèm tối đa ${WORKER_COMPLAINT_MAX_PHOTOS} ảnh bằng chứng (nếu có) để bộ phận tiếp nhận xác minh nhanh.`}
+        title="Gửi khiếu nại"
+        description="Chọn việc bạn cần hỗ trợ rồi kể ngắn gọn, công ty sẽ kiểm tra và trả lời sớm."
         closeDisabled={createBusy}
         contentClassName="sm:w-[min(42rem,calc(100vw-2rem))]"
         dataTestId="worker-complaint-create-dialog"
       >
-        <form onSubmit={(e) => void handleCreateSubmit(e)} className="flex flex-col gap-4" noValidate>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={categoryFieldId} className="text-sm font-medium text-foreground">
-              Loại khiếu nại <span className="text-rose-600">*</span>
-            </label>
-            <select
-              id={categoryFieldId}
-              name="category"
-              value={category}
-              disabled={createBusy}
-              onChange={(e) => setCategory(e.target.value as WorkerComplaintCreateCategory)}
-              className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+        <form onSubmit={(e) => void handleCreateSubmit(e)} className="flex flex-col gap-5" noValidate>
+          {/* Step 1: 4 big 2x2 visual icon radio cards */}
+          <fieldset className="flex flex-col gap-2.5" disabled={createBusy}>
+            <legend className="text-base font-semibold text-foreground">
+              Bạn cần hỗ trợ việc gì? <span className="text-rose-600" aria-hidden="true">*</span>
+            </legend>
+
+            <div
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              data-testid="worker-complaint-category-cards"
             >
-              {WORKER_COMPLAINT_CATEGORY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs text-muted">
-              {WORKER_COMPLAINT_CATEGORY_OPTIONS.find((opt) => opt.value === category)?.hint}
-            </p>
-          </div>
+              {WORKER_COMPLAINT_CATEGORY_CARDS.map((card) => {
+                const Icon = card.icon;
+                const selected = category === card.value;
+                const radioId = `${categoryGroupId}-${card.value}`;
+                return (
+                  <div key={card.value} className="relative">
+                    <input
+                      id={radioId}
+                      type="radio"
+                      name="category"
+                      value={card.value}
+                      checked={selected}
+                      onChange={() => {
+                        setCategory(card.value);
+                        if (createError) setCreateError(null);
+                      }}
+                      className="peer sr-only"
+                    />
+                    <label
+                      htmlFor={radioId}
+                      data-testid={`worker-complaint-cat-${card.value}`}
+                      className={
+                        selected
+                          ? "flex min-h-[76px] cursor-pointer items-center gap-3 rounded-2xl border-2 border-primary bg-[var(--selected-bg)] p-3.5 shadow-[0_6px_16px_-10px_var(--primary)] transition peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50"
+                          : "flex min-h-[76px] cursor-pointer items-center gap-3 rounded-2xl border border-border bg-surface p-3.5 transition hover:border-primary/45 hover:bg-surface-muted/50 peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50"
+                      }
+                    >
+                      <span
+                        className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.iconTone}`}
+                        aria-hidden
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[15px] font-semibold leading-snug text-[var(--navy)]">
+                          {card.label}
+                        </span>
+                        <span className="mt-0.5 block text-xs leading-snug text-muted sm:text-[13px]">
+                          {card.hint}
+                        </span>
+                      </span>
+                      <span
+                        aria-hidden
+                        className={
+                          selected
+                            ? "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary"
+                            : "inline-flex h-6 w-6 shrink-0 rounded-full border-2 border-border bg-surface"
+                        }
+                      >
+                        {selected ? <Check className="h-3.5 w-3.5" /> : null}
+                      </span>
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          {isPmComplaint ? (
+            <div
+              data-testid="worker-complaint-pm-confidential-note"
+              className="flex items-start gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-sm leading-relaxed text-emerald-950 dark:text-emerald-100"
+            >
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden />
+              <span>
+                Phiếu này chỉ gửi riêng cho cấp trên, Quản lý dự án sẽ không xem được.
+              </span>
+            </div>
+          ) : null}
 
           {episodes.length > 0 ? (
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={episodeFieldId} className="text-sm font-medium text-foreground">
-                Đợt làm việc liên quan (tùy chọn)
+              <label htmlFor={episodeFieldId} className="text-base font-semibold text-foreground">
+                Nơi làm việc (không bắt buộc)
               </label>
               <select
                 id={episodeFieldId}
@@ -769,9 +964,9 @@ export function WorkerComplaintsWorkspace({
                 value={entryId}
                 disabled={createBusy}
                 onChange={(e) => setEntryId(e.target.value)}
-                className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+                className="min-h-12 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
               >
-                <option value="">Không gắn đợt làm việc cụ thể</option>
+                <option value="">Không chọn</option>
                 {episodes.map((ep) => (
                   <option key={ep.entry_id} value={ep.entry_id}>
                     {ep.project_name} ({ep.employee_code} · từ {formatWorkerDateVi(ep.first_work_date)})
@@ -781,55 +976,50 @@ export function WorkerComplaintsWorkspace({
             </div>
           ) : null}
 
-          {isPmComplaint ? (
-            <div
-              data-testid="worker-complaint-pm-confidential-note"
-              className="flex items-start gap-2.5 rounded-xl border border-primary/35 bg-[var(--selected-bg)] p-3 text-xs text-foreground"
-            >
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span>
-                Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR &amp; Ban Điều hành.
-              </span>
-            </div>
-          ) : null}
-
+          {/* Step 2: Single big textarea */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor={descFieldId} className="text-sm font-medium text-foreground">
-                Nội dung khiếu nại <span className="text-rose-600">*</span>
+              <label htmlFor={descFieldId} className="text-base font-semibold text-foreground">
+                Kể ngắn gọn việc bạn gặp phải <span className="text-rose-600" aria-hidden="true">*</span>
               </label>
-              <span className="font-mono text-[11px] text-muted">
+              <span className="font-mono text-xs text-muted">
                 {description.trim().length}/4000
               </span>
             </div>
             <textarea
               id={descFieldId}
               name="description"
-              rows={5}
+              rows={4}
               maxLength={4000}
               required
+              aria-describedby={descHintId}
+              aria-invalid={createError ? "true" : undefined}
               disabled={createBusy}
               value={description}
               onChange={(e) => {
                 setDescription(e.target.value);
                 if (createError) setCreateError(null);
               }}
-              placeholder="Ghi rõ ngày giờ, ca làm việc, tình huống cụ thể để bộ phận tiếp nhận xử lý chính xác (tối thiểu 10 ký tự)…"
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+              placeholder="Ví dụ: Ngày 15/12 tôi có đi làm ca ngày nhưng chưa thấy tính công..."
+              className="min-h-[120px] rounded-xl border border-border bg-surface px-3.5 py-3 text-base leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
             />
+            <span id={descHintId} className="text-xs text-muted">
+              Viết rõ ngày giờ hoặc sự việc (ít nhất 10 ký tự).
+            </span>
           </div>
 
-          <div className="flex flex-col gap-2">
+          {/* Step 3: Photo picker (up to 10 photos) */}
+          <div className="flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor={photoFieldId} className="text-sm font-medium text-foreground">
-                Ảnh bằng chứng (Tối đa {WORKER_COMPLAINT_MAX_PHOTOS} ảnh, mỗi ảnh ≤ 10 MB)
+              <label htmlFor={photoFieldId} className="text-base font-semibold text-foreground">
+                Thêm ảnh chụp (nếu có, tối đa {WORKER_COMPLAINT_MAX_PHOTOS} ảnh)
               </label>
-              <span className="font-mono text-xs text-muted">
+              <span className="font-mono text-xs font-medium text-muted">
                 {photos.length}/{WORKER_COMPLAINT_MAX_PHOTOS} ảnh
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div>
               <input
                 ref={fileInputRef}
                 id={photoFieldId}
@@ -841,24 +1031,28 @@ export function WorkerComplaintsWorkspace({
                 className="sr-only"
               />
               <Button
+                type="button"
                 variant="secondary"
-                size="sm"
                 disabled={createBusy || photos.length >= WORKER_COMPLAINT_MAX_PHOTOS}
                 onClick={() => fileInputRef.current?.click()}
+                className="min-h-12 w-full border-dashed px-4 text-base font-medium sm:w-auto"
               >
-                <Camera className="h-4 w-4" aria-hidden />
-                <span>Chọn ảnh (JPG / PNG / WebP)</span>
+                <Camera className="h-5 w-5 text-primary" aria-hidden />
+                <span>Chọn ảnh chụp</span>
               </Button>
             </div>
 
             {photoError ? (
-              <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-300">
+              <p role="alert" className="text-sm font-medium text-rose-600 dark:text-rose-300">
                 {photoError}
               </p>
             ) : null}
 
             {photos.length > 0 ? (
-              <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-5" data-testid="worker-complaint-photo-previews">
+              <ul
+                className="grid grid-cols-3 gap-2.5 sm:grid-cols-5"
+                data-testid="worker-complaint-photo-previews"
+              >
                 {photos.map((photo, idx) => (
                   <li
                     key={photo.id}
@@ -867,19 +1061,19 @@ export function WorkerComplaintsWorkspace({
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={photo.previewUrl}
-                      alt={`Ảnh đính kèm ${idx + 1}`}
+                      alt={`Ảnh đã chọn ${idx + 1}`}
                       className="h-24 w-full object-cover"
                     />
-                    <div className="flex items-center justify-between gap-1 px-2 py-1 text-[11px] text-muted">
+                    <div className="flex items-center justify-between gap-1 px-2 py-1 text-xs text-muted">
                       <span className="truncate">{formatPhotoSizeMb(photo.file.size)}</span>
                       <button
                         type="button"
                         aria-label={`Xóa ảnh ${idx + 1}`}
                         disabled={createBusy}
                         onClick={() => handleRemovePhoto(photo.id)}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-rose-600 hover:bg-rose-500/10"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full text-rose-600 hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                        <Trash2 className="h-4 w-4" aria-hidden />
                       </button>
                     </div>
                   </li>
@@ -892,17 +1086,19 @@ export function WorkerComplaintsWorkspace({
             <div
               role="alert"
               data-testid="worker-complaint-create-error"
-              className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+              className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-800 dark:text-rose-200"
             >
               {createError}
             </div>
           ) : null}
 
-          <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
+          <div className="flex flex-col-reverse gap-2.5 border-t border-border pt-4 sm:flex-row sm:justify-end">
             <Button
+              type="button"
               variant="secondary"
               disabled={createBusy}
               onClick={() => setCreateOpen(false)}
+              className="min-h-12 px-5 text-base"
             >
               Hủy
             </Button>
@@ -911,9 +1107,10 @@ export function WorkerComplaintsWorkspace({
               variant="primary"
               loading={createBusy}
               data-testid="worker-complaint-submit-btn"
+              className="min-h-12 px-6 text-base font-semibold"
             >
               <Send className="h-4 w-4" aria-hidden />
-              <span>{createBusy ? "Đang gửi…" : "Gửi khiếu nại"}</span>
+              <span>{createBusy ? "Đang gửi…" : "Gửi ngay"}</span>
             </Button>
           </div>
         </form>
@@ -932,10 +1129,10 @@ export function WorkerComplaintsWorkspace({
             replyIdemRef.current = null;
           }
         }}
-        title={detail ? `${detail.complaint_code} — ${detail.title}` : "Chi tiết khiếu nại"}
+        title={detail ? detail.title : "Chi tiết khiếu nại"}
         description={
           detail
-            ? `${getComplaintCategoryLabel(detail.category)} · Gửi lúc ${formatWorkerDateVi(detail.created_at)}`
+            ? `${detail.complaint_code} · Gửi lúc ${formatWorkerDateVi(detail.created_at)}`
             : undefined
         }
         contentClassName="sm:w-[min(46rem,calc(100vw-2rem))]"
@@ -944,22 +1141,25 @@ export function WorkerComplaintsWorkspace({
         {detailLoading ? (
           <WorkerPortalLoading label="Đang tải chi tiết khiếu nại…" />
         ) : detailError ? (
-          <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200">
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200"
+          >
             {detailError}
           </div>
         ) : detail ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone={getComplaintStatusMeta(detail.status).tone} dot>
-                {getComplaintStatusMeta(detail.status).label}
+              <StatusBadge tone={getWorkerPlainStatusMeta(detail.status).tone} dot>
+                {getWorkerPlainStatusMeta(detail.status).label}
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {getComplaintCategoryLabel(detail.category)}
               </StatusBadge>
               {detail.routing_tier === "HR_BOD_ONLY" || detail.is_confidential_to_pm ? (
-                <StatusBadge tone="primary">
+                <StatusBadge tone="success">
                   <Lock className="h-3 w-3" aria-hidden />
-                  <span>Bảo mật HR/BoD</span>
+                  <span>Gửi riêng cấp trên</span>
                 </StatusBadge>
               ) : null}
               {detail.project_name ? (
@@ -969,9 +1169,9 @@ export function WorkerComplaintsWorkspace({
 
             <div className="rounded-2xl border border-border/80 bg-surface-muted/40 p-4">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Nội dung phản ánh
+                Nội dung bạn đã gửi
               </h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+              <p className="mt-1.5 whitespace-pre-wrap text-[15px] leading-relaxed text-foreground">
                 {detail.description}
               </p>
             </div>
@@ -983,14 +1183,14 @@ export function WorkerComplaintsWorkspace({
               >
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-200">
                   <CheckCircle2 className="h-4 w-4" aria-hidden />
-                  <span>Tóm tắt kết quả xử lý</span>
+                  <span>Kết quả xử lý</span>
                   {detail.resolved_at ? (
                     <span className="ml-auto font-normal normal-case">
                       {formatWorkerDateVi(detail.resolved_at)}
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-1.5 whitespace-pre-wrap text-sm text-foreground">
+                <p className="mt-1.5 whitespace-pre-wrap text-[15px] leading-relaxed text-foreground">
                   {detail.resolution_summary}
                 </p>
               </div>
@@ -999,7 +1199,7 @@ export function WorkerComplaintsWorkspace({
             {detail.photos.length > 0 ? (
               <div>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                  Ảnh bằng chứng ({detail.photos.length})
+                  Ảnh đã gửi ({detail.photos.length})
                 </h3>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   {detail.photos.map((photo, index) => (
@@ -1009,7 +1209,7 @@ export function WorkerComplaintsWorkspace({
                       onClick={() =>
                         setLightboxPhoto({
                           url: photo.url,
-                          label: `Ảnh bằng chứng ${index + 1} (${detail.complaint_code})`,
+                          label: `Ảnh ${index + 1} (${detail.complaint_code})`,
                         })
                       }
                       className="group overflow-hidden rounded-xl border border-border bg-surface-muted text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -1017,7 +1217,7 @@ export function WorkerComplaintsWorkspace({
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={photo.url}
-                        alt={`Ảnh bằng chứng ${index + 1}`}
+                        alt={`Ảnh đã gửi ${index + 1}`}
                         className="h-28 w-full object-cover transition-transform group-hover:scale-[1.02]"
                       />
                     </button>
@@ -1026,15 +1226,15 @@ export function WorkerComplaintsWorkspace({
               </div>
             ) : null}
 
-            {/* 2-way PUBLIC messages */}
+            {/* 2-way chat bubbles */}
             <div className="flex flex-col gap-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Trao đổi phản hồi ({detail.messages.length})
+                Trao đổi với công ty ({detail.messages.length})
               </h3>
 
               {detail.messages.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-border px-3.5 py-3 text-xs text-muted">
-                  Chưa có phản hồi nào. Bộ phận tiếp nhận sẽ phản hồi trực tiếp tại đây.
+                <p className="rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted">
+                  Chưa có tin nhắn nào. Khi công ty trả lời, tin nhắn sẽ hiện ở đây.
                 </p>
               ) : (
                 <div
@@ -1048,17 +1248,17 @@ export function WorkerComplaintsWorkspace({
                         key={msg.message_id}
                         className={
                           isWorker
-                            ? "ml-auto max-w-[88%] rounded-2xl border border-primary/25 bg-[var(--selected-bg)] px-3.5 py-2.5"
-                            : "mr-auto max-w-[88%] rounded-2xl border border-border bg-surface px-3.5 py-2.5"
+                            ? "ml-auto max-w-[88%] rounded-2xl border border-primary/25 bg-[var(--selected-bg)] px-4 py-3"
+                            : "mr-auto max-w-[88%] rounded-2xl border border-border bg-surface px-4 py-3"
                         }
                       >
-                        <div className="flex items-center justify-between gap-3 text-[11px] text-muted">
+                        <div className="flex items-center justify-between gap-3 text-xs text-muted">
                           <span className="font-semibold text-foreground">
-                            {msg.sender_display_label}
+                            {isWorker ? "Bạn" : msg.sender_display_label}
                           </span>
                           <span>{formatWorkerDateVi(msg.created_at)}</span>
                         </div>
-                        <p className="mt-1 whitespace-pre-wrap text-sm text-foreground">
+                        <p className="mt-1 whitespace-pre-wrap text-[15px] leading-relaxed text-foreground">
                           {msg.body}
                         </p>
                       </div>
@@ -1070,21 +1270,22 @@ export function WorkerComplaintsWorkspace({
               {detailClosed ? (
                 <div
                   data-testid="worker-complaint-reply-closed"
-                  className="rounded-xl border border-border bg-surface-muted px-3.5 py-2.5 text-xs text-muted"
+                  className="rounded-xl border border-border bg-surface-muted px-4 py-3 text-sm text-muted"
                 >
-                  Khiếu nại đã đóng ({getComplaintStatusMeta(detail.status).label}), không thể gửi thêm phản hồi.
+                  Phiếu này đã đóng ({getWorkerPlainStatusMeta(detail.status).label}), không cần nhắn thêm.
                 </div>
               ) : (
                 <form
                   onSubmit={(e) => void handleSendReply(e)}
-                  className="flex flex-col gap-2"
+                  className="flex flex-col gap-2.5"
                   noValidate
                 >
-                  <label htmlFor={replyFieldId} className="text-xs font-medium text-foreground">
-                    Gửi thêm thông tin / phản hồi
+                  <label htmlFor={replyFieldId} className="text-sm font-medium text-foreground">
+                    Nhắn thêm cho công ty
                   </label>
                   <textarea
                     id={replyFieldId}
+                    name="reply_body"
                     rows={3}
                     maxLength={4000}
                     disabled={replyBusy}
@@ -1093,11 +1294,11 @@ export function WorkerComplaintsWorkspace({
                       setReplyBody(e.target.value);
                       if (replyError) setReplyError(null);
                     }}
-                    placeholder="Nhập nội dung phản hồi cho bộ phận xử lý…"
-                    className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+                    placeholder="Nhắn thêm cho công ty..."
+                    className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
                   />
                   {replyError ? (
-                    <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-300">
+                    <p role="alert" className="text-sm font-medium text-rose-600 dark:text-rose-300">
                       {replyError}
                     </p>
                   ) : null}
@@ -1105,12 +1306,12 @@ export function WorkerComplaintsWorkspace({
                     <Button
                       type="submit"
                       variant="primary"
-                      size="sm"
                       loading={replyBusy}
                       data-testid="worker-complaint-reply-submit"
+                      className="min-h-11 px-5 text-base font-semibold"
                     >
-                      <Send className="h-3.5 w-3.5" aria-hidden />
-                      <span>{replyBusy ? "Đang gửi…" : "Gửi phản hồi"}</span>
+                      <Send className="h-4 w-4" aria-hidden />
+                      <span>{replyBusy ? "Đang gửi…" : "Gửi"}</span>
                     </Button>
                   </div>
                 </form>
@@ -1126,7 +1327,7 @@ export function WorkerComplaintsWorkspace({
         onOpenChange={(open) => {
           if (!open) setLightboxPhoto(null);
         }}
-        title={lightboxPhoto?.label ?? "Xem ảnh bằng chứng"}
+        title={lightboxPhoto?.label ?? "Xem ảnh"}
         contentClassName="sm:w-[min(52rem,calc(100vw-2rem))]"
       >
         {lightboxPhoto ? (
@@ -1137,7 +1338,12 @@ export function WorkerComplaintsWorkspace({
               alt={lightboxPhoto.label}
               className="max-h-[70dvh] w-auto rounded-xl border border-border object-contain"
             />
-            <Button variant="secondary" size="sm" onClick={() => setLightboxPhoto(null)}>
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-11 px-5"
+              onClick={() => setLightboxPhoto(null)}
+            >
               <X className="h-4 w-4" aria-hidden />
               <span>Đóng ảnh</span>
             </Button>

@@ -371,7 +371,7 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
     assert.notEqual(fp1, fp2);
   });
 
-  it("renders complaint list, single content textarea (no title/confidential inputs), max 10 photos, and static PM note only for PROJECT_MANAGER", () => {
+  it("renders single plain header, 4 visual 2x2 category radio cards, single content textarea, max 10 photos, empty quick-pick cards, and static PM note only for PROJECT_MANAGER", () => {
     const pmHtml = renderToStaticMarkup(
       createElement(WorkerComplaintsWorkspace, {
         initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
@@ -380,26 +380,35 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
       }),
     );
 
+    assert.match(pmHtml, /Khiếu nại của tôi/);
     assert.match(pmHtml, /Tất cả/);
-    assert.match(pmHtml, /Mới tiếp nhận/);
+    assert.match(pmHtml, /Mới gửi/);
     assert.match(pmHtml, /Đang xử lý/);
-    assert.match(pmHtml, /Đã giải quyết/);
+    assert.match(pmHtml, /Đã xong/);
     assert.match(pmHtml, /Từ chối/);
     assert.match(pmHtml, /KN-202612-0001/);
     assert.match(pmHtml, /KN-202612-0002/);
-    assert.match(pmHtml, /Bảo mật HR\/BoD/);
+    assert.match(pmHtml, /Gửi riêng cấp trên/);
+    assert.doesNotMatch(pmHtml, /Bảo mật HR\/BoD|Bảo mật theo tuyến xử lý|QLDA/);
     assert.match(pmHtml, /2 ảnh/);
-    assert.match(pmHtml, /1 phản hồi/);
+    assert.match(pmHtml, /1 tin nhắn/);
     assert.match(pmHtml, /Cty TNHH CH FLEX VINA \(HRP-001/);
-    // No OTHER option, no title input, no confidential toggle checkbox
+    // 4 visual 2x2 radio cards, no OTHER option, no title input, no confidential toggle checkbox
+    assert.match(pmHtml, /worker-complaint-category-cards/);
+    assert.match(pmHtml, /type="radio"[^>]*name="category"[^>]*value="ATTENDANCE"/);
+    assert.match(pmHtml, /type="radio"[^>]*name="category"[^>]*value="PAYROLL_ADVANCE"/);
+    assert.match(pmHtml, /type="radio"[^>]*name="category"[^>]*value="WORKPLACE_ENVIRONMENT"/);
+    assert.match(pmHtml, /type="radio"[^>]*name="category"[^>]*value="PROJECT_MANAGER"/);
     assert.doesNotMatch(pmHtml, /value="OTHER"/);
     assert.doesNotMatch(pmHtml, /<input[^>]*name="title"/);
     assert.doesNotMatch(pmHtml, /<input[^>]*name="is_confidential_to_pm"/);
-    // Single content box + 10 photo copy + static read-only PM note
-    assert.match(pmHtml, /Nội dung khiếu nại/);
-    assert.match(pmHtml, /Tối đa 10 ảnh/);
+    // Plain copy + single content box + 10 photo copy + static read-only PM note + Gửi ngay CTA
+    assert.match(pmHtml, /Bạn cần hỗ trợ việc gì\?/);
+    assert.match(pmHtml, /Kể ngắn gọn việc bạn gặp phải/);
+    assert.match(pmHtml, /tối đa 10 ảnh/);
+    assert.match(pmHtml, /Gửi ngay/);
     assert.match(pmHtml, /worker-complaint-pm-confidential-note/);
-    assert.match(pmHtml, /Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR &amp; Ban Điều hành\./);
+    assert.match(pmHtml, /Phiếu này chỉ gửi riêng cho cấp trên, Quản lý dự án sẽ không xem được\./);
 
     // Non-PM category omits PM static note and still has no confidential toggle
     const attHtml = renderToStaticMarkup(
@@ -411,6 +420,26 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
     );
     assert.doesNotMatch(attHtml, /worker-complaint-pm-confidential-note/);
     assert.doesNotMatch(attHtml, /name="is_confidential_to_pm"/);
+
+    // Empty state shows warm prompt + 4 quick-pick category buttons
+    const emptyHtml = renderToStaticMarkup(
+      createElement(WorkerComplaintsWorkspace, {
+        initialState: {
+          kind: "loaded",
+          payload: {
+            ...SAMPLE_COMPLAINTS_PAYLOAD,
+            total: 0,
+            counts: { total: 0, open: 0, in_progress: 0, resolved: 0, rejected: 0 },
+            items: [],
+          },
+        },
+      }),
+    );
+    assert.match(emptyHtml, /Bạn chưa gửi khiếu nại nào/);
+    assert.match(emptyHtml, /worker-complaint-quick-pick-ATTENDANCE/);
+    assert.match(emptyHtml, /worker-complaint-quick-pick-PAYROLL_ADVANCE/);
+    assert.match(emptyHtml, /worker-complaint-quick-pick-WORKPLACE_ENVIRONMENT/);
+    assert.match(emptyHtml, /worker-complaint-quick-pick-PROJECT_MANAGER/);
   });
 
   it("renders detail gallery & PUBLIC messages, disables reply when RESOLVED, and enables reply when OPEN", () => {
@@ -548,14 +577,19 @@ describe("Worker Referrals UI model & WorkerReferralsWorkspace SSR", () => {
       }),
     );
 
+    assert.match(html, /Giới thiệu bạn bè/);
     assert.match(html, /GT-7K9M2P4Q/);
     assert.match(html, /https:\/\/hrpartner\.vn\/viec-lam\?ref=GT-7K9M2P4Q/);
+    assert.match(html, /Sao chép mã/);
+    assert.match(html, /Chia sẻ link cho bạn/);
     assert.match(html, /Trần Văn Bình/);
     assert.match(html, /09\*\*\*\*1234/);
     assert.match(html, /Gửi trực tiếp/);
     assert.match(html, /Qua link/);
-    assert.match(html, /Đang liên hệ/);
+    assert.match(html, /Đã gửi/);
+    assert.match(html, /Đã liên hệ/);
     assert.match(html, /Đã đi làm/);
+    assert.match(html, /Chưa phù hợp/);
     assert.match(html, /Tuyển công nhân lắp ráp CH FLEX — Cty TNHH CH FLEX VINA/);
   });
 });
@@ -649,15 +683,16 @@ describe("Public Job ?ref= capture, QuickApply ref_code pass-through & Worker Sh
     assert.doesNotMatch(detailGuestHtml, /role="alert"/);
   });
 
-  it("exposes Giới thiệu bạn bè and Khiếu nại / Phản ánh in Worker Portal nav & preserves worker-portal route hygiene", () => {
+  it("exposes compact single-row Worker Portal nav labels (Việc làm..Khiếu nại) & preserves worker-portal route hygiene", () => {
     const navHtml = renderToStaticMarkup(
       createElement(PublicWorkerNav, {
         worker: { displayName: "Nguyễn Văn A" },
         attendanceEnabled: false,
       }),
     );
-    assert.match(navHtml, /href="\/worker\/referrals"[\s\S]*?Giới thiệu bạn bè/);
-    assert.match(navHtml, /href="\/worker\/complaints"[\s\S]*?Khiếu nại \/ Phản ánh/);
+    assert.match(navHtml, /flex-nowrap items-center justify-between/);
+    assert.match(navHtml, /href="\/worker\/referrals"[\s\S]*?Giới thiệu/);
+    assert.match(navHtml, /href="\/worker\/complaints"[\s\S]*?Khiếu nại/);
 
     const accountLinks = getPublicPortalAccountMenuLinks({
       worker: { displayName: "Nguyễn Văn A" },
@@ -680,6 +715,8 @@ describe("Public Job ?ref= capture, QuickApply ref_code pass-through & Worker Sh
       assert.match(src, /decideWorkerPortalPageAccess/);
       assert.match(src, /resolvePortalAccessDeniedProps/);
       assert.match(src, /TemporaryUnavailable backHref="\/worker\/profile"/);
+      assert.match(src, /hideHeader/);
+      assert.doesNotMatch(src, /Bảo mật theo tuyến xử lý/);
       assert.doesNotMatch(src, /localStorage|sessionStorage/);
     }
     for (const rel of [

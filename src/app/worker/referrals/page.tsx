@@ -1,11 +1,9 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { UserPlus } from "lucide-react";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { StatusBadge } from "@/components/ui/badge";
 import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
 import { WorkerReferralsWorkspace } from "@/components/worker-portal/worker-referrals-workspace";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
@@ -20,7 +18,7 @@ import { decideWorkerPortalPageAccess } from "@/lib/worker-portal/portal-access"
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Giới thiệu bạn bè — Cổng Người lao động",
+  title: "Giới thiệu bạn bè — HRPartner",
 };
 
 export default async function WorkerReferralsPage() {
@@ -54,13 +52,7 @@ export default async function WorkerReferralsPage() {
       return (
         <WorkerPortalShell
           title="Giới thiệu bạn bè"
-          description="Chia sẻ mã giới thiệu cá nhân hoặc gửi thông tin bạn bè cần việc làm và theo dõi tiến độ tuyển dụng."
-          badge={
-            <StatusBadge tone="primary">
-              <UserPlus className="h-3 w-3" aria-hidden />
-              <span>Mã cá nhân &amp; Theo dõi tiến độ</span>
-            </StatusBadge>
-          }
+          hideHeader
           activeTab="referrals"
           attendanceEnabled={attendanceEnabled}
         >

@@ -348,7 +348,7 @@ export function SpatialExplorer({
     null,
   );
   const [wide, setWide] = useState(false);
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
 
   const [jobs, setJobs] = useState<PublicJob[]>(initialJobs);
@@ -380,7 +380,7 @@ export function SpatialExplorer({
 
   const [isNight, setIsNight] = useState(false);
   const [isSkinMenuOpen, setIsSkinMenuOpen] = useState(false);
-  const [isDrawerCollapsed, setIsDrawerCollapsed] = useState(false);
+  const [isDrawerCollapsed, setIsDrawerCollapsed] = useState(true);
   const [isFilterAccordionOpen, setIsFilterAccordionOpen] = useState(true);
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
 
@@ -655,7 +655,7 @@ export function SpatialExplorer({
       const kcn = hierarchy.industrial_parks.find(
         (k) => k.industrial_park_code === kcnCode,
       );
-      if (!kcn?.location_verified) {
+      if (!kcn?.location_verified || !enabled) {
         setEnabled(false);
         applyFilterPatch({ industrial_park_code: kcnCode });
         return;
@@ -675,6 +675,7 @@ export function SpatialExplorer({
     },
     [
       applyFilterPatch,
+      enabled,
       fetchKcnDrilldownJobs,
       filters,
       hierarchy.industrial_parks,
@@ -1792,7 +1793,23 @@ export function SpatialExplorer({
               </div>
 
               <div className="fast-2d-header-actions">
-                {!wide && (
+                {wide ? (
+                  <button
+                    type="button"
+                    id="desktop-toggle-sidebar-btn"
+                    className="filter-accordion-btn"
+                    aria-expanded={!isDrawerCollapsed}
+                    aria-controls="spatial-left-drawer"
+                    onClick={() => setIsDrawerCollapsed((v) => !v)}
+                  >
+                    <span>{isDrawerCollapsed ? "Bộ lọc / Tìm việc" : "Ẩn bộ lọc"}</span>
+                    {activeFilterCount > 0 && (
+                      <span className="filter-count-badge">
+                        {activeFilterCount}
+                      </span>
+                    )}
+                  </button>
+                ) : (
                   <button
                     type="button"
                     className="filter-accordion-btn"
@@ -1833,7 +1850,7 @@ export function SpatialExplorer({
                     className="modal-action-btn"
                     onClick={() => setEnabled(true)}
                   >
-                    🧊 Quay lại Không gian 3D
+                    🧊 Mở bản đồ 3D
                   </button>
                 )}
               </div>
@@ -1941,7 +1958,7 @@ export function SpatialExplorer({
                     <button
                       key={kcn.industrial_park_code}
                       type="button"
-                      className="carousel-pill"
+                      className={`carousel-pill ${filters.industrial_park_code === kcn.industrial_park_code ? "is-active" : ""}`}
                       onMouseEnter={() =>
                         handleHoverNode({
                           type: "kcn",

@@ -968,9 +968,12 @@ test("jobLookupKey, jobList, and jobDetail enforce strict schemas and canonical 
   assert.equal(aliasDetail.canonical_slug, canonicalSlug);
 });
 
-test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants hold", () => {
+test("Mobile/Desktop 3D gating, default 2D + auto-hidden sidebar, offline tile guard, and withdrawn-404 invariants hold", () => {
   const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
-  assert.match(explorerSrc, /useState\(false\)/, "wide must default to false");
+  assert.match(explorerSrc, /const \[wide, setWide\] = useState\(false\)/, "wide must default to false");
+  assert.match(explorerSrc, /const \[enabled, setEnabled\] = useState\(false\)/, "public portal must default to 2D view mode");
+  assert.match(explorerSrc, /const \[isDrawerCollapsed, setIsDrawerCollapsed\] = useState\(true\)/, "desktop left sidebar must default to auto-hidden/collapsed");
+  assert.match(explorerSrc, /id="desktop-toggle-sidebar-btn"/);
   assert.match(explorerSrc, /matchMedia\("\(min-width: 900px\)"\)/);
   assert.match(
     explorerSrc,

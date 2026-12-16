@@ -1,11 +1,9 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { ShieldCheck } from "lucide-react";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { StatusBadge } from "@/components/ui/badge";
 import { WorkerComplaintsWorkspace } from "@/components/worker-portal/worker-complaints-workspace";
 import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
@@ -20,7 +18,7 @@ import { decideWorkerPortalPageAccess } from "@/lib/worker-portal/portal-access"
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Khiếu nại / Phản ánh — Cổng Người lao động",
+  title: "Khiếu nại của tôi — HRPartner",
 };
 
 export default async function WorkerComplaintsPage() {
@@ -53,14 +51,8 @@ export default async function WorkerComplaintsPage() {
     case "ALLOW":
       return (
         <WorkerPortalShell
-          title="Khiếu nại / Phản ánh"
-          description="Gửi phản ánh về chấm công, lương, môi trường làm việc hoặc quản lý dự án và theo dõi tiến độ xử lý trực tiếp."
-          badge={
-            <StatusBadge tone="primary">
-              <ShieldCheck className="h-3 w-3" aria-hidden />
-              <span>Bảo mật theo tuyến xử lý</span>
-            </StatusBadge>
-          }
+          title="Khiếu nại của tôi"
+          hideHeader
           activeTab="complaints"
           attendanceEnabled={attendanceEnabled}
         >

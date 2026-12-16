@@ -3,25 +3,24 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Link2, Send, Share2, UserPlus } from "lucide-react";
 
-import { StatusBadge } from "@/components/ui/badge";
+import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { createClientIdempotencyKey } from "@/lib/worker-complaints/ui-model";
 import type {
   WorkerReferralItem,
+  WorkerReferralProgressStatus,
   WorkerReferralsApiPayload,
 } from "@/lib/worker-referrals/contract";
 import {
   buildWorkerReferralShareUrl,
   computeReferralFormFingerprint,
-  getReferralProgressMeta,
   getReferralSourceMeta,
   mapWorkerReferralSubmitError,
   validateWorkerReferralDraft,
 } from "@/lib/worker-referrals/ui-model";
 import {
-  WorkerPortalEmpty,
   WorkerPortalForbidden,
   WorkerPortalLoading,
   WorkerPortalNetworkError,
@@ -37,6 +36,27 @@ export type WorkerReferralsLoadState =
   | { kind: "network_error"; message: string };
 
 const PAGE_LIMIT = 30;
+
+const WORKER_REFERRAL_PLAIN_PROGRESS_META: Readonly<
+  Record<WorkerReferralProgressStatus, { readonly label: string; readonly tone: BadgeTone }>
+> = {
+  SUBMITTED: { label: "Đã gửi", tone: "info" },
+  CONTACTING: { label: "Đã liên hệ", tone: "warning" },
+  HIRED: { label: "Đã đi làm", tone: "success" },
+  NOT_ELIGIBLE: { label: "Chưa phù hợp", tone: "neutral" },
+};
+
+function getWorkerPlainReferralProgressMeta(status: string): {
+  readonly label: string;
+  readonly tone: BadgeTone;
+} {
+  return (
+    WORKER_REFERRAL_PLAIN_PROGRESS_META[status as WorkerReferralProgressStatus] ?? {
+      label: status,
+      tone: "neutral",
+    }
+  );
+}
 
 async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -132,8 +152,7 @@ export function WorkerReferralsWorkspace({
         if (res.status === 403) {
           return {
             kind: "forbidden",
-            message:
-              "Chỉ tài khoản Người lao động đang hoạt động mới được sử dụng tính năng giới thiệu bạn bè.",
+            message: "Chỉ tài khoản Người lao động đang hoạt động mới dùng được mục này.",
           };
         }
         const json = (await res.json().catch(() => null)) as
@@ -142,14 +161,14 @@ export function WorkerReferralsWorkspace({
         if (!res.ok || !json || typeof json.referral_code !== "string") {
           return {
             kind: "network_error",
-            message: json?.message ?? "Không tải được dữ liệu giới thiệu lúc này.",
+            message: json?.message ?? "Chưa tải được dữ liệu giới thiệu. Bạn thử tải lại nhé.",
           };
         }
         return { kind: "loaded", payload: json };
       } catch {
         return {
           kind: "network_error",
-          message: "Mất kết nối máy chủ khi tải dữ liệu giới thiệu.",
+          message: "Không có kết nối mạng. Bạn kiểm tra lại mạng rồi thử lại nhé.",
         };
       }
     },
@@ -182,7 +201,9 @@ export function WorkerReferralsWorkspace({
 
   async function handleCopy(text: string, successLabel: string) {
     const ok = await copyTextSafe(text);
-    flashShareFeedback(ok ? successLabel : "Không sao chép tự động được, vui lòng chọn và sao chép thủ công.");
+    flashShareFeedback(
+      ok ? successLabel : "Không sao chép tự động được, bạn hãy bôi đen để sao chép nhé.",
+    );
   }
 
   async function handleShare(url: string, code: string) {
@@ -190,10 +211,10 @@ export function WorkerReferralsWorkspace({
       try {
         await navigator.share({
           title: "Việc làm HRPartner",
-          text: `Ứng tuyển việc làm qua mã giới thiệu ${code} của mình nhé:`,
+          text: `Vào xem việc làm qua mã giới thiệu ${code} của mình nhé:`,
           url,
         });
-        flashShareFeedback("Đã mở chia sẻ link giới thiệu.");
+        flashShareFeedback("Đã mở chia sẻ link cho bạn.");
         return;
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
@@ -201,7 +222,7 @@ export function WorkerReferralsWorkspace({
         }
       }
     }
-    await handleCopy(url, "Đã sao chép link giới thiệu vào bộ nhớ tạm.");
+    await handleCopy(url, "Đã sao chép link giới thiệu. Bạn gửi cho bạn bè qua Zalo/SMS nhé!");
   }
 
   async function handleSubmitReferral(event: FormEvent<HTMLFormElement>) {
@@ -275,19 +296,31 @@ export function WorkerReferralsWorkspace({
       setNote("");
       idemRef.current = null;
       setFormSuccess(
-        `Đã gửi giới thiệu ứng viên ${json.referral.candidate_name} (${json.referral.candidate_phone_masked}). Bộ phận tuyển dụng sẽ sớm liên hệ.`,
+        `Đã gửi thông tin bạn ${json.referral.candidate_name} (${json.referral.candidate_phone_masked}). Công ty sẽ sớm liên hệ tư vấn việc làm!`,
       );
       setOffset(0);
       await loadReferrals(0);
     } catch {
-      setFormError("Mất kết nối mạng khi gửi giới thiệu. Vui lòng thử lại.");
+      setFormError("Mất kết nối mạng. Bạn hãy thử bấm gửi lại nhé.");
     } finally {
       setSubmitBusy(false);
     }
   }
 
   if (state.kind === "loading") {
-    return <WorkerPortalLoading label="Đang tải mã giới thiệu & danh sách bạn bè…" />;
+    return (
+      <div className="flex flex-col gap-4">
+        <header className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--navy)] sm:text-3xl">
+            Giới thiệu bạn bè
+          </h1>
+          <p className="text-sm text-muted sm:text-base">
+            Giới thiệu người quen đi làm cùng bạn và theo dõi kết quả ngay tại đây.
+          </p>
+        </header>
+        <WorkerPortalLoading label="Đang tải mã giới thiệu…" />
+      </div>
+    );
   }
   if (state.kind === "session_expired") {
     return <WorkerPortalSessionExpired nextPath="/worker/referrals" message={state.message} />;
@@ -321,22 +354,24 @@ export function WorkerReferralsWorkspace({
   const currentPage = Math.floor(offset / PAGE_LIMIT) + 1;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="worker-referrals-workspace">
-      {/* Personal Referral Code Card */}
-      <Card>
-        <CardHeader
-          title="Mã giới thiệu cá nhân của bạn"
-          description="Chia sẻ link tuyển dụng gắn mã cá nhân hoặc điền nhanh thông tin bạn bè bên dưới. Mọi lượt giới thiệu đều được ghi nhận đầy đủ để theo dõi tiến độ đi làm."
-        />
+    <div className="flex flex-col gap-4 sm:gap-5" data-testid="worker-referrals-workspace">
+      {/* Single clean header + giant Referral Code card */}
+      <Card className="p-4 sm:p-6">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--navy)] sm:text-3xl">
+            Giới thiệu bạn bè
+          </h1>
+          <p className="text-sm text-muted sm:text-base">
+            Giới thiệu người quen đi làm cùng bạn và theo dõi kết quả ngay tại đây.
+          </p>
+        </div>
 
-        <div className="flex flex-col gap-3 rounded-2xl border border-primary/25 bg-[var(--selected-bg)] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-4 flex flex-col gap-4 rounded-2xl border border-primary/25 bg-[var(--selected-bg)] p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">
-              Mã giới thiệu
-            </p>
+            <p className="text-sm font-medium text-muted">Mã giới thiệu của bạn</p>
             <p
               data-testid="worker-referral-code"
-              className="font-mono text-2xl font-bold tracking-wider text-primary"
+              className="font-mono text-3xl font-extrabold tracking-widest text-primary sm:text-4xl"
             >
               {payload.referral_code}
             </p>
@@ -348,37 +383,28 @@ export function WorkerReferralsWorkspace({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid shrink-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
             <Button
+              type="button"
               variant="secondary"
-              size="sm"
               data-testid="worker-referral-copy-code-btn"
               onClick={() =>
                 void handleCopy(payload.referral_code, `Đã sao chép mã ${payload.referral_code}.`)
               }
+              className="min-h-12 px-5 text-base font-semibold"
             >
-              <Copy className="h-3.5 w-3.5" aria-hidden />
+              <Copy className="h-4 w-4" aria-hidden />
               <span>Sao chép mã</span>
             </Button>
             <Button
-              variant="secondary"
-              size="sm"
-              data-testid="worker-referral-copy-link-btn"
-              onClick={() =>
-                void handleCopy(generalShareUrl, "Đã sao chép link giới thiệu.")
-              }
-            >
-              <Link2 className="h-3.5 w-3.5" aria-hidden />
-              <span>Sao chép link</span>
-            </Button>
-            <Button
+              type="button"
               variant="primary"
-              size="sm"
               data-testid="worker-referral-share-btn"
               onClick={() => void handleShare(generalShareUrl, payload.referral_code)}
+              className="min-h-12 px-5 text-base font-semibold"
             >
-              <Share2 className="h-3.5 w-3.5" aria-hidden />
-              <span>Chia sẻ</span>
+              <Share2 className="h-4 w-4" aria-hidden />
+              <span>Chia sẻ link cho bạn</span>
             </Button>
           </div>
         </div>
@@ -387,22 +413,22 @@ export function WorkerReferralsWorkspace({
           <p
             role="status"
             aria-live="polite"
-            className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+            className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300"
           >
-            <Check className="h-3.5 w-3.5" aria-hidden />
+            <Check className="h-4 w-4 shrink-0" aria-hidden />
             <span>{shareFeedback}</span>
           </p>
         ) : null}
 
-        {/* Progress Counters */}
+        {/* Plain progress counters */}
         <div
           className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5"
           data-testid="worker-referral-counts"
         >
           {[
-            { label: "Tổng giới thiệu", value: payload.counts.total, tone: "text-[var(--navy)]" },
-            { label: "Đã tiếp nhận", value: payload.counts.submitted, tone: "text-sky-700 dark:text-sky-300" },
-            { label: "Đang liên hệ", value: payload.counts.contacting, tone: "text-amber-700 dark:text-amber-300" },
+            { label: "Tổng cộng", value: payload.counts.total, tone: "text-[var(--navy)]" },
+            { label: "Đã gửi", value: payload.counts.submitted, tone: "text-sky-700 dark:text-sky-300" },
+            { label: "Đã liên hệ", value: payload.counts.contacting, tone: "text-amber-700 dark:text-amber-300" },
             { label: "Đã đi làm", value: payload.counts.hired, tone: "text-emerald-700 dark:text-emerald-300" },
             { label: "Chưa phù hợp", value: payload.counts.not_eligible, tone: "text-muted" },
           ].map((tile) => (
@@ -410,8 +436,8 @@ export function WorkerReferralsWorkspace({
               key={tile.label}
               className="rounded-xl border border-border/80 bg-surface-muted/40 px-3.5 py-2.5"
             >
-              <p className="text-[11px] font-medium text-muted">{tile.label}</p>
-              <p className={`mt-1 font-mono text-xl font-bold tabular-nums ${tile.tone}`}>
+              <p className="text-xs font-medium text-muted">{tile.label}</p>
+              <p className={`mt-1 font-mono text-2xl font-bold tabular-nums ${tile.tone}`}>
                 {tile.value}
               </p>
             </div>
@@ -419,15 +445,19 @@ export function WorkerReferralsWorkspace({
         </div>
       </Card>
 
-      {/* Direct Referral Form */}
-      <Card>
-        <CardHeader
-          title="Giới thiệu bạn bè trực tiếp"
-          description="Điền họ tên và số điện thoại bạn bè cần tìm việc — thông tin sẽ được chuyển thẳng tới đội tuyển dụng."
-        />
+      {/* Simple Direct Referral Form */}
+      <Card className="p-4 sm:p-6">
+        <div className="mb-4 space-y-1">
+          <h2 className="text-lg font-bold text-[var(--navy)] sm:text-xl">
+            Gửi thông tin bạn bè
+          </h2>
+          <p className="text-sm text-muted">
+            Điền tên và số điện thoại bên dưới, công ty sẽ gọi tư vấn việc làm cho bạn của bạn.
+          </p>
+        </div>
 
         {formSuccess ? (
-          <div className="mb-3">
+          <div className="mb-4">
             <StatusBanner tone="success" onDismiss={() => setFormSuccess(null)}>
               {formSuccess}
             </StatusBanner>
@@ -436,18 +466,19 @@ export function WorkerReferralsWorkspace({
 
         <form
           onSubmit={(e) => void handleSubmitReferral(e)}
-          className="grid grid-cols-1 gap-3.5 sm:grid-cols-2"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
           noValidate
           data-testid="worker-referral-form"
         >
           <div className="flex flex-col gap-1.5">
-            <label htmlFor={nameId} className="text-sm font-medium text-foreground">
-              Họ và tên bạn bè <span className="text-rose-600">*</span>
+            <label htmlFor={nameId} className="text-base font-semibold text-foreground">
+              Họ tên bạn bè <span className="text-rose-600" aria-hidden="true">*</span>
             </label>
             <input
               id={nameId}
               name="candidate_name"
               type="text"
+              autoComplete="off"
               maxLength={120}
               required
               disabled={submitBusy}
@@ -457,19 +488,20 @@ export function WorkerReferralsWorkspace({
                 if (formError) setFormError(null);
               }}
               placeholder="Ví dụ: Trần Văn Bình"
-              className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+              className="min-h-12 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor={phoneId} className="text-sm font-medium text-foreground">
-              Số điện thoại bạn bè <span className="text-rose-600">*</span>
+            <label htmlFor={phoneId} className="text-base font-semibold text-foreground">
+              Số điện thoại bạn bè <span className="text-rose-600" aria-hidden="true">*</span>
             </label>
             <input
               id={phoneId}
               name="candidate_phone"
               type="tel"
               inputMode="tel"
+              autoComplete="off"
               maxLength={20}
               required
               disabled={submitBusy}
@@ -479,24 +511,24 @@ export function WorkerReferralsWorkspace({
                 if (formError) setFormError(null);
               }}
               placeholder="Ví dụ: 0912345678"
-              className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+              className="min-h-12 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
             />
           </div>
 
           <div className="flex flex-col gap-1.5 sm:col-span-2">
-            <label htmlFor={jobId} className="text-sm font-medium text-foreground">
-              Tin tuyển dụng muốn giới thiệu (tùy chọn)
+            <label htmlFor={jobId} className="text-base font-semibold text-foreground">
+              Việc làm muốn giới thiệu (không bắt buộc)
             </label>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <select
                 id={jobId}
                 name="brief_id"
                 value={briefId}
                 disabled={submitBusy}
                 onChange={(e) => setBriefId(e.target.value)}
-                className="min-h-11 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+                className="min-h-12 flex-1 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
               >
-                <option value="">Không chọn tin cụ thể (để nhân sự tư vấn phù hợp)</option>
+                <option value="">Để công ty tư vấn việc phù hợp</option>
                 {payload.active_jobs.map((job) => (
                   <option key={job.brief_id} value={job.brief_id}>
                     {job.job_title} — {job.project_name}
@@ -505,25 +537,26 @@ export function WorkerReferralsWorkspace({
               </select>
               {selectedJobShareUrl ? (
                 <Button
+                  type="button"
                   variant="soft"
-                  size="sm"
+                  className="min-h-12 shrink-0 px-4 text-sm font-semibold"
                   onClick={() =>
                     void handleCopy(
                       selectedJobShareUrl,
-                      "Đã sao chép link tuyển dụng gắn mã giới thiệu của bạn.",
+                      "Đã sao chép link việc làm gắn mã giới thiệu của bạn.",
                     )
                   }
                 >
-                  <Link2 className="h-3.5 w-3.5" aria-hidden />
-                  <span>Copy link tin này</span>
+                  <Link2 className="h-4 w-4" aria-hidden />
+                  <span>Sao chép link việc này</span>
                 </Button>
               ) : null}
             </div>
           </div>
 
           <div className="flex flex-col gap-1.5 sm:col-span-2">
-            <label htmlFor={noteId} className="text-sm font-medium text-foreground">
-              Ghi chú cho nhân sự tuyển dụng (tùy chọn)
+            <label htmlFor={noteId} className="text-base font-semibold text-foreground">
+              Ghi chú thêm (không bắt buộc)
             </label>
             <textarea
               id={noteId}
@@ -536,8 +569,8 @@ export function WorkerReferralsWorkspace({
                 setNote(e.target.value);
                 if (formError) setFormError(null);
               }}
-              placeholder="Ví dụ: Bạn có thể đi làm ngay từ đầu tuần sau, ở gần KCN…"
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+              placeholder="Ví dụ: Bạn có thể đi làm từ tuần sau…"
+              className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
             />
           </div>
 
@@ -545,7 +578,7 @@ export function WorkerReferralsWorkspace({
             <div
               role="alert"
               data-testid="worker-referral-error"
-              className="sm:col-span-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+              className="sm:col-span-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-800 dark:text-rose-200"
             >
               {formError}
             </div>
@@ -557,6 +590,7 @@ export function WorkerReferralsWorkspace({
               variant="primary"
               loading={submitBusy}
               data-testid="worker-referral-submit-btn"
+              className="min-h-12 w-full px-6 text-base font-semibold sm:w-auto"
             >
               <Send className="h-4 w-4" aria-hidden />
               <span>{submitBusy ? "Đang gửi…" : "Gửi giới thiệu"}</span>
@@ -566,41 +600,49 @@ export function WorkerReferralsWorkspace({
       </Card>
 
       {/* Referred Friends List */}
-      <Card>
-        <CardHeader
-          title="Danh sách bạn bè đã giới thiệu"
-          description="Số điện thoại ứng viên được che bảo mật. Tiến độ tự động cập nhật từ hệ thống tuyển dụng."
-          action={
-            <StatusBadge tone="neutral">
-              <UserPlus className="h-3 w-3" aria-hidden />
-              <span>{payload.total} lượt</span>
-            </StatusBadge>
-          }
-        />
+      <Card className="p-4 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2 className="text-lg font-bold text-[var(--navy)] sm:text-xl">
+              Bạn bè đã giới thiệu
+            </h2>
+            <p className="text-sm text-muted">
+              Số điện thoại được che một phần để giữ riêng tư.
+            </p>
+          </div>
+          <StatusBadge tone="neutral">
+            <UserPlus className="h-3.5 w-3.5" aria-hidden />
+            <span>{payload.total} người</span>
+          </StatusBadge>
+        </div>
 
         {payload.items.length === 0 ? (
-          <WorkerPortalEmpty
-            title="Chưa có lượt giới thiệu nào"
-            description="Chia sẻ mã cá nhân hoặc gửi thông tin bạn bè ở biểu mẫu trên để bắt đầu theo dõi tiến độ."
-          />
+          <div className="rounded-2xl border border-dashed border-border bg-surface-muted/30 px-4 py-8 text-center">
+            <p className="text-base font-semibold text-[var(--navy)]">
+              Bạn chưa giới thiệu ai
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              Bấm &ldquo;Chia sẻ link cho bạn&rdquo; hoặc điền tên và số điện thoại ở trên để bắt đầu.
+            </p>
+          </div>
         ) : (
           <>
             {/* Mobile cards */}
-            <div className="flex flex-col gap-2.5 md:hidden" data-testid="worker-referrals-mobile-list">
+            <div className="flex flex-col gap-3 md:hidden" data-testid="worker-referrals-mobile-list">
               {payload.items.map((item) => {
-                const progress = getReferralProgressMeta(item.progress_status);
+                const progress = getWorkerPlainReferralProgressMeta(item.progress_status);
                 const source = getReferralSourceMeta(item.source_mode);
                 return (
                   <article
                     key={item.referral_id}
-                    className="rounded-xl border border-border/80 bg-surface-muted/30 p-3.5"
+                    className="rounded-2xl border border-border/80 bg-surface-muted/30 p-4"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <p className="text-sm font-semibold text-[var(--navy)]">
+                        <p className="text-base font-semibold text-[var(--navy)]">
                           {item.candidate_name}
                         </p>
-                        <p className="font-mono text-xs text-muted">
+                        <p className="font-mono text-sm text-muted">
                           {item.candidate_phone_masked}
                         </p>
                       </div>
@@ -608,13 +650,13 @@ export function WorkerReferralsWorkspace({
                         {progress.label}
                       </StatusBadge>
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                       <StatusBadge tone={source.tone}>{source.label}</StatusBadge>
                       <span>{formatWorkerDateVi(item.created_at)}</span>
                     </div>
                     {item.job_title || item.project_name ? (
-                      <p className="mt-2 text-xs text-foreground">
-                        {item.job_title ?? "Tư vấn chung"}
+                      <p className="mt-2 text-sm text-foreground">
+                        {item.job_title ?? "Tư vấn việc phù hợp"}
                         {item.project_name ? ` · ${item.project_name}` : ""}
                       </p>
                     ) : null}
@@ -631,45 +673,45 @@ export function WorkerReferralsWorkspace({
               className="hidden overflow-x-auto rounded-xl border border-border/80 md:block"
               aria-busy={listBusy || undefined}
             >
-              <table className="w-full border-collapse text-left text-sm">
+              <table className="w-full border-collapse text-left text-[15px]">
                 <thead className="bg-surface-muted/70 text-xs font-semibold text-muted">
                   <tr>
-                    <th scope="col" className="px-3.5 py-2.5">Ứng viên</th>
-                    <th scope="col" className="px-3.5 py-2.5">Kênh</th>
-                    <th scope="col" className="px-3.5 py-2.5">Tin tuyển dụng / Dự án</th>
-                    <th scope="col" className="px-3.5 py-2.5">Tiến độ</th>
-                    <th scope="col" className="px-3.5 py-2.5">Ngày gửi</th>
+                    <th scope="col" className="px-4 py-3">Bạn bè</th>
+                    <th scope="col" className="px-4 py-3">Cách gửi</th>
+                    <th scope="col" className="px-4 py-3">Việc làm</th>
+                    <th scope="col" className="px-4 py-3">Kết quả</th>
+                    <th scope="col" className="px-4 py-3">Ngày gửi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
                   {payload.items.map((item) => {
-                    const progress = getReferralProgressMeta(item.progress_status);
+                    const progress = getWorkerPlainReferralProgressMeta(item.progress_status);
                     const source = getReferralSourceMeta(item.source_mode);
                     return (
                       <tr key={item.referral_id} className="hover:bg-surface-muted/35">
-                        <td className="px-3.5 py-2.5">
-                          <div className="font-medium text-foreground">{item.candidate_name}</div>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-foreground">{item.candidate_name}</div>
                           <div className="font-mono text-xs text-muted">
                             {item.candidate_phone_masked}
                           </div>
                         </td>
-                        <td className="px-3.5 py-2.5">
+                        <td className="px-4 py-3">
                           <StatusBadge tone={source.tone}>{source.label}</StatusBadge>
                         </td>
-                        <td className="px-3.5 py-2.5 text-xs">
+                        <td className="px-4 py-3 text-sm">
                           <div className="font-medium text-foreground">
-                            {item.job_title ?? "Tư vấn chung"}
+                            {item.job_title ?? "Tư vấn việc phù hợp"}
                           </div>
                           {item.project_name ? (
-                            <div className="text-muted">{item.project_name}</div>
+                            <div className="text-xs text-muted">{item.project_name}</div>
                           ) : null}
                         </td>
-                        <td className="px-3.5 py-2.5">
+                        <td className="px-4 py-3">
                           <StatusBadge tone={progress.tone} dot>
                             {progress.label}
                           </StatusBadge>
                         </td>
-                        <td className="px-3.5 py-2.5 text-xs text-muted">
+                        <td className="px-4 py-3 text-sm text-muted">
                           {formatWorkerDateVi(item.created_at)}
                         </td>
                       </tr>
@@ -680,22 +722,26 @@ export function WorkerReferralsWorkspace({
             </div>
 
             {totalPages > 1 ? (
-              <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
+              <div className="mt-4 flex items-center justify-between gap-3 text-sm text-muted">
                 <span>
                   Trang {currentPage} / {totalPages}
                 </span>
                 <div className="flex items-center gap-2">
                   <Button
+                    type="button"
                     variant="secondary"
                     size="sm"
+                    className="min-h-10 px-3.5"
                     disabled={offset <= 0 || listBusy}
                     onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))}
                   >
                     Trang trước
                   </Button>
                   <Button
+                    type="button"
                     variant="secondary"
                     size="sm"
+                    className="min-h-10 px-3.5"
                     disabled={offset + PAGE_LIMIT >= payload.total || listBusy}
                     onClick={() => setOffset((prev) => prev + PAGE_LIMIT)}
                   >

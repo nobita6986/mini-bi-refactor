@@ -184,15 +184,15 @@ const {
 } = await import("@/components/worker-portal/worker-attendance-view");
 
 describe("WorkerPortalShell navigation & mobile-first layout", () => {
-  it("renders Tin tuyển dụng before Lịch sử làm việc, Bảng lương, Lịch sử ứng lương when attendanceEnabled=false and adds Chấm công when attendanceEnabled=true", () => {
+  it("renders Việc làm before Công việc, Bảng lương, Ứng lương when attendanceEnabled=false and adds Chấm công when attendanceEnabled=true", () => {
     const wave1Tabs = getWorkerPortalTabs(false);
     assert.deepEqual(
       wave1Tabs.map((tab) => [tab.label, tab.href]),
       [
-        ["Tin tuyển dụng", "/viec-lam"],
-        ["Lịch sử làm việc", "/worker/history"],
+        ["Việc làm", "/viec-lam"],
+        ["Công việc", "/worker/history"],
         ["Bảng lương", "/worker/payroll"],
-        ["Lịch sử ứng lương", "/worker/salary-advances"],
+        ["Ứng lương", "/worker/salary-advances"],
       ],
     );
 
@@ -200,11 +200,11 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
     assert.deepEqual(
       wave2Tabs.map((tab) => [tab.label, tab.href]),
       [
-        ["Tin tuyển dụng", "/viec-lam"],
-        ["Lịch sử làm việc", "/worker/history"],
+        ["Việc làm", "/viec-lam"],
+        ["Công việc", "/worker/history"],
         ["Chấm công", "/worker/attendance"],
         ["Bảng lương", "/worker/payroll"],
-        ["Lịch sử ứng lương", "/worker/salary-advances"],
+        ["Ứng lương", "/worker/salary-advances"],
       ],
     );
 
@@ -218,7 +218,7 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
     assert.match(htmlWave1, /max-w-7xl/);
     assert.doesNotMatch(htmlWave1, /href="\/worker\/profile"/);
     assert.doesNotMatch(htmlWave1, /href="\/worker\/account"/);
-    assert.match(htmlWave1, /href="\/viec-lam"[^>]*aria-label="Tin tuyển dụng"/);
+    assert.match(htmlWave1, /href="\/viec-lam"[^>]*aria-label="Việc làm"/);
     assert.match(htmlWave1, /href="\/viec-lam"[\s\S]*href="\/worker\/history"/);
     assert.match(htmlWave1, /href="\/worker\/history"/);
     assert.match(htmlWave1, /href="\/worker\/payroll"/);
@@ -239,7 +239,7 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
         createElement("div", null, "Wave 2"),
       ),
     );
-    assert.match(htmlWave2, /href="\/viec-lam"[^>]*aria-label="Tin tuyển dụng"/);
+    assert.match(htmlWave2, /href="\/viec-lam"[^>]*aria-label="Việc làm"/);
     assert.match(htmlWave2, /grid-cols-5/);
     assert.match(htmlWave2, /href="\/worker\/attendance"/);
     assert.match(htmlWave2, /Chấm công/);
@@ -689,13 +689,14 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(navHtml, /<span>HRPartner<\/span>/);
     assert.doesNotMatch(navHtml, /Việc làm HRPartner/);
     assert.match(navHtml, /max-w-7xl/);
+    assert.match(navHtml, /flex-nowrap items-center justify-between/);
     assert.match(navHtml, /Nguyễn Thế Vũ/);
-    assert.match(navHtml, /href="\/viec-lam"[\s\S]*?Tin tuyển dụng[\s\S]*?href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);
+    assert.match(navHtml, /href="\/viec-lam"[\s\S]*?Việc làm[\s\S]*?href="\/worker\/history"[\s\S]*?Công việc/);
     assert.match(navHtml, /href="\/worker\/attendance"[\s\S]*?Chấm công/);
     assert.match(navHtml, /href="\/worker\/payroll"[\s\S]*?Bảng lương/);
-    assert.match(navHtml, /href="\/worker\/salary-advances"[\s\S]*?Lịch sử ứng lương/);
-    assert.match(navHtml, /href="\/worker\/referrals"[\s\S]*?Giới thiệu bạn bè/);
-    assert.match(navHtml, /href="\/worker\/complaints"[\s\S]*?Khiếu nại \/ Phản ánh/);
+    assert.match(navHtml, /href="\/worker\/salary-advances"[\s\S]*?Ứng lương/);
+    assert.match(navHtml, /href="\/worker\/referrals"[\s\S]*?Giới thiệu/);
+    assert.match(navHtml, /href="\/worker\/complaints"[\s\S]*?Khiếu nại/);
     assert.doesNotMatch(navHtml, /href="\/worker\/profile"/);
     assert.doesNotMatch(navHtml, /href="\/worker\/account"/);
 
@@ -776,12 +777,12 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         showWorkMenu: true,
       }).map((item) => ({ href: item.href, label: item.label })),
       [
-        { href: "/worker/history", label: "Lịch sử làm việc" },
+        { href: "/worker/history", label: "Công việc" },
         { href: "/worker/attendance", label: "Chấm công" },
         { href: "/worker/payroll", label: "Bảng lương" },
-        { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
-        { href: "/worker/referrals", label: "Giới thiệu bạn bè" },
-        { href: "/worker/complaints", label: "Khiếu nại / Phản ánh" },
+        { href: "/worker/salary-advances", label: "Ứng lương" },
+        { href: "/worker/referrals", label: "Giới thiệu" },
+        { href: "/worker/complaints", label: "Khiếu nại" },
       ],
     );
     assert.deepEqual(
@@ -792,11 +793,11 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         showWorkMenu: true,
       }).map((item) => ({ href: item.href, label: item.label })),
       [
-        { href: "/worker/history", label: "Lịch sử làm việc" },
+        { href: "/worker/history", label: "Công việc" },
         { href: "/worker/payroll", label: "Bảng lương" },
-        { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
-        { href: "/worker/referrals", label: "Giới thiệu bạn bè" },
-        { href: "/worker/complaints", label: "Khiếu nại / Phản ánh" },
+        { href: "/worker/salary-advances", label: "Ứng lương" },
+        { href: "/worker/referrals", label: "Giới thiệu" },
+        { href: "/worker/complaints", label: "Khiếu nại" },
       ],
     );
     assert.deepEqual(
