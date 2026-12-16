@@ -1582,6 +1582,10 @@ export function WorkerComplaintsWorkspace({
                         Bạn có thể gửi thẳng phiếu này lên Ban Giám đốc xem xét lại. Phiếu sẽ được
                         bảo mật và Quản lý dự án sẽ không xem được.
                       </p>
+                      <p className="mt-1.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+                        Lưu ý: Mỗi khiếu nại chỉ được gửi Ban Giám đốc xem xét 1 lần, kết luận của
+                        Ban Giám đốc là kết luận cuối cùng.
+                      </p>
 
                       {!appealOpen ? (
                         <div className="mt-3">

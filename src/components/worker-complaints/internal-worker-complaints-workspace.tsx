@@ -23,6 +23,10 @@ import {
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  CatalogFilterCombobox,
+  type CatalogFilterOption,
+} from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -67,14 +71,24 @@ const BI_STATUS_OPTIONS: ReadonlyArray<{
   { value: "REJECTED", label: "Từ chối" },
 ];
 
+export type BiComplaintProjectOption = {
+  readonly project_id: string;
+  readonly display_name: string;
+};
+
+const COMBOBOX_INPUT_CLASS =
+  "min-h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm font-normal text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-65";
+
 export function InternalWorkerComplaintsWorkspace({
   initialAccess,
+  initialProjects = [],
   initialData = null,
   initialDetail = null,
   initialAnalytics = null,
   initialTab = "list",
 }: {
   initialAccess: WorkerComplaintBiAccess;
+  initialProjects?: ReadonlyArray<BiComplaintProjectOption>;
   initialData?: WorkerComplaintBiListPayload | null;
   initialDetail?: WorkerComplaintBiDetail | null;
   initialAnalytics?: WorkerComplaintAnalyticsPayload | null;
@@ -92,7 +106,6 @@ export function InternalWorkerComplaintsWorkspace({
   // Filters
   const [statusFilter, setStatusFilter] = useState<WorkerComplaintStatus | "">("");
   const [categoryFilter, setCategoryFilter] = useState<WorkerComplaintCategory | "">("");
-  const [projectDraft, setProjectDraft] = useState("");
   const [projectApplied, setProjectApplied] = useState("");
   const [routingFilter, setRoutingFilter] = useState<WorkerComplaintRoutingTier | "">("");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("");
@@ -615,7 +628,6 @@ export function InternalWorkerComplaintsWorkspace({
 
   function handleApplySearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setProjectApplied(projectDraft.trim());
     setSearchApplied(searchDraft.trim());
     setOffset(0);
   }
@@ -623,7 +635,6 @@ export function InternalWorkerComplaintsWorkspace({
   function handleResetFilters() {
     setStatusFilter("");
     setCategoryFilter("");
-    setProjectDraft("");
     setProjectApplied("");
     setRoutingFilter("");
     setAssigneeFilter("");
@@ -635,13 +646,19 @@ export function InternalWorkerComplaintsWorkspace({
   }
 
   function handleJumpToProjectFromAnalytics(projectId: string) {
-    setProjectDraft(projectId);
     setProjectApplied(projectId);
     setOffset(0);
     setActiveTab("list");
   }
 
-  const assignableStaff = useMemo(() => data?.assignable_staff ?? [], [data]);
+  const assignableStaff = useMemo(
+    () =>
+      [...(data?.assignable_staff ?? [])].sort((a, b) => {
+        if (a.is_hr_bod !== b.is_hr_bod) return a.is_hr_bod ? -1 : 1;
+        return a.display_name.localeCompare(b.display_name, "vi");
+      }),
+    [data],
+  );
   const eligibleAssigneesForDetail = useMemo(() => {
     if (!detail) return assignableStaff;
     if (detail.routing_tier === "HR_BOD_ONLY") {
@@ -669,7 +686,9 @@ export function InternalWorkerComplaintsWorkspace({
     if (detail?.target_pm_app_user_id && !map.has(detail.target_pm_app_user_id)) {
       map.set(detail.target_pm_app_user_id, detail.target_pm_display_name ?? detail.target_pm_app_user_id);
     }
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, "vi"));
   }, [assignableStaff, detail]);
 
   const counts = data?.counts ?? {
@@ -679,7 +698,72 @@ export function InternalWorkerComplaintsWorkspace({
     resolved: 0,
     rejected: 0,
   };
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data]);
+
+  const projectFilterOptions = useMemo<CatalogFilterOption[]>(() => {
+    const allowedPmSet = access.can_view_hr_bod_only
+      ? null
+      : new Set(access.managed_project_ids);
+    const map = new Map<string, string>();
+    for (const p of initialProjects) {
+      if (allowedPmSet && !allowedPmSet.has(p.project_id)) continue;
+      map.set(p.project_id, p.display_name || p.project_id);
+    }
+    for (const item of items) {
+      if (!item.project_id) continue;
+      if (allowedPmSet && !allowedPmSet.has(item.project_id)) continue;
+      if (!map.has(item.project_id)) {
+        map.set(item.project_id, item.project_name || item.project_id);
+      }
+    }
+    if (allowedPmSet) {
+      for (const pid of allowedPmSet) {
+        if (!map.has(pid)) map.set(pid, pid);
+      }
+    }
+    if (projectApplied && !map.has(projectApplied)) {
+      map.set(projectApplied, projectApplied);
+    }
+    return Array.from(map.entries())
+      .map(([id, label]) => ({ id, label, keywords: id }))
+      .sort((a, b) => a.label.localeCompare(b.label, "vi"));
+  }, [access.can_view_hr_bod_only, access.managed_project_ids, initialProjects, items, projectApplied]);
+
+  const assigneeFilterOptions = useMemo<CatalogFilterOption[]>(() => {
+    const unassignedLabel =
+      typeof counts.unassigned === "number"
+        ? `Chưa ai nhận (${counts.unassigned})`
+        : "Chưa ai nhận";
+    return [
+      { id: "unassigned", label: unassignedLabel, keywords: "chua ai nhan trong" },
+      { id: "mine", label: "Tôi phụ trách", keywords: "toi phu trach cua toi" },
+      ...assignableStaff.map((staff) => ({
+        id: staff.app_user_id,
+        label: `${staff.display_name} (${staff.is_hr_bod ? "HR/BĐH" : "QLDA"})`,
+        keywords: `${staff.display_name} ${staff.role_label} ${staff.is_hr_bod ? "hr bdh bod" : "qlda"}`,
+      })),
+    ];
+  }, [assignableStaff, counts.unassigned]);
+
+  const detailAssigneeOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      eligibleAssigneesForDetail.map((staff) => ({
+        id: staff.app_user_id,
+        label: `${staff.display_name} · ${staff.role_label}`,
+        keywords: `${staff.display_name} ${staff.role_label}`,
+      })),
+    [eligibleAssigneesForDetail],
+  );
+
+  const detailTargetPmOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      targetPmOptions.map((pm) => ({
+        id: pm.id,
+        label: pm.name,
+        keywords: pm.name,
+      })),
+    [targetPmOptions],
+  );
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
   const currentPage = Math.floor(offset / PAGE_LIMIT) + 1;
@@ -696,9 +780,7 @@ export function InternalWorkerComplaintsWorkspace({
   return (
     <PageShell dataTestId="bi-worker-complaints-workspace">
       <PageHeader
-        eyebrow="Vận hành NLĐ"
         title="Khiếu nại NLĐ"
-        description="Tiếp nhận, xử lý và phản hồi khiếu nại từ Người lao động theo đúng tuyến phân quyền bảo mật."
         badge={
           access.can_view_hr_bod_only ? (
             <StatusBadge tone="primary" dataTestId="bi-complaints-scope-badge">
@@ -859,39 +941,29 @@ export function InternalWorkerComplaintsWorkspace({
             </select>
           </div>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor={projectFilterId} className="text-xs font-medium text-muted">
-              Mã dự án
-            </label>
-            {!access.can_view_hr_bod_only && access.managed_project_ids.length > 0 ? (
-              <select
-                id={projectFilterId}
-                value={projectApplied}
-                onChange={(e) => {
-                  setProjectDraft(e.target.value);
-                  setProjectApplied(e.target.value);
-                  setOffset(0);
-                }}
-                className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
-              >
-                <option value="">Tất cả dự án phụ trách</option>
-                {access.managed_project_ids.map((pid) => (
-                  <option key={pid} value={pid}>
-                    {pid}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                id={projectFilterId}
-                type="text"
-                value={projectDraft}
-                onChange={(e) => setProjectDraft(e.target.value)}
-                placeholder="VD: chflex"
-                className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
-              />
-            )}
-          </div>
+          <CatalogFilterCombobox
+            id={projectFilterId}
+            dataTestId="bi-complaints-project-filter"
+            label="Dự án"
+            allLabel={
+              !access.can_view_hr_bod_only && access.managed_project_ids.length > 0
+                ? "Tất cả dự án phụ trách"
+                : "Tất cả dự án"
+            }
+            placeholder="Gõ tìm tên hoặc mã dự án…"
+            options={projectFilterOptions}
+            value={projectApplied}
+            allowClear
+            clearLabel="Xóa lọc dự án"
+            searchOptionId
+            containerClassName="relative flex min-w-0 flex-col gap-1"
+            labelClassName="text-xs font-medium text-muted"
+            inputClassName={COMBOBOX_INPUT_CLASS}
+            onChange={(nextValue) => {
+              setProjectApplied(nextValue);
+              setOffset(0);
+            }}
+          />
 
           {access.can_view_hr_bod_only ? (
             <div className="flex flex-col gap-1">
@@ -915,32 +987,25 @@ export function InternalWorkerComplaintsWorkspace({
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor={assigneeSelectId} className="text-xs font-medium text-muted">
-              Người phụ trách
-            </label>
-            <select
-              id={assigneeSelectId}
-              data-testid="bi-complaints-assignee-filter"
-              value={assigneeFilter}
-              onChange={(e) => {
-                setAssigneeFilter(e.target.value);
-                setOffset(0);
-              }}
-              className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
-            >
-              <option value="">Tất cả người xử lý</option>
-              <option value="unassigned">
-                Chưa ai nhận{typeof counts.unassigned === "number" ? ` (${counts.unassigned})` : ""}
-              </option>
-              <option value="mine">Tôi phụ trách</option>
-              {assignableStaff.map((staff) => (
-                <option key={staff.app_user_id} value={staff.app_user_id}>
-                  {staff.display_name} ({staff.is_hr_bod ? "HR/BĐH" : "QLDA"})
-                </option>
-              ))}
-            </select>
-          </div>
+          <CatalogFilterCombobox
+            id={assigneeSelectId}
+            dataTestId="bi-complaints-assignee-filter"
+            label="Người phụ trách"
+            allLabel="Tất cả người xử lý"
+            placeholder="Gõ tìm tên nhân sự…"
+            options={assigneeFilterOptions}
+            value={assigneeFilter}
+            allowClear
+            clearLabel="Xóa lọc người phụ trách"
+            searchOptionId={false}
+            containerClassName="relative flex min-w-0 flex-col gap-1"
+            labelClassName="text-xs font-medium text-muted"
+            inputClassName={COMBOBOX_INPUT_CLASS}
+            onChange={(nextValue) => {
+              setAssigneeFilter(nextValue);
+              setOffset(0);
+            }}
+          />
 
           {access.can_view_hr_bod_only ? (
             <div className="flex flex-col gap-1">
@@ -1040,19 +1105,16 @@ export function InternalWorkerComplaintsWorkspace({
               className="overflow-x-auto rounded-xl border border-border/80"
               aria-busy={loading || undefined}
             >
-              <table className="w-full min-w-[1080px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[980px] border-collapse text-left text-sm">
                 <thead className="bg-surface-muted/70 text-xs font-semibold text-muted">
                   <tr>
-                    <th scope="col" className="px-3.5 py-2.5">Mã KN</th>
-                    <th scope="col" className="px-3.5 py-2.5">Người lao động</th>
-                    <th scope="col" className="px-3.5 py-2.5">Phân loại / Tuyến</th>
-                    <th scope="col" className="px-3.5 py-2.5">Dự án</th>
-                    <th scope="col" className="px-3.5 py-2.5">Phụ trách / QLDA</th>
-                    <th scope="col" className="px-3.5 py-2.5">Tiêu đề</th>
-                    <th scope="col" className="px-3.5 py-2.5">Trạng thái</th>
-                    <th scope="col" className="px-3.5 py-2.5">Tệp / Trao đổi</th>
-                    <th scope="col" className="px-3.5 py-2.5">Ngày tạo</th>
-                    <th scope="col" className="px-3.5 py-2.5 text-right">Thao tác</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5">Mã KN</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5">Người lao động</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5">Dự án</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5">Phân loại &amp; Nội dung</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5">Phụ trách / QLDA</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5">Trạng thái</th>
+                    <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -1063,20 +1125,40 @@ export function InternalWorkerComplaintsWorkspace({
                       ? getComplaintQualityVerdictMeta(item.quality_verdict)
                       : null;
                     const itemClosed = isComplaintClosedStatus(item.status);
+                    const showDistinctClosedAssignee =
+                      itemClosed &&
+                      Boolean(item.assigned_handler_name) &&
+                      item.assigned_handler_name !== item.resolved_by_name;
                     return (
-                      <tr key={item.complaint_id} className="hover:bg-surface-muted/35">
-                        <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-primary">
-                          {item.complaint_code}
+                      <tr key={item.complaint_id} className="align-middle hover:bg-surface-muted/35">
+                        <td className="whitespace-nowrap px-3.5 py-3">
+                          <button
+                            type="button"
+                            onClick={() => void openComplaintDetail(item.complaint_id)}
+                            className="font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                          >
+                            {item.complaint_code}
+                          </button>
+                          <div className="mt-0.5 text-[11px] tabular-nums text-muted">
+                            {formatWorkerDateVi(item.created_at)}
+                          </div>
                         </td>
-                        <td className="px-3.5 py-2.5">
-                          <div className="font-medium text-foreground">{item.worker_display_name}</div>
-                          <div className="font-mono text-xs text-muted">
+                        <td className="min-w-[165px] px-3.5 py-3">
+                          <div className="whitespace-nowrap font-semibold text-foreground">
+                            {item.worker_display_name}
+                          </div>
+                          <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-muted">
                             {item.worker_code ?? "—"}
                             {item.cccd_masked ? ` · ${item.cccd_masked}` : ""}
                           </div>
                         </td>
-                        <td className="px-3.5 py-2.5">
-                          <div className="flex flex-wrap gap-1.5">
+                        <td className="min-w-[175px] max-w-[230px] px-3.5 py-3 text-xs font-medium leading-snug text-foreground">
+                          <span className="line-clamp-2" title={item.project_name ?? item.project_id ?? undefined}>
+                            {item.project_name ?? item.project_id ?? "—"}
+                          </span>
+                        </td>
+                        <td className="min-w-[215px] max-w-[290px] px-3.5 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge tone="neutral">
                               {getComplaintCategoryLabel(item.category)}
                             </StatusBadge>
@@ -1098,45 +1180,61 @@ export function InternalWorkerComplaintsWorkspace({
                               </StatusBadge>
                             ) : null}
                           </div>
+                          <div
+                            className="mt-1 truncate text-xs text-muted"
+                            title={item.title}
+                          >
+                            {item.title}
+                          </div>
                         </td>
-                        <td className="px-3.5 py-2.5 text-xs text-foreground">
-                          {item.project_name ?? item.project_id ?? "—"}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-xs" data-testid={`bi-complaint-handler-cell-${item.complaint_code}`}>
-                          <div className="flex flex-col gap-1">
-                            {item.assigned_handler_name ? (
+                        <td className="min-w-[180px] px-3.5 py-3 text-xs" data-testid={`bi-complaint-handler-cell-${item.complaint_code}`}>
+                          <div className="flex flex-col gap-0.5 leading-snug">
+                            {itemClosed ? (
+                              <>
+                                {item.resolved_by_name ? (
+                                  <span
+                                    className={
+                                      item.status === "REJECTED"
+                                        ? "font-medium text-rose-700 dark:text-rose-300"
+                                        : "font-medium text-emerald-700 dark:text-emerald-300"
+                                    }
+                                  >
+                                    Người chốt: {item.resolved_by_name}
+                                  </span>
+                                ) : item.assigned_handler_name ? (
+                                  <span className="font-medium text-foreground">
+                                    Phụ trách: {item.assigned_handler_name}
+                                  </span>
+                                ) : (
+                                  <span className="text-muted">—</span>
+                                )}
+                                {showDistinctClosedAssignee ? (
+                                  <span className="text-[11px] text-muted">
+                                    Phụ trách: {item.assigned_handler_name}
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : item.assigned_handler_name ? (
                               <span className="font-medium text-foreground">
                                 Đang xử lý: {item.assigned_handler_name}
                               </span>
-                            ) : !itemClosed ? (
-                              <StatusBadge tone="warning">Chưa ai nhận</StatusBadge>
                             ) : (
-                              <span className="text-muted">—</span>
+                              <div>
+                                <StatusBadge tone="warning">Chưa ai nhận</StatusBadge>
+                              </div>
                             )}
                             {item.project_manager_names && item.project_manager_names.length > 0 ? (
                               <span className="text-[11px] text-muted">
                                 QLDA: {item.project_manager_names.join(", ")}
                               </span>
                             ) : null}
-                            {itemClosed && item.resolved_by_name ? (
-                              <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                                Người chốt: {item.resolved_by_name}
-                              </span>
-                            ) : null}
                           </div>
                         </td>
-                        <td className="max-w-[260px] px-3.5 py-2.5">
-                          <div className="truncate font-semibold text-foreground" title={item.title}>
-                            {item.title}
-                          </div>
-                        </td>
-                        <td className="px-3.5 py-2.5">
+                        <td className="whitespace-nowrap px-3.5 py-3">
                           <StatusBadge tone={statusMeta.tone} dot>
                             {statusMeta.label}
                           </StatusBadge>
-                        </td>
-                        <td className="px-3.5 py-2.5 text-xs text-muted">
-                          <div className="flex items-center gap-2.5">
+                          <div className="mt-1 flex items-center gap-2.5 text-[11px] text-muted">
                             <span className="inline-flex items-center gap-1" title="Ảnh bằng chứng">
                               <Camera className="h-3.5 w-3.5" aria-hidden />
                               {item.photo_count}
@@ -1156,10 +1254,7 @@ export function InternalWorkerComplaintsWorkspace({
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-3.5 py-2.5 text-xs text-muted whitespace-nowrap">
-                          {formatWorkerDateVi(item.created_at)}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right">
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right">
                           <Button
                             variant="soft"
                             size="sm"
@@ -1479,21 +1574,23 @@ export function InternalWorkerComplaintsWorkspace({
                           <UserPlus className="h-3.5 w-3.5 text-primary" aria-hidden />
                           <span>Giao người phụ trách</span>
                         </label>
-                        <select
+                        <CatalogFilterCombobox
                           id={editAssigneeId}
-                          data-testid="bi-complaint-assign-select"
+                          dataTestId="bi-complaint-assign-select"
+                          label="Giao người phụ trách"
+                          hideLabel
+                          allLabel="Chưa giao (bỏ trống)"
+                          placeholder="Gõ tìm nhân sự xử lý…"
+                          options={detailAssigneeOptions}
                           value={editAssignee}
                           disabled={updateBusy}
-                          onChange={(e) => setEditAssignee(e.target.value)}
-                          className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
-                        >
-                          <option value="">Chưa giao (bỏ trống)</option>
-                          {eligibleAssigneesForDetail.map((staff) => (
-                            <option key={staff.app_user_id} value={staff.app_user_id}>
-                              {staff.display_name} · {staff.role_label}
-                            </option>
-                          ))}
-                        </select>
+                          allowClear
+                          clearLabel="Bỏ giao người phụ trách"
+                          searchOptionId={false}
+                          containerClassName="relative flex min-w-0 flex-col"
+                          inputClassName={COMBOBOX_INPUT_CLASS}
+                          onChange={(nextValue) => setEditAssignee(nextValue)}
+                        />
                       </div>
                     ) : null}
                   </div>
@@ -1554,21 +1651,23 @@ export function InternalWorkerComplaintsWorkspace({
                           <label htmlFor={editTargetPmId} className="text-xs font-medium text-foreground">
                             QLDA bị phản ánh đích danh (phục vụ Bảng xếp hạng)
                           </label>
-                          <select
+                          <CatalogFilterCombobox
                             id={editTargetPmId}
-                            data-testid="bi-complaint-target-pm-select"
+                            dataTestId="bi-complaint-target-pm-select"
+                            label="QLDA bị phản ánh đích danh"
+                            hideLabel
+                            allLabel="Không gắn đích danh QLDA"
+                            placeholder="Gõ tìm tên QLDA…"
+                            options={detailTargetPmOptions}
                             value={editTargetPm}
                             disabled={updateBusy}
-                            onChange={(e) => setEditTargetPm(e.target.value)}
-                            className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
-                          >
-                            <option value="">Không gắn đích danh QLDA</option>
-                            {targetPmOptions.map((pm) => (
-                              <option key={pm.id} value={pm.id}>
-                                {pm.name}
-                              </option>
-                            ))}
-                          </select>
+                            allowClear
+                            clearLabel="Bỏ gắn QLDA đích danh"
+                            searchOptionId={false}
+                            containerClassName="relative flex min-w-0 flex-col"
+                            inputClassName={COMBOBOX_INPUT_CLASS}
+                            onChange={(nextValue) => setEditTargetPm(nextValue)}
+                          />
                         </div>
                       </div>
 

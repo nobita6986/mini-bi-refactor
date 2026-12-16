@@ -10,6 +10,7 @@ import {
   resolveActorForRequest,
   resolveWorkerComplaintsAccessForRequest,
 } from "@/lib/navigation/resolve-nav-actor";
+import { createProjectHubRepository } from "@/lib/project-hub/project-hub-repository";
 
 export const dynamic = "force-dynamic";
 
@@ -51,5 +52,47 @@ export default async function InternalWorkerComplaintsPage() {
     return <AccessDenied />;
   }
 
-  return <InternalWorkerComplaintsWorkspace initialAccess={access} />;
+  const projectListOutcome = await createProjectHubRepository()
+    .listProjects({
+      auth_subject: actor.actor.auth_subject,
+      app_user_id: actor.actor.app_user_id,
+      search: null,
+      lifecycle_group: "ALL",
+      priority_level: null,
+      province_id: null,
+      industrial_park_id: null,
+      manager_recruiter_id: null,
+      accountant_user_id: null,
+      missing_gps_only: false,
+      only_my_projects: false,
+      limit: 200,
+      offset: 0,
+    })
+    .catch(() => null);
+
+  const allowedPmProjects = access.can_view_hr_bod_only
+    ? null
+    : new Set(access.managed_project_ids);
+  const projectMap = new Map<string, string>();
+  if (projectListOutcome?.ok) {
+    for (const p of projectListOutcome.data.items) {
+      if (allowedPmProjects && !allowedPmProjects.has(p.project_id)) continue;
+      projectMap.set(p.project_id, p.display_name || p.project_id);
+    }
+  }
+  if (allowedPmProjects) {
+    for (const pid of allowedPmProjects) {
+      if (!projectMap.has(pid)) projectMap.set(pid, pid);
+    }
+  }
+  const initialProjects = Array.from(projectMap.entries())
+    .map(([project_id, display_name]) => ({ project_id, display_name }))
+    .sort((a, b) => a.display_name.localeCompare(b.display_name, "vi"));
+
+  return (
+    <InternalWorkerComplaintsWorkspace
+      initialAccess={access}
+      initialProjects={initialProjects}
+    />
+  );
 }

@@ -409,12 +409,46 @@ describe("Internal BI Worker Complaints Workspace SSR & RBAC visibility", () => 
     assert.match(hrTab1Html, /bi-complaints-tab-analytics/);
     assert.match(hrTab1Html, /bi-complaints-quality-filter/);
     assert.match(hrTab1Html, /bi-complaints-appealed-filter/);
+    assert.match(hrTab1Html, /bi-complaints-project-filter/);
+    assert.match(hrTab1Html, /bi-complaints-assignee-filter/);
+    assert.match(hrTab1Html, /role="combobox"/);
+    assert.doesNotMatch(hrTab1Html, /Vận hành NLĐ/);
+    assert.doesNotMatch(hrTab1Html, /Tiếp nhận, xử lý và phản hồi khiếu nại từ Người lao động/);
     assert.match(hrTab1Html, /NLĐ kháng cáo BĐH/);
     assert.match(hrTab1Html, /bi-complaint-appeal-banner/);
     assert.match(hrTab1Html, /bi-complaint-assign-select/);
     assert.match(hrTab1Html, /bi-complaint-quality-verdict-section/);
     assert.match(hrTab1Html, /bi-complaint-target-pm-select/);
     assert.match(hrTab1Html, /Phản ánh đúng/);
+
+    // Closed complaint with same assignee & resolver shows "Người chốt" cleanly without contradictory "Đang xử lý"
+    const closedRowHtml = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: HR_ACCESS,
+        initialProjects: [
+          { project_id: "hyundai", display_name: "CÔNG TY TNHH HYUNDAI HT GLOBAL" },
+        ],
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 0, in_progress: 0, resolved: 1, rejected: 0 },
+          items: [
+            {
+              ...SAMPLE_BI_COMPLAINT_ITEM,
+              status: "RESOLVED",
+              assigned_handler_name: "Phạm Thành Luân",
+              resolved_by_name: "Phạm Thành Luân",
+              project_manager_names: ["Nguyễn Quang Huy"],
+            },
+          ],
+          access: HR_ACCESS,
+        },
+      }),
+    );
+    assert.match(closedRowHtml, /Người chốt: Phạm Thành Luân/);
+    assert.doesNotMatch(closedRowHtml, /Đang xử lý: Phạm Thành Luân/);
+    assert.match(closedRowHtml, /QLDA: Nguyễn Quang Huy/);
 
     // HR/BoD Tab 2 Analytics renders Executive KPIs, Project Matrix, PM Scorecard & Worker Quality
     const hrAnalyticsHtml = renderToStaticMarkup(
@@ -720,11 +754,11 @@ describe("Internal BI Worker Referrals Workspace SSR, CRM deep links & Nav Predi
     const workerNavSrc = readRel("src/lib/portal/worker-nav.ts");
     assert.match(workerNavSrc, /getWorkerReferrals\(\{[\s\S]*?limit:\s*0,[\s\S]*?offset:\s*0/);
 
-    // 3. Should-Fix #6 UI guards: projectDraft/projectApplied, AbortController + seq guards, memoized PATCH/escalate keys
+    // 3. Should-Fix #6 UI guards: searchable CatalogFilterCombobox (commits only on option select), AbortController + seq guards, memoized PATCH/escalate keys
     const biComplaintsSrc = readRel(
       "src/components/worker-complaints/internal-worker-complaints-workspace.tsx",
     );
-    assert.match(biComplaintsSrc, /\[projectDraft,\s*setProjectDraft\]/);
+    assert.match(biComplaintsSrc, /CatalogFilterCombobox/);
     assert.match(biComplaintsSrc, /\[projectApplied,\s*setProjectApplied\]/);
     assert.match(biComplaintsSrc, /listSeqRef/);
     assert.match(biComplaintsSrc, /detailSeqRef/);

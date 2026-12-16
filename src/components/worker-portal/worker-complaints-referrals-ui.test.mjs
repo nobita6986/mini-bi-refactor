@@ -730,6 +730,10 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
     assert.match(normalClosedHtml, /tel:0911222333/);
     assert.match(normalClosedHtml, /worker-complaint-appeal-box/);
     assert.match(normalClosedHtml, /Chưa thỏa đáng — Gửi lên Ban Giám đốc xem xét/);
+    assert.match(
+      normalClosedHtml,
+      /Mỗi khiếu nại chỉ được gửi Ban Giám đốc xem xét 1 lần, kết luận của Ban Giám đốc là kết luận cuối cùng\./,
+    );
 
     const appealedFinalHtml = renderToStaticMarkup(
       createElement(WorkerComplaintsWorkspace, {
