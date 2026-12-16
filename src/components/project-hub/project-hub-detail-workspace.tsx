@@ -847,7 +847,10 @@ export function ProjectHubDetailWorkspace({
         ) : null}
 
         {activeTab === "finance" && canViewFinance && detail.finance_summary ? (
-          <ProjectHubFinanceTab financeSummary={detail.finance_summary} />
+          <ProjectHubFinanceTab
+            projectId={profile.project_id}
+            financeSummary={detail.finance_summary}
+          />
         ) : null}
 
         {activeTab === "history" ? (

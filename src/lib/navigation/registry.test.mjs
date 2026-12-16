@@ -20,10 +20,12 @@ const {
 const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
 const EXPECTED_CURRENT_IDS = [
+  "admin-approvals",
   "admin-departments",
   "admin-permission-groups",
   "admin-settings-appearance",
   "admin-users",
+  "approvals",
   "attendance-config",
   "attendance-explanations",
   "attendance-report",
@@ -62,6 +64,7 @@ const EXPECTED_CURRENT_IDS = [
   "work-report-reviews",
   "work-report-templates",
   "work-reports",
+  "workday-payroll",
   "worker-account",
   "worker-attendance",
   "worker-attendance-report",
@@ -145,17 +148,24 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "work-report-templates",
           "work-report-delegations",
           "bulletins",
+          "approvals",
         ],
       },
       {
         id: "finance",
         label: "Tài chính",
-        children: ["finance", "finance-reports", "salary-advances"],
+        children: ["finance", "finance-reports", "salary-advances", "workday-payroll"],
       },
       {
         id: "admin",
         label: "Quản trị",
-        children: ["admin-users", "admin-permission-groups", "admin-departments", "admin-settings-appearance"],
+        children: [
+          "admin-users",
+          "admin-permission-groups",
+          "admin-departments",
+          "admin-settings-appearance",
+          "admin-approvals",
+        ],
       },
       {
         id: "my-work",
@@ -411,6 +421,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "admin_area",
     "admin_security",
     "admin_permission_groups",
+    "admin_approvals",
     "catalog_admin_area",
     "recruitment_location_catalog",
     "vendor_catalog",
@@ -428,6 +439,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "work_report_analytics",
     "work_report_templates",
     "work_report_delegations",
+    "approvals",
     "workforce_offboarding",
     "crm_operate",
     "crm_manage",
@@ -437,6 +449,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "attendance_explanations",
     "leave_admin",
     "salary_advances",
+    "workday_payroll",
     "partner_vendor",
     "partner_collaborator",
     "partner_portal",
@@ -549,6 +562,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/admin/access/effective")?.id, "admin-permission-groups");
   assert.equal(findEntryByPath("/admin/settings")?.id, "admin-settings-appearance");
   assert.equal(findEntryByPath("/admin/settings/appearance")?.id, "admin-settings-appearance");
+  assert.equal(findEntryByPath("/admin/approvals")?.id, "admin-approvals");
   assert.equal(findEntryByPath("/admin/departments")?.id, "admin-departments");
   assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin-departments");
   assert.equal(
@@ -577,6 +591,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
     "exact query paths remain strict on /dashboard",
   );
   assert.equal(findEntryByPath("/salary-advances")?.id, "salary-advances");
+  assert.equal(findEntryByPath("/finance/workday-payroll")?.id, "workday-payroll");
   assert.equal(findEntryByPath("/recruitment-posts")?.id, "recruitment-posts");
   assert.equal(findEntryByPath("/")?.id, "dashboard");
   assert.equal(findEntryByPath("/crm")?.id, "dashboard");
@@ -591,6 +606,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/crm/management")?.label, "Quản lý CRM");
   assert.equal(findEntryByPath("/crm/management", "tab=analytics")?.id, "crm-management");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");
+  assert.equal(findEntryByPath("/approvals")?.id, "approvals");
+  assert.equal(findEntryByPath("/approvals?tab=MY_SUBMITTED")?.id, "approvals");
   assert.equal(findEntryByPath("/partner/recruitment")?.id, "partner-recruitment");
   assert.equal(findEntryByPath("/partner/workers")?.id, "partner-workers");
   assert.equal(findEntryByPath("/partner/finance")?.id, "partner-finance");

@@ -1,0 +1,691 @@
+/**
+ * Pure TypeScript contracts & constants for Workday Payroll & Reconciliation
+ * (Phase 3 & Phase 4A).
+ *
+ * Intentionally free of `node:*` or `server-only` imports so both Server APIs
+ * and Client UI components can import these types & constants directly.
+ */
+
+export const WORKDAY_SCHEMA_VERSION = "schema_v1" as const;
+export const WORKDAY_TEMPLATE_FILENAME = "workday_payroll_template_v1.xlsx" as const;
+export const WORKDAY_TEMPLATE_SHEET_NAME = "Bang_Cong_Chuan" as const;
+export const WORKDAY_TEMPLATE_GUIDE_SHEET_NAME = "Huong_Dan" as const;
+
+export const WORKDAY_MAX_IMPORT_XLSX_BYTES = 10 * 1024 * 1024;
+export const WORKDAY_MAX_HOURS_WARNING_THRESHOLD = 450;
+export const WORKDAY_JOIN_LEAVE_TOLERANCE_DAYS = 3;
+export const WORKDAY_TIER1_AUTO_THRESHOLD = 75;
+export const WORKDAY_TIER1_MARGIN_THRESHOLD = 15;
+export const WORKDAY_TIER1_MAX_CANDIDATES = 5;
+
+export type WorkdayTemplateColumnKey =
+  | "stt"
+  | "company"
+  | "worker_name"
+  | "join_date"
+  | "leave_date"
+  | "prev_month_workdays"
+  | "hc_workdays"
+  | "cn_workdays"
+  | "holiday_workdays"
+  | "total_workdays"
+  | "total_hours"
+  | "recruiter"
+  | "note";
+
+export type WorkdayTemplateColumnDef = Readonly<{
+  index: number; // 1-based Excel column (1..13)
+  col: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M";
+  key: WorkdayTemplateColumnKey;
+  header: string;
+  required: boolean;
+  aliases: readonly string[];
+}>;
+
+/** Exact 13 fixed columns A:M for `schema_v1` (zero CCCD column). */
+export const WORKDAY_TEMPLATE_COLUMNS: readonly WorkdayTemplateColumnDef[] = Object.freeze([
+  {
+    index: 1,
+    col: "A",
+    key: "stt",
+    header: "STT",
+    required: false,
+    aliases: ["stt", "so thu tu", "no"],
+  },
+  {
+    index: 2,
+    col: "B",
+    key: "company",
+    header: "Công ty",
+    required: true,
+    aliases: ["cong ty", "company", "nha may", "ten cong ty"],
+  },
+  {
+    index: 3,
+    col: "C",
+    key: "worker_name",
+    header: "HỌ TÊN CÔNG NHÂN",
+    required: true,
+    aliases: ["ho ten cong nhan", "ho va ten", "ho ten", "ten cong nhan", "worker name"],
+  },
+  {
+    index: 4,
+    col: "D",
+    key: "join_date",
+    header: "NGÀY VÀO",
+    required: false,
+    aliases: ["ngay vao", "ngay vao lam", "join date", "start date"],
+  },
+  {
+    index: 5,
+    col: "E",
+    key: "leave_date",
+    header: "NGÀY NGHỈ",
+    required: false,
+    aliases: ["ngay nghi", "ngay nghi viec", "leave date", "end date"],
+  },
+  {
+    index: 6,
+    col: "F",
+    key: "prev_month_workdays",
+    header: "CÔNG tháng trước",
+    required: false,
+    aliases: ["cong thang truoc", "cong t truoc", "cong thang 9", "prev month workdays"],
+  },
+  {
+    index: 7,
+    col: "G",
+    key: "hc_workdays",
+    header: "CÔNG HC",
+    required: false,
+    aliases: ["cong hc", "cong hanh chinh", "hc"],
+  },
+  {
+    index: 8,
+    col: "H",
+    key: "cn_workdays",
+    header: "CÔNG CN",
+    required: false,
+    aliases: ["cong cn", "cong chu nhat", "cn"],
+  },
+  {
+    index: 9,
+    col: "I",
+    key: "holiday_workdays",
+    header: "Công lễ",
+    required: false,
+    aliases: ["cong le", "ngay le", "holiday"],
+  },
+  {
+    index: 10,
+    col: "J",
+    key: "total_workdays",
+    header: "TỔNG CÔNG",
+    required: true,
+    aliases: ["tong cong", "total workdays"],
+  },
+  {
+    index: 11,
+    col: "K",
+    key: "total_hours",
+    header: "Tổng số giờ (thực tế)",
+    required: false,
+    aliases: ["tong so gio thuc te", "tong so gio", "so gio thuc te", "tong gio", "total hours"],
+  },
+  {
+    index: 12,
+    col: "L",
+    key: "recruiter",
+    header: "NHÂN VIÊN",
+    required: false,
+    aliases: ["nhan vien", "nv tuyen dung", "nguoi tuyen", "tuyen dung", "recruiter"],
+  },
+  {
+    index: 13,
+    col: "M",
+    key: "note",
+    header: "Ghi chú / Hệ số quy đổi",
+    required: false,
+    aliases: ["ghi chu he so quy doi", "ghi chu", "he so quy doi", "note"],
+  },
+]);
+
+export const WORKDAY_PARSE_ISSUE_CODES = [
+  "HOURS_FORMULA_MULTIPLIER",
+  "HOURS_ANOMALY_OVER_450",
+  "DATE_FORMAT_AMBIGUOUS",
+  "DATE_INVALID",
+  "FORMULA_ERROR_CELL",
+  "WORKDAY_SUM_MISMATCH",
+  "ZERO_WORKDAY_NONZERO_HOURS",
+  "DUPLICATE_NAME_IN_PROJECT_BATCH",
+  "MISSING_REQUIRED_FIELD",
+] as const;
+
+export type WorkdayParseIssueCode = (typeof WORKDAY_PARSE_ISSUE_CODES)[number];
+export type WorkdayParseIssueSeverity = "INFO" | "WARNING" | "ERROR";
+
+export type WorkdayParseIssue = {
+  code: WorkdayParseIssueCode;
+  severity: WorkdayParseIssueSeverity;
+  column: WorkdayTemplateColumnDef["col"] | null;
+  message: string;
+  detail?: Record<string, unknown>;
+};
+
+export const WORKDAY_MATCH_TIERS = [
+  "AUTO_DETERMINISTIC",
+  "AI_SUGGESTED",
+  "CONFIRMED_MANUAL",
+  "AMBIGUOUS",
+  "UNMATCHED",
+] as const;
+
+export type WorkdayMatchTier = (typeof WORKDAY_MATCH_TIERS)[number];
+
+export const SYSTEM_POOL_RECRUITER_KEYS = new Set(["", "hr", "mkt", "ctv", "vendor"]);
+
+export type PayrollCompanyAlias = {
+  alias_id?: string;
+  normalized_alias: string;
+  raw_alias: string;
+  project_id: string;
+  project_name?: string | null;
+  active?: boolean;
+};
+
+export type PayrollRecruiterAlias = {
+  alias_id?: string;
+  normalized_alias: string;
+  raw_alias: string;
+  app_user_id: string | null;
+  recruiter_id?: string | null;
+  pool_code?: "SYSTEM_POOL" | null;
+  display_name?: string | null;
+  active?: boolean;
+};
+
+export const WORKDAY_POLICY_OPERATORS = [">", ">=", "<", "<="] as const;
+export type WorkdayPolicyOperator = (typeof WORKDAY_POLICY_OPERATORS)[number];
+
+export type WorkdayPolicyMetricKey =
+  | "total_workdays"
+  | "hc_workdays"
+  | "cn_workdays"
+  | "holiday_workdays"
+  | "prev_month_workdays"
+  | "total_hours";
+
+export type WorkdayReconPolicyRule = {
+  rule_code: string;
+  label: string;
+  metric: WorkdayPolicyMetricKey;
+  operator: WorkdayPolicyOperator;
+  threshold: number;
+  required?: boolean;
+};
+
+export type WorkdayReconPolicy = {
+  policy_id: string;
+  project_id: string;
+  labor_type: string;
+  version: number;
+  effective_from: string;
+  effective_to: string | null;
+  cutoff_start_day: number; // default 1 (1..28)
+  carryover_prev_month_days: number; // e.g. 6 for 25..30 prev month into current month
+  daily_standard_rate_vnd?: number | null;
+  rules: readonly WorkdayReconPolicyRule[];
+};
+
+export type WorkdayReconPeriod = {
+  period_id: string;
+  period_code: string; // e.g. "2026-10"
+  label: string;
+  default_start_date: string;
+  default_end_date: string;
+  status: "OPEN" | "CLOSED";
+};
+
+export const WORKDAY_SCENARIO_CODES = [
+  "FILE-01",
+  "FILE-02",
+  "FILE-03",
+  "FILE-04",
+  "FILE-05",
+  "FILE-06",
+  "FILE-07",
+  "FILE-08",
+  "ID-01",
+  "ID-02",
+  "ID-03",
+  "ID-04",
+  "ID-05",
+  "ID-06",
+  "ID-07",
+  "ID-08",
+  "ID-09",
+  "ID-10",
+  "ID-11",
+  "ID-12",
+  "JOB-01",
+  "JOB-02",
+  "JOB-03",
+  "JOB-04",
+  "JOB-05",
+  "JOB-06",
+  "PAY-01",
+  "PAY-02",
+  "PAY-03",
+  "PAY-04",
+  "PAY-05",
+  "PAY-06",
+  "RULE-01",
+  "RULE-02",
+  "RULE-03",
+  "RULE-04",
+  "RULE-05",
+] as const;
+
+export type WorkdayScenarioCode = (typeof WORKDAY_SCENARIO_CODES)[number];
+
+export const WORKDAY_ITEM_DECISIONS = [
+  "REJECT",
+  "FORWARD_PARTNER",
+  "COMPENSATE",
+  "NEED_INFO",
+] as const;
+
+export type WorkdayItemDecision = (typeof WORKDAY_ITEM_DECISIONS)[number];
+
+export type ParsedPayrollMetricCode =
+  | "PREV_MONTH_WORKDAYS"
+  | "HC_WORKDAYS"
+  | "CN_WORKDAYS"
+  | "HOLIDAY_WORKDAYS"
+  | "TOTAL_WORKDAYS"
+  | "TOTAL_HOURS";
+
+export type ParsedPayrollMetric = {
+  metric_code: ParsedPayrollMetricCode;
+  numeric_value: number;
+  unit: "days" | "hours";
+  source_column: WorkdayTemplateColumnDef["col"];
+};
+
+export type ParsedPayrollRow = {
+  row_index: number; // 1-based data row index
+  excel_row_number: number; // 1-based worksheet row number
+  stt_raw: string;
+  company_raw: string;
+  company_norm: string;
+  project_id: string | null;
+  /** Masked raw name: any 12-digit CCCD token is redacted before output. */
+  worker_name_raw: string;
+  worker_name_clean: string;
+  worker_name_norm: string;
+  factory_worker_code_raw: string | null;
+  team_leader_raw: string | null;
+  duplicate_marker: string | null;
+  extracted_cccd_hash: string | null;
+  has_embedded_cccd: boolean;
+  join_date: string | null;
+  join_date_raw: string;
+  leave_date: string | null;
+  leave_date_raw: string;
+  is_currently_working: boolean;
+  prev_month_workdays: number | null;
+  hc_workdays: number | null;
+  cn_workdays: number | null;
+  holiday_workdays: number | null;
+  total_workdays: number | null;
+  total_hours: number | null;
+  total_hours_formula: string | null;
+  recruiter_raw: string;
+  recruiter_norm: string;
+  resolved_recruiter_user_id: string | null;
+  recruiter_pool_code: "SYSTEM_POOL" | null;
+  note_raw: string;
+  parse_issues: WorkdayParseIssue[];
+  metrics: ParsedPayrollMetric[];
+  raw_row: Record<string, string | number | null>;
+};
+
+export type UnmappedAliasSummary = {
+  normalized_alias: string;
+  raw_samples: string[];
+  row_count: number;
+  row_indices: number[];
+};
+
+export type ParsedPayrollWorkbookSuccess = {
+  ok: true;
+  schema_version: typeof WORKDAY_SCHEMA_VERSION;
+  sheet_name: string;
+  header_row_number: number;
+  total_data_rows: number;
+  trailing_blank_rows_stripped: number;
+  template_guide_rows_skipped: number;
+  file_audit_flags: WorkdayScenarioCode[];
+  rows: ParsedPayrollRow[];
+  unmapped_companies: UnmappedAliasSummary[];
+  unmapped_recruiters: UnmappedAliasSummary[];
+  issue_counts: Record<WorkdayParseIssueCode, number>;
+};
+
+export type ParsedPayrollWorkbookFailure = {
+  ok: false;
+  schema_version: typeof WORKDAY_SCHEMA_VERSION;
+  scenario_code: "FILE-02" | "FILE-03";
+  error: string;
+  details?: Record<string, unknown>;
+};
+
+export type ParsedPayrollWorkbook =
+  | ParsedPayrollWorkbookSuccess
+  | ParsedPayrollWorkbookFailure;
+
+export type Tier1WorkerEpisode = {
+  episode_id: string;
+  project_id: string;
+  episode_type?: "PRIMARY" | "TEMPORARY_LOAN" | string;
+  home_project_id?: string | null;
+  loan_to_project_id?: string | null;
+  join_date: string | null;
+  leave_date: string | null;
+  recruiter_user_id?: string | null;
+  recruiter_id?: string | null;
+  status?: string | null;
+};
+
+export type Tier1WorkerCandidate = {
+  worker_id: string;
+  worker_code: string;
+  full_name: string;
+  /** SHA-256 hex digest of canonical CCCD (never raw CCCD). */
+  national_id_hash?: string | null;
+  /** Safe masked suffix such as `***8901` (never raw CCCD). */
+  masked_cccd?: string | null;
+  episodes: readonly Tier1WorkerEpisode[];
+  attendance_dates?: readonly string[];
+  checkin_dates_by_project?: Readonly<Record<string, readonly string[]>>;
+};
+
+export type Tier1MatchSignal =
+  | "CCCD_HASH_MATCH"
+  | "CCCD_NAME_MISMATCH"
+  | "NAME_EXACT"
+  | "NAME_TOKEN_EXACT"
+  | "NAME_FUZZY"
+  | "PROJECT_EPISODE_MATCH"
+  | "TEMPORARY_LOAN_MATCH"
+  | "RECRUITER_MATCH"
+  | "RECRUITER_MISMATCH"
+  | "JOIN_DATE_MATCH"
+  | "LEAVE_DATE_MATCH"
+  | "ATTENDANCE_MATCH";
+
+export type Tier1MatchCandidateSummary = {
+  worker_id: string;
+  worker_code: string;
+  score: number;
+  signals: Tier1MatchSignal[];
+  masked_summary: string;
+};
+
+export type Tier1RowMatchResult = {
+  row_index: number;
+  resolved_worker_id: string | null;
+  match_tier: WorkdayMatchTier;
+  match_score: number;
+  candidates: Tier1MatchCandidateSummary[];
+  has_cccd_name_mismatch: boolean;
+  matched_via_temporary_loan: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Phase 3 Repository & API Contracts (pure TS, no server-only / node:* imports)
+// ---------------------------------------------------------------------------
+
+export const WORKDAY_LABOR_TYPES = ["TEMPORARY", "PERMANENT", "ALL"] as const;
+export type WorkdayLaborType = (typeof WORKDAY_LABOR_TYPES)[number];
+
+export const WORKDAY_BATCH_STATUSES = [
+  "RECEIVED",
+  "VALIDATED",
+  "NEEDS_REVIEW",
+  "PUBLISHED",
+  "REJECTED",
+] as const;
+export type WorkdayBatchStatus = (typeof WORKDAY_BATCH_STATUSES)[number];
+
+export const WORKDAY_ERROR_CODES = [
+  "UNAUTHENTICATED",
+  "ACTOR_NOT_AVAILABLE",
+  "CSRF_REJECTED",
+  "CONTENT_TYPE_INVALID",
+  "BODY_INVALID",
+  "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
+  "WORKDAY_FORBIDDEN",
+  "WORKDAY_INVALID_INPUT",
+  "WORKDAY_INVALID_POLICY",
+  "WORKDAY_INVALID_QUERY",
+  "WORKDAY_PERIOD_CLOSED",
+  "WORKDAY_PERIOD_NOT_FOUND",
+  "WORKDAY_PROJECT_NOT_FOUND",
+  "WORKDAY_ALIAS_NOT_FOUND",
+  "WORKDAY_BATCH_NOT_FOUND",
+  "WORKDAY_BATCH_REJECTED",
+  "WORKDAY_BATCH_ALREADY_PUBLISHED",
+  "WORKDAY_ROW_NOT_FOUND",
+  "WORKDAY_WORKER_NOT_FOUND",
+  "WORKDAY_POLICY_IMMUTABLE",
+  "WORKDAY_FILE_INVALID",
+  "WORKDAY_STORAGE_UNAVAILABLE",
+  "WORKDAY_UNAVAILABLE",
+] as const;
+
+export type WorkdayErrorCode = (typeof WORKDAY_ERROR_CODES)[number];
+
+const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
+  UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+  ACTOR_NOT_AVAILABLE: "Không xác định được tài khoản nội bộ hợp lệ.",
+  CSRF_REJECTED: "Yêu cầu không hợp lệ (kiểm tra nguồn gốc truy cập thất bại).",
+  CONTENT_TYPE_INVALID: "Định dạng dữ liệu gửi lên không đúng chuẩn.",
+  BODY_INVALID: "Dữ liệu gửi lên không hợp lệ hoặc vượt quá kích thước cho phép.",
+  CLIENT_AUTHORITY_FIELD_FORBIDDEN: "Yêu cầu chứa trường phân quyền không được phép.",
+  WORKDAY_FORBIDDEN: "Bạn không có quyền thực hiện thao tác này trên Kho bảng công.",
+  WORKDAY_INVALID_INPUT: "Thông tin đầu vào không hợp lệ. Vui lòng kiểm tra lại.",
+  WORKDAY_INVALID_POLICY: "Cấu hình chính sách công không hợp lệ (kiểm tra ngày chốt, toán tử, ngưỡng).",
+  WORKDAY_INVALID_QUERY: "Tham số truy vấn không hợp lệ.",
+  WORKDAY_PERIOD_CLOSED: "Kỳ đối soát công đã đóng; không thể tải mới hoặc phát hành.",
+  WORKDAY_PERIOD_NOT_FOUND: "Không tìm thấy kỳ đối soát công.",
+  WORKDAY_PROJECT_NOT_FOUND: "Không tìm thấy dự án được chọn.",
+  WORKDAY_ALIAS_NOT_FOUND: "Không tìm thấy bản ghi ánh xạ.",
+  WORKDAY_BATCH_NOT_FOUND: "Không tìm thấy lô bảng công.",
+  WORKDAY_BATCH_REJECTED: "Lô bảng công đã bị từ chối.",
+  WORKDAY_BATCH_ALREADY_PUBLISHED: "Lô bảng công đã được phát hành trước đó.",
+  WORKDAY_ROW_NOT_FOUND: "Không tìm thấy dòng bảng công.",
+  WORKDAY_WORKER_NOT_FOUND: "Không tìm thấy hồ sơ công nhân được chọn.",
+  WORKDAY_POLICY_IMMUTABLE: "Phiên bản chính sách đã phát hành là bất biến; hãy tạo phiên bản mới.",
+  WORKDAY_FILE_INVALID: "Tệp bảng công Excel không hợp lệ hoặc sai cấu trúc 13 cột A:M.",
+  WORKDAY_STORAGE_UNAVAILABLE: "Kho lưu trữ tệp bảng công tạm thời không khả dụng.",
+  WORKDAY_UNAVAILABLE: "Hệ thống Kho bảng công đang tạm thời gián đoạn.",
+};
+
+export function workdayErrorMessage(code: WorkdayErrorCode): string {
+  return WORKDAY_ERROR_MESSAGES[code] ?? WORKDAY_ERROR_MESSAGES.WORKDAY_UNAVAILABLE;
+}
+
+export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
+  switch (code) {
+    case "UNAUTHENTICATED":
+      return 401;
+    case "ACTOR_NOT_AVAILABLE":
+    case "CSRF_REJECTED":
+    case "CLIENT_AUTHORITY_FIELD_FORBIDDEN":
+    case "WORKDAY_FORBIDDEN":
+      return 403;
+    case "WORKDAY_POLICY_IMMUTABLE":
+    case "WORKDAY_BATCH_ALREADY_PUBLISHED":
+      return 409;
+    case "CONTENT_TYPE_INVALID":
+      return 415;
+    case "WORKDAY_STORAGE_UNAVAILABLE":
+    case "WORKDAY_UNAVAILABLE":
+      return 503;
+    default:
+      return 400;
+  }
+}
+
+export type WorkdayActorAccess = {
+  app_user_id: string;
+  display_name: string | null;
+  employee_code: string | null;
+  is_full_admin: boolean;
+  can_manage_payroll: boolean;
+  can_read_all_projects: boolean;
+  is_project_scoped_readonly: boolean;
+  managed_project_ids: string[];
+  accountant_project_ids: string[];
+  recruiter_project_ids: string[];
+  allowed_project_ids: string[];
+};
+
+export type WorkdayBatchSummary = {
+  total_rows?: number;
+  auto_deterministic_count?: number;
+  confirmed_manual_count?: number;
+  ai_suggested_count?: number;
+  ambiguous_count?: number;
+  unmatched_count?: number;
+  unmapped_company_count?: number;
+  unmapped_recruiter_count?: number;
+  error_issue_count?: number;
+  trailing_blank_rows_stripped?: number;
+  template_guide_rows_skipped?: number;
+  file_audit_flags?: WorkdayScenarioCode[];
+  issue_counts?: Record<WorkdayParseIssueCode, number>;
+  unmapped_companies?: UnmappedAliasSummary[];
+  unmapped_recruiters?: UnmappedAliasSummary[];
+};
+
+export type WorkdayImportBatch = {
+  batch_id: string;
+  period_id: string;
+  revision: number;
+  file_name: string;
+  file_sha256: string;
+  file_size_bytes: number;
+  schema_version: typeof WORKDAY_SCHEMA_VERSION;
+  status: WorkdayBatchStatus;
+  is_stale: boolean;
+  summary_json: WorkdayBatchSummary;
+  uploaded_by_app_user_id: string | null;
+  published_by_app_user_id: string | null;
+  published_at: string | null;
+  rejected_by_app_user_id: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type WorkdayImportRowRecord = {
+  row_id: string;
+  batch_id: string;
+  period_id: string;
+  sheet_name: string;
+  row_index: number;
+  company_raw: string;
+  project_id: string | null;
+  project_name: string | null;
+  worker_name_raw: string;
+  worker_name_norm: string;
+  factory_worker_code_raw: string | null;
+  has_extracted_cccd: boolean;
+  join_date: string | null;
+  leave_date: string | null;
+  recruiter_raw: string;
+  resolved_recruiter_user_id: string | null;
+  resolved_recruiter_name: string | null;
+  recruiter_pool_code: "SYSTEM_POOL" | null;
+  prev_month_workdays: number | null;
+  hc_workdays: number | null;
+  cn_workdays: number | null;
+  holiday_workdays: number | null;
+  total_workdays: number | null;
+  total_hours: number | null;
+  note_raw: string | null;
+  resolved_worker_id: string | null;
+  resolved_worker_code: string | null;
+  resolved_worker_name: string | null;
+  match_tier: WorkdayMatchTier;
+  match_score: number | null;
+  match_candidates_json: Tier1MatchCandidateSummary[];
+  ai_match_candidates: unknown[];
+  has_duplicate_name_in_project: boolean;
+  parse_issues: WorkdayParseIssue[];
+  is_stale: boolean;
+  confirmed_by_app_user_id: string | null;
+  confirmed_at: string | null;
+  metrics: Array<{
+    metric_code: string;
+    business_month: string;
+    numeric_value: number;
+    unit: string;
+    source_column: string;
+  }>;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type WorkdayMatchingContext = {
+  period: WorkdayReconPeriod;
+  project_ids: string[];
+  candidates: Tier1WorkerCandidate[];
+  company_aliases: PayrollCompanyAlias[];
+  recruiter_aliases: PayrollRecruiterAlias[];
+};
+
+export type WorkdayRowListResult = {
+  total_count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  read_only: boolean;
+  rows: WorkdayImportRowRecord[];
+};
+
+export type WorkdayWorkerSearchItem = {
+  worker_id: string;
+  worker_code: string;
+  full_name: string;
+  entry_id: string;
+  assignment_kind: string;
+  join_date: string | null;
+  leave_date: string | null;
+};
+
+export type WorkdayWorkerSearchResult = {
+  project_id: string;
+  workers: WorkdayWorkerSearchItem[];
+};
+
+/**
+ * Normalizes Vietnamese text into a deterministic ASCII lowercase matching key
+ * (NFC -> NFD -> strip combining marks -> đ/Đ -> punctuation collapsed).
+ */
+export function normalizePayrollAliasKey(value: string): string {
+  return value
+    .normalize("NFC")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}

@@ -6,6 +6,11 @@ import { useRouter } from "next/navigation";
 import { BellRing } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 
+import {
+  projectApprovalNotificationsResult,
+  type ApprovalNotificationItem,
+  type ApprovalNotificationsResult,
+} from "@/lib/approvals/contract";
 import { formatHcmDateTime } from "@/lib/direct-entry/submission-lifecycle";
 
 import { useAppShellChromePlacement } from "@/components/app-shell/chrome-placement-context";
@@ -14,12 +19,16 @@ import styles from "./transfer-notifications-control.module.css";
 export const WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT =
   "bi:worker-transfer-notifications-changed";
 export const CRM_NOTIFICATIONS_CHANGED_EVENT = "bi:crm-notifications-changed";
+export const APPROVAL_NOTIFICATIONS_CHANGED_EVENT = "bi:approval-notifications-changed";
 
 const NOTIFICATIONS_ENDPOINT = "/api/direct-entry/worker-profiles/notifications";
 const CRM_NOTIFICATIONS_ENDPOINT = "/api/crm/notifications";
 const CRM_NOTIFICATIONS_LIST_ENDPOINT = `${CRM_NOTIFICATIONS_ENDPOINT}?limit=30`;
+const APPROVAL_NOTIFICATIONS_ENDPOINT = "/api/approvals/notifications";
+const APPROVAL_NOTIFICATIONS_LIST_ENDPOINT = `${APPROVAL_NOTIFICATIONS_ENDPOINT}?limit=30`;
 const FALLBACK_DEEP_LINK = "/direct-entry/workers?scope=managed";
 const CRM_FALLBACK_DEEP_LINK = "/crm";
+const APPROVAL_FALLBACK_DEEP_LINK = "/approvals";
 
 export type TransferNotificationKind = "PERMANENT_TRANSFER" | "TEMPORARY_LOAN";
 
@@ -79,7 +88,8 @@ export type CrmNotificationsPayload = {
 
 export type UnifiedNotificationItem =
   | ({ source: "transfer"; is_read: boolean } & TransferNotificationItem)
-  | ({ source: "crm" } & CrmNotificationItem);
+  | ({ source: "crm" } & CrmNotificationItem)
+  | ({ source: "approval" } & ApprovalNotificationItem);
 
 const CRM_NOTIFICATION_KINDS = new Set<string>([
   "PROJECT_APPOINTMENT",
@@ -92,6 +102,7 @@ const CRM_NOTIFICATION_KINDS = new Set<string>([
 
 const EMPTY_TRANSFER_PAYLOAD: TransferNotificationsPayload = { unread_count: 0, items: [] };
 const EMPTY_CRM_PAYLOAD: CrmNotificationsPayload = { unread_count: 0, items: [] };
+const EMPTY_APPROVAL_PAYLOAD: ApprovalNotificationsResult = { unread_count: 0, items: [] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -121,6 +132,10 @@ export function sanitizeTransferDeepLink(raw: string | null | undefined): string
 
 export function sanitizeCrmDeepLink(raw: string | null | undefined): string {
   return sanitizeInternalDeepLink(raw, CRM_FALLBACK_DEEP_LINK);
+}
+
+export function sanitizeApprovalDeepLink(raw: string | null | undefined): string {
+  return sanitizeInternalDeepLink(raw, APPROVAL_FALLBACK_DEEP_LINK);
 }
 
 export function projectTransferNotificationsPayload(
@@ -251,13 +266,57 @@ export function projectCrmNotificationsPayload(
   return { unread_count, items };
 }
 
+export function projectApprovalNotificationsPayload(
+  payload: unknown,
+): ApprovalNotificationsResult | null {
+  if (!isRecord(payload) || payload.ok !== true) return null;
+  const projected = projectApprovalNotificationsResult(payload.data);
+  if (!projected) return null;
+  return {
+    unread_count: projected.unread_count,
+    items: projected.items.map((item) => ({
+      ...item,
+      deep_link_path: sanitizeApprovalDeepLink(
+        item.deep_link_path ??
+          (item.request_id
+            ? `/approvals?requestId=${encodeURIComponent(item.request_id)}`
+            : APPROVAL_FALLBACK_DEEP_LINK),
+      ),
+    })),
+  };
+}
+
 export function getNotificationKindLabel(
   item:
     | { source: "transfer"; notification_kind?: TransferNotificationKind }
-    | { source: "crm"; kind: CrmNotificationKind },
+    | { source: "crm"; kind: CrmNotificationKind }
+    | { source: "approval"; notification_type: string },
 ): string {
   if (item.source === "transfer") {
     return item.notification_kind === "TEMPORARY_LOAN" ? "Tăng cường" : "Điều chuyển";
+  }
+  if (item.source === "approval") {
+    switch (item.notification_type) {
+      case "APPROVAL_TASK_ASSIGNED":
+      case "TASK_ASSIGNED":
+        return "Cần bạn duyệt";
+      case "APPROVAL_COMMENT":
+      case "COMMENT_ADDED":
+        return "Bình luận phiếu";
+      case "APPROVAL_REJECTED":
+      case "APPROVAL_RETURNED":
+      case "REQUEST_REJECTED":
+      case "REQUEST_RETURNED":
+        return "Trả lại / Từ chối";
+      case "APPROVAL_DISBURSED":
+      case "DISBURSED":
+        return "Đã giải ngân";
+      case "APPROVAL_EVIDENCE_SUBMITTED":
+      case "EVIDENCE_SUBMITTED":
+        return "Chứng từ quyết toán";
+      default:
+        return "Phê duyệt";
+    }
   }
   if (item.kind === "PROJECT_APPOINTMENT") return "Lịch hẹn dự án";
   if (item.kind === "PROJECT_HANDOFF") return "Bàn giao nhận việc";
@@ -280,9 +339,11 @@ function compareCreatedAtDesc(a: UnifiedNotificationItem, b: UnifiedNotification
 export function mergeUnifiedNotifications(
   transferPayload: TransferNotificationsPayload | null,
   crmPayload: CrmNotificationsPayload | null,
+  approvalPayload: ApprovalNotificationsResult | null = null,
 ): { unread_count: number; items: UnifiedNotificationItem[] } {
   const safeTransfer = transferPayload ?? EMPTY_TRANSFER_PAYLOAD;
   const safeCrm = crmPayload ?? EMPTY_CRM_PAYLOAD;
+  const safeApproval = approvalPayload ?? EMPTY_APPROVAL_PAYLOAD;
   const items: UnifiedNotificationItem[] = [
     ...safeTransfer.items.map((item) => ({
       ...item,
@@ -293,10 +354,15 @@ export function mergeUnifiedNotifications(
       ...item,
       source: "crm" as const,
     })),
+    ...safeApproval.items.map((item) => ({
+      ...item,
+      source: "approval" as const,
+    })),
   ];
   items.sort(compareCreatedAtDesc);
   return {
-    unread_count: safeTransfer.unread_count + safeCrm.unread_count,
+    unread_count:
+      safeTransfer.unread_count + safeCrm.unread_count + safeApproval.unread_count,
     items,
   };
 }
@@ -344,6 +410,21 @@ async function fetchCrmSource(): Promise<CrmNotificationsPayload | null> {
   }
 }
 
+async function fetchApprovalSource(): Promise<ApprovalNotificationsResult | null> {
+  try {
+    const response = await fetch(APPROVAL_NOTIFICATIONS_LIST_ENDPOINT, {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as unknown;
+    return projectApprovalNotificationsPayload(payload);
+  } catch {
+    return null;
+  }
+}
+
 async function postMarkAll(endpoint: string): Promise<boolean> {
   try {
     const response = await fetch(endpoint, {
@@ -367,8 +448,10 @@ export function TransferNotificationsControl() {
   const [open, setOpen] = useState(false);
   const [transferUnreadCount, setTransferUnreadCount] = useState(0);
   const [crmUnreadCount, setCrmUnreadCount] = useState(0);
+  const [approvalUnreadCount, setApprovalUnreadCount] = useState(0);
   const [transferAvailable, setTransferAvailable] = useState(true);
   const [crmAvailable, setCrmAvailable] = useState(false);
+  const [approvalAvailable, setApprovalAvailable] = useState(false);
   const [items, setItems] = useState<UnifiedNotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
@@ -379,26 +462,29 @@ export function TransferNotificationsControl() {
     text: string;
   } | null>(null);
 
-  const unreadCount = transferUnreadCount + crmUnreadCount;
+  const unreadCount = transferUnreadCount + crmUnreadCount + approvalUnreadCount;
 
   const loadNotifications = useCallback(async () => {
     const seq = ++requestSeqRef.current;
     try {
-      const [transferResult, crmResult] = await Promise.all([
+      const [transferResult, crmResult, approvalResult] = await Promise.all([
         fetchTransferSource(),
         fetchCrmSource(),
+        fetchApprovalSource(),
       ]);
       if (seq !== requestSeqRef.current) return;
-      if (transferResult === null && crmResult === null) {
+      if (transferResult === null && crmResult === null && approvalResult === null) {
         setUnavailable(true);
         return;
       }
-      const merged = mergeUnifiedNotifications(transferResult, crmResult);
+      const merged = mergeUnifiedNotifications(transferResult, crmResult, approvalResult);
       setUnavailable(false);
       setTransferAvailable(transferResult !== null);
       setCrmAvailable(crmResult !== null);
+      setApprovalAvailable(approvalResult !== null);
       setTransferUnreadCount(transferResult?.unread_count ?? 0);
       setCrmUnreadCount(crmResult?.unread_count ?? 0);
+      setApprovalUnreadCount(approvalResult?.unread_count ?? 0);
       setItems(merged.items);
     } finally {
       if (seq === requestSeqRef.current) {
@@ -421,12 +507,14 @@ export function TransferNotificationsControl() {
     window.addEventListener("focus", handleRefresh);
     window.addEventListener(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
     window.addEventListener(CRM_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
+    window.addEventListener(APPROVAL_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
     return () => {
       cancelled = true;
       requestSeqRef.current += 1;
       window.removeEventListener("focus", handleRefresh);
       window.removeEventListener(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
       window.removeEventListener(CRM_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
+      window.removeEventListener(APPROVAL_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
     };
   }, [loadNotifications]);
 
@@ -434,7 +522,14 @@ export function TransferNotificationsControl() {
     const destination =
       item.source === "crm"
         ? sanitizeCrmDeepLink(item.deep_link_path)
-        : sanitizeTransferDeepLink(item.deep_link_path);
+        : item.source === "approval"
+          ? sanitizeApprovalDeepLink(
+              item.deep_link_path ??
+                (item.request_id
+                  ? `/approvals?requestId=${encodeURIComponent(item.request_id)}`
+                  : APPROVAL_FALLBACK_DEEP_LINK),
+            )
+          : sanitizeTransferDeepLink(item.deep_link_path);
     const itemKey = `${item.source}:${item.notification_id}`;
     setOpen(false);
     if (!item.is_read) {
@@ -445,18 +540,26 @@ export function TransferNotificationsControl() {
       setItems((current) =>
         current.map((entry) =>
           entry.source === item.source && entry.notification_id === item.notification_id
-            ? { ...entry, is_read: true, read_at: nowIso }
+            ? entry.source === "approval"
+              ? { ...entry, is_read: true }
+              : { ...entry, is_read: true, read_at: nowIso }
             : entry,
         ),
       );
       if (item.source === "crm") {
         setCrmUnreadCount((count) => Math.max(0, count - 1));
+      } else if (item.source === "approval") {
+        setApprovalUnreadCount((count) => Math.max(0, count - 1));
       } else {
         setTransferUnreadCount((count) => Math.max(0, count - 1));
       }
       try {
         const endpoint =
-          item.source === "crm" ? CRM_NOTIFICATIONS_ENDPOINT : NOTIFICATIONS_ENDPOINT;
+          item.source === "crm"
+            ? CRM_NOTIFICATIONS_ENDPOINT
+            : item.source === "approval"
+              ? APPROVAL_NOTIFICATIONS_ENDPOINT
+              : NOTIFICATIONS_ENDPOINT;
         const body =
           item.source === "crm"
             ? { notification_ids: [item.notification_id] }
@@ -544,12 +647,18 @@ export function TransferNotificationsControl() {
     const shouldMarkCrm =
       crmUnreadCount > 0 ||
       items.some((item) => item.source === "crm" && !item.is_read);
+    const shouldMarkApproval =
+      approvalUnreadCount > 0 ||
+      items.some((item) => item.source === "approval" && !item.is_read);
     try {
-      const [transferMarked, crmMarked] = await Promise.all([
+      const [transferMarked, crmMarked, approvalMarked] = await Promise.all([
         shouldMarkTransfer ? postMarkAll(NOTIFICATIONS_ENDPOINT) : Promise.resolve(false),
         shouldMarkCrm ? postMarkAll(CRM_NOTIFICATIONS_ENDPOINT) : Promise.resolve(false),
+        shouldMarkApproval
+          ? postMarkAll(APPROVAL_NOTIFICATIONS_ENDPOINT)
+          : Promise.resolve(false),
       ]);
-      if (transferMarked || crmMarked) {
+      if (transferMarked || crmMarked || approvalMarked) {
         requestSeqRef.current += 1;
         const nowIso = new Date().toISOString();
         if (transferMarked) {
@@ -558,6 +667,9 @@ export function TransferNotificationsControl() {
         if (crmMarked) {
           setCrmUnreadCount(0);
         }
+        if (approvalMarked) {
+          setApprovalUnreadCount(0);
+        }
         setItems((current) =>
           current.map((item) => {
             if (item.source === "transfer" && transferMarked && !item.is_read) {
@@ -565,6 +677,9 @@ export function TransferNotificationsControl() {
             }
             if (item.source === "crm" && crmMarked && !item.is_read) {
               return { ...item, is_read: true, read_at: nowIso };
+            }
+            if (item.source === "approval" && approvalMarked && !item.is_read) {
+              return { ...item, is_read: true };
             }
             return item;
           }),
@@ -677,9 +792,16 @@ export function TransferNotificationsControl() {
                     ? item.notification_kind === "TEMPORARY_LOAN"
                       ? "inline-flex items-center whitespace-nowrap rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
                       : "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
-                    : item.kind === "PROJECT_APPOINTMENT" || item.kind === "PROJECT_HANDOFF"
-                      ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-running)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-running)]"
-                      : "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]";
+                    : item.source === "approval"
+                      ? item.notification_type === "APPROVAL_REJECTED" ||
+                        item.notification_type === "APPROVAL_RETURNED" ||
+                        item.notification_type === "REQUEST_REJECTED" ||
+                        item.notification_type === "REQUEST_RETURNED"
+                        ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]"
+                        : "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
+                      : item.kind === "PROJECT_APPOINTMENT" || item.kind === "PROJECT_HANDOFF"
+                        ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-running)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-running)]"
+                        : "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]";
 
                 if (item.source === "transfer") {
                   const isResolved = item.resolved_at !== null;
@@ -775,6 +897,58 @@ export function TransferNotificationsControl() {
                   return itemButton;
                 }
 
+                if (item.source === "approval") {
+                  return (
+                    <DropdownMenu.Item
+                      key={`approval:${item.notification_id}`}
+                      asChild
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        void markReadAndNavigate(item);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        data-testid={`approval-notification-item-${item.notification_id}`}
+                        className={styles.itemButton}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={
+                            isUnread
+                              ? "mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                              : "mt-1.5 h-2 w-2 shrink-0 rounded-full bg-transparent"
+                          }
+                        />
+                        <span className={styles.itemBody}>
+                          <span className={styles.itemTopRow}>
+                            <span
+                              data-testid={`notification-kind-badge-approval-${item.notification_id}`}
+                              className={kindBadgeClass}
+                            >
+                              {kindLabel}
+                            </span>
+                            {item.request_code ? (
+                              <span className="text-[10px] font-mono font-semibold text-muted">
+                                {item.request_code}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="truncate text-xs font-semibold text-[var(--navy)]">
+                            {item.title}
+                          </span>
+                          {item.body ? (
+                            <span className={styles.summaryText}>{item.body}</span>
+                          ) : null}
+                          <span className="text-[11px] text-muted font-mono tabular-nums">
+                            {formatTransferNotificationTime(item.created_at)}
+                          </span>
+                        </span>
+                      </button>
+                    </DropdownMenu.Item>
+                  );
+                }
+
                 return (
                   <DropdownMenu.Item
                     key={`crm:${item.notification_id}`}
@@ -821,15 +995,25 @@ export function TransferNotificationsControl() {
             )}
           </div>
 
-          {transferAvailable || crmAvailable ? (
+          {transferAvailable || crmAvailable || approvalAvailable ? (
             <div className="border-t border-border/75 pt-1.5">
               <DropdownMenu.Item asChild>
                 <Link
-                  href={transferAvailable ? FALLBACK_DEEP_LINK : CRM_FALLBACK_DEEP_LINK}
+                  href={
+                    transferAvailable
+                      ? FALLBACK_DEEP_LINK
+                      : crmAvailable
+                        ? CRM_FALLBACK_DEEP_LINK
+                        : APPROVAL_FALLBACK_DEEP_LINK
+                  }
                   onClick={() => setOpen(false)}
                   className="flex h-10 items-center justify-center rounded-xl px-3 text-xs font-semibold text-primary outline-none data-[highlighted]:bg-[var(--selected-bg)]"
                 >
-                  {transferAvailable ? "Mở Dự án tôi quản lý" : "Mở CRM hôm nay"}
+                  {transferAvailable
+                    ? "Mở Dự án tôi quản lý"
+                    : crmAvailable
+                      ? "Mở CRM hôm nay"
+                      : "Mở Trung tâm phê duyệt"}
                 </Link>
               </DropdownMenu.Item>
             </div>

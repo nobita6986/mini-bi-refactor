@@ -22,6 +22,7 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   Factory,
@@ -100,6 +101,8 @@ export type NavCapability =
   | "work_report_analytics"
   | "work_report_templates"
   | "work_report_delegations"
+  | "approvals"
+  | "admin_approvals"
   | "workforce_offboarding"
   | "crm_operate"
   | "crm_manage"
@@ -109,6 +112,7 @@ export type NavCapability =
   | "attendance_explanations"
   | "leave_admin"
   | "salary_advances"
+  | "workday_payroll"
   | "partner_vendor"
   | "partner_collaborator"
   | "partner_portal"
@@ -602,6 +606,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     group: "work",
     visibility: { desktop: true, mobile: true },
   },
+  {
+    id: "approvals",
+    label: "Phê duyệt",
+    path: "/approvals",
+    description: "Trung tâm phê duyệt tập trung cho nghỉ phép, giải trình công, ứng lương, khiếu nại và báo cáo.",
+    icon: ClipboardCheck,
+    status: "current",
+    capability: "approvals",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
 
   // 5. Tài chính
   {
@@ -643,6 +658,18 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Banknote,
     status: "current",
     capability: "salary_advances",
+    group: "finance",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "workday-payroll",
+    label: "Bảng công & Đối soát",
+    path: "/finance/workday-payroll",
+    description:
+      "Tải lên bảng công chuẩn, chuẩn hóa ánh xạ công ty/nhân sự và tra cứu dữ liệu công phục vụ đối soát.",
+    icon: FileSpreadsheet,
+    status: "current",
+    capability: "workday_payroll",
     group: "finance",
     visibility: { desktop: true, mobile: true },
   },
@@ -697,6 +724,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Palette,
     status: "current",
     capability: "admin_permission_groups",
+    group: "admin",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "admin-approvals",
+    label: "Cấu hình phê duyệt",
+    path: "/admin/approvals",
+    description: "Thiết kế luồng node phê duyệt động và chạy thử định tuyến.",
+    icon: SlidersHorizontal,
+    status: "current",
+    capability: "admin_approvals",
     group: "admin",
     visibility: { desktop: true, mobile: true },
   },
@@ -892,6 +930,7 @@ const BI_DIRECT_ENTRY_API_GATED_IDS = new Set([
   "attendance-explanations",
   "leave-admin",
   "salary-advances",
+  "workday-payroll",
   "recruitment-posts",
   "bulletins",
 ]);

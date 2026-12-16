@@ -204,6 +204,7 @@ function simulateAppShellMenu({
       entry.id !== "leave-admin") ||
       directEntryApiEnabled) &&
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
+    (entry.id !== "workday-payroll" || directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
     (entry.id !== "bulletins" || directEntryApiEnabled) &&
     (!entry.id.startsWith("crm-") || directEntryApiEnabled);
@@ -270,6 +271,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
         { id: "finance", label: "Công nợ đối tác", path: "/finance/vendors" },
         { id: "finance-reports", label: "Báo cáo công nợ", path: "/finance/reports" },
         { id: "salary-advances", label: "Ứng lương NLĐ", path: "/salary-advances" },
+        { id: "workday-payroll", label: "Bảng công & Đối soát", path: "/finance/workday-payroll" },
       ],
     );
     for (const item of items) {
@@ -324,10 +326,12 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
       "catalog-collaborators",
       "attendance-report",
       "attendance-config",
+      "approvals",
       "admin-users",
       "admin-permission-groups",
       "admin-departments",
       "admin-settings-appearance",
+      "admin-approvals",
     ],
   );
 });

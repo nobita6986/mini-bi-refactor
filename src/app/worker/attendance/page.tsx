@@ -8,6 +8,7 @@ import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
 import { WorkerAttendanceView } from "@/components/worker-portal/worker-attendance-view";
+import { WorkerDisputesPanel } from "@/components/worker-portal/worker-disputes-panel";
 import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isPublicJobHost } from "@/lib/portal/host";
@@ -80,6 +81,9 @@ export default async function WorkerAttendancePage() {
               </p>
             </Card>
           )}
+          <div className="mt-4">
+            <WorkerDisputesPanel mode="attendance" />
+          </div>
         </WorkerPortalShell>
       );
   }

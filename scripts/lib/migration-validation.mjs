@@ -1126,6 +1126,127 @@ export const CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES = Object.freeze([
   "public.crm_update_policy_settings_v3(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text, boolean, integer, boolean, integer, boolean, boolean, integer, integer, boolean)",
   "public.crm_cleanup_pool_by_standard_rules_v1(uuid, uuid, boolean, boolean, boolean, integer, text, text, text, text, text, uuid, integer, text)",
 ]);
+export const APPROVAL_HUB_PHASE1_MIGRATION_NAME =
+  "20261215140000_approval_hub_phase1_inbox_facade.sql";
+export const APPROVAL_HUB_PHASE1_RPC_SIGNATURES = Object.freeze([
+  "public.approval_hub_list_inbox_v1(text, uuid, text, text, text, text, integer, integer)",
+  "public.approval_hub_get_counts_v1(text, uuid)",
+]);
+export const APPROVAL_HUB_PHASE1_INTERNAL_SIGNATURES = Object.freeze([
+  "public.approval__internal_assert_internal_actor(text, uuid)",
+  "public.approval__internal_user_summary(uuid)",
+  "public.approval__internal_inbox_rows(uuid, uuid, text, text, text)",
+]);
+export const APPROVAL_HUB_PHASE2_MIGRATION_NAME =
+  "20261215150000_approval_hub_phase2_dynamic_workflow_engine.sql";
+export const APPROVAL_HUB_PHASE2_RPC_SIGNATURES = Object.freeze([
+  "public.approval_get_actor_access_v1(text, uuid)",
+  "public.approval_list_templates_v1(text, uuid, boolean)",
+  "public.approval_admin_list_versions_v1(text, uuid, uuid)",
+  "public.approval_admin_upsert_draft_version_v1(text, uuid, uuid, uuid, text, jsonb)",
+  "public.approval_admin_publish_version_v1(text, uuid, uuid)",
+  "public.approval_admin_dry_run_version_v1(text, uuid, uuid, jsonb)",
+  "public.approval_admin_list_assignee_directory_v1(text, uuid)",
+  "public.approval_create_or_update_request_v1(text, uuid, uuid, integer, text, text, text, uuid, numeric, text, jsonb, text)",
+  "public.approval_submit_request_v1(text, uuid, uuid, integer, text)",
+  "public.approval_withdraw_request_v1(text, uuid, uuid, integer, text)",
+  "public.approval_get_request_detail_v1(text, uuid, uuid)",
+  "public.approval_decide_task_v1(text, uuid, uuid, uuid, integer, text, text, text, jsonb)",
+  "public.approval_add_comment_v1(text, uuid, uuid, text)",
+  "public.approval_register_attachment_v1(text, uuid, uuid, uuid, text, text, text, text, integer, text)",
+  "public.approval_get_attachment_meta_v1(text, uuid, uuid)",
+  "public.approval_delete_attachment_v1(text, uuid, uuid)",
+  "public.approval_list_delegations_v1(text, uuid, boolean)",
+  "public.approval_upsert_delegation_v1(text, uuid, uuid, text, date, date, text, text)",
+  "public.approval_list_notifications_v1(text, uuid, integer)",
+  "public.approval_mark_notifications_read_v1(text, uuid, uuid, boolean)",
+  "public.approval_resolve_push_targets_internal_v1(uuid[])",
+]);
+export const APPROVAL_HUB_PHASE2_INTERNAL_SIGNATURES = Object.freeze([
+  "public.approval__internal_append_only_guard()",
+  "public.approval__internal_guard_delegation_cycle()",
+  "public.approval__internal_actor_access(uuid)",
+  "public.approval__internal_assert_config_admin(text, uuid)",
+  "public.approval__internal_normalize_blueprint(jsonb)",
+  "public.approval__internal_validate_json_logic(jsonb, integer)",
+  "public.approval__internal_eval_json_logic_value(jsonb, jsonb, integer)",
+  "public.approval__internal_eval_run_if(jsonb, jsonb)",
+  "public.approval__internal_validate_workflow_nodes(uuid, jsonb, boolean)",
+  "public.approval__internal_resolve_node_assignees(jsonb, text, uuid, text)",
+  "public.approval__internal_build_request_ctx(approval_requests)",
+  "public.approval__internal_request_json(approval_requests)",
+  "public.approval__internal_can_view_request(uuid, approval_requests)",
+  "public.approval__internal_notify_users(uuid, uuid, uuid[], text, text, text, uuid)",
+  "public.approval__internal_advance_request(uuid, integer, integer, uuid)",
+  "public.approval__internal_dynamic_inbox_rows(uuid, uuid, text, text, text)",
+]);
+export const WORKDAY_PAYROLL_PHASE3_MIGRATION_NAME =
+  "20261215160000_workday_payroll_phase3_ledger_and_matching.sql";
+export const WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES = Object.freeze([
+  "public.workday_payroll_get_actor_access_v1(text, uuid)",
+  "public.workday_payroll_list_periods_v1(text, uuid, text)",
+  "public.workday_payroll_upsert_period_v1(text, uuid, uuid, text, text, date, date, text)",
+  "public.workday_payroll_list_company_aliases_v1(text, uuid, boolean)",
+  "public.workday_payroll_upsert_company_alias_v1(text, uuid, uuid, text, text, text, boolean)",
+  "public.workday_payroll_delete_company_alias_v1(text, uuid, uuid)",
+  "public.workday_payroll_list_recruiter_aliases_v1(text, uuid, boolean)",
+  "public.workday_payroll_upsert_recruiter_alias_v1(text, uuid, uuid, text, text, uuid, text, text, boolean)",
+  "public.workday_payroll_delete_recruiter_alias_v1(text, uuid, uuid)",
+  "public.workday_payroll_list_policies_v1(text, uuid, text, boolean)",
+  "public.workday_payroll_create_policy_version_v1(text, uuid, text, text, date, date, integer, integer, numeric, jsonb)",
+  "public.workday_payroll_list_batches_v1(text, uuid, uuid)",
+  "public.workday_payroll_get_batch_v1(text, uuid, uuid)",
+  "public.workday_payroll_create_batch_v1(text, uuid, uuid, text, text, text, bigint, text, jsonb, jsonb)",
+  "public.workday_payroll_rematch_batch_v1(text, uuid, uuid, jsonb)",
+  "public.workday_payroll_publish_batch_v1(text, uuid, uuid)",
+  "public.workday_payroll_reject_batch_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_get_matching_context_v1(text, uuid, uuid, text[])",
+  "public.workday_payroll_list_rows_v1(text, uuid, uuid, text, text, text, integer, integer)",
+  "public.workday_payroll_confirm_row_match_v1(text, uuid, uuid, uuid)",
+]);
+export const WORKDAY_PAYROLL_PHASE3_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_normalize_key(text)",
+  "public.workday_payroll__internal_valid_policy_rules(jsonb)",
+  "public.workday_payroll__internal_guard_policy_immutability()",
+  "public.workday_payroll__internal_resolve_actor_scope(text, uuid)",
+  "public.workday_payroll__internal_assert_manager(text, uuid)",
+  "public.workday_payroll__internal_recompute_batch_state(uuid)",
+  "public.workday_payroll__internal_batch_json(payroll_import_batches)",
+]);
+export const APPROVAL_WORKDAY_PHASE4A_MIGRATION_NAME =
+  "20261215170000_approval_workday_phase4a_recon_and_worker_disputes.sql";
+export const APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES = Object.freeze([
+  "public.approval_submit_workday_reconciliation_batch_v1(text, uuid, uuid, jsonb, text)",
+  "public.approval_list_workday_recon_items_v1(text, uuid, uuid)",
+  "public.approval_review_workday_recon_item_v1(text, uuid, uuid, text, numeric, text, jsonb, jsonb, uuid, integer)",
+  "public.approval_get_workday_partner_export_v1(text, uuid, uuid)",
+  "public.workday_payroll_search_workers_v1(text, uuid, text, text, integer)",
+  "public.worker_portal_list_disputes_v1(text, uuid)",
+  "public.worker_portal_get_dispute_v1(text, uuid)",
+  "public.worker_portal_create_dispute_v1(text, uuid, uuid, text, text, numeric, text, text)",
+  "public.worker_portal_register_dispute_attachment_v1(text, uuid, text, text, text, text, integer, text)",
+]);
+export const APPROVAL_WORKDAY_PHASE4A_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_portal__internal_assert_worker_actor(text)",
+  "public.worker_portal__internal_resolve_worker_id(worker_accounts)",
+]);
+export const APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME =
+  "20261215180000_approval_workday_phase5_n8n_ai_sla_and_kpi.sql";
+export const APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES = Object.freeze([
+  "public.approval_enqueue_ai_outbox_v1(text, uuid, text, uuid, uuid, uuid, jsonb, text)",
+  "public.approval_list_ai_outbox_v1(text, uuid, uuid, uuid)",
+  "public.approval_update_ai_outbox_status_v1(uuid, text, jsonb, text)",
+  "public.approval_record_ai_precheck_result_v1(uuid, text, text, jsonb, text, jsonb, text)",
+  "public.workday_payroll_record_ai_match_suggestion_v1(uuid, jsonb, text, text)",
+  "public.approval_scan_sla_escalations_v1(integer)",
+  "public.workday_payroll_compute_kpi_snapshots_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_list_kpi_snapshots_v1(text, uuid, uuid, text)",
+]);
+export const APPROVAL_WORKDAY_PHASE5_INTERNAL_SIGNATURES = Object.freeze([
+  "public.approval__internal_ai_outbox_json(approval_ai_outbox)",
+  "public.workday_payroll__internal_eval_kpi_rules(jsonb, numeric, numeric, numeric, numeric, numeric, numeric)",
+  "public.workday_payroll__internal_kpi_snapshot_json(recruiter_payroll_kpi_snapshots, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1184,7 +1305,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1569,6 +1690,21 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmTelesaleAndPoolCleanupApplied: has(
       CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME,
     ),
+    approvalHubPhase1Applied: has(
+      APPROVAL_HUB_PHASE1_MIGRATION_NAME,
+    ),
+    approvalHubPhase2Applied: has(
+      APPROVAL_HUB_PHASE2_MIGRATION_NAME,
+    ),
+    workdayPayrollPhase3Applied: has(
+      WORKDAY_PAYROLL_PHASE3_MIGRATION_NAME,
+    ),
+    approvalWorkdayPhase4aApplied: has(
+      APPROVAL_WORKDAY_PHASE4A_MIGRATION_NAME,
+    ),
+    approvalWorkdayPhase5Applied: has(
+      APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1689,6 +1825,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmPushNotificationsApplied = false,
     crmVendorOffboardingPmHybridApplied = false,
     crmTelesaleAndPoolCleanupApplied = false,
+    approvalHubPhase1Applied = false,
+    approvalHubPhase2Applied = false,
+    workdayPayrollPhase3Applied = false,
+    approvalWorkdayPhase4aApplied = false,
+    approvalWorkdayPhase5Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1922,6 +2063,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmTelesaleAndPoolCleanupApplied
       ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES
       : []),
+    ...(approvalHubPhase1Applied ? APPROVAL_HUB_PHASE1_RPC_SIGNATURES : []),
+    ...(approvalHubPhase2Applied ? APPROVAL_HUB_PHASE2_RPC_SIGNATURES : []),
+    ...(workdayPayrollPhase3Applied ? WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES : []),
+    ...(approvalWorkdayPhase4aApplied ? APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES : []),
+    ...(approvalWorkdayPhase5Applied ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2048,7 +2194,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

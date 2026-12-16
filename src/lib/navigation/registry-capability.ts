@@ -63,6 +63,8 @@ export type NavActorProjection = {
   hasCrmManagementAccess?: boolean;
   hasCrmDisputeResolveAccess?: boolean;
   hasCrmBodAnalyticsAccess?: boolean;
+  hasApprovalConfigAdminAccess?: boolean;
+  hasWorkdayPayrollAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -350,6 +352,10 @@ export const projectAdminNavPredicate: NavCapabilityPredicate = (actor) =>
 
 /** Project Hub 360 (`/projects`): visible to all authenticated internal BI actors (never partner/worker accounts). */
 export const projectHubNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
+/** Approval Hub (`/approvals`): visible to all authenticated internal BI actors (never partner/worker accounts). */
+export const approvalsNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor);
 
 /**
@@ -690,6 +696,14 @@ export const crmManagementOrBodNavPredicate: NavCapabilityPredicate = (actor) =>
     actor.hasCrmDisputeResolveAccess === true ||
     actor.hasCrmBodAnalyticsAccess === true);
 
+export const adminApprovalConfigNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasApprovalConfigAdminAccess === true);
+
+export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasWorkdayPayrollAccess === true);
+
 /** Partner Portal predicates: isolated strictly to partner accounts (never worker accounts). */
 export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
   !actor.worker_account &&
@@ -749,6 +763,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   attendance_explanations: leaveManagementNavPredicate,
   leave_admin: leaveAdminNavPredicate,
   salary_advances: salaryAdvanceNavPredicate,
+  workday_payroll: workdayPayrollNavPredicate,
   hrp: directEntryNavPredicate,
   entry_own: directEntryNavPredicate,
   entry_team: directEntryNavPredicate,
@@ -764,6 +779,8 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_analytics: workReportAnalyticsNavPredicate,
   work_report_templates: workReportTemplateManagePredicate,
   work_report_delegations: workReportDelegationPredicate,
+  approvals: approvalsNavPredicate,
+  admin_approvals: adminApprovalConfigNavPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   crm_operate: crmOperateNavPredicate,
   crm_manage: crmManageNavPredicate,

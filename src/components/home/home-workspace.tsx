@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRight, ClipboardCheck, RefreshCw } from "lucide-react";
 
 import {
   rankHomeCards,
@@ -12,7 +12,8 @@ import {
   type HomeSummaryPayload,
 } from "@/lib/home/home-contract";
 import type { NavMenuEntry } from "@/lib/navigation/registry";
-import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/ui/badge";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
 import { cn } from "@/lib/utils";
 import {
@@ -356,6 +357,55 @@ export function HomeWorkspace({
         allowedEntries={allowedEntries}
         referenceNowMs={referenceNowMs}
       />
+
+      {summary.approval_counts ? (
+        <section
+          aria-label="Trung tâm Phê duyệt"
+          data-testid="home-approval-counts-banner"
+          className={styles.approvalStrip}
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <span className={styles.approvalIconBox}>
+              <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-[var(--navy)]">
+                Trung tâm Phê duyệt
+              </span>
+              <StatusBadge
+                tone={
+                  summary.approval_counts.action_required_total > 0
+                    ? "warning"
+                    : "neutral"
+                }
+                dot={summary.approval_counts.action_required_total > 0}
+                dataTestId="home-approval-action-required-badge"
+              >
+                {summary.approval_counts.action_required_total.toLocaleString("vi-VN")} cần tôi duyệt
+              </StatusBadge>
+              {summary.approval_counts.my_submitted_open > 0 ? (
+                <StatusBadge tone="info" dataTestId="home-approval-submitted-badge">
+                  {summary.approval_counts.my_submitted_open.toLocaleString("vi-VN")} phiếu đã gửi
+                </StatusBadge>
+              ) : null}
+            </div>
+          </div>
+          <Link
+            href="/approvals"
+            data-testid="home-approval-cta-link"
+            className={buttonClasses({
+              variant:
+                summary.approval_counts.action_required_total > 0
+                  ? "primary"
+                  : "outline",
+              size: "sm",
+            })}
+          >
+            <span>Mở Phê duyệt</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </section>
+      ) : null}
 
       <ProfileBannerCard banner={summary.profile_banner} />
 

@@ -800,3 +800,169 @@ export async function dispatchCrmInboxPush(
     return empty;
   }
 }
+
+export type GenericAndroidPushMessage = {
+  token: string;
+  data: Record<string, string>;
+};
+
+export type GenericIosPushMessage = {
+  token: string;
+  apnsEnvironment: ApnsEnvironment;
+  body: Record<string, unknown>;
+  pushType?: "alert" | "background";
+  priority?: "10" | "5";
+};
+
+export type DispatchGenericPushDependencies = {
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  apnsTransport?: ApnsTransportFn;
+  now?: () => number;
+  timeoutMs?: number;
+  deactivateTokens?: (tokens: string[]) => Promise<unknown>;
+};
+
+/**
+ * Best-effort, fail-open generic push sender for non-CRM modules (e.g. Approval Hub).
+ * Reuses FCM OAuth2 + APNs HTTP/2 JWT transport and dead-token cleanup.
+ */
+export async function dispatchGenericPushMessages(
+  input: {
+    androidMessages: GenericAndroidPushMessage[];
+    iosMessages: GenericIosPushMessage[];
+  },
+  dependencies: DispatchGenericPushDependencies = {},
+): Promise<DispatchCrmInboxPushResult> {
+  const empty: DispatchCrmInboxPushResult = {
+    enabled: false,
+    attempted: 0,
+    sent: 0,
+    failed: 0,
+    deactivated: 0,
+  };
+
+  try {
+    const env = dependencies.env ?? process.env;
+    if ((env.PUSH_NOTIFICATIONS_ENABLED ?? "").trim() !== "true") {
+      return empty;
+    }
+
+    const fcmConfig = resolveFcmConfig(env);
+    const apnsConfig = resolveApnsConfig(env);
+    if (!fcmConfig && !apnsConfig) {
+      return { ...empty, enabled: true };
+    }
+
+    const nowMs = dependencies.now?.() ?? Date.now();
+    const timeoutMs = Math.min(
+      DEFAULT_PUSH_TIMEOUT_MS,
+      Math.max(50, dependencies.timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS),
+    );
+    const fetchImpl = dependencies.fetchImpl ?? fetch;
+    const apnsTransport = dependencies.apnsTransport ?? defaultApnsHttp2Transport;
+
+    let fcmAccessToken: string | null = null;
+    if (fcmConfig && input.androidMessages.length > 0) {
+      try {
+        fcmAccessToken = await getFcmAccessToken(fcmConfig, fetchImpl, nowMs, timeoutMs);
+      } catch {
+        fcmAccessToken = null;
+      }
+    }
+
+    let apnsJwt: string | null = null;
+    if (apnsConfig && input.iosMessages.length > 0) {
+      try {
+        apnsJwt = getCachedApnsJwt(apnsConfig, nowMs);
+      } catch {
+        apnsJwt = null;
+      }
+    }
+
+    const tasks: Array<Promise<{ token: string; outcome: SinglePushDeliveryOutcome }>> = [];
+
+    if (fcmConfig && fcmAccessToken) {
+      for (const msg of input.androidMessages) {
+        tasks.push(
+          sendToFcmDevice({
+            config: fcmConfig,
+            accessToken: fcmAccessToken,
+            payload: {
+              message: {
+                token: msg.token,
+                android: { priority: "HIGH" },
+                data: msg.data as FcmDataMessagePayload["message"]["data"],
+              },
+            },
+            fetchImpl,
+            timeoutMs,
+          }).then((outcome) => ({ token: msg.token, outcome })),
+        );
+      }
+    }
+
+    if (apnsConfig && apnsJwt) {
+      for (const msg of input.iosMessages) {
+        const requestPayload: ApnsRequestPayload = {
+          headers: {
+            authorization: `bearer ${apnsJwt}`,
+            "apns-topic": apnsConfig.bundleId,
+            "apns-push-type": msg.pushType ?? "alert",
+            "apns-priority": msg.priority ?? "10",
+          },
+          body: msg.body,
+        };
+        tasks.push(
+          sendToApnsDevice({
+            token: msg.token,
+            apnsEnvironment: msg.apnsEnvironment,
+            requestPayload,
+            transport: apnsTransport,
+            timeoutMs,
+          }).then((outcome) => ({ token: msg.token, outcome })),
+        );
+      }
+    }
+
+    if (tasks.length === 0) {
+      return { ...empty, enabled: true };
+    }
+
+    const settled = await Promise.allSettled(tasks);
+    let sent = 0;
+    let failed = 0;
+    const deadTokens: string[] = [];
+
+    for (const item of settled) {
+      if (item.status === "fulfilled" && item.value.outcome.ok) {
+        sent += 1;
+      } else {
+        failed += 1;
+        if (item.status === "fulfilled" && item.value.outcome.invalidToken) {
+          deadTokens.push(item.value.token);
+        }
+      }
+    }
+
+    let deactivated = 0;
+    if (deadTokens.length > 0 && dependencies.deactivateTokens) {
+      try {
+        await dependencies.deactivateTokens(deadTokens);
+        deactivated = deadTokens.length;
+      } catch {
+        // fail-open
+      }
+    }
+
+    return {
+      enabled: true,
+      attempted: tasks.length,
+      sent,
+      failed,
+      deactivated,
+    };
+  } catch {
+    return empty;
+  }
+}
