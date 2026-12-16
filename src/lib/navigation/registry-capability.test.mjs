@@ -557,7 +557,9 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "work-report-templates",
     "work-reports",
     "workday-payroll",
+    "worker-complaints",
     "worker-operations",
+    "worker-referrals",
   ]);
 });
 
@@ -656,10 +658,12 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "worker-account",
     "worker-attendance",
     "worker-attendance-report",
+    "worker-complaints",
     "worker-edit-history",
     "worker-history",
     "worker-operations",
     "worker-profile",
+    "worker-referrals",
   ]);
 });
 
@@ -979,6 +983,8 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
+        "worker-complaints",
+        "worker-referrals",
         "catalog-personnel",
         "catalog-teams",
         "catalog-labor-types",

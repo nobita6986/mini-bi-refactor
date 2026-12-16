@@ -178,6 +178,7 @@ export async function AppShell({
         entry.id !== "leave-admin") ||
         vendorFinanceEnabled) &&
       (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
+      (entry.id !== "worker-complaints" && entry.id !== "worker-referrals" || directEntryApiEnabled) &&
       (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
       (entry.id !== "bulletins" || bulletinsEnabled) &&
       (entry.id !== "worker-attendance-report" || workerAttendanceReportEnabled) &&

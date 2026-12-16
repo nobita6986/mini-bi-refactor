@@ -1,5 +1,5 @@
 /**
- * Real PostgreSQL 18 Integration Test: Automated Telesale KPI Engine (Migration #359)
+ * Real PostgreSQL 18 Integration Test: Automated Telesale KPI Engine (Migration #362)
  *
  * Verifies end-to-end:
  *   1. Automatic Post-Hire Care Task generation (D+1/D+3/D+7/D+10, Sunday-aware),
@@ -356,7 +356,7 @@ describe("Telesale KPI Automation Phase 1 — Real PostgreSQL 18", () => {
       log: () => {},
       errorLog: (m) => console.error(m),
     });
-    assert.ok(applyRes.appliedCount >= 359, `expected >= 359 migrations, got ${applyRes.appliedCount}`);
+    assert.ok(applyRes.appliedCount >= 362, `expected >= 362 migrations, got ${applyRes.appliedCount}`);
 
     // Seed Owner Admin
     await db.query("insert into auth.users (id, email) values ($1::uuid, $2)", [OWNER.auth, OWNER.email]);

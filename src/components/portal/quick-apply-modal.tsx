@@ -8,6 +8,8 @@ import {
   type PublicJob,
   type SafeWorkerApplicant,
 } from "@/lib/portal/jobs-contract";
+import { readStoredReferralCode } from "@/lib/portal/referral-session";
+import { normalizeReferralCodeParam } from "@/lib/worker-referrals/ui-model";
 
 function createClientIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -156,10 +158,12 @@ export function QuickApplyModal({
   job,
   onClose,
   workerApplicant = null,
+  refCode = null,
 }: {
   job: PublicJob | null;
   onClose: () => void;
   workerApplicant?: SafeWorkerApplicant | null;
+  refCode?: string | null;
 }) {
   if (!job) return null;
   return (
@@ -168,6 +172,7 @@ export function QuickApplyModal({
       job={job}
       onClose={onClose}
       workerApplicant={workerApplicant}
+      refCode={refCode}
     />
   );
 }
@@ -176,10 +181,12 @@ function QuickApplyModalInner({
   job,
   onClose,
   workerApplicant = null,
+  refCode = null,
 }: {
   job: PublicJob;
   onClose: () => void;
   workerApplicant?: SafeWorkerApplicant | null;
+  refCode?: string | null;
 }) {
   const titleId = useId();
   const nameInputId = useId();
@@ -199,6 +206,7 @@ function QuickApplyModalInner({
   const activeWorkerApplicant = useGuestFallback ? null : workerApplicant;
   const isSignedInWorker = activeWorkerApplicant !== null;
   const needsSupplementalPhone = isSignedInWorker && !activeWorkerApplicant.hasValidPhone;
+  const effectiveRefCode = normalizeReferralCodeParam(refCode) ?? readStoredReferralCode();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -277,6 +285,7 @@ function QuickApplyModalInner({
           body: JSON.stringify({
             ...payloadBody,
             idempotency_key: idempotencyKey,
+            ...(effectiveRefCode ? { ref_code: effectiveRefCode } : {}),
           }),
         },
       );
@@ -363,6 +372,15 @@ function QuickApplyModalInner({
               onSubmit={(e) => void handleSubmit(e)}
               noValidate
             >
+              {effectiveRefCode ? (
+                <div
+                  data-testid="quick-apply-ref-badge"
+                  className="rounded-xl border border-primary/25 bg-[var(--selected-bg)] px-3 py-2 text-xs font-medium text-primary"
+                >
+                  Đang ứng tuyển qua mã giới thiệu{" "}
+                  <strong className="font-mono font-semibold">{effectiveRefCode}</strong>
+                </div>
+              ) : null}
               {isSignedInWorker ? (
                 <>
                   <p className="quick-apply-hint">

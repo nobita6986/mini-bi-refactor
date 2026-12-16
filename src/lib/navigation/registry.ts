@@ -30,7 +30,6 @@ import {
   FileDiff,
   FileSpreadsheet,
   GitCompareArrows,
-  HeartHandshake,
   History,
   KeyRound,
   LayoutDashboard,
@@ -113,6 +112,8 @@ export type NavCapability =
   | "leave_admin"
   | "salary_advances"
   | "workday_payroll"
+  | "worker_complaints"
+  | "worker_referrals"
   | "partner_vendor"
   | "partner_collaborator"
   | "partner_portal"
@@ -310,6 +311,28 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: History,
     status: "current",
     capability: "worker_edit_history",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-complaints",
+    label: "Khiếu nại NLĐ",
+    path: "/worker-complaints",
+    description: "Tiếp nhận, phân luồng bảo mật và xử lý khiếu nại từ Người lao động.",
+    icon: MessageSquareWarning,
+    status: "current",
+    capability: "worker_complaints",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-referrals",
+    label: "Giới thiệu NLĐ",
+    path: "/worker-referrals",
+    description: "Theo dõi lượt giới thiệu ứng viên từ Người lao động và liên kết CRM Leads.",
+    icon: UserPlus,
+    status: "current",
+    capability: "worker_referrals",
     group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },
@@ -931,6 +954,8 @@ const BI_DIRECT_ENTRY_API_GATED_IDS = new Set([
   "leave-admin",
   "salary-advances",
   "workday-payroll",
+  "worker-complaints",
+  "worker-referrals",
   "recruitment-posts",
   "bulletins",
 ]);

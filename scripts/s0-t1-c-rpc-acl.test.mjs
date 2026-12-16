@@ -273,6 +273,12 @@ import {
   APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME,
   APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES,
   APPROVAL_WORKDAY_PHASE5_INTERNAL_SIGNATURES,
+  WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
+  WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES,
+  WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES,
   TELESALE_KPI_AUTOMATION_PHASE1_MIGRATION_NAME,
   TELESALE_KPI_AUTOMATION_PHASE1_RPC_SIGNATURES,
   TELESALE_KPI_AUTOMATION_PHASE1_INTERNAL_SIGNATURES,
@@ -1434,6 +1440,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME)
           ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES
           : []),
+        ...(names.includes(WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME)
+          ? WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES
+          : []),
+        ...(names.includes(WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME)
+          ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES
+          : []),
         ...(names.includes(TELESALE_KPI_AUTOMATION_PHASE1_MIGRATION_NAME)
           ? TELESALE_KPI_AUTOMATION_PHASE1_RPC_SIGNATURES
           : []),
@@ -1662,6 +1674,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME)
             ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME)
+            ? WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME)
+            ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES
             : []),
           ...(names.includes(TELESALE_KPI_AUTOMATION_PHASE1_MIGRATION_NAME)
             ? TELESALE_KPI_AUTOMATION_PHASE1_RPC_SIGNATURES
@@ -5601,6 +5619,98 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME)) {
+          for (const sig of WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+          }
+        }
+
+        if (names.includes(WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME)) {
+          for (const sig of WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+          }
+        }
+
         if (names.includes(TELESALE_KPI_AUTOMATION_PHASE1_MIGRATION_NAME)) {
           for (const sig of TELESALE_KPI_AUTOMATION_PHASE1_RPC_SIGNATURES) {
             const { rows: [row] } = await client.query(
@@ -6751,6 +6861,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse approval workday phase 5 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME)) {
+                for (const sig of WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse worker complaints & referrals RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME)) {
+                for (const sig of WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse worker complaints governance v2 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

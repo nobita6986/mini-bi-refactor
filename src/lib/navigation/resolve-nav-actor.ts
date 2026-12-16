@@ -46,6 +46,8 @@ import { createVendorFinanceRepository } from "@/lib/vendor-finance/vendor-finan
 import { createAssignmentRepository } from "@/lib/work-reports/assignment-repository";
 import { createSubmissionRepository } from "@/lib/work-reports/submission-repository";
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
+import { createWorkerComplaintsRepository } from "@/lib/worker-complaints/repository";
+import type { WorkerComplaintBiAccess } from "@/lib/worker-complaints/contract";
 import { createWorkdayPayrollRepository } from "@/lib/workday-payroll/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
@@ -461,6 +463,63 @@ export const resolveWorkdayPayrollAccessForRequest = cache(
   },
 );
 
+export const resolveWorkerComplaintsAccessForRequest = cache(
+  async (): Promise<WorkerComplaintBiAccess | null> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return {
+        can_view: false,
+        can_manage: false,
+        can_view_hr_bod_only: false,
+        can_escalate_to_hr_bod: false,
+        can_view_referrals: false,
+        managed_project_ids: [],
+      };
+    }
+    try {
+      const access = await createWorkerComplaintsRepository().getBiAccess({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      if (access.ok) {
+        return access.data;
+      }
+      if (access.code === "WORKER_COMPLAINT_FORBIDDEN") {
+        return {
+          can_view: false,
+          can_manage: false,
+          can_view_hr_bod_only: false,
+          can_escalate_to_hr_bod: false,
+          can_view_referrals: false,
+          managed_project_ids: [],
+        };
+      }
+    } catch {
+      // Fail closed without disrupting AppShell rendering.
+    }
+    return null;
+  },
+);
+
+export const resolveWorkerReferralsAccessForRequest = cache(
+  async (): Promise<{ canAccess: boolean } | null> => {
+    const access = await resolveWorkerComplaintsAccessForRequest();
+    if (!access) {
+      return null;
+    }
+    return {
+      canAccess:
+        access.can_view_referrals === true ||
+        (access.can_view_referrals === undefined && access.can_view_hr_bod_only === true),
+    };
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -529,6 +588,7 @@ export const resolveNavActorForAppShell = cache(
       crmAccess,
       approvalConfigAccess,
       workdayPayrollAccess,
+      workerComplaintsAccess,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -565,6 +625,9 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
         ? resolveWorkdayPayrollAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
+        ? resolveWorkerComplaintsAccessForRequest()
         : Promise.resolve(null),
     ]);
 
@@ -619,6 +682,16 @@ export const resolveNavActorForAppShell = cache(
     }
     if (workdayPayrollAccess?.canAccess) {
       projection.hasWorkdayPayrollAccess = true;
+    }
+    if (workerComplaintsAccess?.can_view) {
+      projection.hasWorkerComplaintsAccess = true;
+    }
+    if (
+      workerComplaintsAccess?.can_view_referrals === true ||
+      (workerComplaintsAccess?.can_view_referrals === undefined &&
+        workerComplaintsAccess?.can_view_hr_bod_only === true)
+    ) {
+      projection.hasWorkerReferralsAccess = true;
     }
     return projection;
   },

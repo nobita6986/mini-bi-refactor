@@ -2741,10 +2741,11 @@ html[data-theme="executive-gold"],
   box-shadow: var(--hud-shadow);
   overflow-y: auto;
   padding: 20px 24px;
+  transition: left var(--transition-drawer);
 }
 
 .spatial-left-drawer.is-collapsed ~ .fast-2d-view {
-  left: 32px;
+  left: 44px;
 }
 
 .fast-2d-container {

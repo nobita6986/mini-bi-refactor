@@ -82,6 +82,8 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "recruitment-posts": ListChecks,
   "cccd-review": ScanSearch,
   "worker-edit-history": History,
+  "worker-complaints": MessageSquareWarning,
+  "worker-referrals": UserPlus,
   "catalog-personnel": UserCheck,
   "catalog-teams": Users,
   "catalog-labor-types": FileSpreadsheet,

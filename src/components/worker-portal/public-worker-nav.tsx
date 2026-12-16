@@ -11,16 +11,21 @@ import {
   History,
   KeyRound,
   LogOut,
+  MessageSquareWarning,
   Receipt,
   User,
   UserCheck,
+  UserPlus,
   Users,
   Wallet,
 } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import { Button } from "@/components/ui/button";
-import { getWorkerPortalTabs } from "@/components/worker-portal/worker-portal-shell";
+import {
+  WORKER_PORTAL_UTILITY_TABS,
+  getWorkerPortalTabs,
+} from "@/components/worker-portal/worker-portal-shell";
 import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
@@ -82,7 +87,7 @@ export function PublicPortalBrand({
   return (
     <Link
       href="/viec-lam"
-      className="inline-flex shrink-0 items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
       <Image
         unoptimized
@@ -90,7 +95,7 @@ export function PublicPortalBrand({
         alt={label === "HRPartner" ? "HRPartner" : "HR Partner"}
         width={2166}
         height={1706}
-        className="h-9 w-auto"
+        className="h-8 w-auto"
       />
       <span>{label}</span>
     </Link>
@@ -102,6 +107,8 @@ const WORKER_WORK_ICON_BY_HREF = {
   "/worker/attendance": CalendarCheck,
   "/worker/payroll": Wallet,
   "/worker/salary-advances": Receipt,
+  "/worker/referrals": UserPlus,
+  "/worker/complaints": MessageSquareWarning,
 } as const;
 
 export function getPublicPortalAccountMenuLinks({
@@ -114,6 +121,8 @@ export function getPublicPortalAccountMenuLinks({
   if (worker) {
     return [
       { href: "/worker/profile", label: "Hồ sơ của tôi", icon: UserCheck },
+      { href: "/worker/referrals", label: "Giới thiệu bạn bè", icon: UserPlus },
+      { href: "/worker/complaints", label: "Khiếu nại", icon: MessageSquareWarning },
       { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
     ];
   }
@@ -142,7 +151,7 @@ export function getPublicPortalWorkLinks({
 }) {
   if (!showWorkMenu) return [];
   if (worker) {
-    return getWorkerPortalTabs(attendanceEnabled)
+    return [...getWorkerPortalTabs(attendanceEnabled), ...WORKER_PORTAL_UTILITY_TABS]
       .filter((tab) => tab.href.startsWith("/worker/"))
       .map((tab) => ({
         href: tab.href,
@@ -298,7 +307,7 @@ function PublicWorkerMenuInner({
           setWorkOpen(false);
           setOpen((prev) => !prev);
         }}
-        className="worker-menu-trigger inline-flex min-h-11 sm:h-10 sm:min-h-0 max-w-[140px] sm:max-w-[200px] items-center gap-1.5 sm:gap-2 rounded-full border border-border/80 bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="worker-menu-trigger inline-flex min-h-11 sm:h-10 sm:min-h-0 max-w-[136px] sm:max-w-[172px] items-center gap-1.5 sm:gap-2 rounded-full border border-border/80 bg-surface px-3 text-xs sm:text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <User className="worker-menu-icon h-4 w-4 shrink-0 text-primary" aria-hidden />
         <span className="truncate">{displayName}</span>
@@ -432,17 +441,19 @@ export function PublicWorkerNav({
   const theme = useOptionalTheme();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const navLinks = worker ? getWorkerPortalTabs(attendanceEnabled) : [];
+  const navLinks = worker
+    ? [...getWorkerPortalTabs(attendanceEnabled), ...WORKER_PORTAL_UTILITY_TABS]
+    : [];
 
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
-      <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+      <div className="mx-auto flex h-14 w-full max-w-7xl flex-nowrap items-center justify-between gap-2 px-3 sm:px-5 lg:px-6">
         <PublicPortalBrand label="HRPartner" />
 
         {worker ? (
           <nav
             aria-label="Điều hướng cổng Người lao động"
-            className="ml-2 hidden items-center gap-1 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:flex"
+            className="hidden min-w-0 items-center gap-0.5 overflow-x-auto rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex"
           >
             {navLinks.map((item) => {
               const Icon = item.icon;
@@ -455,11 +466,11 @@ export function PublicWorkerNav({
                   aria-current={isActive ? "page" : undefined}
                   className={
                     isActive
-                      ? "inline-flex h-9 items-center gap-2 rounded-full bg-primary px-3.5 text-sm font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)] transition-[color,background-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                      : "inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-sm font-medium text-muted transition-[color,background-color,box-shadow] hover:bg-surface-muted hover:text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      ? "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-2.5 text-sm font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)] transition-[color,background-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:px-3"
+                      : "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-sm font-medium text-muted transition-[color,background-color,box-shadow] hover:bg-surface-muted hover:text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:px-3"
                   }
                 >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  <Icon className="h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4" aria-hidden />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -467,9 +478,7 @@ export function PublicWorkerNav({
           </nav>
         ) : null}
 
-        <div className="flex-1" />
-
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2">
           {error ? (
             <span role="alert" className="text-xs text-status-danger-text">
               Chưa đăng xuất được.

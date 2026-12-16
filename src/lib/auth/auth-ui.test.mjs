@@ -226,6 +226,8 @@ test("worker portal destinations & worker login error messages stay isolated and
     "/worker/history",
     "/worker/account",
     "/worker/attendance",
+    "/worker/complaints",
+    "/worker/referrals",
   ]);
 
   assert.equal(

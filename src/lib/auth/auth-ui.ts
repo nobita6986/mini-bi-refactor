@@ -233,6 +233,8 @@ export const SAFE_WORKER_DESTINATIONS = [
   "/worker/history",
   "/worker/account",
   "/worker/attendance",
+  "/worker/complaints",
+  "/worker/referrals",
 ] as const;
 
 function extractPathname(next: string | null | undefined): string | null {
