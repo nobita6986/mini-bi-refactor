@@ -1247,6 +1247,39 @@ export const APPROVAL_WORKDAY_PHASE5_INTERNAL_SIGNATURES = Object.freeze([
   "public.workday_payroll__internal_eval_kpi_rules(jsonb, numeric, numeric, numeric, numeric, numeric, numeric)",
   "public.workday_payroll__internal_kpi_snapshot_json(recruiter_payroll_kpi_snapshots, text, text, text)",
 ]);
+export const TELESALE_KPI_AUTOMATION_PHASE1_MIGRATION_NAME =
+  "20261216210000_telesale_kpi_automation_phase1.sql";
+export const TELESALE_KPI_AUTOMATION_PHASE1_RPC_SIGNATURES = Object.freeze([
+  "public.kpi_telesale_resolve_actor_access_v1(uuid, uuid)",
+  "public.kpi_telesale_get_policy_v1(uuid, uuid)",
+  "public.kpi_telesale_create_policy_version_v1(uuid, uuid, jsonb, text)",
+  "public.kpi_telesale_upsert_compensation_profile_v1(uuid, uuid, uuid, integer, bigint, date, jsonb, text)",
+  "public.crm_post_hire_list_tasks_v1(uuid, uuid, uuid, text, date, date, integer)",
+  "public.crm_post_hire_complete_task_v1(uuid, uuid, uuid, text, integer, text, integer)",
+  "public.crm_daily_interview_get_confirmation_v1(uuid, uuid, date, uuid)",
+  "public.crm_daily_interview_submit_confirmation_v1(uuid, uuid, date, uuid[], text)",
+  "public.kpi_telesale_recompute_period_v1(uuid, uuid, date, date, uuid)",
+  "public.kpi_telesale_recompute_cron_internal_v1(date)",
+  "public.kpi_telesale_get_monthly_dashboard_v1(uuid, uuid, date, uuid)",
+  "public.kpi_telesale_get_daily_detail_v1(uuid, uuid, date, uuid)",
+  "public.kpi_telesale_record_adjustment_v1(uuid, uuid, uuid, date, date, text, numeric, text, text, text)",
+  "public.kpi_telesale_transition_month_status_v1(uuid, uuid, uuid, date, text, uuid)",
+  "public.kpi_telesale_get_quarterly_and_annual_v1(uuid, uuid, integer, integer, uuid)",
+]);
+export const TELESALE_KPI_AUTOMATION_PHASE1_INTERNAL_SIGNATURES = Object.freeze([
+  "public.kpi_telesale__internal_add_working_days(date, integer)",
+  "public.kpi_telesale__internal_count_working_days(date, date)",
+  "public.kpi_telesale__internal_actor_access(uuid)",
+  "public.kpi_telesale__internal_eval_labor_commission(jsonb, text, integer)",
+  "public.kpi_telesale__internal_user_hired_entries(uuid, date, date, date)",
+  "public.kpi_telesale__internal_compute_daily(uuid, date, kpi_telesale_policy_versions)",
+  "public.kpi_telesale__internal_compute_monthly(uuid, date, date, kpi_telesale_policy_versions)",
+  "public.crm__internal_sync_post_hire_care_tasks_for_entry(uuid)",
+  "public.crm__internal_trg_post_hire_from_entry()",
+  "public.crm__internal_trg_post_hire_from_submission()",
+  "public.crm__internal_trg_post_hire_from_status()",
+  "public.crm__internal_trg_post_hire_from_conversion()",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1305,7 +1338,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|kpi_telesale_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1705,6 +1738,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     approvalWorkdayPhase5Applied: has(
       APPROVAL_WORKDAY_PHASE5_MIGRATION_NAME,
     ),
+    telesaleKpiAutomationPhase1Applied: has(
+      TELESALE_KPI_AUTOMATION_PHASE1_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1830,6 +1866,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workdayPayrollPhase3Applied = false,
     approvalWorkdayPhase4aApplied = false,
     approvalWorkdayPhase5Applied = false,
+    telesaleKpiAutomationPhase1Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2068,6 +2105,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(workdayPayrollPhase3Applied ? WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES : []),
     ...(approvalWorkdayPhase4aApplied ? APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES : []),
     ...(approvalWorkdayPhase5Applied ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES : []),
+    ...(telesaleKpiAutomationPhase1Applied
+      ? TELESALE_KPI_AUTOMATION_PHASE1_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

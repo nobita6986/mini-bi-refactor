@@ -103,6 +103,7 @@ test("R2.1 Zero-Orphan Test Manifest: every *.test.mjs file in src/ and scripts/
     "scripts/crm-vendor-offboarding-pm-hybrid-db.test.mjs",
     "scripts/crm-telesale-and-pool-cleanup-db.test.mjs",
     "scripts/crm-sync-entry-conversion-perf-db.test.mjs",
+    "scripts/telesale-kpi-automation-db.test.mjs",
   ]);
 
   const summary = assertZeroOrphanTests({
