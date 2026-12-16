@@ -155,6 +155,7 @@ export async function submitPublicJobApplication(input: {
   applicant_name: string;
   applicant_phone: string;
   idempotency_key: string;
+  ref_code?: string | null;
 }): Promise<SubmitPublicJobApplicationOutcome> {
   const key = input.slug.trim().toLowerCase();
   if (key.length > 120 || !jobLookupKey.test(key)) {
@@ -166,12 +167,13 @@ export async function submitPublicJobApplication(input: {
       fetch: (url, init) => fetch(url, { ...init, cache: "no-store" }),
     });
     const { data, error } = await client.rpc(
-      "recruitment_post_public_portal_apply_v1",
+      "recruitment_post_public_portal_apply_v2",
       {
         p_slug_or_code: key,
         p_applicant_name: input.applicant_name,
         p_applicant_phone: input.applicant_phone,
         p_idempotency_key: input.idempotency_key,
+        p_ref_code: input.ref_code ?? null,
       },
     );
 

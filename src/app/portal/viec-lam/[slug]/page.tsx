@@ -2,7 +2,11 @@ import { cache } from "react";
 import { notFound, permanentRedirect } from "next/navigation";
 import { getPublicJob, getPublicJobProjectMedia } from "@/lib/portal/jobs-reader";
 import { resolveCanonicalPublicJobOrigin } from "@/lib/portal/host";
-import { resolveSafeWorkerApplicant } from "@/lib/portal/worker-nav";
+import {
+  resolveSafeWorkerApplicant,
+  resolveWorkerReferralShareContext,
+} from "@/lib/portal/worker-nav";
+import { normalizeReferralCodeParam } from "@/lib/worker-referrals/ui-model";
 import { JobDetailStandalonePopup } from "@/components/portal/job-detail-modal";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +31,13 @@ export async function generateMetadata({ params }: PageProps<"/portal/viec-lam/[
   };
 }
 
-export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/[slug]">) {
-  const { slug } = await params;
+export default async function JobDetail({
+  params,
+  searchParams,
+}: PageProps<"/portal/viec-lam/[slug]">) {
+  const [{ slug }, query] = await Promise.all([params, searchParams]);
+  const rawRef = Array.isArray(query.ref) ? query.ref[0] : query.ref;
+  const initialRefCode = normalizeReferralCodeParam(rawRef);
   let d;
   try {
     d = await get(slug);
@@ -45,9 +54,13 @@ export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/
     );
   }
   if(!d)notFound();
-  if(d.match_status==="FOUND_ALIAS"||slug!==d.canonical_slug)permanentRedirect("/viec-lam/"+d.canonical_slug);
-  const [workerApplicant, initialMedia] = await Promise.all([
+  if(d.match_status==="FOUND_ALIAS"||slug!==d.canonical_slug){
+    const suffix = initialRefCode ? "?ref=" + encodeURIComponent(initialRefCode) : "";
+    permanentRedirect("/viec-lam/"+d.canonical_slug+suffix);
+  }
+  const [workerApplicant, workerReferralContext, initialMedia] = await Promise.all([
     resolveSafeWorkerApplicant(),
+    resolveWorkerReferralShareContext(),
     getPublicJobProjectMedia(d.canonical_slug).catch(() => null),
   ]);
   const j = d.item;
@@ -84,6 +97,8 @@ export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/
         job={j}
         relatedItems={d.related_items}
         workerApplicant={workerApplicant}
+        workerReferralContext={workerReferralContext}
+        initialRefCode={initialRefCode}
         initialMedia={initialMedia}
       />
     </main>

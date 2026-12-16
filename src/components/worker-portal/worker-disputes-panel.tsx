@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, FileText, Paperclip, Send } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, CheckCircle2, FileText, MessageSquareWarning, Paperclip, Send } from "lucide-react";
 
 import { StatusBadge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
@@ -136,6 +137,18 @@ function formatVnd(v: unknown): string {
   const n = Number(v ?? 0);
   if (!Number.isFinite(n) || n <= 0) return "0\u00A0₫";
   return `${Math.round(n).toLocaleString("vi-VN")}\u00A0₫`;
+}
+
+export function buildPayrollComplaintHref(entryId?: string | null): string {
+  const params = new URLSearchParams({
+    compose: "1",
+    category: "PAYROLL_ADVANCE",
+  });
+  const trimmed = entryId?.trim() ?? "";
+  if (trimmed !== "") {
+    params.set("entry_id", trimmed);
+  }
+  return `/worker/complaints?${params.toString()}`;
 }
 
 export function WorkerDisputesPanel({
@@ -358,10 +371,29 @@ export function WorkerDisputesPanel({
   };
 
   if (loadState === "loading") {
+    if (mode === "payroll") {
+      return (
+        <div className="space-y-4">
+          <header className="space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--navy)] sm:text-3xl">
+              Bảng lương của tôi
+            </h1>
+            <p className="text-sm text-muted sm:text-base">
+              Xem số ngày công và bảng lương theo từng tháng.
+            </p>
+          </header>
+          <WorkerPortalLoading label="Đang tải bảng lương…" />
+        </div>
+      );
+    }
     return <WorkerPortalLoading label="Đang tải công đã xác minh & khiếu nại..." />;
   }
   if (loadState === "session_expired") {
-    return <WorkerPortalSessionExpired />;
+    return (
+      <WorkerPortalSessionExpired
+        nextPath={mode === "payroll" ? "/worker/payroll" : "/worker/attendance"}
+      />
+    );
   }
   if (loadState === "forbidden") {
     return <WorkerPortalForbidden />;
@@ -387,6 +419,169 @@ export function WorkerDisputesPanel({
         row: r,
       })),
   );
+
+  if (mode === "payroll") {
+    const primaryComplaintHref = buildPayrollComplaintHref(
+      data.episodes.length === 1 ? data.episodes[0].entry_id : null,
+    );
+    return (
+      <div className="space-y-4 sm:space-y-5" data-testid="worker-disputes-panel-payroll">
+        {/* Single clean header + verified workdays/payroll lookup */}
+        <Card className="p-4 sm:p-6">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--navy)] sm:text-3xl">
+              Bảng lương của tôi
+            </h1>
+            <p className="text-sm text-muted sm:text-base">
+              Xem số ngày công và bảng lương theo từng tháng.
+            </p>
+          </div>
+
+          {verifiedRows.length === 0 ? (
+            <div
+              data-testid="worker-payroll-empty"
+              className="mt-5 rounded-2xl border border-dashed border-border bg-surface-muted/35 px-4 py-8 text-center"
+            >
+              <p className="text-base font-semibold text-[var(--navy)]">
+                Chưa có bảng lương nào
+              </p>
+              <p className="mt-1.5 text-sm text-muted sm:text-base">
+                Khi công ty chốt số ngày công và bảng lương hàng tháng, thông tin của bạn sẽ hiện ở đây.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-5 space-y-3">
+              {verifiedRows.map(({ episode, row }, idx) => (
+                <article
+                  key={row.row_id ?? `${episode.entry_id}-${idx}`}
+                  data-testid={`worker-verified-row-${idx}`}
+                  className="rounded-2xl border border-border/80 bg-surface-muted/35 p-4 text-sm sm:p-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-[var(--navy)] sm:text-lg">
+                        {episode.project_name}
+                      </h2>
+                      <p className="text-xs text-muted sm:text-sm">
+                        Mã nhân viên: <span className="font-mono font-semibold text-foreground">{episode.employee_code}</span>
+                      </p>
+                    </div>
+                    <StatusBadge tone="primary">
+                      {row.period_label || row.period_code || "Tháng đã chốt"}
+                    </StatusBadge>
+                  </div>
+
+                  <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                    <div className="rounded-xl border border-border/70 bg-surface px-3 py-2.5">
+                      <span className="block text-xs text-muted">Công HC</span>
+                      <strong className="mt-0.5 block font-mono text-lg font-bold tabular-nums text-foreground">
+                        {formatNum(row.hc_workdays)}
+                      </strong>
+                    </div>
+                    <div className="rounded-xl border border-border/70 bg-surface px-3 py-2.5">
+                      <span className="block text-xs text-muted">Công CN</span>
+                      <strong className="mt-0.5 block font-mono text-lg font-bold tabular-nums text-foreground">
+                        {formatNum(row.cn_workdays)}
+                      </strong>
+                    </div>
+                    <div className="rounded-xl border border-border/70 bg-surface px-3 py-2.5">
+                      <span className="block text-xs text-muted">Công lễ</span>
+                      <strong className="mt-0.5 block font-mono text-lg font-bold tabular-nums text-foreground">
+                        {formatNum(row.holiday_workdays)}
+                      </strong>
+                    </div>
+                    <div className="rounded-xl border border-primary/25 bg-[var(--selected-bg)] px-3 py-2.5">
+                      <span className="block text-xs font-medium text-primary">Tổng công</span>
+                      <strong className="mt-0.5 block font-mono text-lg font-bold tabular-nums text-[var(--navy)]">
+                        {formatNum(row.total_workdays)}
+                      </strong>
+                    </div>
+                    <div className="rounded-xl border border-border/70 bg-surface px-3 py-2.5">
+                      <span className="block text-xs text-muted">Tổng giờ</span>
+                      <strong className="mt-0.5 block font-mono text-lg font-bold tabular-nums text-foreground">
+                        {formatNum(row.total_hours)}h
+                      </strong>
+                    </div>
+                  </div>
+
+                  {data.episodes.length > 1 ? (
+                    <div className="mt-3 flex justify-end">
+                      <Link
+                        href={buildPayrollComplaintHref(episode.entry_id)}
+                        data-testid={`worker-payroll-row-report-${episode.entry_id}`}
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold text-primary hover:bg-[var(--selected-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      >
+                        <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
+                        <span>Báo sai công / lương đợt này</span>
+                      </Link>
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Single unified complaint CTA linking to /worker/complaints */}
+        <Card
+          className="border-primary/25 bg-[var(--selected-bg)]/55 p-4 sm:p-6"
+          data-testid="worker-payroll-complaint-callout"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/12 text-primary"
+                aria-hidden="true"
+              >
+                <MessageSquareWarning className="h-5 w-5" />
+              </span>
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-[var(--navy)] sm:text-lg">
+                  Cần kiểm tra lại công hoặc lương?
+                </h2>
+                <p className="text-sm leading-relaxed text-foreground/90 sm:text-[15px]">
+                  Thấy thiếu ngày công hoặc sai lương? Bấm nút bên dưới để gửi khiếu nại ngay cho công ty kiểm tra.
+                </p>
+              </div>
+            </div>
+
+            <Link
+              href={primaryComplaintHref}
+              data-testid="worker-payroll-report-issue-link"
+              className={buttonClasses({
+                variant: "primary",
+                className: "min-h-11 w-full shrink-0 px-5 text-base font-semibold sm:w-auto",
+              })}
+            >
+              <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
+              <span>Báo sai công / lương</span>
+            </Link>
+          </div>
+
+          {data.episodes.length > 1 ? (
+            <div className="mt-4 border-t border-border/60 pt-3.5">
+              <p className="text-xs font-medium text-muted sm:text-sm">
+                Hoặc chọn nhanh nơi làm việc bạn muốn báo sai lệch:
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {data.episodes.map((ep) => (
+                  <Link
+                    key={ep.entry_id}
+                    href={buildPayrollComplaintHref(ep.entry_id)}
+                    data-testid={`worker-payroll-episode-report-${ep.entry_id}`}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <span>{ep.project_name}</span>
+                    <span className="font-mono text-xs text-muted">({ep.employee_code})</span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4" data-testid={`worker-disputes-panel-${mode}`}>

@@ -68,10 +68,12 @@ const EXPECTED_CURRENT_IDS = [
   "worker-account",
   "worker-attendance",
   "worker-attendance-report",
+  "worker-complaints",
   "worker-edit-history",
   "worker-history",
   "worker-operations",
   "worker-profile",
+  "worker-referrals",
 ];
 
 test("CURRENT_NAV_ENTRIES chứa đầy đủ các entry hiện hành trong một registry", () => {
@@ -109,6 +111,8 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "recruitment-posts",
           "cccd-review",
           "worker-edit-history",
+          "worker-complaints",
+          "worker-referrals",
           "catalog-personnel",
           "catalog-teams",
           "catalog-labor-types",
@@ -450,6 +454,8 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "leave_admin",
     "salary_advances",
     "workday_payroll",
+    "worker_complaints",
+    "worker_referrals",
     "partner_vendor",
     "partner_collaborator",
     "partner_portal",
@@ -547,6 +553,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/admin/attendance/config")?.id, "attendance-config");
   assert.equal(findEntryByPath("/attendance/workers")?.id, "worker-attendance-report");
   assert.equal(findEntryByPath("/admin/worker-edit-history")?.id, "worker-edit-history");
+  assert.equal(findEntryByPath("/worker-complaints")?.id, "worker-complaints");
+  assert.equal(findEntryByPath("/worker-referrals")?.id, "worker-referrals");
   assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "catalog-personnel");
   assert.equal(findEntryByPath("/admin/catalog/teams")?.id, "catalog-teams");
   assert.equal(findEntryByPath("/admin/catalog/labor-types")?.id, "catalog-labor-types");

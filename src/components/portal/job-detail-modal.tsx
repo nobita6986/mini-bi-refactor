@@ -6,6 +6,12 @@ import { useEffect, useRef, useState } from "react";
 import { ProjectMediaGalleryViewer } from "@/components/project-hub/project-media-gallery-viewer";
 import type { PublicJob, SafeWorkerApplicant } from "@/lib/portal/jobs-contract";
 import {
+  captureReferralCodeFromSearch,
+  persistReferralCode,
+} from "@/lib/portal/referral-session";
+import type { WorkerReferralShareContext } from "@/lib/portal/worker-nav";
+import { buildWorkerReferralShareUrl } from "@/lib/worker-referrals/ui-model";
+import {
   projectPublicJobProjectMedia,
   type PublicJobProjectMedia,
 } from "@/lib/project-hub/project-hub-media-contract";
@@ -82,6 +88,7 @@ export function JobDetailModal({
   onApply,
   disableEscape = false,
   initialMedia,
+  workerReferralContext = null,
 }: {
   job: PublicJob;
   mode: JobDetailModalMode;
@@ -92,15 +99,78 @@ export function JobDetailModal({
   onApply: (job: PublicJob) => void;
   disableEscape?: boolean;
   initialMedia?: PublicJobProjectMedia | null;
+  workerReferralContext?: WorkerReferralShareContext | null;
 }) {
   const router = getOptionalAppRouter();
   const bodyRef = useRef<HTMLDivElement>(null);
   const [initialSlug] = useState(job.public_slug);
   const [lightboxSlugOpen, setLightboxSlugOpen] = useState<string | null>(null);
+  const [shareStatusText, setShareStatusText] = useState<string | null>(null);
+  const shareStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fetchedMediaState, setFetchedMediaState] = useState<{
     slug: string;
     media: PublicJobProjectMedia | null;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareStatusTimerRef.current) clearTimeout(shareStatusTimerRef.current);
+    };
+  }, []);
+
+  async function handleShareReferralJob() {
+    if (!workerReferralContext) return;
+    const shareUrl = buildWorkerReferralShareUrl(
+      workerReferralContext.shareBaseUrl,
+      workerReferralContext.referralCode,
+      job.public_slug,
+    );
+    const notify = (msg: string) => {
+      setShareStatusText(msg);
+      if (shareStatusTimerRef.current) clearTimeout(shareStatusTimerRef.current);
+      shareStatusTimerRef.current = setTimeout(() => setShareStatusText(null), 2600);
+    };
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: `Việc làm tại ${job.general.customer_name}`,
+          text: `Ứng tuyển tại ${job.general.customer_name} qua mã giới thiệu ${workerReferralContext.referralCode}:`,
+          url: shareUrl,
+        });
+        notify("Đã mở chia sẻ link giới thiệu");
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        notify(`Đã sao chép link giới thiệu (${workerReferralContext.referralCode})`);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      if (typeof document !== "undefined") {
+        const textarea = document.createElement("textarea");
+        textarea.value = shareUrl;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+        notify(`Đã sao chép link giới thiệu (${workerReferralContext.referralCode})`);
+        return;
+      }
+    } catch {
+      // Ignore
+    }
+    notify(shareUrl);
+  }
 
   const lightboxOpen = lightboxSlugOpen === job.public_slug;
   const useSsrMedia =
@@ -652,6 +722,21 @@ export function JobDetailModal({
             >
               Ứng tuyển
             </button>
+            {workerReferralContext ? (
+              <button
+                type="button"
+                data-testid="modal-share-referral-btn"
+                data-referral-url={buildWorkerReferralShareUrl(
+                  workerReferralContext.shareBaseUrl,
+                  workerReferralContext.referralCode,
+                  job.public_slug,
+                )}
+                className="cta-btn cta-detail"
+                onClick={() => void handleShareReferralJob()}
+              >
+                Giới thiệu bạn bè
+              </button>
+            ) : null}
             {mode === "quick" && onShowFull && (
               <button
                 type="button"
@@ -663,6 +748,16 @@ export function JobDetailModal({
               </button>
             )}
           </div>
+          {shareStatusText ? (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="modal-share-referral-status"
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-300"
+            >
+              {shareStatusText}
+            </p>
+          ) : null}
         </footer>
       </article>
     </div>
@@ -673,15 +768,29 @@ export function JobDetailStandalonePopup({
   job,
   relatedItems,
   workerApplicant = null,
+  workerReferralContext = null,
+  initialRefCode = null,
   initialMedia,
 }: {
   job: PublicJob;
   relatedItems: PublicJob[];
   workerApplicant?: SafeWorkerApplicant | null;
+  workerReferralContext?: WorkerReferralShareContext | null;
+  initialRefCode?: string | null;
   initialMedia?: PublicJobProjectMedia | null;
 }) {
   const { themeId } = useTheme();
   const [applyJob, setApplyJob] = useState<PublicJob | null>(null);
+
+  useEffect(() => {
+    if (initialRefCode) {
+      persistReferralCode(initialRefCode);
+      return;
+    }
+    if (typeof window !== "undefined") {
+      captureReferralCodeFromSearch(window.location.search);
+    }
+  }, [initialRefCode]);
 
   return (
     <div
@@ -697,11 +806,13 @@ export function JobDetailStandalonePopup({
         onApply={setApplyJob}
         disableEscape={Boolean(applyJob)}
         initialMedia={initialMedia}
+        workerReferralContext={workerReferralContext}
       />
       <QuickApplyModal
         job={applyJob}
         onClose={() => setApplyJob(null)}
         workerApplicant={workerApplicant}
+        refCode={initialRefCode}
       />
     </div>
   );

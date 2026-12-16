@@ -5,7 +5,9 @@ import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
 import {
   getPublicWorkerNavContext,
   resolveSafeWorkerApplicant,
+  resolveWorkerReferralShareContext,
 } from "@/lib/portal/worker-nav";
+import { normalizeReferralCodeParam } from "@/lib/worker-referrals/ui-model";
 import { SpatialExplorer } from "@/components/portal/spatial-explorer";
 import type { TileConfig } from "@/components/portal/spatial-scene";
 
@@ -17,11 +19,20 @@ export default async function JobsPage({
 }: PageProps<"/portal/viec-lam">) {
   const entries = await searchParams;
   const params = new URLSearchParams();
+  let rawRefCode: string | null = null;
   for (const [k, v] of Object.entries(entries)) {
+    if (k === "ref") {
+      const first = Array.isArray(v) ? v[0] : v;
+      if (typeof first === "string" && first.trim() !== "") {
+        rawRefCode = first;
+      }
+      continue;
+    }
     for (const s of Array.isArray(v) ? v : v === undefined ? [] : [v]) {
       if (s !== "") params.append(k, s);
     }
   }
+  const initialRefCode = normalizeReferralCodeParam(rawRefCode);
 
   const filters = parseJobsQuery(params);
   if (!filters) {
@@ -48,7 +59,12 @@ export default async function JobsPage({
     );
   }
 
-  const workerApplicant = workerNav.worker ? await resolveSafeWorkerApplicant() : null;
+  const [workerApplicant, workerReferralContext] = workerNav.worker
+    ? await Promise.all([
+        resolveSafeWorkerApplicant(),
+        resolveWorkerReferralShareContext(),
+      ])
+    : [null, null];
 
   return (
     <SpatialExplorer
@@ -64,6 +80,8 @@ export default async function JobsPage({
       worker={workerNav.worker}
       partner={workerNav.partner}
       workerApplicant={workerApplicant}
+      workerReferralContext={workerReferralContext}
+      initialRefCode={initialRefCode}
       portalBranding={portalBranding}
     />
   );

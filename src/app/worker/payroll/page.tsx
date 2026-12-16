@@ -1,11 +1,9 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { Lock } from "lucide-react";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { StatusBadge } from "@/components/ui/badge";
 import { WorkerDisputesPanel } from "@/components/worker-portal/worker-disputes-panel";
 import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
@@ -20,7 +18,7 @@ import { decideWorkerPortalPageAccess } from "@/lib/worker-portal/portal-access"
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Bảng lương — Cổng Người lao động",
+  title: "Bảng lương của tôi — HRPartner",
 };
 
 export default async function WorkerPayrollPage() {
@@ -53,14 +51,8 @@ export default async function WorkerPayrollPage() {
     case "ALLOW":
       return (
         <WorkerPortalShell
-          title="Bảng lương & Công đối chiếu"
-          description="Tra cứu số công đối chiếu đã được xác minh theo kỳ và gửi khiếu nại công / lương nếu có sai lệch."
-          badge={
-            <StatusBadge tone="neutral">
-              <Lock className="h-3 w-3" aria-hidden />
-              <span>Đã xác minh</span>
-            </StatusBadge>
-          }
+          title="Bảng lương của tôi"
+          hideHeader
           activeTab="payroll"
           attendanceEnabled={attendanceEnabled}
         >

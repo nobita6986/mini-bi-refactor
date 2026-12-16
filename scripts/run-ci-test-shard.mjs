@@ -111,6 +111,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/approval-workday-phase4a-db.test.mjs",
   "scripts/approval-workday-phase5-db.test.mjs",
   "scripts/crm-sync-entry-conversion-perf-db.test.mjs",
+  "scripts/worker-complaints-and-referrals-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -240,6 +241,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:crm-v1-phase3-unit": 1.9,
   "test:p1.6-i04c3-r3a": 1.9,
   "test:worker-portal-ui": 1.8,
+  "test:worker-complaints-referrals-ui": 1.5,
   "test:project-hub-ui": 1.8,
   "test:crm-v1-phase4-unit": 1.6,
   "test:w2-s1-worker-portrait-ui": 1.6,
@@ -402,6 +404,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:wp13-pr0-backend": 3.5,
   "test:recruitment-location-catalog": 3.2,
   "test:wp1-s1-immediate-assignments": 3.1,
+  "test:worker-complaints-referrals-db": 12,
   "test:vfin-01": 2.5,
   "test:crm-sync-entry-conversion-perf-db": 20,
 };

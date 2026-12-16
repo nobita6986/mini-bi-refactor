@@ -968,9 +968,12 @@ test("jobLookupKey, jobList, and jobDetail enforce strict schemas and canonical 
   assert.equal(aliasDetail.canonical_slug, canonicalSlug);
 });
 
-test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants hold", () => {
+test("Mobile/Desktop 3D gating, default 2D + auto-hidden sidebar, offline tile guard, and withdrawn-404 invariants hold", () => {
   const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
-  assert.match(explorerSrc, /useState\(false\)/, "wide must default to false");
+  assert.match(explorerSrc, /const \[wide, setWide\] = useState\(false\)/, "wide must default to false");
+  assert.match(explorerSrc, /const \[enabled, setEnabled\] = useState\(false\)/, "public portal must default to 2D view mode");
+  assert.match(explorerSrc, /const \[isDrawerCollapsed, setIsDrawerCollapsed\] = useState\(true\)/, "desktop left sidebar must default to auto-hidden/collapsed");
+  assert.match(explorerSrc, /id="desktop-toggle-sidebar-btn"/);
   assert.match(explorerSrc, /matchMedia\("\(min-width: 900px\)"\)/);
   assert.match(
     explorerSrc,
@@ -1025,7 +1028,7 @@ test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants
   assert.match(detailPageSrc, /if\s*\(!d\)\s*notFound\(\)/);
   assert.match(
     detailPageSrc,
-    /if\s*\(d\.match_status==="FOUND_ALIAS"\|\|slug!==d\.canonical_slug\)\s*permanentRedirect\("\/viec-lam\/"\+d\.canonical_slug\)/,
+    /if\s*\(d\.match_status==="FOUND_ALIAS"\|\|slug!==d\.canonical_slug\)\s*\{[\s\S]*?permanentRedirect\("\/viec-lam\/"\+d\.canonical_slug(?:\+suffix)?\)/,
   );
   assert.match(detailPageSrc, /try\s*\{[\s\S]*await get\(slug\)[\s\S]*\}\s*catch/);
   assert.match(detailPageSrc, /Chưa tải được tin tuyển dụng/);
@@ -1654,7 +1657,8 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
     assert.match(contactHtml, /MST: 2500754513/);
     assert.match(contactHtml, /Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam/);
     assert.match(contactHtml, /href="tel:02112216999"/);
-    assert.match(contactHtml, /href="tel:0964984866"/);
+    assert.match(contactHtml, /href="tel:0366060116"/);
+    assert.match(contactHtml, /0366 060 116/);
     assert.match(contactHtml, /href="tel:0988111222"/);
     assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866\?openChat=true"/);
     assert.match(contactHtml, /href="mailto:nhanluchrp@gmail\.com"/);
@@ -2539,4 +2543,113 @@ test("JobDetailModal renders public project media gallery in quick and full mode
   const detailPageSrc = source("../../app/portal/viec-lam/[slug]/page.tsx");
   assert.match(detailPageSrc, /getPublicJobProjectMedia\(d\.canonical_slug\)\.catch\(\(\) => null\)/);
   assert.match(detailPageSrc, /initialMedia=\{initialMedia\}/);
+});
+
+test("portalRoute and resolvePortalProxyDecision isolate worker complaints/referrals on portal vs BI hosts", () => {
+  const sampleCid = "11111111-1111-4111-8111-111111111111";
+  const samplePid = "22222222-2222-4222-8222-222222222222";
+
+  // Portal host allows worker pages & APIs ONLY when workerPortalEnabled=true
+  for (const [p, method, expectedAction] of [
+    ["/worker/complaints", "GET", "worker-read"],
+    ["/worker/referrals", "GET", "worker-read"],
+    ["/api/worker/complaints", "GET", "worker-complaints"],
+    ["/api/worker/complaints", "POST", "worker-complaints"],
+    [`/api/worker/complaints/${sampleCid}`, "GET", "worker-read"],
+    [`/api/worker/complaints/${sampleCid}/messages`, "POST", "worker-write"],
+    [`/api/worker/complaints/${sampleCid}/appeal`, "POST", "worker-write"],
+    [`/api/worker/complaints/${sampleCid}/photos/${samplePid}`, "GET", "worker-read"],
+    ["/api/worker/referrals", "GET", "worker-referrals"],
+    ["/api/worker/referrals", "POST", "worker-referrals"],
+  ]) {
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, p, { workerPortalEnabled: true }), expectedAction);
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, p, { workerPortalEnabled: false }), "deny");
+    assert.equal(
+      resolvePortalProxyDecision({
+        host: PUBLIC_JOB_HOST,
+        path: p,
+        method,
+        preview: undefined,
+        workerPortalEnabled: true,
+      }).kind,
+      "next",
+    );
+    // BI host MUST deny portal-only /worker/* & /api/worker/*
+    assert.equal(portalRoute("bi.hrpartner.vn", p, { workerPortalEnabled: true }), "deny");
+  }
+
+  // Public portal host MUST deny internal BI /worker-complaints* & /worker-referrals* routes
+  for (const internalPath of [
+    "/worker-complaints",
+    "/worker-referrals",
+    "/api/worker-complaints/access",
+    "/api/worker-complaints/analytics",
+    "/api/worker-complaints",
+    `/api/worker-complaints/${sampleCid}`,
+    `/api/worker-complaints/${sampleCid}/messages`,
+    `/api/worker-complaints/${sampleCid}/photos/${samplePid}`,
+    "/api/worker-referrals",
+  ]) {
+    assert.equal(portalRoute(PUBLIC_JOB_HOST, internalPath, { workerPortalEnabled: true }), "deny");
+    assert.equal(portalRoute("bi.hrpartner.vn", internalPath, { workerPortalEnabled: true }), "staff");
+  }
+});
+
+test("parseQuickApplyBody & handlePublicJobApply forward valid ref_code, fail-open invalid ref_code, and preserve exact 4 keys", async () => {
+  const valid = parseQuickApplyBody(
+    { applicant_name: "Trần Bình", applicant_phone: "0912345678", ref_code: "  gt-abcd2345  " },
+    "idem_ref_valid_00001",
+  );
+  assert.equal(valid.ok, true);
+  assert.equal(valid.value.ref_code, "GT-ABCD2345");
+
+  const invalidRef = parseQuickApplyBody(
+    { applicant_name: "Trần Bình", applicant_phone: "0912345678", ref_code: "not-a-valid-code!" },
+    "idem_ref_invalid_001",
+  );
+  assert.equal(invalidRef.ok, true);
+  assert.equal(invalidRef.value.ref_code, null);
+
+  let submittedRefCode;
+  const res = await handlePublicJobApply(
+    new Request("https://hrpartner.vn/api/public/jobs/job-ref/apply", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.21",
+        "idempotency-key": "idem_apply_ref_00001",
+      },
+      body: JSON.stringify({
+        applicant_name: "Nguyễn Văn An",
+        applicant_phone: "0912345678",
+        ref_code: "gt-abcd2345",
+      }),
+    }),
+    "job-ref",
+    {
+      submit: async (input) => {
+        submittedRefCode = input.ref_code;
+        return {
+          ok: true,
+          data: {
+            status: "ACCEPTED",
+            application_id: "11111111-1111-4111-8111-111111111111",
+            submitted_at: "2026-12-16T05:00:00.000Z",
+            idempotent_replay: false,
+          },
+        };
+      },
+      rateLimiter: createQuickApplyRateLimiter({ ipLimit: 10, ipSlugLimit: 10, slugPhoneLimit: 10 }),
+    },
+  );
+  assert.equal(res.status, 201);
+  assert.equal(submittedRefCode, "GT-ABCD2345");
+  const json = await res.json();
+  assert.equal(json.schema_version, 1);
+  assert.deepEqual(Object.keys(json.data).sort(), [
+    "application_id",
+    "idempotent_replay",
+    "status",
+    "submitted_at",
+  ]);
 });

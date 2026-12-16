@@ -98,6 +98,8 @@ import {
   WORKDAY_PAYROLL_PHASE3_RPC_SIGNATURES,
   APPROVAL_WORKDAY_PHASE4A_RPC_SIGNATURES,
   APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES,
+  WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES,
+  WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1818,6 +1820,12 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.approvalWorkdayPhase5Applied
         ? APPROVAL_WORKDAY_PHASE5_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.workerComplaintsAndReferralsApplied
+        ? WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.workerComplaintsGovernanceV2Applied
+        ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
