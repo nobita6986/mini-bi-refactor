@@ -65,6 +65,7 @@ export type NavActorProjection = {
   hasCrmBodAnalyticsAccess?: boolean;
   hasApprovalConfigAdminAccess?: boolean;
   hasWorkdayPayrollAccess?: boolean;
+  hasTelesaleKpiAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -704,6 +705,10 @@ export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasWorkdayPayrollAccess === true);
 
+export const telesaleKpiNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasTelesaleKpiAccess === true);
+
 /** Partner Portal predicates: isolated strictly to partner accounts (never worker accounts). */
 export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
   !actor.worker_account &&
@@ -764,6 +769,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   leave_admin: leaveAdminNavPredicate,
   salary_advances: salaryAdvanceNavPredicate,
   workday_payroll: workdayPayrollNavPredicate,
+  kpi_telesale: telesaleKpiNavPredicate,
   hrp: directEntryNavPredicate,
   entry_own: directEntryNavPredicate,
   entry_team: directEntryNavPredicate,

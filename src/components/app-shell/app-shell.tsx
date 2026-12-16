@@ -170,6 +170,7 @@ export async function AppShell({
     return (
       (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
       (!CRM_NAV_ENTRY_IDS.has(entry.id) || directEntryApiEnabled) &&
+      (entry.id !== "kpi-telesale" || directEntryApiEnabled) &&
       ((entry.id !== "finance" && entry.id !== "finance-reports") ||
         vendorFinanceEnabled) &&
       ((entry.id !== "leave" &&

@@ -45,6 +45,7 @@ import {
   toZaloHref,
 } from "./crm-quick-log-popover";
 import { CrmTagBadge } from "./crm-tag-badge";
+import { TelesaleCrmOpsWidgets } from "@/components/kpi/telesale-crm-ops-widgets";
 import styles from "./crm-shared.module.css";
 
 const APPT_KIND_LABELS: Readonly<Record<string, string>> = {
@@ -280,6 +281,9 @@ export function CrmTodayWorkspace({
                 </Link>
               ) : null}
             </section>
+
+            {/* Daily Telesale Post-Hire Care & 21:00 Interview Confirmation */}
+            <TelesaleCrmOpsWidgets />
 
             {/* 2-Column Workspace */}
             <div className={styles.todayColumns}>

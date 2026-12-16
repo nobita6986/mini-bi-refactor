@@ -28,6 +28,12 @@ import type {
   TelesaleKpiRepoResult,
   TelesaleKpiRepository,
 } from "./telesale-kpi-repository.ts";
+import { buildTelesaleKpiExcelResponse } from "./telesale-kpi-export.ts";
+import {
+  parseYearAndQuarterFromMonth,
+  type TelesaleKpiMonthlyDashboardPayload,
+  type TelesaleKpiQuarterlyAnnualPayload,
+} from "./telesale-kpi-types.ts";
 
 export const MAX_KPI_JSON_BYTES = 65_536;
 export const MAX_KPI_CRON_BODY_BYTES = 4_096;
@@ -405,6 +411,51 @@ export async function handleGetTelesaleKpiQuarterlyAnnual(
   return respondRepoResult(
     await dependencies.repository.getQuarterlyAndAnnual(guard.actor, parsed.data),
   );
+}
+
+export async function handleExportTelesaleKpiExcel(
+  request: Request,
+  directEntryEnabled: string | undefined,
+  dependencies: TelesaleKpiApiDependencies,
+): Promise<Response> {
+  const guard = await guardGetRequest(request, directEntryEnabled, dependencies);
+  if (!guard.ok) return guard.response;
+  const parsed = parseListMonthlyQuery(guard.url.searchParams);
+  if (!parsed.ok) return kpiError(parsed.code);
+
+  const dashboardRes = await dependencies.repository.getMonthlyDashboard(guard.actor, parsed.data);
+  if (!dashboardRes.ok) {
+    return kpiError(dashboardRes.code);
+  }
+  const dashboard = dashboardRes.data as unknown as TelesaleKpiMonthlyDashboardPayload;
+  const { year, quarter } = parseYearAndQuarterFromMonth(dashboard.period_month);
+
+  const qaRes = await dependencies.repository
+    .getQuarterlyAndAnnual(guard.actor, {
+      year,
+      quarter,
+      target_app_user_id: parsed.data.target_app_user_id,
+    })
+    .catch(() => null);
+
+  const quarterlyAnnual = qaRes?.ok
+    ? (qaRes.data as unknown as TelesaleKpiQuarterlyAnnualPayload)
+    : null;
+
+  const targetEmployeeCode =
+    parsed.data.target_app_user_id && dashboard.monthly_snapshots?.length === 1
+      ? dashboard.monthly_snapshots[0]?.employee_code ?? null
+      : null;
+
+  try {
+    return await buildTelesaleKpiExcelResponse({
+      dashboard,
+      quarterlyAnnual,
+      targetEmployeeCode,
+    });
+  } catch {
+    return kpiError("KPI_UNAVAILABLE");
+  }
 }
 
 export async function handleGetCrmPostHireTasks(

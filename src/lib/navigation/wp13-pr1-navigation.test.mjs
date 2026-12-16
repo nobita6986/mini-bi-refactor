@@ -205,6 +205,7 @@ function simulateAppShellMenu({
       directEntryApiEnabled) &&
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
     (entry.id !== "workday-payroll" || directEntryApiEnabled) &&
+    (entry.id !== "kpi-telesale" || directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
     (entry.id !== "bulletins" || directEntryApiEnabled) &&
     (!entry.id.startsWith("crm-") || directEntryApiEnabled);
@@ -1449,16 +1450,16 @@ test("CRM Pillar 1.3: removes standalone crm-re-engagement nav, renames Quản l
     );
     assert.equal(findActiveNavEntry("/crm/re-engagement", agentItems), undefined);
 
-    for (const [roleLabel, actor] of [
-      ["CRM_MANAGER / CRM_ADMIN", crmManager],
-      ["Full Admin", fullAdmin],
+    for (const [roleLabel, actor, expectedCrmIds] of [
+      ["CRM_MANAGER / CRM_ADMIN", crmManager, ["crm-leads", "crm-inbox", "crm-management"]],
+      ["Full Admin", fullAdmin, ["crm-leads", "crm-inbox", "crm-management", "kpi-telesale"]],
     ]) {
       const items = simulateAppShellMenu({ actor, viewport });
       const crmItems = items.filter((item) => item.group === "crm");
       assert.deepEqual(
         crmItems.map((item) => item.id),
-        ["crm-leads", "crm-inbox", "crm-management"],
-        `${viewport}: ${roleLabel} sees exact 3 CRM nav items`,
+        expectedCrmIds,
+        `${viewport}: ${roleLabel} sees expected CRM nav items`,
       );
       assert.equal(
         crmItems.find((item) => item.id === "crm-management")?.label,

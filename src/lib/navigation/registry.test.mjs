@@ -47,6 +47,7 @@ const EXPECTED_CURRENT_IDS = [
   "direct-entry",
   "finance",
   "finance-reports",
+  "kpi-telesale",
   "leave",
   "leave-admin",
   "leave-approvals",
@@ -122,7 +123,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       {
         id: "crm",
         label: "CRM",
-        children: ["crm-leads", "crm-inbox", "crm-management"],
+        children: ["crm-leads", "crm-inbox", "crm-management", "kpi-telesale"],
       },
       {
         id: "attendance-leave",
@@ -450,6 +451,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "leave_admin",
     "salary_advances",
     "workday_payroll",
+    "kpi_telesale",
     "partner_vendor",
     "partner_collaborator",
     "partner_portal",
@@ -605,6 +607,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/crm/management")?.id, "crm-management");
   assert.equal(findEntryByPath("/crm/management")?.label, "Quản lý CRM");
   assert.equal(findEntryByPath("/crm/management", "tab=analytics")?.id, "crm-management");
+  assert.equal(findEntryByPath("/kpi/telesale")?.id, "kpi-telesale");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");
   assert.equal(findEntryByPath("/approvals")?.id, "approvals");
   assert.equal(findEntryByPath("/approvals?tab=MY_SUBMITTED")?.id, "approvals");
