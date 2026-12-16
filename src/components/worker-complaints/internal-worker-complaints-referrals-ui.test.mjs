@@ -281,6 +281,8 @@ describe("Internal BI Worker Complaints Workspace SSR & RBAC visibility", () => 
     assert.match(hrHtml, /Toàn công ty \(gồm Bảo mật HR\/BoD\)/);
     assert.match(hrHtml, /bi-complaints-routing-filter/);
     assert.match(hrHtml, /value="HR_BOD_ONLY"/);
+    assert.doesNotMatch(hrHtml, /<option[^>]*value="OTHER"/);
+    assert.match(hrHtml, /Thiếu 1 ngày công tăng ca/);
     assert.match(hrHtml, /bi-complaint-escalate-btn/);
     assert.match(hrHtml, /Chuyển cấp bảo mật HR\/BoD/);
     assert.match(hrHtml, /\/api\/worker-complaints\/20000000-0000-4000-8000-000000000010\/photos\/40000000-0000-4000-8000-000000000011/);

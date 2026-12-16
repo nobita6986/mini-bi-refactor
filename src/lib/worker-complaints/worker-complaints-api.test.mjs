@@ -257,10 +257,10 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     assert.equal(isValidWorkerComplaintPhotoKey("../escape/photo.png"), false);
   });
 
-  it("forces is_confidential_to_pm=true for PROJECT_MANAGER category and validates PATCH resolution_summary presence", () => {
+  it("enforces 4 active categories (rejects OTHER), deterministic confidentiality, optional title, and PATCH summary presence", () => {
     const pmFields = parseWorkerComplaintCreateFields({
       category: "PROJECT_MANAGER",
-      title: "Phan anh QLDA",
+      title: undefined,
       description: "Mo ta chi tiet van de quan ly du an tai xuong.",
       entry_id: null,
       is_confidential_to_pm: "false",
@@ -269,6 +269,33 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     });
     assert.equal(pmFields.ok, true);
     assert.equal(pmFields.value.is_confidential_to_pm, true);
+    assert.equal(pmFields.value.title, null);
+
+    // Non-PM category ALWAYS overrides is_confidential_to_pm=true -> false and ignores client title
+    const attFields = parseWorkerComplaintCreateFields({
+      category: "ATTENDANCE",
+      title: "Tieu de gui tu client cu",
+      description: "Mo ta thieu cong ngay 12/12 ca dem tai nha may.",
+      entry_id: null,
+      is_confidential_to_pm: "true",
+      idempotency_key: "cmp-att-override-01",
+      headerIdempotencyKey: null,
+    });
+    assert.equal(attFields.ok, true);
+    assert.equal(attFields.value.is_confidential_to_pm, false);
+    assert.equal(attFields.value.title, null);
+
+    // Category OTHER is rejected on creation with 400 WORKER_COMPLAINT_INVALID_INPUT
+    const otherFields = parseWorkerComplaintCreateFields({
+      category: "OTHER",
+      description: "Thu gui loai khieu nai OTHER phai bi chan.",
+      entry_id: null,
+      is_confidential_to_pm: "false",
+      idempotency_key: "cmp-other-reject-01",
+      headerIdempotencyKey: null,
+    });
+    assert.equal(otherFields.ok, false);
+    assert.equal(otherFields.code, "WORKER_COMPLAINT_INVALID_INPUT");
 
     const omitSummary = parseBiUpdateComplaintBody(
       { expected_version: 1, status: "IN_PROGRESS" },
@@ -287,7 +314,7 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     assert.equal(clearSummary.value.resolution_summary, null);
   });
 
-  it("handles POST /api/worker/complaints with 2 photos, enforces max 3, and cleans up orphans on DB error & replay", async () => {
+  it("handles POST /api/worker/complaints without title, up to 10 photos, rejects 11, and cleans up orphans on DB error & replay", async () => {
     const pngBytes = await makeTinyPngBuffer();
     const storage = createMemoryStorage();
     let capturedInput = null;
@@ -303,7 +330,6 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     const makeMultipartReq = (photoCount, idemKey, headers = {}) => {
       const form = new FormData();
       form.append("category", "ATTENDANCE");
-      form.append("title", "Thieu 1 ngay cong thang 12");
       form.append("description", "Em di lam du ngay 10/12 nhung he thong chua ghi nhan.");
       for (let i = 0; i < photoCount; i += 1) {
         form.append("photos", new File([pngBytes], `ev-${i + 1}.png`, { type: "image/png" }));
@@ -320,28 +346,30 @@ describe("Worker Complaints API & Photo Storage Security", () => {
       });
     };
 
-    // 1. Happy path 2 photos -> 201 + exact keys
+    // 1. Happy path 10 photos (omitted title & is_confidential_to_pm) -> 201 + exact keys
     const res201 = await handleWorkerCreateComplaint(
-      makeMultipartReq(2, "cmp-upload-happy-001"),
+      makeMultipartReq(10, "cmp-upload-happy-001"),
       "true",
       { resolveSession: workerSession(), repository, storage },
     );
     assert.equal(res201.status, 201);
     const body201 = await res201.json();
     assert.deepEqual(Object.keys(body201).sort(), ["complaint", "idempotent_replay"]);
-    assert.equal(capturedInput.photos.length, 2);
+    assert.equal(capturedInput.title, null);
+    assert.equal(capturedInput.is_confidential_to_pm, false);
+    assert.equal(capturedInput.photos.length, 10);
     assert.equal(isValidWorkerComplaintPhotoKey(capturedInput.photos[0].storage_key), true);
-    assert.equal(storage.objects.size, 2);
+    assert.equal(storage.objects.size, 10);
 
-    // 2. >3 photos -> 400 WORKER_COMPLAINT_TOO_MANY_PHOTOS (0 storage uploads)
+    // 2. >10 photos (11) -> 400 WORKER_COMPLAINT_TOO_MANY_PHOTOS (0 extra storage uploads)
     const resTooMany = await handleWorkerCreateComplaint(
-      makeMultipartReq(4, "cmp-upload-4photos-1"),
+      makeMultipartReq(11, "cmp-upload-11photos1"),
       "true",
       { resolveSession: workerSession(), repository, storage },
     );
     assert.equal(resTooMany.status, 400);
     assert.equal((await resTooMany.json()).code, "WORKER_COMPLAINT_TOO_MANY_PHOTOS");
-    assert.equal(storage.objects.size, 2);
+    assert.equal(storage.objects.size, 10);
 
     // 3. DB error after upload -> deletes orphan uploaded objects immediately
     nextOutcome = { ok: false, code: "WORKER_COMPLAINT_ENTRY_INVALID" };
@@ -353,7 +381,7 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     assert.equal(resDbFail.status, 422);
     assert.equal((await resDbFail.json()).code, "WORKER_COMPLAINT_ENTRY_INVALID");
     assert.equal(storage.deleted.length, 2, "Orphan photos must be cleaned up on DB failure");
-    assert.equal(storage.objects.size, 2);
+    assert.equal(storage.objects.size, 10);
 
     // 4. Idempotent replay -> 200 and cleans up newly uploaded duplicate objects
     nextOutcome = { ok: true, data: { idempotent_replay: true, complaint: sampleComplaintDetail() } };

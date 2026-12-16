@@ -758,8 +758,8 @@ export function InternalWorkerComplaintsWorkspace({
                         <td className="px-3.5 py-2.5 text-xs text-foreground">
                           {item.project_name ?? item.project_id ?? "—"}
                         </td>
-                        <td className="max-w-[260px] px-3.5 py-2.5">
-                          <div className="truncate font-medium text-foreground" title={item.title}>
+                        <td className="max-w-[300px] px-3.5 py-2.5">
+                          <div className="truncate font-semibold text-foreground" title={item.title}>
                             {item.title}
                           </div>
                         </td>

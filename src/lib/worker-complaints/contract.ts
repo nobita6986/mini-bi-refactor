@@ -1,10 +1,16 @@
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 
-export const WORKER_COMPLAINT_CATEGORIES = [
+export const WORKER_COMPLAINT_CREATE_CATEGORIES = [
   "ATTENDANCE",
   "PAYROLL_ADVANCE",
   "PROJECT_MANAGER",
   "WORKPLACE_ENVIRONMENT",
+] as const;
+export type WorkerComplaintCreateCategory =
+  (typeof WORKER_COMPLAINT_CREATE_CATEGORIES)[number];
+
+export const WORKER_COMPLAINT_CATEGORIES = [
+  ...WORKER_COMPLAINT_CREATE_CATEGORIES,
   "OTHER",
 ] as const;
 export type WorkerComplaintCategory = (typeof WORKER_COMPLAINT_CATEGORIES)[number];
@@ -35,7 +41,7 @@ export type WorkerComplaintMessageVisibility =
   (typeof WORKER_COMPLAINT_MESSAGE_VISIBILITIES)[number];
 
 export const WORKER_COMPLAINT_MULTIPART_MAX_BYTES = 32 * 1024 * 1024;
-export const WORKER_COMPLAINT_MAX_PHOTOS = 3;
+export const WORKER_COMPLAINT_MAX_PHOTOS = 10;
 export const WORKER_COMPLAINT_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 export const WORKER_COMPLAINT_JSON_MAX_BYTES = 32 * 1024;
 export const WORKER_COMPLAINT_IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
@@ -265,7 +271,7 @@ export function workerComplaintErrorMessage(code: WorkerComplaintErrorCode): str
     case "WORKER_COMPLAINT_ENTRY_INVALID":
       return "Đợt làm việc đã chọn không hợp lệ hoặc chưa được xác minh.";
     case "WORKER_COMPLAINT_TOO_MANY_PHOTOS":
-      return "Chỉ được đính kèm tối đa 3 ảnh bằng chứng.";
+      return "Chỉ được đính kèm tối đa 10 ảnh bằng chứng.";
     case "WORKER_COMPLAINT_PHOTO_INVALID":
       return "Ảnh đính kèm không hợp lệ (chỉ hỗ trợ JPG, PNG, WebP tối đa 10 MB).";
     case "WORKER_COMPLAINT_IDEMPOTENCY_INVALID":
@@ -289,6 +295,15 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+export function isWorkerComplaintCreateCategory(
+  value: unknown,
+): value is WorkerComplaintCreateCategory {
+  return (
+    typeof value === "string" &&
+    (WORKER_COMPLAINT_CREATE_CATEGORIES as readonly string[]).includes(value)
+  );
 }
 
 export function isWorkerComplaintCategory(value: unknown): value is WorkerComplaintCategory {
@@ -385,15 +400,15 @@ export function parseWorkerComplaintsListQuery(url: URL): ParseResult<{
 
 export function parseWorkerComplaintCreateFields(input: {
   category: unknown;
-  title: unknown;
+  title?: unknown;
   description: unknown;
   entry_id: unknown;
-  is_confidential_to_pm: unknown;
+  is_confidential_to_pm?: unknown;
   idempotency_key: unknown;
   headerIdempotencyKey: string | null;
 }): ParseResult<{
-  category: WorkerComplaintCategory;
-  title: string;
+  category: WorkerComplaintCreateCategory;
+  title: string | null;
   description: string;
   entry_id: string | null;
   is_confidential_to_pm: boolean;
@@ -406,15 +421,12 @@ export function parseWorkerComplaintCreateFields(input: {
 
   const rawCategory =
     typeof input.category === "string" ? input.category.trim().toUpperCase() : "";
-  if (!isWorkerComplaintCategory(rawCategory)) {
+  if (!isWorkerComplaintCreateCategory(rawCategory)) {
     return { ok: false, code: "WORKER_COMPLAINT_INVALID_INPUT" };
   }
 
-  if (typeof input.title !== "string" || CONTROL_CHARS_SINGLE_LINE_RE.test(input.title)) {
-    return { ok: false, code: "WORKER_COMPLAINT_INVALID_INPUT" };
-  }
-  const title = input.title.trim();
-  if (title.length < 3 || title.length > 200) {
+  // `title` is optional for backward compatibility; server always auto-generates canonical title.
+  if (input.title !== undefined && input.title !== null && typeof input.title !== "string") {
     return { ok: false, code: "WORKER_COMPLAINT_INVALID_INPUT" };
   }
 
@@ -444,32 +456,28 @@ export function parseWorkerComplaintCreateFields(input: {
     }
   }
 
-  let confidential = false;
+  // Accept optional legacy `is_confidential_to_pm`, but ALWAYS override deterministically by category.
   if (
     input.is_confidential_to_pm !== undefined &&
     input.is_confidential_to_pm !== null &&
     input.is_confidential_to_pm !== ""
   ) {
-    if (typeof input.is_confidential_to_pm === "boolean") {
-      confidential = input.is_confidential_to_pm;
-    } else if (typeof input.is_confidential_to_pm === "string") {
+    if (typeof input.is_confidential_to_pm === "string") {
       const lowered = input.is_confidential_to_pm.trim().toLowerCase();
-      if (lowered === "true") confidential = true;
-      else if (lowered === "false") confidential = false;
-      else return { ok: false, code: "WORKER_COMPLAINT_INVALID_INPUT" };
-    } else {
+      if (lowered !== "true" && lowered !== "false") {
+        return { ok: false, code: "WORKER_COMPLAINT_INVALID_INPUT" };
+      }
+    } else if (typeof input.is_confidential_to_pm !== "boolean") {
       return { ok: false, code: "WORKER_COMPLAINT_INVALID_INPUT" };
     }
   }
-  if (rawCategory === "PROJECT_MANAGER") {
-    confidential = true;
-  }
+  const confidential = rawCategory === "PROJECT_MANAGER";
 
   return {
     ok: true,
     value: {
       category: rawCategory,
-      title,
+      title: null,
       description,
       entry_id: entryId,
       is_confidential_to_pm: confidential,
@@ -767,7 +775,7 @@ export function projectWorkerComplaintPhoto(raw: unknown): WorkerComplaintPhoto 
     typeof raw.sort_order !== "number" ||
     !Number.isSafeInteger(raw.sort_order) ||
     raw.sort_order < 1 ||
-    raw.sort_order > 3 ||
+    raw.sort_order > WORKER_COMPLAINT_MAX_PHOTOS ||
     (raw.mime_type !== "image/jpeg" &&
       raw.mime_type !== "image/png" &&
       raw.mime_type !== "image/webp") ||

@@ -29,7 +29,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
   WORKER_COMPLAINT_MAX_PHOTOS,
-  type WorkerComplaintCategory,
+  type WorkerComplaintCreateCategory,
   type WorkerComplaintDetail,
   type WorkerComplaintListItem,
   type WorkerComplaintStatus,
@@ -37,6 +37,7 @@ import {
 } from "@/lib/worker-complaints/contract";
 import {
   WORKER_COMPLAINT_CATEGORY_OPTIONS,
+  compressComplaintPhotoForUpload,
   computeComplaintFormFingerprint,
   createClientIdempotencyKey,
   formatPhotoSizeMb,
@@ -44,8 +45,6 @@ import {
   getComplaintRoutingTierMeta,
   getComplaintStatusMeta,
   isComplaintClosedStatus,
-  isConfidentialLockedByCategory,
-  resolveEffectiveConfidentiality,
   validateComplaintPhotoCandidate,
   validateWorkerComplaintDraft,
 } from "@/lib/worker-complaints/ui-model";
@@ -95,7 +94,7 @@ export function WorkerComplaintsWorkspace({
   initialState?: WorkerComplaintsLoadState;
   initialDetail?: WorkerComplaintDetail | null;
   initialCreateOpen?: boolean;
-  initialCategory?: WorkerComplaintCategory;
+  initialCategory?: WorkerComplaintCreateCategory;
 } = {}) {
   const [state, setState] = useState<WorkerComplaintsLoadState>(
     initialState ?? { kind: "loading" },
@@ -107,10 +106,8 @@ export function WorkerComplaintsWorkspace({
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(initialCreateOpen);
-  const [category, setCategory] = useState<WorkerComplaintCategory>(initialCategory);
+  const [category, setCategory] = useState<WorkerComplaintCreateCategory>(initialCategory);
   const [entryId, setEntryId] = useState("");
-  const [confidentialRequested, setConfidentialRequested] = useState(false);
-  const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [photos, setPhotos] = useState<LocalComplaintPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -136,8 +133,6 @@ export function WorkerComplaintsWorkspace({
 
   const categoryFieldId = useId();
   const episodeFieldId = useId();
-  const confidentialFieldId = useId();
-  const titleFieldId = useId();
   const descFieldId = useId();
   const photoFieldId = useId();
   const replyFieldId = useId();
@@ -161,8 +156,7 @@ export function WorkerComplaintsWorkspace({
     };
   }, []);
 
-  const effectiveConfidential = resolveEffectiveConfidentiality(category, confidentialRequested);
-  const confidentialLocked = isConfidentialLockedByCategory(category);
+  const isPmComplaint = category === "PROJECT_MANAGER";
 
   const fetchComplaintsPage = useCallback(
     async (
@@ -310,8 +304,6 @@ export function WorkerComplaintsWorkspace({
     }
     setCategory("ATTENDANCE");
     setEntryId("");
-    setConfidentialRequested(false);
-    setTitle("");
     setDescription("");
     setPhotos([]);
     setPhotoError(null);
@@ -358,7 +350,6 @@ export function WorkerComplaintsWorkspace({
     if (createBusy) return;
 
     const draftErr = validateWorkerComplaintDraft({
-      title,
       description,
       photoCount: photos.length,
     });
@@ -370,8 +361,6 @@ export function WorkerComplaintsWorkspace({
     const fingerprint = computeComplaintFormFingerprint({
       category,
       entryId,
-      confidential: effectiveConfidential,
-      title,
       description,
       photoSignatures: photos.map((p) => p.signature),
     });
@@ -388,14 +377,13 @@ export function WorkerComplaintsWorkspace({
     try {
       const formData = new FormData();
       formData.append("category", category);
-      formData.append("title", title.trim());
       formData.append("description", description.trim());
       if (entryId.trim() !== "") {
         formData.append("entry_id", entryId.trim());
       }
-      formData.append("is_confidential_to_pm", effectiveConfidential ? "true" : "false");
       for (const item of photos) {
-        formData.append("photos", item.file);
+        const compressed = await compressComplaintPhotoForUpload(item.file);
+        formData.append("photos", compressed);
       }
 
       const res = await fetch("/api/worker/complaints", {
@@ -549,7 +537,7 @@ export function WorkerComplaintsWorkspace({
       <Card>
         <CardHeader
           title="Khiếu nại & Phản ánh của tôi"
-          description="Mọi phản ánh đều được tiếp nhận và theo dõi minh bạch. Khiếu nại liên quan Quản lý dự án luôn được chuyển thẳng HR / Ban Giám đốc và ẩn tuyệt đối với QLDA."
+          description="Mọi phản ánh đều được tiếp nhận và theo dõi minh bạch. Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR & Ban Điều hành."
           action={
             <Button
               variant="primary"
@@ -741,7 +729,7 @@ export function WorkerComplaintsWorkspace({
           }
         }}
         title="Gửi khiếu nại / phản ánh"
-        description="Mô tả rõ sự việc và đính kèm tối đa 3 ảnh bằng chứng (nếu có) để HR / QLDA xác minh nhanh."
+        description={`Mô tả rõ sự việc và đính kèm tối đa ${WORKER_COMPLAINT_MAX_PHOTOS} ảnh bằng chứng (nếu có) để bộ phận tiếp nhận xác minh nhanh.`}
         closeDisabled={createBusy}
         contentClassName="sm:w-[min(42rem,calc(100vw-2rem))]"
         dataTestId="worker-complaint-create-dialog"
@@ -756,7 +744,7 @@ export function WorkerComplaintsWorkspace({
               name="category"
               value={category}
               disabled={createBusy}
-              onChange={(e) => setCategory(e.target.value as WorkerComplaintCategory)}
+              onChange={(e) => setCategory(e.target.value as WorkerComplaintCreateCategory)}
               className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
             >
               {WORKER_COMPLAINT_CATEGORY_OPTIONS.map((opt) => (
@@ -793,69 +781,22 @@ export function WorkerComplaintsWorkspace({
             </div>
           ) : null}
 
-          <div
-            data-testid="worker-complaint-confidential-box"
-            className={
-              effectiveConfidential
-                ? "rounded-xl border border-primary/35 bg-[var(--selected-bg)] p-3.5"
-                : "rounded-xl border border-border bg-surface-muted/50 p-3.5"
-            }
-          >
-            <label
-              htmlFor={confidentialFieldId}
-              className="flex cursor-pointer items-start gap-3 text-sm font-medium text-foreground"
+          {isPmComplaint ? (
+            <div
+              data-testid="worker-complaint-pm-confidential-note"
+              className="flex items-start gap-2.5 rounded-xl border border-primary/35 bg-[var(--selected-bg)] p-3 text-xs text-foreground"
             >
-              <input
-                id={confidentialFieldId}
-                type="checkbox"
-                name="is_confidential_to_pm"
-                checked={effectiveConfidential}
-                disabled={createBusy || confidentialLocked}
-                onChange={(e) => setConfidentialRequested(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
-              />
-              <span className="flex flex-col gap-1">
-                <span className="inline-flex items-center gap-1.5">
-                  <ShieldAlert className="h-4 w-4 text-primary shrink-0" aria-hidden />
-                  <span>Gửi bảo mật trực tiếp HR / Ban Giám đốc (ẩn với QLDA)</span>
-                </span>
-                <span className="text-xs font-normal text-muted">
-                  {confidentialLocked
-                    ? "Bắt buộc bật & khóa bảo mật: Khiếu nại liên quan Quản lý dự án được chuyển thẳng tới HR / Ban Giám đốc và QLDA dự án sẽ không bao giờ nhìn thấy."
-                    : "Khi bật, khiếu nại sẽ chuyển thẳng HR / Ban Giám đốc và QLDA dự án không có quyền xem."}
-                </span>
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <span>
+                Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR &amp; Ban Điều hành.
               </span>
-            </label>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor={titleFieldId} className="text-sm font-medium text-foreground">
-                Tiêu đề <span className="text-rose-600">*</span>
-              </label>
-              <span className="font-mono text-[11px] text-muted">{title.trim().length}/200</span>
             </div>
-            <input
-              id={titleFieldId}
-              name="title"
-              type="text"
-              maxLength={200}
-              required
-              disabled={createBusy}
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (createError) setCreateError(null);
-              }}
-              placeholder="Ví dụ: Thiếu 2 ngày công ca đêm tuần vừa rồi"
-              className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
-            />
-          </div>
+          ) : null}
 
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={descFieldId} className="text-sm font-medium text-foreground">
-                Nội dung chi tiết <span className="text-rose-600">*</span>
+                Nội dung khiếu nại <span className="text-rose-600">*</span>
               </label>
               <span className="font-mono text-[11px] text-muted">
                 {description.trim().length}/4000
@@ -881,7 +822,7 @@ export function WorkerComplaintsWorkspace({
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor={photoFieldId} className="text-sm font-medium text-foreground">
-                Ảnh bằng chứng (tối đa {WORKER_COMPLAINT_MAX_PHOTOS} ảnh, mỗi ảnh ≤ 10 MB)
+                Ảnh bằng chứng (Tối đa {WORKER_COMPLAINT_MAX_PHOTOS} ảnh, mỗi ảnh ≤ 10 MB)
               </label>
               <span className="font-mono text-xs text-muted">
                 {photos.length}/{WORKER_COMPLAINT_MAX_PHOTOS} ảnh
@@ -917,7 +858,7 @@ export function WorkerComplaintsWorkspace({
             ) : null}
 
             {photos.length > 0 ? (
-              <ul className="grid grid-cols-3 gap-2.5" data-testid="worker-complaint-photo-previews">
+              <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-5" data-testid="worker-complaint-photo-previews">
                 {photos.map((photo, idx) => (
                   <li
                     key={photo.id}

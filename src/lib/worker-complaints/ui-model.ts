@@ -4,12 +4,13 @@ import {
   WORKER_COMPLAINT_PHOTO_MAX_BYTES,
   normalizeMultilineText,
   type WorkerComplaintCategory,
+  type WorkerComplaintCreateCategory,
   type WorkerComplaintRoutingTier,
   type WorkerComplaintStatus,
 } from "./contract.ts";
 
 export type WorkerComplaintCategoryOption = {
-  readonly value: WorkerComplaintCategory;
+  readonly value: WorkerComplaintCreateCategory;
   readonly label: string;
   readonly hint: string;
 };
@@ -28,17 +29,12 @@ export const WORKER_COMPLAINT_CATEGORY_OPTIONS: readonly WorkerComplaintCategory
   {
     value: "PROJECT_MANAGER",
     label: "Quản lý dự án",
-    hint: "Phản ánh về Quản lý dự án — tự động bảo mật và chuyển thẳng HR / Ban Giám đốc.",
+    hint: "Phản ánh về Quản lý dự án — tự động gửi bảo mật trực tiếp tới HR & Ban Điều hành.",
   },
   {
     value: "WORKPLACE_ENVIRONMENT",
     label: "Môi trường làm việc",
     hint: "Điều kiện nhà xưởng, an toàn lao động, bảo hộ, ăn ca hoặc ký túc xá.",
-  },
-  {
-    value: "OTHER",
-    label: "Khác",
-    hint: "Các phản ánh, góp ý hoặc vấn đề phát sinh khác cần hỗ trợ.",
   },
 ];
 
@@ -113,9 +109,10 @@ export function isConfidentialLockedByCategory(category: WorkerComplaintCategory
 
 export function resolveEffectiveConfidentiality(
   category: WorkerComplaintCategory,
-  requestedConfidential: boolean,
+  _requestedConfidential?: boolean,
 ): boolean {
-  return category === "PROJECT_MANAGER" ? true : requestedConfidential;
+  void _requestedConfidential;
+  return category === "PROJECT_MANAGER";
 }
 
 export function validateComplaintPhotoCandidate(
@@ -139,17 +136,12 @@ export function validateComplaintPhotoCandidate(
 }
 
 export function validateWorkerComplaintDraft(input: {
-  readonly title: string;
   readonly description: string;
   readonly photoCount: number;
 }): string | null {
-  const title = input.title.trim();
-  if (title.length < 3 || title.length > 200) {
-    return "Tiêu đề cần từ 3 đến 200 ký tự.";
-  }
   const description = normalizeMultilineText(input.description);
   if (description.length < 10 || description.length > 4000) {
-    return "Nội dung mô tả cần từ 10 đến 4.000 ký tự.";
+    return "Nội dung khiếu nại cần từ 10 đến 4.000 ký tự.";
   }
   if (input.photoCount > WORKER_COMPLAINT_MAX_PHOTOS) {
     return `Chỉ được đính kèm tối đa ${WORKER_COMPLAINT_MAX_PHOTOS} ảnh bằng chứng.`;
@@ -160,19 +152,77 @@ export function validateWorkerComplaintDraft(input: {
 export function computeComplaintFormFingerprint(input: {
   readonly category: WorkerComplaintCategory;
   readonly entryId: string;
-  readonly confidential: boolean;
-  readonly title: string;
   readonly description: string;
   readonly photoSignatures: readonly string[];
 }): string {
   return JSON.stringify([
     input.category,
     input.entryId.trim(),
-    resolveEffectiveConfidentiality(input.category, input.confidential),
-    input.title.trim(),
+    input.category === "PROJECT_MANAGER",
     normalizeMultilineText(input.description),
     input.photoSignatures,
   ]);
+}
+
+export const COMPLAINT_PHOTO_COMPRESS_MAX_DIM = 1600;
+export const COMPLAINT_PHOTO_COMPRESS_QUALITY = 0.82;
+
+/**
+ * Lightweight browser Canvas downscale + JPEG compression (max 1600px, quality 0.82)
+ * so up to 10 mobile camera photos stay compact (~1.5-4 MB total, well under Caddy 25 MB).
+ * Safely falls back to the original file in SSR/non-browser environments or if compression fails.
+ */
+export async function compressComplaintPhotoForUpload(file: File): Promise<File> {
+  if (
+    typeof document === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
+    return file;
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("image_load_failed"));
+      el.src = objectUrl;
+    });
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) return file;
+
+    const scale = Math.min(1, COMPLAINT_PHOTO_COMPRESS_MAX_DIM / Math.max(width, height));
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((out) => resolve(out), "image/jpeg", COMPLAINT_PHOTO_COMPRESS_QUALITY);
+    });
+    if (!blob || blob.size < 1) return file;
+
+    // Keep original if already within dimensions and smaller than JPEG re-encode
+    if (scale === 1 && blob.size >= file.size) {
+      return file;
+    }
+
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "evidence";
+    return new File([blob], `${baseName}.jpg`, {
+      type: "image/jpeg",
+      lastModified: file.lastModified || Date.now(),
+    });
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function computeBiComplaintUpdateFingerprint(input: {

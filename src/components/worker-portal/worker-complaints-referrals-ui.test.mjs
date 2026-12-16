@@ -303,20 +303,27 @@ const SAMPLE_COMPLAINTS_PAYLOAD = {
 };
 
 describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
-  it("enforces PROJECT_MANAGER confidential auto-lock, max 3 photos, and draft validation", () => {
+  it("enforces 4 active categories, deterministic confidentiality, max 10 photos, single content box, and safe SSR photo compression fallback", async () => {
+    assert.deepEqual(
+      complaintModel.WORKER_COMPLAINT_CATEGORY_OPTIONS.map((o) => o.value),
+      ["ATTENDANCE", "PAYROLL_ADVANCE", "PROJECT_MANAGER", "WORKPLACE_ENVIRONMENT"],
+    );
+    // Legacy OTHER still decodes safely on read
+    assert.equal(complaintModel.getComplaintCategoryLabel("OTHER"), "Khác");
+
     assert.equal(complaintModel.isConfidentialLockedByCategory("PROJECT_MANAGER"), true);
     assert.equal(complaintModel.isConfidentialLockedByCategory("ATTENDANCE"), false);
     assert.equal(complaintModel.resolveEffectiveConfidentiality("PROJECT_MANAGER", false), true);
     assert.equal(complaintModel.resolveEffectiveConfidentiality("ATTENDANCE", false), false);
-    assert.equal(complaintModel.resolveEffectiveConfidentiality("ATTENDANCE", true), true);
+    assert.equal(complaintModel.resolveEffectiveConfidentiality("ATTENDANCE", true), false);
 
     assert.equal(
-      complaintModel.validateComplaintPhotoCandidate({ type: "image/jpeg", size: 512_000 }, 0),
+      complaintModel.validateComplaintPhotoCandidate({ type: "image/jpeg", size: 512_000 }, 9),
       null,
     );
     assert.match(
-      complaintModel.validateComplaintPhotoCandidate({ type: "image/jpeg", size: 512_000 }, 3) ?? "",
-      /tối đa 3 ảnh/i,
+      complaintModel.validateComplaintPhotoCandidate({ type: "image/jpeg", size: 512_000 }, 10) ?? "",
+      /tối đa 10 ảnh/i,
     );
     assert.match(
       complaintModel.validateComplaintPhotoCandidate({ type: "application/pdf", size: 1000 }, 0) ?? "",
@@ -327,6 +334,23 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
       /10 MB/i,
     );
 
+    assert.equal(
+      complaintModel.validateWorkerComplaintDraft({
+        description: "Nội dung khiếu nại đủ dài trên 10 ký tự.",
+        photoCount: 10,
+      }),
+      null,
+    );
+    assert.match(
+      complaintModel.validateWorkerComplaintDraft({ description: "Ngắn", photoCount: 0 }) ?? "",
+      /10 đến 4\.000 ký tự/i,
+    );
+
+    // Non-browser fallback returns original file safely
+    const mockFile = new File([new Uint8Array([1, 2, 3])], "camera.jpg", { type: "image/jpeg" });
+    const compressedFallback = await complaintModel.compressComplaintPhotoForUpload(mockFile);
+    assert.equal(compressedFallback, mockFile);
+
     assert.equal(complaintModel.isComplaintClosedStatus("OPEN"), false);
     assert.equal(complaintModel.isComplaintClosedStatus("IN_PROGRESS"), false);
     assert.equal(complaintModel.isComplaintClosedStatus("RESOLVED"), true);
@@ -335,24 +359,20 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
     const fp1 = complaintModel.computeComplaintFormFingerprint({
       category: "ATTENDANCE",
       entryId: "",
-      confidential: false,
-      title: "Thiếu công",
       description: "Thiếu 1 ngày công ca đêm ngày 10/12",
       photoSignatures: [],
     });
     const fp2 = complaintModel.computeComplaintFormFingerprint({
       category: "PROJECT_MANAGER",
       entryId: "",
-      confidential: false,
-      title: "Thiếu công",
       description: "Thiếu 1 ngày công ca đêm ngày 10/12",
       photoSignatures: [],
     });
     assert.notEqual(fp1, fp2);
   });
 
-  it("renders complaint list, status pills, confidential badge, and PROJECT_MANAGER locked checkbox in create modal", () => {
-    const html = renderToStaticMarkup(
+  it("renders complaint list, single content textarea (no title/confidential inputs), max 10 photos, and static PM note only for PROJECT_MANAGER", () => {
+    const pmHtml = renderToStaticMarkup(
       createElement(WorkerComplaintsWorkspace, {
         initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
         initialCreateOpen: true,
@@ -360,23 +380,37 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
       }),
     );
 
-    assert.match(html, /Tất cả/);
-    assert.match(html, /Mới tiếp nhận/);
-    assert.match(html, /Đang xử lý/);
-    assert.match(html, /Đã giải quyết/);
-    assert.match(html, /Từ chối/);
-    assert.match(html, /KN-202612-0001/);
-    assert.match(html, /KN-202612-0002/);
-    assert.match(html, /Bảo mật HR\/BoD/);
-    assert.match(html, /2 ảnh/);
-    assert.match(html, /1 phản hồi/);
-    assert.match(html, /Cty TNHH CH FLEX VINA \(HRP-001/);
-    // PROJECT_MANAGER forces checkbox checked + disabled with clear Vietnamese explanation
-    const confidentialInputMatch = html.match(/<input[^>]*name="is_confidential_to_pm"[^>]*>/);
-    assert.ok(confidentialInputMatch, "missing is_confidential_to_pm checkbox input");
-    assert.match(confidentialInputMatch[0], /\bchecked(?:="")?/);
-    assert.match(confidentialInputMatch[0], /\bdisabled(?:="")?/);
-    assert.match(html, /QLDA dự án sẽ không bao giờ nhìn thấy/);
+    assert.match(pmHtml, /Tất cả/);
+    assert.match(pmHtml, /Mới tiếp nhận/);
+    assert.match(pmHtml, /Đang xử lý/);
+    assert.match(pmHtml, /Đã giải quyết/);
+    assert.match(pmHtml, /Từ chối/);
+    assert.match(pmHtml, /KN-202612-0001/);
+    assert.match(pmHtml, /KN-202612-0002/);
+    assert.match(pmHtml, /Bảo mật HR\/BoD/);
+    assert.match(pmHtml, /2 ảnh/);
+    assert.match(pmHtml, /1 phản hồi/);
+    assert.match(pmHtml, /Cty TNHH CH FLEX VINA \(HRP-001/);
+    // No OTHER option, no title input, no confidential toggle checkbox
+    assert.doesNotMatch(pmHtml, /value="OTHER"/);
+    assert.doesNotMatch(pmHtml, /<input[^>]*name="title"/);
+    assert.doesNotMatch(pmHtml, /<input[^>]*name="is_confidential_to_pm"/);
+    // Single content box + 10 photo copy + static read-only PM note
+    assert.match(pmHtml, /Nội dung khiếu nại/);
+    assert.match(pmHtml, /Tối đa 10 ảnh/);
+    assert.match(pmHtml, /worker-complaint-pm-confidential-note/);
+    assert.match(pmHtml, /Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR &amp; Ban Điều hành\./);
+
+    // Non-PM category omits PM static note and still has no confidential toggle
+    const attHtml = renderToStaticMarkup(
+      createElement(WorkerComplaintsWorkspace, {
+        initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
+        initialCreateOpen: true,
+        initialCategory: "ATTENDANCE",
+      }),
+    );
+    assert.doesNotMatch(attHtml, /worker-complaint-pm-confidential-note/);
+    assert.doesNotMatch(attHtml, /name="is_confidential_to_pm"/);
   });
 
   it("renders detail gallery & PUBLIC messages, disables reply when RESOLVED, and enables reply when OPEN", () => {

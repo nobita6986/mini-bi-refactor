@@ -52,7 +52,7 @@ export type WorkerComplaintsRepository = {
     auth_subject: string;
     app_user_id: string;
     category: WorkerComplaintCategory;
-    title: string;
+    title?: string | null;
     description: string;
     entry_id: string | null;
     is_confidential_to_pm: boolean;
@@ -227,7 +227,7 @@ export function createWorkerComplaintsRepository(
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
           p_category: input.category,
-          p_title: input.title,
+          p_title: input.title ?? null,
           p_description: input.description,
           p_entry_id: input.entry_id,
           p_is_confidential_to_pm: input.is_confidential_to_pm,

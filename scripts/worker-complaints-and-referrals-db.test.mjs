@@ -46,6 +46,7 @@ import {
   WORKER_COMPLAINTS_AND_REFERRALS_INTERNAL_SIGNATURES,
   WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
   WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES,
+  WORKER_COMPLAINTS_INTAKE_REFINEMENTS_MIGRATION_NAME,
   runMigrationApply,
 } from "./lib/migration-validation.mjs";
 
@@ -614,9 +615,14 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
   });
 
   it("1. Migration hygiene, FORCE RLS, zero direct grants, 15 public RPCs & 8 zero-grant internal helpers", async () => {
-    const rawBytes = await readFile(path.join(MIGRATION_DIR, WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME));
-    assert.equal(rawBytes.includes(0x0d), false, "Migration #359 must use strict LF (0 CR bytes)");
-    assert.equal(rawBytes.toString("utf8").includes("@"), false, "Migration #359 must contain zero '@' literals");
+    for (const migName of [
+      WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME,
+      WORKER_COMPLAINTS_INTAKE_REFINEMENTS_MIGRATION_NAME,
+    ]) {
+      const rawBytes = await readFile(path.join(MIGRATION_DIR, migName));
+      assert.equal(rawBytes.includes(0x0d), false, `${migName} must use strict LF (0 CR bytes)`);
+      assert.equal(rawBytes.toString("utf8").includes("@"), false, `${migName} must contain zero '@' literals`);
+    }
 
     const tables = [
       "worker_complaints",
@@ -708,7 +714,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     );
   });
 
-  it("3. Complaints lifecycle, photos cap (0..3), idempotency, closed guard, and ZERO SQL-to-TS drift", async () => {
+  it("3. Complaints lifecycle, photos cap (0..10), idempotency, closed guard, and ZERO SQL-to-TS drift", async () => {
     // 3a. Initial list via real TS repository returns episodes + zero counts
     const initList = await complaintsRepo.listWorkerComplaints({
       auth_subject: WORKER_1.sub,
@@ -738,7 +744,23 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.equal(badEntry.ok, false);
     assert.equal(badEntry.code, "WORKER_COMPLAINT_ENTRY_INVALID");
 
-    // 3c. >3 photos rejected
+    // 3b-bis. Category OTHER is rejected on creation (#360)
+    const otherRejected = await complaintsRepo.createWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      category: "OTHER",
+      title: null,
+      description: "Thu gui loai khieu nai OTHER phai bi chan tu migration 360.",
+      entry_id: entryW1AId,
+      is_confidential_to_pm: false,
+      photos: [],
+      idempotency_key: "cmp-other-reject-001",
+      complaint_id: nextUuid(),
+    });
+    assert.equal(otherRejected.ok, false);
+    assert.equal(otherRejected.code, "WORKER_COMPLAINT_INVALID_INPUT");
+
+    // 3c. >10 photos rejected, while up to 10 photos succeed (#360)
     const mkPhoto = (idx, cid) => {
       const pid = nextUuid();
       return {
@@ -756,16 +778,39 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
       category: "ATTENDANCE",
-      title: "Qua nhieu anh dinh kem",
-      description: "Thu gui 4 anh de kiem tra chan cung tai tang co so du lieu.",
+      title: null,
+      description: "Thu gui 11 anh de kiem tra chan cung tai tang co so du lieu.",
       entry_id: entryW1AId,
       is_confidential_to_pm: false,
-      photos: [1, 2, 3, 4].map((i) => mkPhoto(i, cidTooMany)),
+      photos: Array.from({ length: 11 }, (_, idx) => mkPhoto(idx + 1, cidTooMany)),
       idempotency_key: "cmp-too-many-photos-01",
       complaint_id: cidTooMany,
     });
     assert.equal(tooMany.ok, false);
     assert.equal(tooMany.code, "WORKER_COMPLAINT_TOO_MANY_PHOTOS");
+
+    // 3c-bis. 10 photos succeed cleanly and auto-generate title server-side (ignoring client title)
+    const cidTenPhotos = nextUuid();
+    const tenPhotos = Array.from({ length: 10 }, (_, idx) => mkPhoto(idx + 1, cidTenPhotos));
+    const createdTen = await complaintsRepo.createWorkerComplaint({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      category: "WORKPLACE_ENVIRONMENT",
+      title: "Tieu de gia tu client phai bi bo qua",
+      description: "Kiem tra dinh kem du 10 anh bang chung moi truong lam viec.",
+      entry_id: entryW1AId,
+      is_confidential_to_pm: false,
+      photos: tenPhotos,
+      idempotency_key: "cmp-ten-photos-ok-01",
+      complaint_id: cidTenPhotos,
+    });
+    assert.equal(createdTen.ok, true);
+    assert.equal(createdTen.data.complaint.photos.length, 10);
+    assert.equal(
+      createdTen.data.complaint.title,
+      `${WORKER_1.name} - Khiếu nại Môi trường làm việc`,
+      "Title must be auto-generated server-side as '<Tên NLĐ> - Khiếu nại <Loại>'",
+    );
 
     // 3d. Create valid PROJECT_AND_HR complaint on PRJ_A with 2 photos + verify idempotent replay + conflict
     const cidAlpha = nextUuid();
@@ -774,7 +819,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
       category: "ATTENDANCE",
-      title: "Thieu 1 ngay cong thang 12",
+      title: null,
       description: "Toi di lam du ngay 10/12 nhung bang cong hien thi thieu 1 cong.",
       entry_id: entryW1AId,
       is_confidential_to_pm: false,
@@ -785,6 +830,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.equal(created.ok, true);
     assert.equal(created.data.idempotent_replay, false);
     assert.equal(created.data.complaint.complaint_id, cidAlpha);
+    assert.equal(created.data.complaint.title, `${WORKER_1.name} - Khiếu nại Chấm công`);
     assert.match(created.data.complaint.complaint_code, /^KN-\d{6}-\d{4}$/);
     assert.equal(created.data.complaint.routing_tier, "PROJECT_AND_HR");
     assert.equal(created.data.complaint.project_id, PRJ_A);
@@ -796,12 +842,12 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.match(created.data.complaint.created_at, ISO_MS_UTC_RE);
     assert.match(created.data.complaint.updated_at, ISO_MS_UTC_RE);
 
-    // Exact replay returns idempotent_replay: true and same complaint_id
+    // Exact replay returns idempotent_replay: true and same complaint_id (even with different ignored client title)
     const replayed = await complaintsRepo.createWorkerComplaint({
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
       category: "ATTENDANCE",
-      title: "Thieu 1 ngay cong thang 12",
+      title: "Any ignored client title",
       description: "Toi di lam du ngay 10/12 nhung bang cong hien thi thieu 1 cong.",
       entry_id: entryW1AId,
       is_confidential_to_pm: false,
@@ -909,8 +955,10 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       offset: 0,
     });
     assert.equal(workerList.ok, true);
-    assert.equal(workerList.data.items[0].message_count, 2);
-    assert.equal(workerList.data.items[0].photo_count, 2);
+    const alphaRow = workerList.data.items.find((x) => x.complaint_id === cidAlpha);
+    assert.ok(alphaRow, "cidAlpha must exist in worker complaints list");
+    assert.equal(alphaRow.message_count, 2);
+    assert.equal(alphaRow.photo_count, 2);
 
     // Resolve complaint -> worker replies are now blocked with WORKER_COMPLAINT_CLOSED
     const resolved = await complaintsRepo.updateBiComplaint({
@@ -1018,15 +1066,16 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.equal(cPmCat.ok, true);
     assert.equal(cPmCat.data.complaint.is_confidential_to_pm, true);
     assert.equal(cPmCat.data.complaint.routing_tier, "HR_BOD_ONLY");
+    assert.equal(cPmCat.data.complaint.title, `${WORKER_1.name} - Khiếu nại Quản lý dự án`);
 
-    //   C2: PRJ_A, category = WORKPLACE_ENVIRONMENT, is_confidential_to_pm = true -> HR_BOD_ONLY
+    //   C2: PRJ_A, category = WORKPLACE_ENVIRONMENT, client tries is_confidential_to_pm = true -> OVERRIDDEN to PROJECT_AND_HR (#360)
     const cidConfA = nextUuid();
     const cConfA = await complaintsRepo.createWorkerComplaint({
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
       category: "WORKPLACE_ENVIRONMENT",
-      title: "Bao mat moi truong lam viec",
-      description: "Khong muon QLDA du an A biet noi dung phan anh nay.",
+      title: null,
+      description: "Thu gui co is_confidential_to_pm=true tren loai moi truong phai bi override ve PROJECT_AND_HR.",
       entry_id: entryW1AId,
       is_confidential_to_pm: true,
       photos: [],
@@ -1034,7 +1083,9 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       complaint_id: cidConfA,
     });
     assert.equal(cConfA.ok, true);
-    assert.equal(cConfA.data.complaint.routing_tier, "HR_BOD_ONLY");
+    assert.equal(cConfA.data.complaint.is_confidential_to_pm, false, "Non-PM categories cannot force confidential");
+    assert.equal(cConfA.data.complaint.routing_tier, "PROJECT_AND_HR");
+    assert.equal(cConfA.data.complaint.title, `${WORKER_1.name} - Khiếu nại Môi trường làm việc`);
 
     //   C3: PRJ_A, category = PAYROLL_ADVANCE, is_confidential_to_pm = false -> PROJECT_AND_HR (visible to PM_A initially)
     const cidNormalA = nextUuid();
@@ -1042,7 +1093,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
       category: "PAYROLL_ADVANCE",
-      title: "Hoi lich ung luong giua thang",
+      title: null,
       description: "Cho em hoi lich ung luong du an A trong thang 12.",
       entry_id: entryW1AId,
       is_confidential_to_pm: false,
@@ -1052,14 +1103,15 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     });
     assert.equal(cNormalA.ok, true);
     assert.equal(cNormalA.data.complaint.routing_tier, "PROJECT_AND_HR");
+    assert.equal(cNormalA.data.complaint.title, `${WORKER_1.name} - Khiếu nại Lương & Ứng lương`);
 
     //   C4: PRJ_B, PROJECT_AND_HR -> invisible to PM_A, visible to PM_B & HR
     const cidNormalB = nextUuid();
     const cNormalB = await complaintsRepo.createWorkerComplaint({
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
-      category: "OTHER",
-      title: "Phan anh du an Beta",
+      category: "WORKPLACE_ENVIRONMENT",
+      title: null,
       description: "Phan anh lien quan den khu vuc nha xe du an Beta.",
       entry_id: entryW1BId,
       is_confidential_to_pm: false,
@@ -1074,9 +1126,9 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     const cNoPrj = await complaintsRepo.createWorkerComplaint({
       auth_subject: WORKER_1.sub,
       app_user_id: WORKER_1.uid,
-      category: "OTHER",
-      title: "Gop y chung cong ty",
-      description: "Gop y chung khong gan voi dot lam viec cu the nao.",
+      category: "ATTENDANCE",
+      title: null,
+      description: "Gop y cham cong chung khong gan voi dot lam viec cu the nao.",
       entry_id: null,
       is_confidential_to_pm: false,
       photos: [],
@@ -1116,8 +1168,8 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     const cTenThousand = await complaintsRepo.createWorkerComplaint({
       auth_subject: WORKER_2.sub,
       app_user_id: WORKER_2.uid,
-      category: "OTHER",
-      title: "Kiem tra ma khieu nai 10000",
+      category: "ATTENDANCE",
+      title: null,
       description: "Dam bao so thu tu 10000 sinh ma KN-YYYYMM-10000 khong bi cat.",
       entry_id: entryW2AId,
       is_confidential_to_pm: false,
@@ -1128,7 +1180,7 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.equal(cTenThousand.ok, true);
     assert.match(cTenThousand.data.complaint.complaint_code, /^KN-\d{6}-10000$/);
 
-    // 4d. PM_A list MUST hide C1 (PROJECT_MANAGER), C2 (confidential), C4 (PRJ_B), C5 (null project)
+    // 4d. PM_A list MUST hide C1 (PROJECT_MANAGER), C4 (PRJ_B), C5 (null project), and show C2/C3 (PROJECT_AND_HR on PRJ_A)
     const pmAList = await complaintsRepo.listBiComplaints({
       auth_subject: PM_A.sub,
       app_user_id: PM_A.uid,
@@ -1143,8 +1195,8 @@ describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)",
     assert.equal(pmAList.ok, true);
     const pmAIds = pmAList.data.items.map((x) => x.complaint_id);
     assert.equal(pmAIds.includes(cidNormalA), true, "PM_A sees PRJ_A PROJECT_AND_HR");
+    assert.equal(pmAIds.includes(cidConfA), true, "PM_A sees non-PM complaint despite client is_confidential_to_pm=true");
     assert.equal(pmAIds.includes(cidPmCat), false, "PM_A MUST NEVER see PROJECT_MANAGER complaint");
-    assert.equal(pmAIds.includes(cidConfA), false, "PM_A MUST NEVER see confidential complaint");
     assert.equal(pmAIds.includes(cidNormalB), false, "PM_A MUST NEVER see PRJ_B complaint");
     assert.equal(pmAIds.includes(cidNoPrj), false, "PM_A MUST NEVER see null-project complaint");
 
