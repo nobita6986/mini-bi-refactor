@@ -110,6 +110,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/workday-payroll-phase3-db.test.mjs",
   "scripts/approval-workday-phase4a-db.test.mjs",
   "scripts/approval-workday-phase5-db.test.mjs",
+  "scripts/crm-sync-entry-conversion-perf-db.test.mjs",
   "scripts/worker-complaints-and-referrals-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
@@ -405,6 +406,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:wp1-s1-immediate-assignments": 3.1,
   "test:worker-complaints-referrals-db": 12,
   "test:vfin-01": 2.5,
+  "test:crm-sync-entry-conversion-perf-db": 20,
 };
 
 const rawArgs = process.argv.slice(2);

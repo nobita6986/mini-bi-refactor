@@ -2,7 +2,7 @@
  * Worker Complaints & Job Referrals (Đợt 1) — Real PostgreSQL 18 Acceptance Suite.
  *
  * Pure ESM (`node --conditions=react-server --experimental-strip-types --test scripts/worker-complaints-and-referrals-db.test.mjs`).
- * Covers Migration #358 end-to-end against native PostgreSQL 18 + real TypeScript repository/projectors
+ * Covers Migration #359 end-to-end against native PostgreSQL 18 + real TypeScript repository/projectors
  * to guarantee ZERO SQL-to-TS contract drift:
  *   1. Migration hygiene (strict LF 0 CR bytes, zero '@'), FORCE RLS + 0 policies + 0 client/service grants
  *      on all 4 new tables & 1 sequence, 15 service_role-only public RPCs, 8 zero-grant internal helpers.
@@ -233,7 +233,7 @@ function makeBriefPayload(projectId, parkId, customerName) {
   };
 }
 
-describe("Worker Complaints & Job Referrals — Migration #358 (PostgreSQL 18)", () => {
+describe("Worker Complaints & Job Referrals — Migration #359 (PostgreSQL 18)", () => {
   const initdb = binary("initdb");
   const pgCtl = binary("pg_ctl");
 
@@ -615,8 +615,8 @@ describe("Worker Complaints & Job Referrals — Migration #358 (PostgreSQL 18)",
 
   it("1. Migration hygiene, FORCE RLS, zero direct grants, 15 public RPCs & 8 zero-grant internal helpers", async () => {
     const rawBytes = await readFile(path.join(MIGRATION_DIR, WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME));
-    assert.equal(rawBytes.includes(0x0d), false, "Migration #358 must use strict LF (0 CR bytes)");
-    assert.equal(rawBytes.toString("utf8").includes("@"), false, "Migration #358 must contain zero '@' literals");
+    assert.equal(rawBytes.includes(0x0d), false, "Migration #359 must use strict LF (0 CR bytes)");
+    assert.equal(rawBytes.toString("utf8").includes("@"), false, "Migration #359 must contain zero '@' literals");
 
     const tables = [
       "worker_complaints",

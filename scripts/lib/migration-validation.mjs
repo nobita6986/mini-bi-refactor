@@ -1248,7 +1248,7 @@ export const APPROVAL_WORKDAY_PHASE5_INTERNAL_SIGNATURES = Object.freeze([
   "public.workday_payroll__internal_kpi_snapshot_json(recruiter_payroll_kpi_snapshots, text, text, text)",
 ]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_MIGRATION_NAME =
-  "20261216100000_worker_complaints_and_job_referrals.sql";
+  "20261216160000_worker_complaints_and_job_referrals.sql";
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
