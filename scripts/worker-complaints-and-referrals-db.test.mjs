@@ -23,7 +23,7 @@
  *        `crm_lead_sources.raw_context` carries full referral attribution), ZERO finance impact, masked phone.
  *      - Self-referral blocked (`WORKER_REFERRAL_SELF_FORBIDDEN`), 30-day duplicate blocked (`WORKER_REFERRAL_DUPLICATE_ACTIVE`),
  *        different worker allowed, idempotency replay & conflict enforced.
- *      - Derived `progress_status` tracks CRM stage (`NEW`->`SUBMITTED`, `CONTACTING`/`INTERVIEW_SCHEDULED`/`WAITING_INTAKE`->`CONTACTING`,
+ *      - Derived `progress_status` tracks CRM stage (`NEW`->`SUBMITTED`, `CONTACTING`/`INTERVIEW_SCHEDULED`/`PENDING_INTAKE`->`CONTACTING`,
  *        `CONVERTED`->`HIRED`, `CLOSED_NO_CONVERT`->`NOT_ELIGIBLE`).
  *      - `recruitment_post_public_portal_apply_v2` with valid `ref_code` creates `REFERRAL_LINK` referral + exact 4-key response;
  *        invalid `ref_code`, locked worker account, and self-referral ALL fail-open (application succeeds, 0 referral row).
@@ -1085,23 +1085,48 @@ describe("Worker Complaints & Job Referrals — Migration #358 (PostgreSQL 18)",
     });
     assert.equal(cNoPrj.ok, true);
 
-    // 4c. Check access flags via getBiAccess
+    // 4c. Check access flags via getBiAccess (including can_view_referrals)
     const accHr = await complaintsRepo.getBiAccess({ auth_subject: HR_VIEWER.sub, app_user_id: HR_VIEWER.uid });
     assert.equal(accHr.ok, true);
     assert.equal(accHr.data.can_view, true);
     assert.equal(accHr.data.can_view_hr_bod_only, true);
     assert.equal(accHr.data.can_escalate_to_hr_bod, true);
+    assert.equal(accHr.data.can_view_referrals, true);
 
     const accPmA = await complaintsRepo.getBiAccess({ auth_subject: PM_A.sub, app_user_id: PM_A.uid });
     assert.equal(accPmA.ok, true);
     assert.equal(accPmA.data.can_view, true);
     assert.equal(accPmA.data.can_view_hr_bod_only, false);
     assert.equal(accPmA.data.can_escalate_to_hr_bod, false);
+    assert.equal(accPmA.data.can_view_referrals, false);
     assert.deepEqual(accPmA.data.managed_project_ids, [PRJ_A]);
 
     const accCrm = await complaintsRepo.getBiAccess({ auth_subject: CRM_AGENT.sub, app_user_id: CRM_AGENT.uid });
     assert.equal(accCrm.ok, true);
     assert.equal(accCrm.data.can_view, false);
+    assert.equal(accCrm.data.can_view_referrals, true);
+
+    const accPlain = await complaintsRepo.getBiAccess({ auth_subject: PLAIN_STAFF.sub, app_user_id: PLAIN_STAFF.uid });
+    assert.equal(accPlain.ok, true);
+    assert.equal(accPlain.data.can_view, false);
+    assert.equal(accPlain.data.can_view_referrals, false);
+
+    // 4c-bis. Regression: complaint_code >= #10,000 must NOT truncate to 4 digits
+    await client.query(`select pg_catalog.setval('public.worker_complaint_code_seq', 9999, true)`);
+    const cTenThousand = await complaintsRepo.createWorkerComplaint({
+      auth_subject: WORKER_2.sub,
+      app_user_id: WORKER_2.uid,
+      category: "OTHER",
+      title: "Kiem tra ma khieu nai 10000",
+      description: "Dam bao so thu tu 10000 sinh ma KN-YYYYMM-10000 khong bi cat.",
+      entry_id: entryW2AId,
+      is_confidential_to_pm: false,
+      photos: [],
+      idempotency_key: "cmp-seq-10000-000001",
+      complaint_id: nextUuid(),
+    });
+    assert.equal(cTenThousand.ok, true);
+    assert.match(cTenThousand.data.complaint.complaint_code, /^KN-\d{6}-10000$/);
 
     // 4d. PM_A list MUST hide C1 (PROJECT_MANAGER), C2 (confidential), C4 (PRJ_B), C5 (null project)
     const pmAList = await complaintsRepo.listBiComplaints({
@@ -1492,5 +1517,62 @@ describe("Worker Complaints & Job Referrals — Migration #358 (PostgreSQL 18)",
       assert.equal(denied.ok, false);
       assert.equal(denied.code, "WORKER_REFERRAL_FORBIDDEN");
     }
+
+    // 5j. Lightweight limit=0 fast path returns referral_code without scanning referrals or active_jobs
+    const fastPath = await referralsRepo.getWorkerReferrals({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      limit: 0,
+      offset: 0,
+    });
+    assert.equal(fastPath.ok, true);
+    assert.equal(fastPath.data.referral_code, w1RefCode);
+    assert.equal(fastPath.data.limit, 0);
+    assert.equal(fastPath.data.total, 0);
+    assert.deepEqual(fastPath.data.items, []);
+    assert.deepEqual(fastPath.data.active_jobs, []);
+
+    const badZeroOffset = await referralsRepo.getWorkerReferrals({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      limit: 0,
+      offset: 1,
+    });
+    assert.equal(badZeroOffset.ok, false);
+    assert.equal(badZeroOffset.code, "WORKER_REFERRAL_INVALID_INPUT");
+
+    // 5k. Idempotent replay succeeds even after referenced job brief is closed (WITHDRAWN)
+    await svcRpc(
+      client,
+      "recruitment_post_withdraw",
+      "$1::uuid, $2::uuid, $3::uuid, $4::integer, $5",
+      [PM_A.sub, PM_A.uid, briefAId, 1, nextUuid()],
+    );
+    const replayAfterClose = await referralsRepo.createWorkerReferral({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      candidate_name: "Pham Van Ban",
+      candidate_phone: "0912345678",
+      brief_id: briefAId,
+      note: "Ban cung que muon di lam ca ngay",
+      idempotency_key: "ref-direct-000000001",
+    });
+    assert.equal(replayAfterClose.ok, true);
+    assert.equal(replayAfterClose.data.idempotent_replay, true);
+    assert.equal(replayAfterClose.data.referral.referral_id, createdRef.data.referral.referral_id);
+    assert.ok(replayAfterClose.data.referral.job_title, "Replay still returns preserved job_title");
+
+    // New referral targeting the now-WITHDRAWN brief is still rejected
+    const newOnClosedBrief = await referralsRepo.createWorkerReferral({
+      auth_subject: WORKER_1.sub,
+      app_user_id: WORKER_1.uid,
+      candidate_name: "Ung Vien Moi",
+      candidate_phone: "0912999888",
+      brief_id: briefAId,
+      note: null,
+      idempotency_key: "ref-closed-brief-001",
+    });
+    assert.equal(newOnClosedBrief.ok, false);
+    assert.equal(newOnClosedBrief.code, "WORKER_REFERRAL_INVALID_INPUT");
   });
 });

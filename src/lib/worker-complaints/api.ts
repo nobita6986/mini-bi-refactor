@@ -188,7 +188,11 @@ async function streamVerifiedPhoto(
   meta: WorkerComplaintPhotoMeta,
   storage: WorkerComplaintPhotoStorage | undefined,
 ): Promise<Response> {
-  if (!storage || !storage.bucket()) {
+  const configuredBucket = storage?.bucket() ?? null;
+  if (!storage || !configuredBucket) {
+    return complaintError("WORKER_COMPLAINT_STORAGE_UNAVAILABLE", 503);
+  }
+  if (meta.storage_bucket && meta.storage_bucket !== configuredBucket) {
     return complaintError("WORKER_COMPLAINT_STORAGE_UNAVAILABLE", 503);
   }
   let bytes: Uint8Array | null;

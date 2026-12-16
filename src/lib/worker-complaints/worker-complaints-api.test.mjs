@@ -177,7 +177,34 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     const afterMeta = await sharp(Buffer.from(sanitized.photo.bytes)).metadata();
     assert.equal(afterMeta.exif, undefined, "Sanitized JPEG must have EXIF completely stripped");
 
-    // Reject SVG / embedded HTML/script polyglot
+    // Valid JPEG carrying `<svg` / `<script` text inside EXIF metadata MUST NOT false-positive;
+    // sharp re-encode strips the metadata cleanly.
+    const jpegWithSvgInExif = await sharp({
+      create: { width: 12, height: 12, channels: 3, background: { r: 60, g: 140, b: 200 } },
+    })
+      .withMetadata({
+        exif: {
+          IFD0: {
+            ImageDescription: "<svg><script>not-a-polyglot</script></svg>",
+          },
+        },
+      })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    assert.equal(
+      jpegWithSvgInExif.toString("latin1").toLowerCase().includes("<svg"),
+      true,
+      "Fixture JPEG must contain literal '<svg' bytes inside EXIF segment",
+    );
+    const sanitizedSvgExif = await sanitizeWorkerComplaintPhoto({
+      bytes: new Uint8Array(jpegWithSvgInExif),
+      declaredMimeType: "image/jpeg",
+    });
+    assert.equal(sanitizedSvgExif.ok, true, "Valid JPEG containing '<svg' in EXIF must pass without false positive");
+    const strippedSvgMeta = await sharp(Buffer.from(sanitizedSvgExif.photo.bytes)).metadata();
+    assert.equal(strippedSvgMeta.exif, undefined, "EXIF containing '<svg' must be stripped after re-encode");
+
+    // Reject SVG / trailing-bytes polyglot across PNG (after IEND), JPEG (after EOI), and WebP (past RIFF size)
     const svgRes = await sanitizeWorkerComplaintPhoto({
       bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
       declaredMimeType: "image/svg+xml",
@@ -192,6 +219,31 @@ describe("Worker Complaints API & Photo Storage Security", () => {
       declaredMimeType: "image/png",
     });
     assert.equal(polyRes.ok, false);
+
+    const polyglotJpegBytes = Buffer.concat([rawJpeg, Buffer.from("<!-- trailing polyglot -->")]);
+    const polyJpegRes = await sanitizeWorkerComplaintPhoto({
+      bytes: new Uint8Array(polyglotJpegBytes),
+      declaredMimeType: "image/jpeg",
+    });
+    assert.equal(polyJpegRes.ok, false);
+
+    const tinyWebp = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: { r: 30, g: 180, b: 90 } },
+    })
+      .webp({ quality: 85 })
+      .toBuffer();
+    const cleanWebpRes = await sanitizeWorkerComplaintPhoto({
+      bytes: new Uint8Array(tinyWebp),
+      declaredMimeType: "image/webp",
+    });
+    assert.equal(cleanWebpRes.ok, true);
+
+    const polyglotWebpBytes = Buffer.concat([tinyWebp, Buffer.from("<script>x</script>")]);
+    const polyWebpRes = await sanitizeWorkerComplaintPhoto({
+      bytes: new Uint8Array(polyglotWebpBytes),
+      declaredMimeType: "image/webp",
+    });
+    assert.equal(polyWebpRes.ok, false);
 
     // Key validation
     const validKey = buildWorkerComplaintPhotoObjectKey(
@@ -388,6 +440,32 @@ describe("Worker Complaints API & Photo Storage Security", () => {
     );
     assert.equal(tamperedRes.status, 503);
     assert.equal((await tamperedRes.json()).code, "WORKER_COMPLAINT_STORAGE_UNAVAILABLE");
+
+    // Bucket mismatch -> MUST fail closed with 503 before reading storage
+    let readCalledOnMismatch = false;
+    const mismatchStorage = {
+      ...storage,
+      readPhoto: async () => {
+        readCalledOnMismatch = true;
+        return pngBytes;
+      },
+    };
+    const mismatchRepo = {
+      getWorkerComplaintPhotoMeta: async () => ({
+        ok: true,
+        data: { ...photoMeta, storage_bucket: "wrong-bucket" },
+      }),
+    };
+    const mismatchRes = await handleWorkerGetComplaintPhoto(
+      new Request(`https://hrpartner.vn/api/worker/complaints/${COMPLAINT_ID}/photos/${PHOTO_ID}`),
+      COMPLAINT_ID,
+      PHOTO_ID,
+      "true",
+      { resolveSession: workerSession(), repository: mismatchRepo, storage: mismatchStorage },
+    );
+    assert.equal(mismatchRes.status, 503);
+    assert.equal((await mismatchRes.json()).code, "WORKER_COMPLAINT_STORAGE_UNAVAILABLE");
+    assert.equal(readCalledOnMismatch, false, "Storage must not be read when bucket mismatches");
   });
 
   it("enforces worker/BI isolation, closed complaint 409, OCC 409, and exact top-level wire contracts", async () => {

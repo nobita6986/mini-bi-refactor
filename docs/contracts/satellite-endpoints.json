@@ -16,12 +16,14 @@
       "mbi-b190"
     ],
     "vieclammienbac-android": [
+      "vla-vc19",
       "vla-vc17",
       "vla-vc16",
       "vla-vc15",
       "vla-vc12"
     ],
     "vieclammienbac-ios": [
+      "vli-b24",
       "vli-b21",
       "vli-b20",
       "vli-b19",
@@ -80,7 +82,7 @@
     {
       "id": "INV-PORTAL-HOST-ALLOWLIST",
       "route": "src/lib/portal/host.ts",
-      "rule": "All 21 vieclammienbac endpoints (host_scope in ['portal','both']) MUST remain permitted by portalRoute() & resolvePortalProxyDecision() on canonical portal host hrpartner.vn.",
+      "rule": "All 28 vieclammienbac endpoints (host_scope in ['portal','both']) MUST remain permitted by portalRoute() & resolvePortalProxyDecision() on canonical portal host hrpartner.vn.",
       "retire_condition": "Permanent."
     },
     {

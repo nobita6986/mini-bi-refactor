@@ -1115,6 +1115,7 @@ declare
   v_existing public.worker_complaints%rowtype;
   v_inserted public.worker_complaints%rowtype;
   v_complaint_id uuid := coalesce(p_complaint_id, gen_random_uuid());
+  v_seq bigint;
   v_code text;
   v_photo jsonb;
   v_photo_id uuid;
@@ -1222,10 +1223,11 @@ begin
     );
   end if;
 
+  v_seq := pg_catalog.nextval('public.worker_complaint_code_seq');
   v_code := 'KN-'
     || pg_catalog.to_char(v_now at time zone 'Asia/Ho_Chi_Minh', 'YYYYMM')
     || '-'
-    || pg_catalog.lpad(pg_catalog.nextval('public.worker_complaint_code_seq')::text, 4, '0');
+    || pg_catalog.lpad(v_seq::text, greatest(4, pg_catalog.char_length(v_seq::text)), '0');
 
   insert into public.worker_complaints (
     complaint_id,
@@ -1590,8 +1592,27 @@ declare
 begin
   v_wa := public.worker_account__internal_assert_worker_session(p_auth_subject, p_app_user_id);
 
-  if v_limit < 1 or v_limit > 100 or v_offset < 0 then
+  if v_limit < 0 or v_limit > 100 or v_offset < 0 or (v_limit = 0 and v_offset <> 0) then
     raise exception 'WORKER_REFERRAL_INVALID_INPUT' using errcode = '22023';
+  end if;
+
+  if v_limit = 0 then
+    return pg_catalog.jsonb_build_object(
+      'worker_account_id', v_wa.worker_account_id,
+      'referral_code', v_wa.referral_code,
+      'counts', pg_catalog.jsonb_build_object(
+        'total', 0,
+        'submitted', 0,
+        'contacting', 0,
+        'hired', 0,
+        'not_eligible', 0
+      ),
+      'total', 0,
+      'limit', 0,
+      'offset', 0,
+      'items', '[]'::jsonb,
+      'active_jobs', '[]'::jsonb
+    );
   end if;
 
   with my_refs as (
@@ -1810,29 +1831,6 @@ begin
     end if;
   end if;
 
-  if p_brief_id is not null then
-    select b.brief_id, b.status, b.project_id, b.industrial_park_id, b.created_by_app_user_id,
-           b.customer_name, ip.province_id, ip.display_name as park_name, prj.display_name as proj_name
-      into v_brief
-      from public.recruitment_project_briefs b
-      join public.industrial_parks ip
-        on ip.industrial_park_id = b.industrial_park_id
-      join public.direct_entry_projects prj
-        on prj.project_id = b.project_id
-     where b.brief_id = p_brief_id
-       for share of b;
-
-    if not found or v_brief.status <> 'PUBLISHED' then
-      raise exception 'WORKER_REFERRAL_INVALID_INPUT' using errcode = '22023';
-    end if;
-    v_project_id := v_brief.project_id;
-    v_project_name := v_brief.proj_name;
-    v_job_title := v_brief.customer_name || ' — ' || v_brief.park_name;
-    v_park_id := v_brief.industrial_park_id;
-    v_province_id := v_brief.province_id;
-    v_brief_creator := v_brief.created_by_app_user_id;
-  end if;
-
   v_fingerprint := pg_catalog.encode(
     pg_catalog.sha256(
       pg_catalog.convert_to(
@@ -1861,13 +1859,18 @@ begin
     if v_existing.request_fingerprint <> v_fingerprint then
       raise exception 'WORKER_REFERRAL_IDEMPOTENCY_CONFLICT' using errcode = 'PT409';
     end if;
-    if v_existing.brief_id is not null and v_job_title is null then
+    if v_existing.brief_id is not null then
       select b.customer_name || ' — ' || ip.display_name, prj.display_name
         into v_job_title, v_project_name
         from public.recruitment_project_briefs b
         join public.industrial_parks ip on ip.industrial_park_id = b.industrial_park_id
         join public.direct_entry_projects prj on prj.project_id = b.project_id
        where b.brief_id = v_existing.brief_id;
+    elsif v_existing.project_id is not null then
+      select prj.display_name
+        into v_project_name
+        from public.direct_entry_projects prj
+       where prj.project_id = v_existing.project_id;
     end if;
     return pg_catalog.jsonb_build_object(
       'idempotent_replay', true,
@@ -1886,6 +1889,29 @@ begin
         'updated_at', public.project_hub__internal_iso_utc(v_existing.updated_at)
       )
     );
+  end if;
+
+  if p_brief_id is not null then
+    select b.brief_id, b.status, b.project_id, b.industrial_park_id, b.created_by_app_user_id,
+           b.customer_name, ip.province_id, ip.display_name as park_name, prj.display_name as proj_name
+      into v_brief
+      from public.recruitment_project_briefs b
+      join public.industrial_parks ip
+        on ip.industrial_park_id = b.industrial_park_id
+      join public.direct_entry_projects prj
+        on prj.project_id = b.project_id
+     where b.brief_id = p_brief_id
+       for share of b;
+
+    if not found or v_brief.status <> 'PUBLISHED' then
+      raise exception 'WORKER_REFERRAL_INVALID_INPUT' using errcode = '22023';
+    end if;
+    v_project_id := v_brief.project_id;
+    v_project_name := v_brief.proj_name;
+    v_job_title := v_brief.customer_name || ' — ' || v_brief.park_name;
+    v_park_id := v_brief.industrial_park_id;
+    v_province_id := v_brief.province_id;
+    v_brief_creator := v_brief.created_by_app_user_id;
   end if;
 
   if public.worker_portal__internal_worker_matches_phone(v_wa.worker_account_id, v_worker_id, v_phone) then
@@ -2170,6 +2196,9 @@ begin
          and u.enabled = true;
 
       if found then
+        perform pg_catalog.pg_advisory_xact_lock(
+          pg_catalog.hashtextextended('worker_referral:' || v_ref_wa.worker_account_id::text || ':' || v_phone, 0)
+        );
         v_ref_worker_id := coalesce(v_ref_wa.worker_id, public.worker_portal__internal_resolve_worker_id(v_ref_wa));
         if not public.worker_portal__internal_worker_matches_phone(v_ref_wa.worker_account_id, v_ref_worker_id, v_phone)
            and not exists (
@@ -2347,6 +2376,7 @@ begin
     'can_manage', (v_access->'can_manage'),
     'can_view_hr_bod_only', (v_access->'can_view_hr_bod_only'),
     'can_escalate_to_hr_bod', (v_access->'can_escalate_to_hr_bod'),
+    'can_view_referrals', (v_access->'can_view_referrals'),
     'managed_project_ids', (v_access->'managed_project_ids')
   );
 end;
@@ -2576,6 +2606,7 @@ begin
       'can_manage', (v_access->'can_manage'),
       'can_view_hr_bod_only', (v_access->'can_view_hr_bod_only'),
       'can_escalate_to_hr_bod', (v_access->'can_escalate_to_hr_bod'),
+      'can_view_referrals', (v_access->'can_view_referrals'),
       'managed_project_ids', (v_access->'managed_project_ids')
     )
   );
@@ -2655,6 +2686,7 @@ begin
       'can_manage', (v_access->'can_manage'),
       'can_view_hr_bod_only', (v_access->'can_view_hr_bod_only'),
       'can_escalate_to_hr_bod', (v_access->'can_escalate_to_hr_bod'),
+      'can_view_referrals', (v_access->'can_view_referrals'),
       'managed_project_ids', (v_access->'managed_project_ids')
     )
   );

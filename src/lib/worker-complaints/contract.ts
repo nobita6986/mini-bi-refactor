@@ -156,6 +156,7 @@ export type WorkerComplaintBiAccess = {
   can_manage: boolean;
   can_view_hr_bod_only: boolean;
   can_escalate_to_hr_bod: boolean;
+  can_view_referrals?: boolean;
   managed_project_ids: string[];
 };
 
@@ -1018,6 +1019,7 @@ export function projectWorkerComplaintBiAccess(raw: unknown): WorkerComplaintBiA
     typeof raw.can_manage !== "boolean" ||
     typeof raw.can_view_hr_bod_only !== "boolean" ||
     typeof raw.can_escalate_to_hr_bod !== "boolean" ||
+    (raw.can_view_referrals !== undefined && typeof raw.can_view_referrals !== "boolean") ||
     !Array.isArray(raw.managed_project_ids) ||
     !raw.managed_project_ids.every((p) => typeof p === "string")
   ) {
@@ -1028,6 +1030,9 @@ export function projectWorkerComplaintBiAccess(raw: unknown): WorkerComplaintBiA
     can_manage: raw.can_manage,
     can_view_hr_bod_only: raw.can_view_hr_bod_only,
     can_escalate_to_hr_bod: raw.can_escalate_to_hr_bod,
+    ...(typeof raw.can_view_referrals === "boolean"
+      ? { can_view_referrals: raw.can_view_referrals }
+      : {}),
     managed_project_ids: [...raw.managed_project_ids],
   };
 }

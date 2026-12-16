@@ -41,13 +41,6 @@ const COMPLAINT_KEY_RE = new RegExp(
   `^(?:preview|production)/worker-complaints/${UUID_SEG}/${UUID_SEG}/${UUID_SEG}\\.(?:jpg|png|webp)$`,
 );
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const EMBEDDED_MARKUP_NEEDLES = [
-  "<script",
-  "<svg",
-  "<html",
-  "<?php",
-  "<!doctype",
-] as const;
 
 export type SanitizedComplaintPhoto = {
   bytes: Uint8Array;
@@ -136,9 +129,107 @@ function normalizeDeclaredMime(raw: string | null | undefined): string {
   return normalized === "image/jpg" ? "image/jpeg" : normalized;
 }
 
-function containsEmbeddedMarkup(bytes: Uint8Array): boolean {
-  const sample = Buffer.from(bytes).toString("latin1").toLowerCase();
-  return EMBEDDED_MARKUP_NEEDLES.some((needle) => sample.includes(needle));
+function isAsciiLetter(byte: number): boolean {
+  return (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
+}
+
+/**
+ * Walks PNG chunks from offset 8 and ensures a valid `IEND` (length 0) terminates
+ * the exact byte buffer with zero trailing polyglot bytes.
+ */
+function hasCleanPngStructure(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 20) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 8;
+  while (offset + 12 <= bytes.byteLength) {
+    const chunkLen = view.getUint32(offset, false);
+    if (chunkLen > bytes.byteLength - offset - 12) return false;
+    const t0 = bytes[offset + 4];
+    const t1 = bytes[offset + 5];
+    const t2 = bytes[offset + 6];
+    const t3 = bytes[offset + 7];
+    if (!isAsciiLetter(t0) || !isAsciiLetter(t1) || !isAsciiLetter(t2) || !isAsciiLetter(t3)) {
+      return false;
+    }
+    const nextOffset = offset + 12 + chunkLen;
+    if (t0 === 0x49 && t1 === 0x45 && t2 === 0x4e && t3 === 0x44) {
+      return chunkLen === 0 && nextOffset === bytes.byteLength;
+    }
+    offset = nextOffset;
+  }
+  return false;
+}
+
+/**
+ * Walks JPEG markers (ITU-T T.81), properly skipping APP/EXIF segments by declared length
+ * and entropy-coded SOS scans (with byte-stuffing 0xFF 0x00 and RST0..RST7), and rejects
+ * any trailing polyglot bytes after the final EOI (0xFF 0xD9) marker.
+ */
+function hasCleanJpegStructure(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  let pos = 2;
+  while (pos < bytes.byteLength) {
+    if (bytes[pos] !== 0xff) return false;
+    while (pos < bytes.byteLength && bytes[pos] === 0xff) pos += 1;
+    if (pos >= bytes.byteLength) return false;
+    const marker = bytes[pos++];
+
+    if (marker === 0xd9) {
+      return pos === bytes.byteLength;
+    }
+    if (marker === 0x00 || marker === 0xd8) {
+      return false;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      continue;
+    }
+    if (pos + 2 > bytes.byteLength) return false;
+    const segLen = (bytes[pos] << 8) | bytes[pos + 1];
+    if (segLen < 2 || pos + segLen > bytes.byteLength) return false;
+    pos += segLen;
+
+    if (marker === 0xda) {
+      // Entropy-coded scan data until next unstuffed non-RST marker
+      let foundNextMarker = false;
+      while (pos < bytes.byteLength - 1) {
+        if (bytes[pos] !== 0xff) {
+          pos += 1;
+          continue;
+        }
+        let next = pos + 1;
+        while (next < bytes.byteLength && bytes[next] === 0xff) next += 1;
+        if (next >= bytes.byteLength) return false;
+        const code = bytes[next];
+        if (code === 0x00 || (code >= 0xd0 && code <= 0xd7)) {
+          pos = next + 1;
+          continue;
+        }
+        pos = next - 1;
+        foundNextMarker = true;
+        break;
+      }
+      if (!foundNextMarker) return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates WebP RIFF container length so no trailing polyglot bytes exist past declared RIFF size.
+ */
+function hasCleanWebpStructure(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 12) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const riffPayloadSize = view.getUint32(4, true);
+  if (riffPayloadSize < 4) return false;
+  const declaredTotal = 8 + riffPayloadSize;
+  return bytes.byteLength === declaredTotal;
+}
+
+function hasCleanImageContainer(bytes: Uint8Array, mime: WorkerComplaintPhotoMimeType): boolean {
+  if (mime === "image/png") return hasCleanPngStructure(bytes);
+  if (mime === "image/jpeg") return hasCleanJpegStructure(bytes);
+  return hasCleanWebpStructure(bytes);
 }
 
 export async function sanitizeWorkerComplaintPhoto(input: {
@@ -152,12 +243,12 @@ export async function sanitizeWorkerComplaintPhoto(input: {
   if (bytes.byteLength < 1 || bytes.byteLength > WORKER_COMPLAINT_PHOTO_MAX_BYTES) {
     return { ok: false, code: "WORKER_COMPLAINT_PHOTO_INVALID" };
   }
-  if (containsEmbeddedMarkup(bytes)) {
-    return { ok: false, code: "WORKER_COMPLAINT_PHOTO_INVALID" };
-  }
 
   const detectedMime = detectImageMagic(bytes);
   if (!detectedMime) {
+    return { ok: false, code: "WORKER_COMPLAINT_PHOTO_INVALID" };
+  }
+  if (!hasCleanImageContainer(bytes, detectedMime)) {
     return { ok: false, code: "WORKER_COMPLAINT_PHOTO_INVALID" };
   }
 
