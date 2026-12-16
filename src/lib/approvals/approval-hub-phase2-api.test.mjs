@@ -33,9 +33,16 @@ import {
 import {
   approvalErrorMessage,
   approvalHttpStatusForError,
+  parseApprovalInboxQuery,
   parseDecideTaskBody,
   parseUpsertDelegationBody,
   projectApprovalCountsResult,
+  projectApprovalDecideTaskResult,
+  projectApprovalDelegationRecord,
+  projectApprovalEventEnvelope,
+  projectApprovalRequestDetailResult,
+  projectApprovalTemplatesResult,
+  projectApprovalTemplateVersionsResult,
 } from "./contract.ts";
 import { dispatchApprovalTaskPush } from "./push-bridge.ts";
 import { classifyApprovalError, createApprovalRepository } from "./repository.ts";
@@ -1132,4 +1139,266 @@ test("Phase 2 routes, guards, error mapping, and portal host isolation", async (
     );
     assert.equal(errRes.status, expectedStatus);
   }
+});
+
+test("Phase 2 live SQL RPC payload compatibility: templates, versions, detail, compact decide task, delegations, custom template filter & DB blueprint serialization", async () => {
+  // 1. Live SQL approval_list_templates_v1 payload (`code`, `active`, `requires_bod_approval`, `published_version`)
+  const templates = projectApprovalTemplatesResult({
+    templates: [
+      {
+        template_id: TEMPLATE_ID,
+        code: "PROJECT_SMALL_EXPENSE",
+        name: "Chi vận hành dự án theo hạn mức",
+        description: "Khoản chi dưới 5 triệu tự bỏ qua BoD",
+        category: "OPERATIONS",
+        requires_bod_approval: false,
+        supports_settlement: false,
+        supports_project_scope: true,
+        active: true,
+        published_version: {
+          version_id: VERSION_ID,
+          version_number: 2,
+          status: "PUBLISHED",
+          title: "v2",
+          nodes_json: [],
+          blueprint_json: {
+            nodes: [],
+            form_schema: [{ key: "expense_purpose", type: "text", label: "Mục đích" }],
+          },
+          published_at: TS,
+        },
+        draft_version_count: 0,
+        updated_at: TS,
+      },
+    ],
+  });
+  assert.ok(templates && templates.length === 1);
+  assert.equal(templates[0].template_code, "PROJECT_SMALL_EXPENSE");
+  assert.equal(templates[0].is_spending_flow, false);
+  assert.equal(templates[0].is_active, true);
+  assert.equal(templates[0].active_version_id, VERSION_ID);
+  assert.equal(templates[0].active_version_no, 2);
+
+  // 2. Live SQL approval_admin_list_versions_v1 payload (`version_number`, `assignee_spec`)
+  const versionsRes = projectApprovalTemplateVersionsResult({
+    template: {
+      template_id: TEMPLATE_ID,
+      code: "PROJECT_SMALL_EXPENSE",
+      name: "Chi vận hành dự án theo hạn mức",
+      description: "",
+      category: "OPERATIONS",
+      requires_bod_approval: false,
+      supports_settlement: false,
+      supports_project_scope: true,
+      active: true,
+    },
+    versions: [
+      {
+        version_id: VERSION_ID,
+        template_id: TEMPLATE_ID,
+        version_number: 1,
+        status: "PUBLISHED",
+        title: "v1",
+        nodes_json: [
+          {
+            node_position: 1,
+            node_key: "pm_confirm",
+            title: "QLDA xác nhận",
+            node_type: "APPROVAL",
+            consensus_mode: "PARALLEL_ANY",
+            requires_bod_role: false,
+            allow_self_approve: false,
+            run_if_json: null,
+            assignee_spec: { source: "PROJECT_MANAGER", fallback_policy: "ADMIN_FALLBACK" },
+          },
+          {
+            node_position: 2,
+            node_key: "bod_over_limit",
+            title: "Ban Giám đốc duyệt vượt hạn mức",
+            node_type: "APPROVAL",
+            consensus_mode: "PARALLEL_ANY",
+            requires_bod_role: true,
+            allow_self_approve: false,
+            run_if_json: { ">=": [{ var: "amount_vnd" }, 5000000] },
+            assignee_spec: {
+              source: "MODULE_ROLE",
+              module_code: "approvals",
+              role_code: "APPROVAL_BOD_APPROVER",
+              fallback_policy: "ADMIN_FALLBACK",
+            },
+          },
+        ],
+        blueprint_json: { settings: { resubmit_mode: "RESUME_AT_NODE" }, nodes: [] },
+        published_at: TS,
+        created_at: TS,
+        updated_at: TS,
+      },
+    ],
+  });
+  assert.ok(versionsRes && versionsRes.versions.length === 1);
+  assert.equal(versionsRes.versions[0].version_no, 1);
+  assert.equal(versionsRes.versions[0].nodes_json[0].assignee_policy?.source, "PROJECT_MANAGER");
+  assert.equal(versionsRes.versions[0].nodes_json[1].assignee_policy?.role_code, "APPROVAL_BOD_APPROVER");
+
+  // 3. Live SQL approval_get_request_detail_v1 payload (`form_data_json`, `iteration_number`, `trigger_kind`, `decision_comment`, `comment_text`, `payload_json`)
+  const detail = projectApprovalRequestDetailResult({
+    request: {
+      ...makeRequestRecord({ form_data: undefined }),
+      form_data_json: { reason: "Thuê xe ca đêm", settlement_mode: "NONE" },
+    },
+    iterations: [
+      {
+        iteration_id: VERSION_ID,
+        iteration_number: 1,
+        trigger_kind: "INITIAL_SUBMIT",
+        entry_node_key: "pm_confirm",
+        started_by_app_user_id: APP_USER_ID,
+        snapshot_amount_vnd: "7200000",
+        created_at: TS,
+      },
+    ],
+    tasks: [
+      {
+        task_id: TASK_ID,
+        iteration_number: 1,
+        node_key: "pm_confirm",
+        node_position: 1,
+        node_title: "QLDA xác nhận",
+        node_type: "APPROVAL",
+        consensus_mode: "PARALLEL_ANY",
+        status: "APPROVED",
+        assignee_app_user_id: DELEGATE_ID,
+        assignee_name: "QLDA A",
+        assignee_code: "HRP0008",
+        original_assignee_app_user_id: null,
+        resolved_source_kind: "PROJECT_MANAGER",
+        skip_reason: null,
+        due_at: null,
+        decided_at: TS,
+        decision_comment: "Đồng ý",
+      },
+    ],
+    events: [
+      {
+        event_id: ATTACHMENT_ID,
+        iteration_number: 1,
+        task_id: TASK_ID,
+        event_type: "TASK_APPROVED",
+        actor_app_user_id: DELEGATE_ID,
+        actor_name: "QLDA A",
+        node_key: "pm_confirm",
+        comment_text: "Đồng ý",
+        payload_json: { action: "APPROVE" },
+        created_at: TS,
+      },
+    ],
+    attachments: [],
+    child_requests: [
+      {
+        request_id: VERSION_ID,
+        request_code: "DX-2026-000099",
+        title: "Bổ sung vượt mức",
+        status: "IN_PROGRESS",
+        amount_vnd: "500000",
+        created_at: TS,
+      },
+    ],
+    my_pending_task: {
+      task_id: TASK_ID,
+      node_key: "bod_over_limit",
+      node_title: "BoD duyệt",
+      node_type: "APPROVAL",
+      consensus_mode: "PARALLEL_ANY",
+      status: "PENDING",
+    },
+    allowed_actions: ["APPROVE", "REQUEST_CHANGES", "REJECT", "COMMENT"],
+  });
+  assert.ok(detail);
+  assert.equal(detail.request.form_data.reason, "Thuê xe ca đêm");
+  assert.equal(detail.iterations[0].iteration_no, 1);
+  assert.equal(detail.tasks[0].decision_note, "Đồng ý");
+  assert.equal(detail.events[0].note, "Đồng ý");
+  assert.equal(detail.child_requests[0].template_code, "PROCUREMENT_EXPENSE");
+
+  // 4. Compact SQL approval_decide_task_v1 task envelope + comment_text event + revoked delegation status
+  const decided = projectApprovalDecideTaskResult({
+    request: makeRequestRecord({ status: "IN_PROGRESS", current_node_key: "accountant_disburse" }),
+    task: {
+      task_id: TASK_ID,
+      status: "APPROVED",
+      decision_comment: "Đã duyệt",
+      decided_by_app_user_id: APP_USER_ID,
+      decided_at: TS,
+    },
+    child_supplement_request_id: null,
+    new_task_assignee_ids: [DELEGATE_ID],
+  });
+  assert.ok(decided && decided.task?.status === "APPROVED" && decided.task.decision_note === "Đã duyệt");
+
+  const commentEvent = projectApprovalEventEnvelope({
+    event: {
+      event_id: ATTACHMENT_ID,
+      event_type: "COMMENT_ADDED",
+      actor_app_user_id: APP_USER_ID,
+      actor_name: "Admin",
+      comment_text: "Ghi chú thực tế",
+      created_at: TS,
+    },
+  });
+  assert.ok(commentEvent && commentEvent.note === "Ghi chú thực tế");
+
+  const revokedDel = projectApprovalDelegationRecord({
+    delegation_id: ATTACHMENT_ID,
+    delegator_app_user_id: APP_USER_ID,
+    delegate_app_user_id: DELEGATE_ID,
+    template_code: null,
+    valid_from: "2026-12-15",
+    valid_to: "2026-12-20",
+    status: "REVOKED",
+    reason: "Hủy ủy quyền",
+    created_at: TS,
+  });
+  assert.ok(revokedDel && revokedDel.is_active === false);
+
+  // 5. Custom template_code inbox filter + repository upsertDraftVersion DB serialization (`assignee_spec`)
+  const customQuery = parseApprovalInboxQuery(
+    new URL("https://bi.hrpartner.vn/api/approvals/inbox?tab=ACTION_REQUIRED&source_kind=PROJECT_SMALL_EXPENSE"),
+  );
+  assert.equal(customQuery.ok, true);
+  if (customQuery.ok) {
+    assert.equal(customQuery.value.source_kind, "PROJECT_SMALL_EXPENSE");
+  }
+
+  let capturedRpcArgs = null;
+  const repo = createApprovalRepository(async (_name, args) => {
+    capturedRpcArgs = args;
+    return {
+      data: {
+        version: {
+          version_id: VERSION_ID,
+          template_id: TEMPLATE_ID,
+          version_number: 2,
+          status: "DRAFT",
+          title: "Draft v2",
+          nodes_json: args.p_nodes_json.nodes,
+          blueprint_json: args.p_nodes_json,
+          created_at: TS,
+          updated_at: TS,
+          published_at: null,
+        },
+      },
+      error: null,
+    };
+  });
+  const saved = await repo.upsertDraftVersion({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    version_id: null,
+    title: "Draft v2",
+    nodes_json: makeSampleNodes(),
+  });
+  assert.equal(saved.ok, true);
+  assert.ok(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.source === "MODULE_ROLE");
+  assert.equal(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.fallback_policy, "SPECIFIC_USERS");
 });

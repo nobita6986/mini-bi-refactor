@@ -347,6 +347,79 @@ function serviceRoleRpc(): ApprovalRpc {
   };
 }
 
+function serializeWorkflowNodesForDb(
+  nodes: UpsertWorkflowVersionBody["nodes_json"],
+): Record<string, unknown> {
+  const firstResubmit = nodes.find((n) => n.resubmit_mode)?.resubmit_mode ?? "RESUME_AT_NODE";
+  const dbNodes = nodes.map((node, index) => {
+    const configMeta =
+      node.config_json && typeof node.config_json === "object" ? node.config_json : {};
+    let assigneeSpec: Record<string, unknown>;
+    if (node.node_type === "AI_PRECHECK") {
+      assigneeSpec = {
+        source: "AI_AGENT",
+        agent_key:
+          typeof configMeta.agent_key === "string" && configMeta.agent_key.trim()
+            ? configMeta.agent_key.trim()
+            : "APPROVAL_PRECHECK",
+      };
+    } else {
+      const policy = node.assignee_policy;
+      assigneeSpec = {
+        source: policy?.source ?? "MODULE_ROLE",
+        ...(policy?.user_ids?.length ? { user_ids: policy.user_ids } : {}),
+        ...(policy?.group_code ? { group_code: policy.group_code } : {}),
+        ...(policy?.group_id ? { group_id: policy.group_id } : {}),
+        ...(policy?.module_code ? { module_code: policy.module_code } : {}),
+        ...(policy?.role_code ? { role_code: policy.role_code } : {}),
+      };
+      if (
+        node.fallback_assignee_policy?.source === "SPECIFIC_USERS" &&
+        node.fallback_assignee_policy.user_ids?.length
+      ) {
+        assigneeSpec.fallback_policy = "SPECIFIC_USERS";
+        assigneeSpec.fallback_user_ids = node.fallback_assignee_policy.user_ids;
+      } else if (
+        typeof configMeta.fallback_policy === "string" &&
+        configMeta.fallback_policy.trim()
+      ) {
+        assigneeSpec.fallback_policy = configMeta.fallback_policy.trim().toUpperCase();
+      } else if (policy?.source !== "REQUESTER") {
+        assigneeSpec.fallback_policy = "ADMIN_FALLBACK";
+      }
+      if (Array.isArray(configMeta.fallback_chain)) {
+        assigneeSpec.fallback_chain = configMeta.fallback_chain;
+      }
+    }
+
+    const allowSelf =
+      node.node_type === "ACTION_SUBMIT_EVIDENCE" || node.assignee_policy?.source === "REQUESTER"
+        ? true
+        : typeof node.forbid_self_approval === "boolean"
+          ? !node.forbid_self_approval
+          : false;
+
+    return {
+      node_position: index + 1,
+      node_key: node.node_key,
+      title: node.title,
+      node_type: node.node_type,
+      consensus_mode: node.consensus_mode,
+      requires_bod_role: Boolean(node.requires_bod_role),
+      allow_self_approve: allowSelf,
+      run_if_json: node.run_if_json ?? null,
+      assignee_spec: assigneeSpec,
+    };
+  });
+
+  return {
+    nodes: dbNodes,
+    settings: {
+      resubmit_mode: firstResubmit,
+    },
+  };
+}
+
 export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository {
   const callRpc = rpc ?? serviceRoleRpc();
 
@@ -443,7 +516,7 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_template_id: input.template_id,
           p_version_id: input.version_id,
           p_title: input.title,
-          p_nodes_json: input.nodes_json,
+          p_nodes_json: serializeWorkflowNodesForDb(input.nodes_json),
         },
         projectApprovalVersionEnvelope,
       );

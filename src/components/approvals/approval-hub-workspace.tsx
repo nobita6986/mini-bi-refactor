@@ -599,6 +599,17 @@ export function ApprovalHubWorkspace({
                   {option.label}
                 </option>
               ))}
+              {templates
+                .filter(
+                  (tpl) =>
+                    tpl.is_active &&
+                    !APPROVAL_SOURCE_FILTER_OPTIONS.some((o) => o.value === tpl.template_code),
+                )
+                .map((tpl) => (
+                  <option key={tpl.template_code} value={tpl.template_code}>
+                    {tpl.name}
+                  </option>
+                ))}
             </select>
           </div>
 

@@ -43,6 +43,9 @@ export const APPROVAL_DYNAMIC_TEMPLATE_CODES = [
   "STAFF_SALARY_ADVANCE",
   "WORKDAY_RECONCILIATION",
   "WORKER_DISPUTE",
+  "PROJECT_SMALL_EXPENSE",
+  "PROJECT_LAUNCH_ONBOARDING",
+  "HR_REWARD_DISCIPLINE",
 ] as const;
 export type ApprovalDynamicTemplateCode = (typeof APPROVAL_DYNAMIC_TEMPLATE_CODES)[number];
 
@@ -1441,28 +1444,165 @@ export function projectApprovalActorAccess(value: unknown): ApprovalActorAccess 
   };
 }
 
+function normalizeFormSchemaRecord(value: unknown): Record<string, unknown> | null {
+  if (value === undefined || value === null) return {};
+  if (isRecord(value)) return value;
+  if (Array.isArray(value)) return { fields: value };
+  return null;
+}
+
+function normalizeWorkflowNodeFromDb(
+  raw: unknown,
+  defaultResubmitMode: ApprovalWorkflowNode["resubmit_mode"] = "RESUME_AT_NODE",
+): ApprovalWorkflowNode | null {
+  if (!isRecord(raw)) return null;
+  const node_key = str(raw.node_key);
+  const title = str(raw.title);
+  const node_type = str(raw.node_type) as ApprovalWorkflowNode["node_type"] | null;
+  if (!node_key || !title || !node_type) return null;
+
+  const requires_bod_role = boolOr(raw.requires_bod_role, false) ?? false;
+  const consensus_mode = (str(raw.consensus_mode) ??
+    "PARALLEL_ANY") as ApprovalWorkflowNode["consensus_mode"];
+  const rawResubmit = str(raw.resubmit_mode);
+  const resubmit_mode: ApprovalWorkflowNode["resubmit_mode"] =
+    rawResubmit === "RESTART_FROM_FIRST" || rawResubmit === "RESUME_AT_NODE"
+      ? rawResubmit
+      : defaultResubmitMode;
+  const sla_hours = nullableNonNegInt(raw.sla_hours) ?? null;
+  const forbid_self_approval =
+    typeof raw.forbid_self_approval === "boolean"
+      ? raw.forbid_self_approval
+      : typeof raw.allow_self_approve === "boolean"
+        ? !raw.allow_self_approve
+        : undefined;
+  const run_if_json = isRecord(raw.run_if_json) ? raw.run_if_json : null;
+
+  // Already in UI shape (assignee_policy present)
+  if ("assignee_policy" in raw) {
+    return {
+      node_key,
+      title,
+      node_type,
+      requires_bod_role,
+      ...(forbid_self_approval !== undefined ? { forbid_self_approval } : {}),
+      consensus_mode,
+      resubmit_mode,
+      sla_hours,
+      assignee_policy: isRecord(raw.assignee_policy)
+        ? (raw.assignee_policy as ApprovalWorkflowNode["assignee_policy"])
+        : null,
+      fallback_assignee_policy: isRecord(raw.fallback_assignee_policy)
+        ? (raw.fallback_assignee_policy as ApprovalWorkflowNode["fallback_assignee_policy"])
+        : null,
+      run_if_json,
+      ...(isRecord(raw.config_json) ? { config_json: raw.config_json } : {}),
+    };
+  }
+
+  // DB blueprint shape (`assignee_spec`)
+  const spec = isRecord(raw.assignee_spec) ? raw.assignee_spec : {};
+  const specSource = str(spec.source ?? spec.type)?.toUpperCase() ?? "";
+  let assignee_policy: ApprovalWorkflowNode["assignee_policy"] = null;
+  let fallback_assignee_policy: ApprovalWorkflowNode["fallback_assignee_policy"] = null;
+  const configMeta: Record<string, unknown> = isRecord(raw.config_json)
+    ? { ...raw.config_json }
+    : {};
+
+  if (node_type === "AI_PRECHECK" || specSource === "AI_AGENT") {
+    assignee_policy = null;
+    if (typeof spec.agent_key === "string" && spec.agent_key.trim()) {
+      configMeta.agent_key = spec.agent_key.trim();
+    }
+  } else if (specSource) {
+    const policy: Record<string, unknown> = { source: specSource };
+    if (Array.isArray(spec.user_ids)) {
+      policy.user_ids = spec.user_ids.filter((id): id is string => typeof id === "string");
+    }
+    if (typeof spec.group_code === "string" && spec.group_code.trim()) {
+      policy.group_code = spec.group_code.trim();
+    }
+    if (typeof spec.group_id === "string" && spec.group_id.trim()) {
+      policy.group_id = spec.group_id.trim();
+    }
+    if (typeof spec.module_code === "string" && spec.module_code.trim()) {
+      policy.module_code = spec.module_code.trim();
+    }
+    if (typeof spec.role_code === "string" && spec.role_code.trim()) {
+      policy.role_code = spec.role_code.trim();
+    }
+    assignee_policy = policy as ApprovalWorkflowNode["assignee_policy"];
+  }
+
+  const fbPolicy = str(spec.fallback_policy ?? spec.fallback_assignee_policy)?.toUpperCase();
+  if (fbPolicy === "SPECIFIC_USERS" && Array.isArray(spec.fallback_user_ids)) {
+    fallback_assignee_policy = {
+      source: "SPECIFIC_USERS",
+      user_ids: spec.fallback_user_ids.filter((id): id is string => typeof id === "string"),
+    };
+  } else if (fbPolicy) {
+    configMeta.fallback_policy = fbPolicy;
+  }
+  if (Array.isArray(spec.fallback_chain)) {
+    configMeta.fallback_chain = spec.fallback_chain;
+  }
+
+  return {
+    node_key,
+    title,
+    node_type,
+    requires_bod_role,
+    ...(forbid_self_approval !== undefined ? { forbid_self_approval } : {}),
+    consensus_mode,
+    resubmit_mode,
+    sla_hours,
+    assignee_policy,
+    fallback_assignee_policy,
+    run_if_json,
+    ...(Object.keys(configMeta).length > 0 ? { config_json: configMeta } : {}),
+  };
+}
+
 export function projectApprovalTemplate(value: unknown): ApprovalTemplate | null {
   if (!isRecord(value)) return null;
+  const publishedVer = isRecord(value.published_version) ? value.published_version : null;
+  const publishedBlueprint =
+    publishedVer && isRecord(publishedVer.blueprint_json) ? publishedVer.blueprint_json : null;
+
   const template_id = isApprovalUuid(value.template_id) ? value.template_id : null;
-  const template_code = str(value.template_code);
+  const template_code = str(value.template_code) ?? str(value.code);
   const name = str(value.name);
   const description = nullableStr(value.description);
-  const is_spending_flow = boolOr(value.is_spending_flow, false);
-  const allow_worker_requester = boolOr(value.allow_worker_requester, false);
+  const is_spending_flow = boolOr(
+    value.is_spending_flow !== undefined ? value.is_spending_flow : value.requires_bod_approval,
+    false,
+  );
+  const allow_worker_requester = boolOr(
+    value.allow_worker_requester !== undefined
+      ? value.allow_worker_requester
+      : template_code === "WORKER_DISPUTE",
+    false,
+  );
+  const rawActiveVersionId =
+    value.active_version_id !== undefined ? value.active_version_id : publishedVer?.version_id;
   const active_version_id =
-    value.active_version_id === undefined || value.active_version_id === null
+    rawActiveVersionId === undefined || rawActiveVersionId === null
       ? null
-      : isApprovalUuid(value.active_version_id)
-        ? value.active_version_id
+      : isApprovalUuid(rawActiveVersionId)
+        ? rawActiveVersionId
         : undefined;
-  const active_version_no = nullableNonNegInt(value.active_version_no);
-  const form_schema =
-    value.form_schema === undefined || value.form_schema === null
-      ? {}
-      : isRecord(value.form_schema)
-        ? value.form_schema
-        : null;
-  const is_active = boolOr(value.is_active, true);
+  const rawActiveVersionNo =
+    value.active_version_no !== undefined
+      ? value.active_version_no
+      : publishedVer?.version_no ?? publishedVer?.version_number;
+  const active_version_no = nullableNonNegInt(rawActiveVersionNo);
+  const form_schema = normalizeFormSchemaRecord(
+    value.form_schema !== undefined ? value.form_schema : publishedBlueprint?.form_schema,
+  );
+  const is_active = boolOr(
+    value.is_active !== undefined ? value.is_active : value.active,
+    true,
+  );
   const created_at = nullableStr(value.created_at);
   const updated_at = nullableStr(value.updated_at);
 
@@ -1514,12 +1654,36 @@ export function projectApprovalWorkflowVersion(value: unknown): ApprovalWorkflow
   if (!isRecord(value)) return null;
   const version_id = isApprovalUuid(value.version_id) ? value.version_id : null;
   const template_id = isApprovalUuid(value.template_id) ? value.template_id : null;
-  const version_no = nonNegInt(value.version_no);
+  const version_no = nonNegInt(
+    value.version_no !== undefined ? value.version_no : value.version_number,
+  );
   const title = nullableStr(value.title);
   const status = str(value.status);
-  const nodes_json = Array.isArray(value.nodes_json)
-    ? (value.nodes_json as ApprovalWorkflowNode[])
-    : null;
+  const blueprint = isRecord(value.blueprint_json) ? value.blueprint_json : null;
+  const blueprintSettings =
+    blueprint && isRecord(blueprint.settings) ? blueprint.settings : null;
+  const defaultResubmit: ApprovalWorkflowNode["resubmit_mode"] =
+    blueprintSettings?.resubmit_mode === "RESTART_FROM_FIRST"
+      ? "RESTART_FROM_FIRST"
+      : "RESUME_AT_NODE";
+
+  const rawNodes = Array.isArray(value.nodes_json)
+    ? value.nodes_json
+    : blueprint && Array.isArray(blueprint.nodes)
+      ? blueprint.nodes
+      : null;
+
+  let nodes_json: ApprovalWorkflowNode[] | null = null;
+  if (rawNodes !== null) {
+    const normalized: ApprovalWorkflowNode[] = [];
+    for (const rawNode of rawNodes) {
+      const n = normalizeWorkflowNodeFromDb(rawNode, defaultResubmit);
+      if (!n) return null;
+      normalized.push(n);
+    }
+    nodes_json = normalized;
+  }
+
   const created_at = nullableStr(value.created_at);
   const updated_at = nullableStr(value.updated_at);
   const published_at = nullableStr(value.published_at);
@@ -1767,11 +1931,13 @@ export function projectApprovalRequestRecord(value: unknown): ApprovalRequestRec
         : isRecord(value.blueprint_snapshot) && Array.isArray(value.blueprint_snapshot.nodes)
           ? value.blueprint_snapshot.nodes
           : null;
+  const rawFormData =
+    value.form_data !== undefined ? value.form_data : value.form_data_json;
   const form_data =
-    value.form_data === undefined || value.form_data === null
+    rawFormData === undefined || rawFormData === null
       ? {}
-      : isRecord(value.form_data)
-        ? value.form_data
+      : isRecord(rawFormData)
+        ? rawFormData
         : null;
   const version = nonNegInt(value.version);
   const submitted_at = nullableStr(value.submitted_at);
@@ -1870,7 +2036,13 @@ export function projectApprovalRequestEnvelope(value: unknown): ApprovalRequestR
 export function projectApprovalTaskRecord(value: unknown): ApprovalTaskRecord | null {
   if (!isRecord(value)) return null;
   const task_id = isApprovalUuid(value.task_id) ? value.task_id : null;
-  const iteration_no = nonNegInt(value.iteration_no ?? 1);
+  const iteration_no = nonNegInt(
+    value.iteration_no !== undefined
+      ? value.iteration_no
+      : value.iteration_number !== undefined
+        ? value.iteration_number
+        : 1,
+  );
   const node_key = str(value.node_key);
   const node_position = nonNegInt(value.node_position ?? 0);
   const node_title = str(value.node_title);
@@ -1885,18 +2057,24 @@ export function projectApprovalTaskRecord(value: unknown): ApprovalTaskRecord | 
         : undefined;
   const assignee_name = nullableStr(value.assignee_name);
   const assignee_code = nullableStr(value.assignee_code);
+  const rawDelegatedFrom =
+    value.delegated_from_app_user_id !== undefined
+      ? value.delegated_from_app_user_id
+      : value.original_assignee_app_user_id;
   const delegated_from_app_user_id =
-    value.delegated_from_app_user_id === undefined || value.delegated_from_app_user_id === null
+    rawDelegatedFrom === undefined || rawDelegatedFrom === null
       ? null
-      : isApprovalUuid(value.delegated_from_app_user_id)
-        ? value.delegated_from_app_user_id
+      : isApprovalUuid(rawDelegatedFrom)
+        ? rawDelegatedFrom
         : undefined;
   const resolved_source_kind = nullableStr(value.resolved_source_kind);
   const skip_reason = nullableStr(value.skip_reason);
   const due_at = nullableStr(value.due_at);
   const sla_escalated_at = nullableStr(value.sla_escalated_at);
   const decided_at = nullableStr(value.decided_at);
-  const decision_note = nullableStr(value.decision_note);
+  const decision_note = nullableStr(
+    value.decision_note !== undefined ? value.decision_note : value.decision_comment,
+  );
   const ai_verdict = nullableStr(value.ai_verdict);
   const ai_review_summary = nullableStr(value.ai_review_summary);
   const ai_precheck_status = nullableStr(value.ai_precheck_status);
@@ -1972,12 +2150,13 @@ export function projectApprovalEventRecord(value: unknown): ApprovalEventRecord 
         : undefined;
   const actor_name = nullableStr(value.actor_name);
   const node_key = nullableStr(value.node_key);
-  const note = nullableStr(value.note);
+  const note = nullableStr(value.note !== undefined ? value.note : value.comment_text);
+  const rawPayload = value.payload !== undefined ? value.payload : value.payload_json;
   const payload =
-    value.payload === undefined || value.payload === null
+    rawPayload === undefined || rawPayload === null
       ? {}
-      : isRecord(value.payload)
-        ? value.payload
+      : isRecord(rawPayload)
+        ? rawPayload
         : null;
   const created_at = str(value.created_at);
 
@@ -2030,7 +2209,8 @@ export function projectApprovalAttachmentInternalMeta(
   const mime_type = str(target.mime_type);
   const storage_key = str(target.storage_key);
   const byte_size = nonNegInt(target.byte_size);
-  const sha256 = str(target.sha256);
+  const rawSha = nullableStr(target.sha256);
+  const sha256 = rawSha === undefined ? null : (rawSha ?? "");
   const uploaded_by_app_user_id =
     target.uploaded_by_app_user_id === undefined || target.uploaded_by_app_user_id === null
       ? null
@@ -2048,7 +2228,7 @@ export function projectApprovalAttachmentInternalMeta(
     !mime_type ||
     !storage_key ||
     byte_size === null ||
-    !sha256 ||
+    sha256 === null ||
     uploaded_by_app_user_id === undefined ||
     uploaded_by_name === undefined ||
     !created_at
@@ -2095,7 +2275,8 @@ export function projectApprovalAttachmentRecord(value: unknown): ApprovalAttachm
   const file_name = str(target.file_name);
   const mime_type = str(target.mime_type);
   const byte_size = nonNegInt(target.byte_size);
-  const sha256 = str(target.sha256);
+  const rawSha = nullableStr(target.sha256);
+  const sha256 = rawSha === undefined ? null : (rawSha ?? "");
   const uploaded_by_app_user_id =
     target.uploaded_by_app_user_id === undefined || target.uploaded_by_app_user_id === null
       ? null
@@ -2112,7 +2293,7 @@ export function projectApprovalAttachmentRecord(value: unknown): ApprovalAttachm
     !file_name ||
     !mime_type ||
     byte_size === null ||
-    !sha256 ||
+    sha256 === null ||
     uploaded_by_app_user_id === undefined ||
     uploaded_by_name === undefined ||
     !created_at
@@ -2156,11 +2337,17 @@ export function projectApprovalRequestDetailResult(
   for (const rawIt of value.iterations) {
     if (!isRecord(rawIt)) return null;
     const iteration_id = isApprovalUuid(rawIt.iteration_id) ? rawIt.iteration_id : null;
-    const iteration_no = nonNegInt(rawIt.iteration_no);
-    const status = str(rawIt.status);
-    const submitted_at = nullableStr(rawIt.submitted_at);
+    const iteration_no = nonNegInt(
+      rawIt.iteration_no !== undefined ? rawIt.iteration_no : rawIt.iteration_number,
+    );
+    const status = str(rawIt.status) ?? str(rawIt.trigger_kind) ?? "INITIAL_SUBMIT";
+    const submitted_at = nullableStr(
+      rawIt.submitted_at !== undefined ? rawIt.submitted_at : rawIt.created_at,
+    );
     const completed_at = nullableStr(rawIt.completed_at);
-    const summary = nullableStr(rawIt.summary);
+    const summary = nullableStr(
+      rawIt.summary !== undefined ? rawIt.summary : rawIt.entry_node_key,
+    );
     if (
       !iteration_id ||
       iteration_no === null ||
@@ -2200,7 +2387,7 @@ export function projectApprovalRequestDetailResult(
     if (!isRecord(rawC)) return null;
     const cid = isApprovalUuid(rawC.request_id) ? rawC.request_id : null;
     const ccode = str(rawC.request_code);
-    const ctcode = str(rawC.template_code);
+    const ctcode = str(rawC.template_code) ?? request.template_code;
     const ctitle = str(rawC.title);
     const cstatus = str(rawC.status);
     const camt = decimalStringOrZero(rawC.amount_vnd);
@@ -2273,11 +2460,54 @@ export function projectApprovalDecideTaskResult(value: unknown): ApprovalDecideT
   if (!isRecord(value)) return null;
   const request = projectApprovalRequestRecord(value.request);
   if (!request) return null;
-  const task =
-    value.task === undefined || value.task === null
-      ? null
-      : projectApprovalTaskRecord(value.task);
-  if (value.task !== undefined && value.task !== null && !task) return null;
+  let task: ApprovalTaskRecord | null = null;
+  if (value.task !== undefined && value.task !== null) {
+    task = projectApprovalTaskRecord(value.task);
+    if (!task && isRecord(value.task)) {
+      const compactTaskId = isApprovalUuid(value.task.task_id) ? value.task.task_id : null;
+      const compactStatus = str(value.task.status);
+      const compactDecidedAt = nullableStr(value.task.decided_at);
+      const compactNote = nullableStr(
+        value.task.decision_note !== undefined
+          ? value.task.decision_note
+          : value.task.decision_comment,
+      );
+      if (
+        compactTaskId &&
+        compactStatus &&
+        compactDecidedAt !== undefined &&
+        compactNote !== undefined
+      ) {
+        task = {
+          task_id: compactTaskId,
+          iteration_no: request.current_iteration,
+          node_key: str(value.task.node_key) ?? request.current_node_key ?? "decided",
+          node_position: nonNegInt(value.task.node_position ?? 0) ?? 0,
+          node_title: str(value.task.node_title) ?? request.current_node_title ?? "Bước xử lý",
+          node_type: str(value.task.node_type) ?? request.current_node_type ?? "APPROVAL",
+          consensus_mode: str(value.task.consensus_mode) ?? "PARALLEL_ANY",
+          status: compactStatus,
+          assignee_app_user_id: isApprovalUuid(value.task.decided_by_app_user_id)
+            ? value.task.decided_by_app_user_id
+            : null,
+          assignee_name: null,
+          assignee_code: null,
+          delegated_from_app_user_id: null,
+          resolved_source_kind: null,
+          skip_reason: null,
+          due_at: null,
+          sla_escalated_at: null,
+          decided_at: compactDecidedAt,
+          decision_note: compactNote,
+          ai_verdict: null,
+          ai_review_summary: null,
+          ai_precheck_status: null,
+          ai_precheck_result_json: null,
+        };
+      }
+    }
+    if (!task) return null;
+  }
   const child_supplement_request_id =
     value.child_supplement_request_id === undefined || value.child_supplement_request_id === null
       ? null
@@ -2322,7 +2552,13 @@ export function projectApprovalDelegationRecord(value: unknown): ApprovalDelegat
   const valid_from = str(target.valid_from);
   const valid_to = str(target.valid_to);
   const reason = nullableStr(target.reason);
-  const is_active = boolOr(target.is_active, true);
+  const rawActive =
+    target.is_active !== undefined
+      ? target.is_active
+      : typeof target.status === "string"
+        ? target.status.trim().toUpperCase() === "ACTIVE"
+        : true;
+  const is_active = boolOr(rawActive, true);
   const created_at = nullableStr(target.created_at);
   const updated_at = nullableStr(target.updated_at);
 

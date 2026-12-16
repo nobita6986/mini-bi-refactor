@@ -46,6 +46,9 @@ export const APPROVAL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   STAFF_SALARY_ADVANCE: "Ứng lương NV HRP",
   WORKDAY_RECONCILIATION: "Đối soát công & lương",
   WORKER_DISPUTE: "Khiếu nại công/lương NLĐ",
+  PROJECT_SMALL_EXPENSE: "Chi vận hành dự án",
+  PROJECT_LAUNCH_ONBOARDING: "Mở / Điều chỉnh dự án",
+  HR_REWARD_DISCIPLINE: "Thưởng & Ngoại lệ nhân sự",
 };
 
 export function resolveApprovalSourceLabel(sourceKind: string): string {
