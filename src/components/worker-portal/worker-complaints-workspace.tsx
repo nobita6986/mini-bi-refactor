@@ -142,12 +142,19 @@ export function WorkerComplaintsWorkspace({
   const photoFieldId = useId();
   const replyFieldId = useId();
 
+  const listSeqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     photosRef.current = photos;
   }, [photos]);
 
   useEffect(() => {
     return () => {
+      listAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
       for (const item of photosRef.current) {
         URL.revokeObjectURL(item.previewUrl);
       }
@@ -161,7 +168,8 @@ export function WorkerComplaintsWorkspace({
     async (
       nextStatus: WorkerComplaintStatus | "ALL",
       nextOffset: number,
-    ): Promise<WorkerComplaintsLoadState> => {
+      signal?: AbortSignal,
+    ): Promise<WorkerComplaintsLoadState | null> => {
       try {
         const sp = new URLSearchParams();
         if (nextStatus !== "ALL") sp.set("status", nextStatus);
@@ -171,7 +179,9 @@ export function WorkerComplaintsWorkspace({
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
+          signal,
         });
+        if (signal?.aborted) return null;
         if (res.status === 401) {
           return {
             kind: "session_expired",
@@ -187,6 +197,7 @@ export function WorkerComplaintsWorkspace({
         const json = (await res.json().catch(() => null)) as
           | (WorkerComplaintsListPayload & { message?: string })
           | null;
+        if (signal?.aborted) return null;
         if (!res.ok || !json || !Array.isArray(json.items)) {
           return {
             kind: "network_error",
@@ -195,6 +206,7 @@ export function WorkerComplaintsWorkspace({
         }
         return { kind: "loaded", payload: json };
       } catch {
+        if (signal?.aborted) return null;
         return {
           kind: "network_error",
           message: "Không thể kết nối máy chủ để tải danh sách khiếu nại.",
@@ -206,8 +218,16 @@ export function WorkerComplaintsWorkspace({
 
   const loadComplaints = useCallback(
     async (nextStatus: WorkerComplaintStatus | "ALL", nextOffset: number) => {
+      listAbortRef.current?.abort();
+      const controller = new AbortController();
+      listAbortRef.current = controller;
+      const seq = ++listSeqRef.current;
+
       setListBusy(true);
-      const nextState = await fetchComplaintsPage(nextStatus, nextOffset);
+      const nextState = await fetchComplaintsPage(nextStatus, nextOffset, controller.signal);
+      if (seq !== listSeqRef.current || controller.signal.aborted || nextState === null) {
+        return;
+      }
       setState(nextState);
       setListBusy(false);
     },
@@ -216,20 +236,32 @@ export function WorkerComplaintsWorkspace({
 
   useEffect(() => {
     if (initialState) return;
-    let active = true;
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
+
     void (async () => {
-      const nextState = await fetchComplaintsPage(statusFilter, offset);
-      if (!active) return;
+      const nextState = await fetchComplaintsPage(statusFilter, offset, controller.signal);
+      if (seq !== listSeqRef.current || controller.signal.aborted || nextState === null) {
+        return;
+      }
       setState(nextState);
       setListBusy(false);
     })();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [initialState, fetchComplaintsPage, statusFilter, offset]);
 
   const loadComplaintDetail = useCallback(async (complaintId: string) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    const seq = ++detailSeqRef.current;
+
     setSelectedId(complaintId);
+    setDetail(null);
     setDetailLoading(true);
     setDetailError(null);
     setReplyBody("");
@@ -240,7 +272,9 @@ export function WorkerComplaintsWorkspace({
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
+        signal: controller.signal,
       });
+      if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       if (res.status === 401) {
         setSelectedId(null);
         setState({
@@ -252,6 +286,7 @@ export function WorkerComplaintsWorkspace({
       const json = (await res.json().catch(() => null)) as
         | { complaint?: WorkerComplaintDetail; message?: string }
         | null;
+      if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       if (!res.ok || !json?.complaint) {
         setDetail(null);
         setDetailError(json?.message ?? "Không tải được chi tiết khiếu nại.");
@@ -259,10 +294,13 @@ export function WorkerComplaintsWorkspace({
       }
       setDetail(json.complaint);
     } catch {
+      if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       setDetail(null);
       setDetailError("Mất kết nối khi tải chi tiết khiếu nại.");
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current && !controller.signal.aborted) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 
@@ -945,8 +983,12 @@ export function WorkerComplaintsWorkspace({
         open={selectedId !== null}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
+            detailAbortRef.current?.abort();
+            detailSeqRef.current += 1;
+            setDetailLoading(false);
             setSelectedId(null);
             setLightboxPhoto(null);
+            replyIdemRef.current = null;
           }
         }}
         title={detail ? `${detail.complaint_code} — ${detail.title}` : "Chi tiết khiếu nại"}

@@ -33,10 +33,12 @@ import type {
 } from "@/lib/worker-complaints/contract";
 import {
   WORKER_COMPLAINT_CATEGORY_OPTIONS,
-  createClientIdempotencyKey,
+  computeBiComplaintEscalateFingerprint,
+  computeBiComplaintUpdateFingerprint,
   getComplaintCategoryLabel,
   getComplaintRoutingTierMeta,
   getComplaintStatusMeta,
+  resolveMemoizedIdempotencyKey,
 } from "@/lib/worker-complaints/ui-model";
 
 const PAGE_LIMIT = 20;
@@ -69,7 +71,8 @@ export function InternalWorkerComplaintsWorkspace({
   // Filters
   const [statusFilter, setStatusFilter] = useState<WorkerComplaintStatus | "">("");
   const [categoryFilter, setCategoryFilter] = useState<WorkerComplaintCategory | "">("");
-  const [projectFilter, setProjectFilter] = useState("");
+  const [projectDraft, setProjectDraft] = useState("");
+  const [projectApplied, setProjectApplied] = useState("");
   const [routingFilter, setRoutingFilter] = useState<WorkerComplaintRoutingTier | "">("");
   const [searchDraft, setSearchDraft] = useState("");
   const [searchApplied, setSearchApplied] = useState("");
@@ -92,13 +95,28 @@ export function InternalWorkerComplaintsWorkspace({
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [confirmEscalate, setConfirmEscalate] = useState(false);
+  const updateIdemRef = useRef<{ readonly fingerprint: string; readonly key: string } | null>(null);
+  const escalateIdemRef = useRef<{ readonly fingerprint: string; readonly key: string } | null>(null);
 
   // Messaging state
   const [msgVisibility, setMsgVisibility] = useState<WorkerComplaintMessageVisibility>("PUBLIC");
   const [msgBody, setMsgBody] = useState("");
   const [msgBusy, setMsgBusy] = useState(false);
   const [msgError, setMsgError] = useState<string | null>(null);
-  const msgIdemRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const msgIdemRef = useRef<{ readonly fingerprint: string; readonly key: string } | null>(null);
+
+  // Monotonic sequence & abort guards for list and detail fetches
+  const listSeqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      listAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
+    };
+  }, []);
 
   const statusSelectId = useId();
   const categorySelectId = useId();
@@ -109,58 +127,82 @@ export function InternalWorkerComplaintsWorkspace({
   const editSummaryId = useId();
   const msgBodyId = useId();
 
-  const requestList = useCallback(async (): Promise<
-    { ok: true; payload: WorkerComplaintBiListPayload } | { ok: false; message: string }
-  > => {
-    try {
-      const sp = new URLSearchParams();
-      if (statusFilter) sp.set("status", statusFilter);
-      if (categoryFilter) sp.set("category", categoryFilter);
-      if (projectFilter.trim()) sp.set("project_id", projectFilter.trim());
-      if (routingFilter && (routingFilter !== "HR_BOD_ONLY" || access.can_view_hr_bod_only)) {
-        sp.set("routing_tier", routingFilter);
-      }
-      if (searchApplied.trim()) sp.set("search", searchApplied.trim());
-      sp.set("limit", String(PAGE_LIMIT));
-      sp.set("offset", String(offset));
+  const requestList = useCallback(
+    async (
+      signal?: AbortSignal,
+    ): Promise<
+      | { ok: true; payload: WorkerComplaintBiListPayload }
+      | { ok: false; aborted: true }
+      | { ok: false; aborted: false; message: string }
+    > => {
+      try {
+        const sp = new URLSearchParams();
+        if (statusFilter) sp.set("status", statusFilter);
+        if (categoryFilter) sp.set("category", categoryFilter);
+        if (projectApplied.trim()) sp.set("project_id", projectApplied.trim());
+        if (routingFilter && (routingFilter !== "HR_BOD_ONLY" || access.can_view_hr_bod_only)) {
+          sp.set("routing_tier", routingFilter);
+        }
+        if (searchApplied.trim()) sp.set("search", searchApplied.trim());
+        sp.set("limit", String(PAGE_LIMIT));
+        sp.set("offset", String(offset));
 
-      const res = await fetch(`/api/worker-complaints?${sp.toString()}`, {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      const json = (await res.json().catch(() => null)) as
-        | (WorkerComplaintBiListPayload & { message?: string })
-        | null;
-      if (!res.ok || !json || !Array.isArray(json.items)) {
+        const res = await fetch(`/api/worker-complaints?${sp.toString()}`, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
+        });
+        if (signal?.aborted) {
+          return { ok: false, aborted: true };
+        }
+        const json = (await res.json().catch(() => null)) as
+          | (WorkerComplaintBiListPayload & { message?: string })
+          | null;
+        if (!res.ok || !json || !Array.isArray(json.items)) {
+          return {
+            ok: false,
+            aborted: false,
+            message: json?.message ?? "Không tải được danh sách khiếu nại NLĐ.",
+          };
+        }
+        return { ok: true, payload: json };
+      } catch {
+        if (signal?.aborted) {
+          return { ok: false, aborted: true };
+        }
         return {
           ok: false,
-          message: json?.message ?? "Không tải được danh sách khiếu nại NLĐ.",
+          aborted: false,
+          message: "Mất kết nối máy chủ khi tải danh sách khiếu nại NLĐ.",
         };
       }
-      return { ok: true, payload: json };
-    } catch {
-      return {
-        ok: false,
-        message: "Mất kết nối máy chủ khi tải danh sách khiếu nại NLĐ.",
-      };
-    }
-  }, [
-    statusFilter,
-    categoryFilter,
-    projectFilter,
-    routingFilter,
-    searchApplied,
-    offset,
-    access.can_view_hr_bod_only,
-  ]);
+    },
+    [
+      statusFilter,
+      categoryFilter,
+      projectApplied,
+      routingFilter,
+      searchApplied,
+      offset,
+      access.can_view_hr_bod_only,
+    ],
+  );
 
   const fetchList = useCallback(async () => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
+
     setLoading(true);
     setLoadError(null);
-    const result = await requestList();
+    const result = await requestList(controller.signal);
+    if (seq !== listSeqRef.current || controller.signal.aborted) {
+      return;
+    }
     if (!result.ok) {
-      setLoadError(result.message);
+      if (!result.aborted) setLoadError(result.message);
     } else {
       setData(result.payload);
       if (result.payload.access) setAccess(result.payload.access);
@@ -170,12 +212,16 @@ export function InternalWorkerComplaintsWorkspace({
 
   useEffect(() => {
     if (initialData !== null) return;
-    let active = true;
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
+
     void (async () => {
-      const result = await requestList();
-      if (!active) return;
+      const result = await requestList(controller.signal);
+      if (seq !== listSeqRef.current || controller.signal.aborted) return;
       if (!result.ok) {
-        setLoadError(result.message);
+        if (!result.aborted) setLoadError(result.message);
       } else {
         setLoadError(null);
         setData(result.payload);
@@ -184,12 +230,18 @@ export function InternalWorkerComplaintsWorkspace({
       setLoading(false);
     })();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [initialData, requestList]);
 
   const openComplaintDetail = useCallback(async (complaintId: string) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    const seq = ++detailSeqRef.current;
+
     setSelectedId(complaintId);
+    setDetail(null);
     setDetailLoading(true);
     setDetailError(null);
     setUpdateError(null);
@@ -197,16 +249,21 @@ export function InternalWorkerComplaintsWorkspace({
     setMsgBody("");
     setMsgError(null);
     setMsgVisibility("PUBLIC");
+    updateIdemRef.current = null;
+    escalateIdemRef.current = null;
     msgIdemRef.current = null;
     try {
       const res = await fetch(`/api/worker-complaints/${encodeURIComponent(complaintId)}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
+        signal: controller.signal,
       });
+      if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       const json = (await res.json().catch(() => null)) as
         | { complaint?: WorkerComplaintBiDetail; access?: WorkerComplaintBiAccess; message?: string }
         | null;
+      if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       if (!res.ok || !json?.complaint) {
         setDetail(null);
         setDetailError(json?.message ?? "Không tải được chi tiết khiếu nại.");
@@ -217,16 +274,31 @@ export function InternalWorkerComplaintsWorkspace({
       setEditSummary(json.complaint.resolution_summary ?? "");
       if (json.access) setAccess(json.access);
     } catch {
+      if (seq !== detailSeqRef.current || controller.signal.aborted) return;
       setDetail(null);
       setDetailError("Mất kết nối khi tải chi tiết khiếu nại.");
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current && !controller.signal.aborted) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 
   async function handleSaveUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!detail || !detail.can_update_status || updateBusy) return;
+    const fingerprint = computeBiComplaintUpdateFingerprint({
+      complaintId: detail.complaint_id,
+      expectedVersion: detail.version,
+      status: editStatus,
+      resolutionSummary: editSummary,
+    });
+    updateIdemRef.current = resolveMemoizedIdempotencyKey(
+      updateIdemRef.current,
+      fingerprint,
+      "bicu",
+    );
+
     setUpdateBusy(true);
     setUpdateError(null);
     try {
@@ -237,7 +309,7 @@ export function InternalWorkerComplaintsWorkspace({
           credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
-            "Idempotency-Key": createClientIdempotencyKey("bicu"),
+            "Idempotency-Key": updateIdemRef.current.key,
           },
           body: JSON.stringify({
             expected_version: detail.version,
@@ -255,6 +327,7 @@ export function InternalWorkerComplaintsWorkspace({
         );
         return;
       }
+      updateIdemRef.current = null;
       setDetail(json.complaint);
       setEditStatus(json.complaint.status);
       setEditSummary(json.complaint.resolution_summary ?? "");
@@ -274,6 +347,16 @@ export function InternalWorkerComplaintsWorkspace({
     if (!detail || !detail.can_escalate_to_hr_bod || detail.routing_tier === "HR_BOD_ONLY" || updateBusy) {
       return;
     }
+    const fingerprint = computeBiComplaintEscalateFingerprint({
+      complaintId: detail.complaint_id,
+      expectedVersion: detail.version,
+    });
+    escalateIdemRef.current = resolveMemoizedIdempotencyKey(
+      escalateIdemRef.current,
+      fingerprint,
+      "bice",
+    );
+
     setUpdateBusy(true);
     setUpdateError(null);
     try {
@@ -284,7 +367,7 @@ export function InternalWorkerComplaintsWorkspace({
           credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
-            "Idempotency-Key": createClientIdempotencyKey("bice"),
+            "Idempotency-Key": escalateIdemRef.current.key,
           },
           body: JSON.stringify({
             expected_version: detail.version,
@@ -299,6 +382,7 @@ export function InternalWorkerComplaintsWorkspace({
         setUpdateError(json?.message ?? "Chưa thể chuyển cấp bảo mật HR/BoD.");
         return;
       }
+      escalateIdemRef.current = null;
       setDetail(json.complaint);
       setConfirmEscalate(false);
       setBanner({
@@ -323,12 +407,7 @@ export function InternalWorkerComplaintsWorkspace({
     }
 
     const fingerprint = `${detail.complaint_id}:${msgVisibility}:${trimmed}`;
-    if (!msgIdemRef.current || msgIdemRef.current.fingerprint !== fingerprint) {
-      msgIdemRef.current = {
-        fingerprint,
-        key: createClientIdempotencyKey("bicm"),
-      };
-    }
+    msgIdemRef.current = resolveMemoizedIdempotencyKey(msgIdemRef.current, fingerprint, "bicm");
 
     setMsgBusy(true);
     setMsgError(null);
@@ -377,6 +456,7 @@ export function InternalWorkerComplaintsWorkspace({
 
   function handleApplySearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setProjectApplied(projectDraft.trim());
     setSearchApplied(searchDraft.trim());
     setOffset(0);
   }
@@ -384,7 +464,8 @@ export function InternalWorkerComplaintsWorkspace({
   function handleResetFilters() {
     setStatusFilter("");
     setCategoryFilter("");
-    setProjectFilter("");
+    setProjectDraft("");
+    setProjectApplied("");
     setRoutingFilter("");
     setSearchDraft("");
     setSearchApplied("");
@@ -532,9 +613,10 @@ export function InternalWorkerComplaintsWorkspace({
             {!access.can_view_hr_bod_only && access.managed_project_ids.length > 0 ? (
               <select
                 id={projectFilterId}
-                value={projectFilter}
+                value={projectApplied}
                 onChange={(e) => {
-                  setProjectFilter(e.target.value);
+                  setProjectDraft(e.target.value);
+                  setProjectApplied(e.target.value);
                   setOffset(0);
                 }}
                 className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
@@ -550,11 +632,8 @@ export function InternalWorkerComplaintsWorkspace({
               <input
                 id={projectFilterId}
                 type="text"
-                value={projectFilter}
-                onChange={(e) => {
-                  setProjectFilter(e.target.value);
-                  setOffset(0);
-                }}
+                value={projectDraft}
+                onChange={(e) => setProjectDraft(e.target.value)}
                 placeholder="VD: chflex"
                 className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
               />
@@ -765,8 +844,14 @@ export function InternalWorkerComplaintsWorkspace({
         onOpenChange={(nextOpen) => {
           if (!nextOpen && (updateBusy || msgBusy)) return;
           if (!nextOpen) {
+            detailAbortRef.current?.abort();
+            detailSeqRef.current += 1;
+            setDetailLoading(false);
             setSelectedId(null);
             setLightboxPhoto(null);
+            updateIdemRef.current = null;
+            escalateIdemRef.current = null;
+            msgIdemRef.current = null;
           }
         }}
         title={detail ? `${detail.complaint_code} — ${detail.title}` : "Chi tiết khiếu nại NLĐ"}

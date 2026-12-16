@@ -175,6 +175,43 @@ export function computeComplaintFormFingerprint(input: {
   ]);
 }
 
+export function computeBiComplaintUpdateFingerprint(input: {
+  readonly complaintId: string;
+  readonly expectedVersion: number;
+  readonly status: WorkerComplaintStatus;
+  readonly resolutionSummary: string;
+}): string {
+  const normalizedSummary = input.resolutionSummary.trim();
+  return JSON.stringify([
+    "update",
+    input.complaintId,
+    input.expectedVersion,
+    input.status,
+    normalizedSummary === "" ? null : normalizedSummary,
+  ]);
+}
+
+export function computeBiComplaintEscalateFingerprint(input: {
+  readonly complaintId: string;
+  readonly expectedVersion: number;
+}): string {
+  return JSON.stringify(["escalate", input.complaintId, input.expectedVersion]);
+}
+
+export function resolveMemoizedIdempotencyKey(
+  current: { readonly fingerprint: string; readonly key: string } | null,
+  fingerprint: string,
+  prefix: string,
+): { readonly fingerprint: string; readonly key: string } {
+  if (current && current.fingerprint === fingerprint) {
+    return current;
+  }
+  return {
+    fingerprint,
+    key: createClientIdempotencyKey(prefix),
+  };
+}
+
 export function createClientIdempotencyKey(prefix: string): string {
   const safePrefix = prefix.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 16) || "idem";
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {

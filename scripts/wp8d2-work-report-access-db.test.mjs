@@ -1527,17 +1527,9 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
               can_manage: false,
               can_view_hr_bod_only: false,
               can_escalate_to_hr_bod: false,
+              can_view_referrals: false,
               managed_project_ids: [],
             },
-          }),
-        }),
-      },
-      "@/lib/worker-referrals/repository": {
-        createWorkerReferralsRepository: () => ({
-          listBiReferrals: async () => ({
-            ok: false,
-            kind: "forbidden",
-            code: "WORKER_REFERRAL_FORBIDDEN",
           }),
         }),
       },

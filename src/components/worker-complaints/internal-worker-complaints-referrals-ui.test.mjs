@@ -145,6 +145,11 @@ const {
   workerReferralsNavPredicate,
 } = await import("@/lib/navigation/registry-capability");
 const { buildInternalCrmLeadHref } = await import("@/lib/worker-referrals/ui-model");
+const {
+  computeBiComplaintEscalateFingerprint,
+  computeBiComplaintUpdateFingerprint,
+  resolveMemoizedIdempotencyKey,
+} = await import("@/lib/worker-complaints/ui-model");
 
 const HR_ACCESS = {
   can_view: true,
@@ -451,5 +456,90 @@ describe("Internal BI Worker Referrals Workspace SSR, CRM deep links & Nav Predi
     assert.match(referralsPageSrc, /resolveWorkerReferralsAccessForRequest/);
     assert.match(referralsPageSrc, /if \(!access\.canAccess\)/);
     assert.match(referralsPageSrc, /<AccessDenied \/>/);
+  });
+
+  it("enforces fast-path nav/SSR probes, project filter submit-only draft, AbortController/seq guards, and memoized PATCH/escalate idempotency keys", () => {
+    // 1. Memoized PATCH & escalate idempotency keys replay identically on retry & rotate on change
+    const fp1 = computeBiComplaintUpdateFingerprint({
+      complaintId: "c-1",
+      expectedVersion: 3,
+      status: "RESOLVED",
+      resolutionSummary: "  Đã xử lý xong  ",
+    });
+    const fp1SameTrimmed = computeBiComplaintUpdateFingerprint({
+      complaintId: "c-1",
+      expectedVersion: 3,
+      status: "RESOLVED",
+      resolutionSummary: "Đã xử lý xong",
+    });
+    const fp1NextVersion = computeBiComplaintUpdateFingerprint({
+      complaintId: "c-1",
+      expectedVersion: 4,
+      status: "RESOLVED",
+      resolutionSummary: "Đã xử lý xong",
+    });
+    const fpEsc = computeBiComplaintEscalateFingerprint({
+      complaintId: "c-1",
+      expectedVersion: 3,
+    });
+
+    assert.equal(fp1, fp1SameTrimmed);
+    assert.notEqual(fp1, fp1NextVersion);
+    assert.notEqual(fp1, fpEsc);
+
+    const slot1 = resolveMemoizedIdempotencyKey(null, fp1, "bicu");
+    const slot1Retry = resolveMemoizedIdempotencyKey(slot1, fp1SameTrimmed, "bicu");
+    const slot1Changed = resolveMemoizedIdempotencyKey(slot1, fp1NextVersion, "bicu");
+    assert.equal(slot1Retry.key, slot1.key, "retry with same payload must reuse exact Idempotency-Key");
+    assert.notEqual(slot1Changed.key, slot1.key, "changed version/payload must rotate Idempotency-Key");
+    assert.match(slot1.key, /^bicu_/);
+
+    const escSlot = resolveMemoizedIdempotencyKey(null, fpEsc, "bice");
+    const escRetry = resolveMemoizedIdempotencyKey(escSlot, fpEsc, "bice");
+    assert.equal(escRetry.key, escSlot.key);
+    assert.match(escSlot.key, /^bice_/);
+
+    // 2. Should-Fix #5 fast-path: single cached access probe in resolve-nav-actor & limit: 0 in worker-nav
+    const resolveNavSrc = readRel("src/lib/navigation/resolve-nav-actor.ts");
+    assert.doesNotMatch(
+      resolveNavSrc,
+      /listBiReferrals/,
+      "resolve-nav-actor must NOT scan worker_job_referrals via listBiReferrals",
+    );
+    assert.match(resolveNavSrc, /can_view_referrals/);
+    assert.match(
+      resolveNavSrc,
+      /resolveWorkerReferralsAccessForRequest\s*=\s*cache\([\s\S]*?resolveWorkerComplaintsAccessForRequest\(\)/,
+    );
+
+    const workerNavSrc = readRel("src/lib/portal/worker-nav.ts");
+    assert.match(workerNavSrc, /getWorkerReferrals\(\{[\s\S]*?limit:\s*0,[\s\S]*?offset:\s*0/);
+
+    // 3. Should-Fix #6 UI guards: projectDraft/projectApplied, AbortController + seq guards, memoized PATCH/escalate keys
+    const biComplaintsSrc = readRel(
+      "src/components/worker-complaints/internal-worker-complaints-workspace.tsx",
+    );
+    assert.match(biComplaintsSrc, /\[projectDraft,\s*setProjectDraft\]/);
+    assert.match(biComplaintsSrc, /\[projectApplied,\s*setProjectApplied\]/);
+    assert.match(biComplaintsSrc, /listSeqRef/);
+    assert.match(biComplaintsSrc, /detailSeqRef/);
+    assert.match(biComplaintsSrc, /new AbortController\(\)/);
+    assert.match(biComplaintsSrc, /updateIdemRef/);
+    assert.match(biComplaintsSrc, /escalateIdemRef/);
+
+    const biReferralsSrc = readRel(
+      "src/components/worker-referrals/internal-worker-referrals-workspace.tsx",
+    );
+    assert.match(biReferralsSrc, /\[projectDraft,\s*setProjectDraft\]/);
+    assert.match(biReferralsSrc, /\[projectApplied,\s*setProjectApplied\]/);
+    assert.match(biReferralsSrc, /listSeqRef/);
+    assert.match(biReferralsSrc, /new AbortController\(\)/);
+
+    const workerComplaintsSrc = readRel(
+      "src/components/worker-portal/worker-complaints-workspace.tsx",
+    );
+    assert.match(workerComplaintsSrc, /listSeqRef/);
+    assert.match(workerComplaintsSrc, /detailSeqRef/);
+    assert.match(workerComplaintsSrc, /new AbortController\(\)/);
   });
 });

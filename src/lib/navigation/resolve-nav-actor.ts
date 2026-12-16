@@ -48,7 +48,6 @@ import { createSubmissionRepository } from "@/lib/work-reports/submission-reposi
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import { createWorkerComplaintsRepository } from "@/lib/worker-complaints/repository";
 import type { WorkerComplaintBiAccess } from "@/lib/worker-complaints/contract";
-import { createWorkerReferralsRepository } from "@/lib/worker-referrals/repository";
 import { createWorkdayPayrollRepository } from "@/lib/workday-payroll/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
@@ -478,6 +477,7 @@ export const resolveWorkerComplaintsAccessForRequest = cache(
         can_manage: false,
         can_view_hr_bod_only: false,
         can_escalate_to_hr_bod: false,
+        can_view_referrals: false,
         managed_project_ids: [],
       };
     }
@@ -495,6 +495,7 @@ export const resolveWorkerComplaintsAccessForRequest = cache(
           can_manage: false,
           can_view_hr_bod_only: false,
           can_escalate_to_hr_bod: false,
+          can_view_referrals: false,
           managed_project_ids: [],
         };
       }
@@ -507,36 +508,15 @@ export const resolveWorkerComplaintsAccessForRequest = cache(
 
 export const resolveWorkerReferralsAccessForRequest = cache(
   async (): Promise<{ canAccess: boolean } | null> => {
-    const actor = await resolveActorForRequest();
-    if (
-      !actor.ok ||
-      actor.actor.enabled !== true ||
-      actor.actor.partner_account !== undefined ||
-      actor.actor.worker_account !== undefined
-    ) {
-      return { canAccess: false };
+    const access = await resolveWorkerComplaintsAccessForRequest();
+    if (!access) {
+      return null;
     }
-    try {
-      const result = await createWorkerReferralsRepository().listBiReferrals({
-        auth_subject: actor.actor.auth_subject,
-        app_user_id: actor.actor.app_user_id,
-        status: null,
-        source_mode: null,
-        project_id: null,
-        search: null,
-        limit: 1,
-        offset: 0,
-      });
-      if (result.ok) {
-        return { canAccess: true };
-      }
-      if (result.code === "WORKER_REFERRAL_FORBIDDEN") {
-        return { canAccess: false };
-      }
-    } catch {
-      // Fail closed without disrupting AppShell rendering.
-    }
-    return null;
+    return {
+      canAccess:
+        access.can_view_referrals === true ||
+        (access.can_view_referrals === undefined && access.can_view_hr_bod_only === true),
+    };
   },
 );
 
@@ -706,17 +686,12 @@ export const resolveNavActorForAppShell = cache(
     if (workerComplaintsAccess?.can_view) {
       projection.hasWorkerComplaintsAccess = true;
     }
-    if (workerComplaintsAccess?.can_view_hr_bod_only) {
-      projection.hasWorkerReferralsAccess = true;
-    } else if (
-      directEntryApiEnabled &&
-      !adminAuthorityNavPredicate(projection) &&
-      crmAccess?.canAccess
+    if (
+      workerComplaintsAccess?.can_view_referrals === true ||
+      (workerComplaintsAccess?.can_view_referrals === undefined &&
+        workerComplaintsAccess?.can_view_hr_bod_only === true)
     ) {
-      const referralsAccess = await resolveWorkerReferralsAccessForRequest();
-      if (referralsAccess?.canAccess) {
-        projection.hasWorkerReferralsAccess = true;
-      }
+      projection.hasWorkerReferralsAccess = true;
     }
     return projection;
   },

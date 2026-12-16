@@ -274,7 +274,7 @@ export async function resolveWorkerReferralShareContext(options?: {
         createWorkerReferralsRepository().getWorkerReferrals({
           auth_subject: session.worker.auth_subject,
           app_user_id: session.worker.app_user_id,
-          limit: 1,
+          limit: 0,
           offset: 0,
         }),
       PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ExternalLink, RefreshCw, Search, UserPlus } from "lucide-react";
 
@@ -34,57 +34,91 @@ export function InternalWorkerReferralsWorkspace({
 
   const [statusFilter, setStatusFilter] = useState<WorkerReferralProgressStatus | "">("");
   const [sourceFilter, setSourceFilter] = useState<WorkerReferralSourceMode | "">("");
-  const [projectFilter, setProjectFilter] = useState("");
+  const [projectDraft, setProjectDraft] = useState("");
+  const [projectApplied, setProjectApplied] = useState("");
   const [searchDraft, setSearchDraft] = useState("");
   const [searchApplied, setSearchApplied] = useState("");
   const [offset, setOffset] = useState(0);
+
+  const listSeqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      listAbortRef.current?.abort();
+    };
+  }, []);
 
   const statusId = useId();
   const sourceId = useId();
   const projectId = useId();
   const searchId = useId();
 
-  const requestReferrals = useCallback(async (): Promise<
-    { ok: true; payload: WorkerReferralsBiListPayload } | { ok: false; message: string }
-  > => {
-    try {
-      const sp = new URLSearchParams();
-      if (statusFilter) sp.set("status", statusFilter);
-      if (sourceFilter) sp.set("source_mode", sourceFilter);
-      if (projectFilter.trim()) sp.set("project_id", projectFilter.trim());
-      if (searchApplied.trim()) sp.set("search", searchApplied.trim());
-      sp.set("limit", String(PAGE_LIMIT));
-      sp.set("offset", String(offset));
+  const requestReferrals = useCallback(
+    async (
+      signal?: AbortSignal,
+    ): Promise<
+      | { ok: true; payload: WorkerReferralsBiListPayload }
+      | { ok: false; aborted: true }
+      | { ok: false; aborted: false; message: string }
+    > => {
+      try {
+        const sp = new URLSearchParams();
+        if (statusFilter) sp.set("status", statusFilter);
+        if (sourceFilter) sp.set("source_mode", sourceFilter);
+        if (projectApplied.trim()) sp.set("project_id", projectApplied.trim());
+        if (searchApplied.trim()) sp.set("search", searchApplied.trim());
+        sp.set("limit", String(PAGE_LIMIT));
+        sp.set("offset", String(offset));
 
-      const res = await fetch(`/api/worker-referrals?${sp.toString()}`, {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      const json = (await res.json().catch(() => null)) as
-        | (WorkerReferralsBiListPayload & { message?: string })
-        | null;
-      if (!res.ok || !json || !Array.isArray(json.items)) {
+        const res = await fetch(`/api/worker-referrals?${sp.toString()}`, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
+        });
+        if (signal?.aborted) {
+          return { ok: false, aborted: true };
+        }
+        const json = (await res.json().catch(() => null)) as
+          | (WorkerReferralsBiListPayload & { message?: string })
+          | null;
+        if (!res.ok || !json || !Array.isArray(json.items)) {
+          return {
+            ok: false,
+            aborted: false,
+            message: json?.message ?? "Không tải được danh sách giới thiệu NLĐ.",
+          };
+        }
+        return { ok: true, payload: json };
+      } catch {
+        if (signal?.aborted) {
+          return { ok: false, aborted: true };
+        }
         return {
           ok: false,
-          message: json?.message ?? "Không tải được danh sách giới thiệu NLĐ.",
+          aborted: false,
+          message: "Mất kết nối máy chủ khi tải danh sách giới thiệu NLĐ.",
         };
       }
-      return { ok: true, payload: json };
-    } catch {
-      return {
-        ok: false,
-        message: "Mất kết nối máy chủ khi tải danh sách giới thiệu NLĐ.",
-      };
-    }
-  }, [statusFilter, sourceFilter, projectFilter, searchApplied, offset]);
+    },
+    [statusFilter, sourceFilter, projectApplied, searchApplied, offset],
+  );
 
   const fetchReferrals = useCallback(async () => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
+
     setLoading(true);
     setLoadError(null);
-    const result = await requestReferrals();
+    const result = await requestReferrals(controller.signal);
+    if (seq !== listSeqRef.current || controller.signal.aborted) {
+      return;
+    }
     if (!result.ok) {
-      setLoadError(result.message);
+      if (!result.aborted) setLoadError(result.message);
     } else {
       setData(result.payload);
     }
@@ -93,12 +127,16 @@ export function InternalWorkerReferralsWorkspace({
 
   useEffect(() => {
     if (initialData !== null) return;
-    let active = true;
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
+
     void (async () => {
-      const result = await requestReferrals();
-      if (!active) return;
+      const result = await requestReferrals(controller.signal);
+      if (seq !== listSeqRef.current || controller.signal.aborted) return;
       if (!result.ok) {
-        setLoadError(result.message);
+        if (!result.aborted) setLoadError(result.message);
       } else {
         setLoadError(null);
         setData(result.payload);
@@ -106,12 +144,13 @@ export function InternalWorkerReferralsWorkspace({
       setLoading(false);
     })();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [initialData, requestReferrals]);
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setProjectApplied(projectDraft.trim());
     setSearchApplied(searchDraft.trim());
     setOffset(0);
   }
@@ -119,7 +158,8 @@ export function InternalWorkerReferralsWorkspace({
   function handleResetFilters() {
     setStatusFilter("");
     setSourceFilter("");
-    setProjectFilter("");
+    setProjectDraft("");
+    setProjectApplied("");
     setSearchDraft("");
     setSearchApplied("");
     setOffset(0);
@@ -249,11 +289,8 @@ export function InternalWorkerReferralsWorkspace({
             <input
               id={projectId}
               type="text"
-              value={projectFilter}
-              onChange={(e) => {
-                setProjectFilter(e.target.value);
-                setOffset(0);
-              }}
+              value={projectDraft}
+              onChange={(e) => setProjectDraft(e.target.value)}
               placeholder="VD: chflex"
               className="min-h-10 rounded-xl border border-border bg-surface px-3 text-sm text-foreground"
             />
