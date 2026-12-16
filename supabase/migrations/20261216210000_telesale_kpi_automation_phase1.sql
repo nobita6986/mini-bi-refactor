@@ -857,6 +857,8 @@ set search_path = pg_catalog, public
 as $function$
 declare
   v_entry record;
+  v_has_pending_tasks boolean := false;
+  v_telesale_owners uuid[] := array[]::uuid[];
   v_latest_status text;
   v_owner_uid uuid;
   v_milestones text[] := array['D1_ONBOARD_REVIEW', 'D3_CHECKIN', 'D7_CHECKIN', 'D10_CHECKIN'];
@@ -867,6 +869,13 @@ begin
   if p_entry_id is null then
     return;
   end if;
+
+  select exists (
+    select 1
+      from public.crm_post_hire_care_tasks t
+     where t.entry_id = p_entry_id
+       and t.status = 'PENDING'
+  ) into v_has_pending_tasks;
 
   select e.entry_id,
          e.worker_id,
@@ -888,30 +897,14 @@ begin
     return;
   end if;
 
-  v_latest_status := public.crm__internal_entry_latest_status(p_entry_id);
-
-  if v_entry.voided_at is not null
-     or v_entry.deleted_at is not null
-     or v_entry.submission_state <> 'SUBMITTED'
-     or v_entry.intake_confirmation_status <> 'CONFIRMED'
-     or not coalesce(v_entry.counts_for_recruitment_kpi, true)
-     or v_latest_status is not distinct from 'OFF' then
-    update public.crm_post_hire_care_tasks t
-       set status = 'AUTO_CANCELLED',
-           cancelled_reason = case
-             when v_entry.voided_at is not null or v_entry.deleted_at is not null then 'ENTRY_VOIDED_OR_DELETED'
-             when v_latest_status is not distinct from 'OFF' then 'WORKER_OFFBOARDED'
-             else 'ENTRY_NOT_ELIGIBLE'
-           end,
-           version = t.version + 1
-     where t.entry_id = p_entry_id
-       and t.status = 'PENDING';
-    return;
-  end if;
-
-  -- Create tasks for every active Telesale user credited on this entry
-  for v_owner_uid in
-    select distinct u.app_user_id
+  -- Fast-path exit for non-Telesale entries with no existing tasks (zero status-lookup overhead)
+  if v_entry.voided_at is null
+     and v_entry.deleted_at is null
+     and v_entry.submission_state = 'SUBMITTED'
+     and v_entry.intake_confirmation_status = 'CONFIRMED'
+     and coalesce(v_entry.counts_for_recruitment_kpi, true) then
+    select coalesce(pg_catalog.array_agg(distinct u.app_user_id), array[]::uuid[])
+      into v_telesale_owners
       from public.crm_agent_dispatch_weights w
       join public.direct_entry_app_users u
         on u.app_user_id = w.app_user_id
@@ -931,8 +924,38 @@ begin
             where rl.app_user_id = u.app_user_id
               and rl.recruiter_id = v_entry.recruiter_id
          )
-       )
-  loop
+       );
+  end if;
+
+  if not v_has_pending_tasks and coalesce(pg_catalog.array_length(v_telesale_owners, 1), 0) = 0 then
+    return;
+  end if;
+
+  v_latest_status := public.crm__internal_entry_latest_status(p_entry_id);
+
+  if v_entry.voided_at is not null
+     or v_entry.deleted_at is not null
+     or v_entry.submission_state <> 'SUBMITTED'
+     or v_entry.intake_confirmation_status <> 'CONFIRMED'
+     or not coalesce(v_entry.counts_for_recruitment_kpi, true)
+     or v_latest_status is not distinct from 'OFF' then
+    if v_has_pending_tasks then
+      update public.crm_post_hire_care_tasks t
+         set status = 'AUTO_CANCELLED',
+             cancelled_reason = case
+               when v_entry.voided_at is not null or v_entry.deleted_at is not null then 'ENTRY_VOIDED_OR_DELETED'
+               when v_latest_status is not distinct from 'OFF' then 'WORKER_OFFBOARDED'
+               else 'ENTRY_NOT_ELIGIBLE'
+             end,
+             version = t.version + 1
+       where t.entry_id = p_entry_id
+         and t.status = 'PENDING';
+    end if;
+    return;
+  end if;
+
+  -- Create tasks for every active Telesale user credited on this entry
+  foreach v_owner_uid in array v_telesale_owners loop
     for v_i in 1..4 loop
       v_due := public.kpi_telesale__internal_add_working_days(v_entry.first_work_date, v_offsets[v_i]);
       insert into public.crm_post_hire_care_tasks (
@@ -1012,7 +1035,7 @@ security definer
 set search_path = pg_catalog, public
 as $function$
 begin
-  if new.entry_id is not null then
+  if new.entry_id is not null and new.status = 'OFF' then
     perform public.crm__internal_sync_post_hire_care_tasks_for_entry(new.entry_id);
   end if;
   return new;
