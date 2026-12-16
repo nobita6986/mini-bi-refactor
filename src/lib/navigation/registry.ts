@@ -113,6 +113,7 @@ export type NavCapability =
   | "leave_admin"
   | "salary_advances"
   | "workday_payroll"
+  | "kpi_telesale"
   | "partner_vendor"
   | "partner_collaborator"
   | "partner_portal"
@@ -443,6 +444,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: SlidersHorizontal,
     status: "current",
     capability: "crm_management_or_bod",
+    group: "crm",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "kpi-telesale",
+    label: "KPI Telesale",
+    path: "/kpi/telesale",
+    description: "Chấm điểm KPI Telesale tự động, chăm sóc sau nhận việc, hoa hồng LĐ và quy chế bậc lương.",
+    icon: BarChart3,
+    status: "current",
+    capability: "kpi_telesale",
     group: "crm",
     visibility: { desktop: true, mobile: true },
   },

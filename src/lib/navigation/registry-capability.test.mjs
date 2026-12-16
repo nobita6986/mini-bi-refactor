@@ -545,6 +545,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "direct-entry",
     "finance",
     "finance-reports",
+    "kpi-telesale",
     "leave",
     "leave-admin",
     "project-operations",
@@ -635,6 +636,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "direct-entry",
     "finance",
     "finance-reports",
+    "kpi-telesale",
     "leave",
     "leave-admin",
     "leave-approvals",
@@ -992,7 +994,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "crm",
       label: "CRM",
-      children: ["crm-leads", "crm-inbox", "crm-management"],
+      children: ["crm-leads", "crm-inbox", "crm-management", "kpi-telesale"],
     },
     {
       id: "attendance-leave",
@@ -2524,6 +2526,7 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
     "crm-leads",
     "crm-inbox",
     "crm-management",
+    "kpi-telesale",
   ]);
 
   const agent = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: false };
@@ -2531,6 +2534,11 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
   assert.equal(crmManageNavPredicate(agent), false);
   assert.equal(crmManagementOrBodNavPredicate(agent), false);
   assert.deepEqual(crmIdsFor(agent), ["crm-leads", "crm-inbox"]);
+
+  const telesaleAgent = { ...agent, hasTelesaleKpiAccess: true };
+  assert.equal(cap.telesaleKpiNavPredicate(telesaleAgent), true);
+  assert.equal(cap.telesaleKpiNavPredicate(agent), false);
+  assert.deepEqual(crmIdsFor(telesaleAgent), ["crm-leads", "crm-inbox", "kpi-telesale"]);
 
   const bodViewer = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: false, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(bodViewer), false);
@@ -2621,11 +2629,13 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
     scopes: [],
     hasCrmOperateAccess: true,
     hasCrmManagementAccess: true,
+    hasTelesaleKpiAccess: true,
     partner_account: { partner_kind: "VENDOR", must_change_password: false },
   };
   assert.equal(crmOperateNavPredicate(partnerWithSpoofedCrm), false);
   assert.equal(crmManageNavPredicate(partnerWithSpoofedCrm), false);
   assert.equal(crmManagementOrBodNavPredicate(partnerWithSpoofedCrm), false);
+  assert.equal(cap.telesaleKpiNavPredicate(partnerWithSpoofedCrm), false);
 
   const workerWithSpoofedCrm = {
     capabilities: [],

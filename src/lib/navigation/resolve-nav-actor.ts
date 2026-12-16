@@ -47,6 +47,7 @@ import { createAssignmentRepository } from "@/lib/work-reports/assignment-reposi
 import { createSubmissionRepository } from "@/lib/work-reports/submission-repository";
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import { createWorkdayPayrollRepository } from "@/lib/workday-payroll/repository";
+import { createTelesaleKpiRepository } from "@/lib/kpi/telesale-kpi-repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
   adminAuthorityNavPredicate,
@@ -461,6 +462,31 @@ export const resolveWorkdayPayrollAccessForRequest = cache(
   },
 );
 
+export const resolveTelesaleKpiAccessForRequest = cache(
+  async (): Promise<{ canAccess: boolean }> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return { canAccess: false };
+    }
+    try {
+      const access = await createTelesaleKpiRepository().resolveActorAccess({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      return {
+        canAccess: Boolean(access.ok && access.data.can_access === true),
+      };
+    } catch {
+      return { canAccess: false };
+    }
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -529,6 +555,7 @@ export const resolveNavActorForAppShell = cache(
       crmAccess,
       approvalConfigAccess,
       workdayPayrollAccess,
+      telesaleKpiAccess,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -565,6 +592,9 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
         ? resolveWorkdayPayrollAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
+        ? resolveTelesaleKpiAccessForRequest()
         : Promise.resolve(null),
     ]);
 
@@ -619,6 +649,9 @@ export const resolveNavActorForAppShell = cache(
     }
     if (workdayPayrollAccess?.canAccess) {
       projection.hasWorkdayPayrollAccess = true;
+    }
+    if (telesaleKpiAccess?.canAccess) {
+      projection.hasTelesaleKpiAccess = true;
     }
     return projection;
   },

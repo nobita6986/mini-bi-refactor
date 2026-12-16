@@ -237,6 +237,14 @@ function createHarness() {
         }),
       }),
     },
+    "@/lib/kpi/telesale-kpi-repository": {
+      createTelesaleKpiRepository: () => ({
+        resolveActorAccess: async () => ({
+          ok: true,
+          data: { can_access: false },
+        }),
+      }),
+    },
     "@/lib/crm/crm-repository": {
       createCrmRepository: () => ({
         getActorAccess: async () => ({

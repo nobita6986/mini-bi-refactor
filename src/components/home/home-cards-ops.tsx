@@ -46,6 +46,7 @@ import {
   toZaloHref,
 } from "@/components/crm/crm-quick-log-popover";
 import { newIdempotencyKey } from "@/components/crm/crm-client-helpers";
+import { TelesaleCrmOpsWidgets } from "@/components/kpi/telesale-crm-ops-widgets";
 import { cn } from "@/lib/utils";
 import styles from "./home-workspace.module.css";
 
@@ -801,6 +802,8 @@ export function CrmOperateCard({
           ))}
         </div>
       )}
+
+      <TelesaleCrmOpsWidgets compact className="mt-3" />
     </section>
   );
 }

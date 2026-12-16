@@ -92,6 +92,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "crm-leads": PhoneCall,
   "crm-inbox": MessagesSquare,
   "crm-management": SlidersHorizontal,
+  "kpi-telesale": BarChart3,
   leave: CalendarDays,
   "leave-approvals": CheckCircle2,
   "attendance-explanations": MessageSquareWarning,
