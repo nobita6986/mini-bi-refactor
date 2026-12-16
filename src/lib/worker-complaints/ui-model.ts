@@ -1,0 +1,194 @@
+import type { BadgeTone } from "@/components/ui/badge";
+import {
+  WORKER_COMPLAINT_MAX_PHOTOS,
+  WORKER_COMPLAINT_PHOTO_MAX_BYTES,
+  normalizeMultilineText,
+  type WorkerComplaintCategory,
+  type WorkerComplaintRoutingTier,
+  type WorkerComplaintStatus,
+} from "./contract.ts";
+
+export type WorkerComplaintCategoryOption = {
+  readonly value: WorkerComplaintCategory;
+  readonly label: string;
+  readonly hint: string;
+};
+
+export const WORKER_COMPLAINT_CATEGORY_OPTIONS: readonly WorkerComplaintCategoryOption[] = [
+  {
+    value: "ATTENDANCE",
+    label: "Chấm công",
+    hint: "Sai ca làm việc, thiếu công, lỗi máy chấm công hoặc xác nhận công.",
+  },
+  {
+    value: "PAYROLL_ADVANCE",
+    label: "Lương & Ứng lương",
+    hint: "Thắc mắc bảng lương, phụ cấp, thưởng chuyên cần hoặc lịch ứng lương.",
+  },
+  {
+    value: "PROJECT_MANAGER",
+    label: "Quản lý dự án",
+    hint: "Phản ánh về Quản lý dự án — tự động bảo mật và chuyển thẳng HR / Ban Giám đốc.",
+  },
+  {
+    value: "WORKPLACE_ENVIRONMENT",
+    label: "Môi trường làm việc",
+    hint: "Điều kiện nhà xưởng, an toàn lao động, bảo hộ, ăn ca hoặc ký túc xá.",
+  },
+  {
+    value: "OTHER",
+    label: "Khác",
+    hint: "Các phản ánh, góp ý hoặc vấn đề phát sinh khác cần hỗ trợ.",
+  },
+];
+
+export const WORKER_COMPLAINT_CATEGORY_LABEL: Readonly<Record<WorkerComplaintCategory, string>> = {
+  ATTENDANCE: "Chấm công",
+  PAYROLL_ADVANCE: "Lương & Ứng lương",
+  PROJECT_MANAGER: "Quản lý dự án",
+  WORKPLACE_ENVIRONMENT: "Môi trường làm việc",
+  OTHER: "Khác",
+};
+
+export const WORKER_COMPLAINT_STATUS_META: Readonly<
+  Record<WorkerComplaintStatus, { readonly label: string; readonly tone: BadgeTone }>
+> = {
+  OPEN: { label: "Mới tiếp nhận", tone: "info" },
+  IN_PROGRESS: { label: "Đang xử lý", tone: "warning" },
+  RESOLVED: { label: "Đã giải quyết", tone: "success" },
+  REJECTED: { label: "Từ chối", tone: "danger" },
+};
+
+export const WORKER_COMPLAINT_ROUTING_TIER_META: Readonly<
+  Record<WorkerComplaintRoutingTier, { readonly label: string; readonly tone: BadgeTone }>
+> = {
+  PROJECT_AND_HR: { label: "QLDA & Nhân sự", tone: "neutral" },
+  HR_BOD_ONLY: { label: "Bảo mật HR/BoD", tone: "primary" },
+};
+
+export const WORKER_COMPLAINT_ALLOWED_PHOTO_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+export function getComplaintCategoryLabel(category: string): string {
+  return (
+    WORKER_COMPLAINT_CATEGORY_LABEL[category as WorkerComplaintCategory] ??
+    category
+  );
+}
+
+export function getComplaintStatusMeta(status: string): {
+  readonly label: string;
+  readonly tone: BadgeTone;
+} {
+  return (
+    WORKER_COMPLAINT_STATUS_META[status as WorkerComplaintStatus] ?? {
+      label: status,
+      tone: "neutral",
+    }
+  );
+}
+
+export function getComplaintRoutingTierMeta(tier: string): {
+  readonly label: string;
+  readonly tone: BadgeTone;
+} {
+  return (
+    WORKER_COMPLAINT_ROUTING_TIER_META[tier as WorkerComplaintRoutingTier] ?? {
+      label: tier,
+      tone: "neutral",
+    }
+  );
+}
+
+export function isComplaintClosedStatus(status: WorkerComplaintStatus | string): boolean {
+  return status === "RESOLVED" || status === "REJECTED";
+}
+
+export function isConfidentialLockedByCategory(category: WorkerComplaintCategory): boolean {
+  return category === "PROJECT_MANAGER";
+}
+
+export function resolveEffectiveConfidentiality(
+  category: WorkerComplaintCategory,
+  requestedConfidential: boolean,
+): boolean {
+  return category === "PROJECT_MANAGER" ? true : requestedConfidential;
+}
+
+export function validateComplaintPhotoCandidate(
+  file: { readonly type: string; readonly size: number; readonly name?: string },
+  currentCount: number,
+): string | null {
+  if (currentCount >= WORKER_COMPLAINT_MAX_PHOTOS) {
+    return `Chỉ được đính kèm tối đa ${WORKER_COMPLAINT_MAX_PHOTOS} ảnh bằng chứng.`;
+  }
+  const normalizedMime = file.type.trim().toLowerCase();
+  if (!WORKER_COMPLAINT_ALLOWED_PHOTO_MIMES.has(normalizedMime)) {
+    return "Chỉ hỗ trợ định dạng ảnh JPG, PNG hoặc WebP.";
+  }
+  if (!Number.isFinite(file.size) || file.size < 1) {
+    return "Tệp ảnh trống hoặc không đọc được.";
+  }
+  if (file.size > WORKER_COMPLAINT_PHOTO_MAX_BYTES) {
+    return "Mỗi ảnh bằng chứng không được vượt quá 10 MB.";
+  }
+  return null;
+}
+
+export function validateWorkerComplaintDraft(input: {
+  readonly title: string;
+  readonly description: string;
+  readonly photoCount: number;
+}): string | null {
+  const title = input.title.trim();
+  if (title.length < 3 || title.length > 200) {
+    return "Tiêu đề cần từ 3 đến 200 ký tự.";
+  }
+  const description = normalizeMultilineText(input.description);
+  if (description.length < 10 || description.length > 4000) {
+    return "Nội dung mô tả cần từ 10 đến 4.000 ký tự.";
+  }
+  if (input.photoCount > WORKER_COMPLAINT_MAX_PHOTOS) {
+    return `Chỉ được đính kèm tối đa ${WORKER_COMPLAINT_MAX_PHOTOS} ảnh bằng chứng.`;
+  }
+  return null;
+}
+
+export function computeComplaintFormFingerprint(input: {
+  readonly category: WorkerComplaintCategory;
+  readonly entryId: string;
+  readonly confidential: boolean;
+  readonly title: string;
+  readonly description: string;
+  readonly photoSignatures: readonly string[];
+}): string {
+  return JSON.stringify([
+    input.category,
+    input.entryId.trim(),
+    resolveEffectiveConfidentiality(input.category, input.confidential),
+    input.title.trim(),
+    normalizeMultilineText(input.description),
+    input.photoSignatures,
+  ]);
+}
+
+export function createClientIdempotencyKey(prefix: string): string {
+  const safePrefix = prefix.replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 16) || "idem";
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${safePrefix}_${crypto.randomUUID()}`;
+  }
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 12);
+  return `${safePrefix}_${ts}_${rand}_000000`.slice(0, 64);
+}
+
+export function formatPhotoSizeMb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

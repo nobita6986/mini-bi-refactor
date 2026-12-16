@@ -694,6 +694,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(navHtml, /href="\/worker\/attendance"[\s\S]*?Chấm công/);
     assert.match(navHtml, /href="\/worker\/payroll"[\s\S]*?Bảng lương/);
     assert.match(navHtml, /href="\/worker\/salary-advances"[\s\S]*?Lịch sử ứng lương/);
+    assert.match(navHtml, /href="\/worker\/referrals"[\s\S]*?Giới thiệu bạn bè/);
+    assert.match(navHtml, /href="\/worker\/complaints"[\s\S]*?Khiếu nại \/ Phản ánh/);
     assert.doesNotMatch(navHtml, /href="\/worker\/profile"/);
     assert.doesNotMatch(navHtml, /href="\/worker\/account"/);
 
@@ -778,6 +780,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         { href: "/worker/attendance", label: "Chấm công" },
         { href: "/worker/payroll", label: "Bảng lương" },
         { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
+        { href: "/worker/referrals", label: "Giới thiệu bạn bè" },
+        { href: "/worker/complaints", label: "Khiếu nại / Phản ánh" },
       ],
     );
     assert.deepEqual(
@@ -791,6 +795,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         { href: "/worker/history", label: "Lịch sử làm việc" },
         { href: "/worker/payroll", label: "Bảng lương" },
         { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
+        { href: "/worker/referrals", label: "Giới thiệu bạn bè" },
+        { href: "/worker/complaints", label: "Khiếu nại / Phản ánh" },
       ],
     );
     assert.deepEqual(

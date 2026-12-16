@@ -1025,7 +1025,7 @@ test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants
   assert.match(detailPageSrc, /if\s*\(!d\)\s*notFound\(\)/);
   assert.match(
     detailPageSrc,
-    /if\s*\(d\.match_status==="FOUND_ALIAS"\|\|slug!==d\.canonical_slug\)\s*permanentRedirect\("\/viec-lam\/"\+d\.canonical_slug\)/,
+    /if\s*\(d\.match_status==="FOUND_ALIAS"\|\|slug!==d\.canonical_slug\)\s*\{[\s\S]*?permanentRedirect\("\/viec-lam\/"\+d\.canonical_slug(?:\+suffix)?\)/,
   );
   assert.match(detailPageSrc, /try\s*\{[\s\S]*await get\(slug\)[\s\S]*\}\s*catch/);
   assert.match(detailPageSrc, /Chưa tải được tin tuyển dụng/);

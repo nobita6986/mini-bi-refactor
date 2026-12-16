@@ -11,16 +11,21 @@ import {
   History,
   KeyRound,
   LogOut,
+  MessageSquareWarning,
   Receipt,
   User,
   UserCheck,
+  UserPlus,
   Users,
   Wallet,
 } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import { Button } from "@/components/ui/button";
-import { getWorkerPortalTabs } from "@/components/worker-portal/worker-portal-shell";
+import {
+  WORKER_PORTAL_UTILITY_TABS,
+  getWorkerPortalTabs,
+} from "@/components/worker-portal/worker-portal-shell";
 import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
@@ -102,6 +107,8 @@ const WORKER_WORK_ICON_BY_HREF = {
   "/worker/attendance": CalendarCheck,
   "/worker/payroll": Wallet,
   "/worker/salary-advances": Receipt,
+  "/worker/referrals": UserPlus,
+  "/worker/complaints": MessageSquareWarning,
 } as const;
 
 export function getPublicPortalAccountMenuLinks({
@@ -114,6 +121,8 @@ export function getPublicPortalAccountMenuLinks({
   if (worker) {
     return [
       { href: "/worker/profile", label: "Hồ sơ của tôi", icon: UserCheck },
+      { href: "/worker/referrals", label: "Giới thiệu bạn bè", icon: UserPlus },
+      { href: "/worker/complaints", label: "Khiếu nại / Phản ánh", icon: MessageSquareWarning },
       { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
     ];
   }
@@ -142,7 +151,7 @@ export function getPublicPortalWorkLinks({
 }) {
   if (!showWorkMenu) return [];
   if (worker) {
-    return getWorkerPortalTabs(attendanceEnabled)
+    return [...getWorkerPortalTabs(attendanceEnabled), ...WORKER_PORTAL_UTILITY_TABS]
       .filter((tab) => tab.href.startsWith("/worker/"))
       .map((tab) => ({
         href: tab.href,
@@ -432,7 +441,9 @@ export function PublicWorkerNav({
   const theme = useOptionalTheme();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const navLinks = worker ? getWorkerPortalTabs(attendanceEnabled) : [];
+  const navLinks = worker
+    ? [...getWorkerPortalTabs(attendanceEnabled), ...WORKER_PORTAL_UTILITY_TABS]
+    : [];
 
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">

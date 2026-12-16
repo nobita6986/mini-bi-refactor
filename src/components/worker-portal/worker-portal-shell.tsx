@@ -10,9 +10,11 @@ import {
   Clock,
   History,
   LogIn,
+  MessageSquareWarning,
   Receipt,
   RefreshCw,
   ShieldAlert,
+  UserPlus,
   type LucideIcon,
 } from "lucide-react";
 
@@ -37,7 +39,9 @@ export type WorkerPortalTabKey =
   | "account"
   | "attendance"
   | "payroll"
-  | "salary-advances";
+  | "salary-advances"
+  | "referrals"
+  | "complaints";
 
 export type WorkerPortalTabItem = {
   readonly key: WorkerPortalTabKey;
@@ -85,6 +89,23 @@ const PAYROLL_AND_ADVANCES_TABS: readonly WorkerPortalTabItem[] = [
     mobileLabel: "Ứng lương",
     href: "/worker/salary-advances",
     icon: Banknote,
+  },
+];
+
+export const WORKER_PORTAL_UTILITY_TABS: readonly WorkerPortalTabItem[] = [
+  {
+    key: "referrals",
+    label: "Giới thiệu bạn bè",
+    mobileLabel: "Giới thiệu",
+    href: "/worker/referrals",
+    icon: UserPlus,
+  },
+  {
+    key: "complaints",
+    label: "Khiếu nại / Phản ánh",
+    mobileLabel: "Khiếu nại",
+    href: "/worker/complaints",
+    icon: MessageSquareWarning,
   },
 ];
 

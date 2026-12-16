@@ -240,6 +240,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:crm-v1-phase3-unit": 1.9,
   "test:p1.6-i04c3-r3a": 1.9,
   "test:worker-portal-ui": 1.8,
+  "test:worker-complaints-referrals-ui": 1.5,
   "test:project-hub-ui": 1.8,
   "test:crm-v1-phase4-unit": 1.6,
   "test:w2-s1-worker-portrait-ui": 1.6,

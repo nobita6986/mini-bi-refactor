@@ -1,0 +1,455 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { registerHooks } from "node:module";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "../../..");
+
+function readRel(relPath) {
+  return readFileSync(path.join(repoRoot, relPath), "utf8");
+}
+
+function resolveCandidatePath(basePath) {
+  const candidates = [
+    basePath,
+    `${basePath}.ts`,
+    `${basePath}.tsx`,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    path.join(basePath, "index.ts"),
+    path.join(basePath, "index.tsx"),
+  ];
+  return (
+    candidates.find((candidate) => {
+      try {
+        return existsSync(candidate) && statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
+}
+
+const VIRTUAL_NEXT_LINK = pathToFileURL(path.join(repoRoot, "__v_bi_wc_next_link__.mjs")).href;
+const VIRTUAL_NEXT_NAV = pathToFileURL(path.join(repoRoot, "__v_bi_wc_next_nav__.mjs")).href;
+const VIRTUAL_RADIX = pathToFileURL(path.join(repoRoot, "__v_bi_wc_radix__.mjs")).href;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "next/link") return { url: VIRTUAL_NEXT_LINK, shortCircuit: true };
+    if (specifier === "next/navigation") return { url: VIRTUAL_NEXT_NAV, shortCircuit: true };
+    if (specifier === "radix-ui") return { url: VIRTUAL_RADIX, shortCircuit: true };
+    if (specifier.startsWith("@/")) {
+      const target = resolveCandidatePath(path.join(repoRoot, "src", specifier.slice(2)));
+      if (target) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    if (
+      (specifier.startsWith("./") || specifier.startsWith("../")) &&
+      context.parentURL?.startsWith("file:") &&
+      !context.parentURL.includes("/node_modules/") &&
+      !context.parentURL.includes("\\node_modules\\")
+    ) {
+      const parentDir = path.dirname(fileURLToPath(context.parentURL));
+      const target = resolveCandidatePath(path.resolve(parentDir, specifier));
+      if (target) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === VIRTUAL_NEXT_LINK) {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          import { createElement } from "react";
+          export default function Link({ href, children, ...props }) {
+            return createElement("a", { href: typeof href === "string" ? href : String(href), ...props }, children);
+          }
+        `,
+      };
+    }
+    if (url === VIRTUAL_NEXT_NAV) {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          export function usePathname() { return "/worker-complaints"; }
+          export function useSearchParams() { return new URLSearchParams(); }
+          export function useRouter() { return { push() {}, replace() {}, refresh() {} }; }
+        `,
+      };
+    }
+    if (url === VIRTUAL_RADIX) {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          import { createElement, Fragment } from "react";
+          const pass = ({ children }) => createElement(Fragment, null, children);
+          export const Dialog = {
+            Root: ({ open, children }) => (open ? createElement("div", { "data-mock-dialog": "open" }, children) : null),
+            Trigger: pass,
+            Portal: pass,
+            Overlay: () => null,
+            Content: ({ children, ...props }) => createElement("div", { role: "dialog", ...props }, children),
+            Title: ({ children, ...props }) => createElement("h2", props, children),
+            Description: ({ children, ...props }) => createElement("p", props, children),
+            Close: pass,
+          };
+        `,
+      };
+    }
+    if (url.endsWith(".css")) {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: "export default new Proxy({}, { get: (_, k) => String(k) });",
+      };
+    }
+    if (url.startsWith("file:") && (url.endsWith(".ts") || url.endsWith(".tsx"))) {
+      const filePath = fileURLToPath(url);
+      const sourceText = readFileSync(filePath, "utf8");
+      const transpiled = ts.transpileModule(sourceText, {
+        fileName: filePath,
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          moduleResolution: ts.ModuleResolutionKind.Bundler,
+          jsx: ts.JsxEmit.ReactJSX,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: transpiled.outputText,
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { InternalWorkerComplaintsWorkspace } = await import(
+  "@/components/worker-complaints/internal-worker-complaints-workspace"
+);
+const { InternalWorkerReferralsWorkspace } = await import(
+  "@/components/worker-referrals/internal-worker-referrals-workspace"
+);
+const {
+  workerComplaintsNavPredicate,
+  workerReferralsNavPredicate,
+} = await import("@/lib/navigation/registry-capability");
+const { buildInternalCrmLeadHref } = await import("@/lib/worker-referrals/ui-model");
+
+const HR_ACCESS = {
+  can_view: true,
+  can_manage: true,
+  can_view_hr_bod_only: true,
+  can_escalate_to_hr_bod: true,
+  managed_project_ids: [],
+};
+
+const PM_ACCESS = {
+  can_view: true,
+  can_manage: true,
+  can_view_hr_bod_only: false,
+  can_escalate_to_hr_bod: false,
+  managed_project_ids: ["chflex"],
+};
+
+const SAMPLE_BI_COMPLAINT_ITEM = {
+  complaint_id: "20000000-0000-4000-8000-000000000010",
+  complaint_code: "KN-202612-0010",
+  category: "ATTENDANCE",
+  is_confidential_to_pm: false,
+  routing_tier: "PROJECT_AND_HR",
+  title: "Thiếu 1 ngày công tăng ca",
+  status: "IN_PROGRESS",
+  entry_id: "30000000-0000-4000-8000-000000000001",
+  project_id: "chflex",
+  project_name: "Cty TNHH CH FLEX VINA",
+  photo_count: 1,
+  message_count: 1,
+  internal_message_count: 1,
+  resolution_summary: null,
+  version: 2,
+  created_at: "2026-12-16T05:30:00.000Z",
+  updated_at: "2026-12-16T06:00:00.000Z",
+  resolved_at: null,
+  worker_account_id: "10000000-0000-4000-8000-000000000001",
+  worker_id: "10000000-0000-4000-8000-000000000099",
+  worker_display_name: "Nguyễn Văn An",
+  worker_code: "NLD-001",
+  cccd_masked: "********0123",
+  assigned_app_user_id: null,
+};
+
+const SAMPLE_BI_DETAIL = {
+  ...SAMPLE_BI_COMPLAINT_ITEM,
+  description: "Em đi làm tăng ca ngày 10/12 nhưng trên bảng công chưa ghi nhận.",
+  resolved_by_app_user_id: null,
+  escalated_at: null,
+  can_escalate_to_hr_bod: true,
+  can_update_status: true,
+  photos: [
+    {
+      photo_id: "40000000-0000-4000-8000-000000000011",
+      sort_order: 1,
+      mime_type: "image/webp",
+      size_bytes: 24500,
+      url: "/api/worker-complaints/20000000-0000-4000-8000-000000000010/photos/40000000-0000-4000-8000-000000000011",
+      created_at: "2026-12-16T05:30:00.000Z",
+    },
+  ],
+  messages: [
+    {
+      message_id: "50000000-0000-4000-8000-000000000011",
+      sender_kind: "WORKER",
+      sender_display_label: "Nguyễn Văn An",
+      sender_app_user_id: null,
+      visibility: "PUBLIC",
+      body: "Nhờ anh chị kiểm tra lại giúp em ạ.",
+      created_at: "2026-12-16T05:35:00.000Z",
+    },
+    {
+      message_id: "50000000-0000-4000-8000-000000000012",
+      sender_kind: "STAFF",
+      sender_display_label: "Nhân sự / Ban Quản trị",
+      sender_app_user_id: "70000000-0000-4000-8000-000000000001",
+      visibility: "INTERNAL_ONLY",
+      body: "Ghi chú nội bộ: đã đối chiếu file máy chấm công ca đêm.",
+      created_at: "2026-12-16T06:00:00.000Z",
+    },
+  ],
+};
+
+describe("Internal BI Worker Complaints Workspace SSR & RBAC visibility", () => {
+  it("hides HR_BOD_ONLY filter and Escalate button for PM scope", () => {
+    const pmHtml = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: PM_ACCESS,
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 0, in_progress: 1, resolved: 0, rejected: 0 },
+          items: [SAMPLE_BI_COMPLAINT_ITEM],
+          access: PM_ACCESS,
+        },
+        initialDetail: {
+          ...SAMPLE_BI_DETAIL,
+          can_escalate_to_hr_bod: false,
+        },
+      }),
+    );
+
+    assert.match(pmHtml, /Phạm vi QLDA \(1 dự án · Ẩn hồ sơ HR\/BoD\)/);
+    assert.doesNotMatch(pmHtml, /bi-complaints-routing-filter/);
+    assert.doesNotMatch(pmHtml, /value="HR_BOD_ONLY"/);
+    assert.doesNotMatch(pmHtml, /bi-complaint-escalate-btn/);
+    assert.match(pmHtml, /KN-202612-0010/);
+    assert.match(pmHtml, /Nguyễn Văn An/);
+    assert.match(pmHtml, /\*\*\*\*\*\*\*\*0123/);
+  });
+
+  it("shows HR_BOD_ONLY filter, Escalate gate, evidence photos, and PUBLIC + INTERNAL_ONLY messaging for HR/BoD", () => {
+    const hrHtml = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: HR_ACCESS,
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 0, in_progress: 1, resolved: 0, rejected: 0 },
+          items: [SAMPLE_BI_COMPLAINT_ITEM],
+          access: HR_ACCESS,
+        },
+        initialDetail: SAMPLE_BI_DETAIL,
+      }),
+    );
+
+    assert.match(hrHtml, /Toàn công ty \(gồm Bảo mật HR\/BoD\)/);
+    assert.match(hrHtml, /bi-complaints-routing-filter/);
+    assert.match(hrHtml, /value="HR_BOD_ONLY"/);
+    assert.match(hrHtml, /bi-complaint-escalate-btn/);
+    assert.match(hrHtml, /Chuyển cấp bảo mật HR\/BoD/);
+    assert.match(hrHtml, /\/api\/worker-complaints\/20000000-0000-4000-8000-000000000010\/photos\/40000000-0000-4000-8000-000000000011/);
+    assert.match(hrHtml, /bi-msg-tab-PUBLIC/);
+    assert.match(hrHtml, /bi-msg-tab-INTERNAL_ONLY/);
+    assert.match(hrHtml, /Ghi chú nội bộ \(ẩn với NLĐ\)/);
+    assert.match(hrHtml, /Công khai với NLĐ/);
+    assert.match(hrHtml, /bi-complaint-save-status-btn/);
+
+    // Already HR_BOD_ONLY -> Escalate button hidden
+    const alreadyConfidentialHtml = renderToStaticMarkup(
+      createElement(InternalWorkerComplaintsWorkspace, {
+        initialAccess: HR_ACCESS,
+        initialData: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          counts: { total: 1, open: 0, in_progress: 1, resolved: 0, rejected: 0 },
+          items: [
+            {
+              ...SAMPLE_BI_COMPLAINT_ITEM,
+              category: "PROJECT_MANAGER",
+              is_confidential_to_pm: true,
+              routing_tier: "HR_BOD_ONLY",
+            },
+          ],
+          access: HR_ACCESS,
+        },
+        initialDetail: {
+          ...SAMPLE_BI_DETAIL,
+          category: "PROJECT_MANAGER",
+          is_confidential_to_pm: true,
+          routing_tier: "HR_BOD_ONLY",
+        },
+      }),
+    );
+    assert.doesNotMatch(alreadyConfidentialHtml, /bi-complaint-escalate-btn/);
+  });
+});
+
+describe("Internal BI Worker Referrals Workspace SSR, CRM deep links & Nav Predicates", () => {
+  it("renders referrer info, masked candidate phone, source/progress badges, and CRM Lead links", () => {
+    assert.equal(
+      buildInternalCrmLeadHref({
+        crm_care_cycle_id: "80000000-0000-4000-8000-000000000001",
+        candidate_name: "Trần Văn Bình",
+      }),
+      "/crm/leads?open_cycle_id=80000000-0000-4000-8000-000000000001",
+    );
+    assert.equal(
+      buildInternalCrmLeadHref({
+        crm_care_cycle_id: null,
+        candidate_name: "Trần Văn Bình",
+      }),
+      "/crm/leads?search=Tr%E1%BA%A7n%20V%C4%83n%20B%C3%ACnh",
+    );
+
+    const html = renderToStaticMarkup(
+      createElement(InternalWorkerReferralsWorkspace, {
+        initialData: {
+          total: 2,
+          limit: 30,
+          offset: 0,
+          counts: { total: 2, submitted: 0, contacting: 1, hired: 1, not_eligible: 0 },
+          items: [
+            {
+              referral_id: "60000000-0000-4000-8000-000000000001",
+              crm_contact_id: "70000000-0000-4000-8000-000000000001",
+              crm_care_cycle_id: "80000000-0000-4000-8000-000000000001",
+              application_id: null,
+              referred_by_worker_account_id: "10000000-0000-4000-8000-000000000001",
+              referred_by_worker_id: "10000000-0000-4000-8000-000000000099",
+              referred_by_worker_name: "Nguyễn Văn An",
+              referred_by_worker_code: "NLD-001",
+              referral_code_used: "GT-7K9M2P4Q",
+              candidate_name: "Trần Văn Bình",
+              candidate_phone_masked: "09****1234",
+              source_mode: "DIRECT_FORM",
+              brief_id: "11111111-2222-4333-8444-555555555555",
+              project_id: "chflex",
+              project_name: "Cty TNHH CH FLEX VINA",
+              job_title: "Công nhân CH FLEX",
+              progress_status: "CONTACTING",
+              note: "Đi làm sớm",
+              created_at: "2026-12-16T05:30:00.000Z",
+              updated_at: "2026-12-16T06:00:00.000Z",
+            },
+            {
+              referral_id: "60000000-0000-4000-8000-000000000002",
+              crm_contact_id: null,
+              crm_care_cycle_id: null,
+              application_id: "90000000-0000-4000-8000-000000000002",
+              referred_by_worker_account_id: "10000000-0000-4000-8000-000000000002",
+              referred_by_worker_id: null,
+              referred_by_worker_name: "Phạm Thị Lan",
+              referred_by_worker_code: "NLD-002",
+              referral_code_used: "GT-9M2P4Q7K",
+              candidate_name: "Lê Thị Mai",
+              candidate_phone_masked: "03****5678",
+              source_mode: "REFERRAL_LINK",
+              brief_id: null,
+              project_id: null,
+              project_name: null,
+              job_title: null,
+              progress_status: "HIRED",
+              note: null,
+              created_at: "2026-12-15T05:30:00.000Z",
+              updated_at: "2026-12-16T05:30:00.000Z",
+            },
+          ],
+        },
+      }),
+    );
+
+    assert.match(html, /Nguyễn Văn An/);
+    assert.match(html, /NLD-001/);
+    assert.match(html, /GT-7K9M2P4Q/);
+    assert.match(html, /Trần Văn Bình/);
+    assert.match(html, /09\*\*\*\*1234/);
+    assert.match(html, /Gửi trực tiếp/);
+    assert.match(html, /Qua link/);
+    assert.match(html, /Đang liên hệ/);
+    assert.match(html, /Đã đi làm/);
+    assert.match(html, /href="\/crm\/leads\?open_cycle_id=80000000-0000-4000-8000-000000000001"/);
+    assert.match(html, /href="\/crm\/leads\?search=L%C3%AA%20Th%E1%BB%8B%20Mai"/);
+  });
+
+  it("gates BI navigation predicates & server page boundaries strictly by role", () => {
+    const fullAdmin = {
+      capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
+      scopes: [{ kind: "all" }],
+    };
+    const pmOnly = {
+      capabilities: [],
+      scopes: [{ kind: "own" }],
+      hasWorkerComplaintsAccess: true,
+      hasWorkerReferralsAccess: false,
+    };
+    const crmAgentOnly = {
+      capabilities: [],
+      scopes: [{ kind: "own" }],
+      hasWorkerComplaintsAccess: false,
+      hasWorkerReferralsAccess: true,
+    };
+    const plainStaff = { capabilities: [], scopes: [{ kind: "own" }] };
+    const workerAccount = {
+      capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
+      scopes: [{ kind: "all" }],
+      hasWorkerComplaintsAccess: true,
+      hasWorkerReferralsAccess: true,
+      worker_account: { account_state: "ACTIVE", must_change_password: false },
+    };
+
+    assert.equal(workerComplaintsNavPredicate(fullAdmin), true);
+    assert.equal(workerReferralsNavPredicate(fullAdmin), true);
+    assert.equal(workerComplaintsNavPredicate(pmOnly), true);
+    assert.equal(workerReferralsNavPredicate(pmOnly), false);
+    assert.equal(workerComplaintsNavPredicate(crmAgentOnly), false);
+    assert.equal(workerReferralsNavPredicate(crmAgentOnly), true);
+    assert.equal(workerComplaintsNavPredicate(plainStaff), false);
+    assert.equal(workerReferralsNavPredicate(plainStaff), false);
+    assert.equal(workerComplaintsNavPredicate(workerAccount), false);
+    assert.equal(workerReferralsNavPredicate(workerAccount), false);
+
+    const complaintsPageSrc = readRel("src/app/worker-complaints/page.tsx");
+    assert.match(complaintsPageSrc, /resolveActorForRequest/);
+    assert.match(complaintsPageSrc, /resolveWorkerComplaintsAccessForRequest/);
+    assert.match(complaintsPageSrc, /if \(!access\.can_view\)/);
+    assert.match(complaintsPageSrc, /<AccessDenied \/>/);
+
+    const referralsPageSrc = readRel("src/app/worker-referrals/page.tsx");
+    assert.match(referralsPageSrc, /resolveActorForRequest/);
+    assert.match(referralsPageSrc, /resolveWorkerReferralsAccessForRequest/);
+    assert.match(referralsPageSrc, /if \(!access\.canAccess\)/);
+    assert.match(referralsPageSrc, /<AccessDenied \/>/);
+  });
+});

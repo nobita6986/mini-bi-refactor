@@ -40,6 +40,11 @@ import {
 } from "@/lib/recruitment-posts/recruitment-post-ui-model";
 import { useTheme } from "@/lib/theme/theme-provider";
 import { THEMES } from "@/lib/theme/theme-registry";
+import {
+  captureReferralCodeFromSearch,
+  persistReferralCode,
+} from "@/lib/portal/referral-session";
+import type { WorkerReferralShareContext } from "@/lib/portal/worker-nav";
 import { JobDetailModal, type JobDetailModalMode } from "./job-detail-modal";
 import { PortalBrandLogo } from "./portal-brand-logo";
 import {
@@ -95,6 +100,8 @@ export type SpatialExplorerProps = {
   worker?: PublicWorkerMenuUser | null;
   partner?: PublicPortalMenuPartner | null;
   workerApplicant?: SafeWorkerApplicant | null;
+  workerReferralContext?: WorkerReferralShareContext | null;
+  initialRefCode?: string | null;
   portalBranding?: PublicPortalBranding;
 };
 
@@ -322,9 +329,21 @@ export function SpatialExplorer({
   worker = null,
   partner = null,
   workerApplicant = null,
+  workerReferralContext = null,
+  initialRefCode = null,
   portalBranding = DEFAULT_PORTAL_BRANDING,
 }: SpatialExplorerProps) {
   const { themeId, setTheme } = useTheme();
+
+  useEffect(() => {
+    if (initialRefCode) {
+      persistReferralCode(initialRefCode);
+      return;
+    }
+    if (typeof window !== "undefined") {
+      captureReferralCodeFromSearch(window.location.search);
+    }
+  }, [initialRefCode]);
   const [Scene, setScene] = useState<ComponentType<SpatialSceneProps> | null>(
     null,
   );
@@ -2065,6 +2084,7 @@ export function SpatialExplorer({
           onClose={() => setDetailModal(null)}
           onApply={setQuickApplyJob}
           disableEscape={Boolean(quickApplyJob)}
+          workerReferralContext={workerReferralContext}
         />
       )}
 
@@ -2072,6 +2092,7 @@ export function SpatialExplorer({
         job={quickApplyJob}
         onClose={() => setQuickApplyJob(null)}
         workerApplicant={workerApplicant}
+        refCode={initialRefCode}
       />
     </div>
   );

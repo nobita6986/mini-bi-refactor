@@ -205,6 +205,7 @@ function simulateAppShellMenu({
       directEntryApiEnabled) &&
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
     (entry.id !== "workday-payroll" || directEntryApiEnabled) &&
+    ((entry.id !== "worker-complaints" && entry.id !== "worker-referrals") || directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
     (entry.id !== "bulletins" || directEntryApiEnabled) &&
     (!entry.id.startsWith("crm-") || directEntryApiEnabled);
@@ -1135,7 +1136,10 @@ test("AdminSubnav dropdown renamed to 'Danh mục tuyển dụng' while preservi
   assert.equal(ADMIN_SECTIONS.some((s) => s.href.includes("/ai")), false);
 
   // No AI or Change Requests restored in CURRENT_NAV_ENTRIES
-  assert.equal(CURRENT_NAV_ENTRIES.some((e) => e.id.includes("ai") || e.path.includes("/ai")), false);
+  assert.equal(
+    CURRENT_NAV_ENTRIES.some((e) => /(^|-)ai(-|$)/.test(e.id) || e.path.includes("/ai")),
+    false,
+  );
   const changeRequests = CURRENT_NAV_ENTRIES.find((e) => e.id === "change-requests");
   assert.deepEqual(changeRequests?.visibility, { desktop: false, mobile: false });
 

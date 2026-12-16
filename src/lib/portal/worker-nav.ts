@@ -13,6 +13,12 @@ import {
   isWorkerPortalEnabled,
 } from "../worker-portal/feature-flags.ts";
 import { resolveWorkerPortalSession } from "../worker-portal/session-context.ts";
+import { createWorkerReferralsRepository } from "../worker-referrals/repository.ts";
+import {
+  normalizePortalHost,
+  resolveCanonicalPublicJobOrigin,
+  resolvePortalHostRole,
+} from "./host.ts";
 import {
   normalizeApplicantName,
   normalizeVietnamPhone,
@@ -46,6 +52,11 @@ export type PublicWorkerNavContext = {
 
 export type ServerWorkerApplyContact = SafeWorkerApplicant & {
   phoneRaw: string | null;
+};
+
+export type WorkerReferralShareContext = {
+  referralCode: string;
+  shareBaseUrl: string;
 };
 
 const loadCachedPublicPortalActor = cache(
@@ -235,4 +246,45 @@ export async function resolveSafeWorkerApplicant(): Promise<SafeWorkerApplicant 
     phoneMasked: contact.phoneMasked,
     hasValidPhone: contact.hasValidPhone,
   };
+}
+
+export async function resolveWorkerReferralShareContext(options?: {
+  host?: string | null;
+}): Promise<WorkerReferralShareContext | null> {
+  if (!isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED)) {
+    return null;
+  }
+  const actorResult = await loadCachedPublicPortalActor();
+  if (!actorResult) return null;
+  const session = await resolveWorkerPortalSession({
+    resolveSession: async () => actorResult,
+  }).catch(() => null);
+  if (!session?.ok) return null;
+
+  try {
+    const host = options?.host !== undefined ? options.host : (await headers()).get("host");
+    const normalizedHost = normalizePortalHost(host);
+    const shareBaseUrl =
+      normalizedHost && resolvePortalHostRole(normalizedHost) === "public-jobs"
+        ? `https://${normalizedHost}`
+        : resolveCanonicalPublicJobOrigin();
+
+    const lookup = await runWithNavSessionTimeout(
+      async () =>
+        createWorkerReferralsRepository().getWorkerReferrals({
+          auth_subject: session.worker.auth_subject,
+          app_user_id: session.worker.app_user_id,
+          limit: 1,
+          offset: 0,
+        }),
+      PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS,
+    );
+    if (lookup.timedOut || !lookup.value.ok) return null;
+    return {
+      referralCode: lookup.value.data.referral_code,
+      shareBaseUrl,
+    };
+  } catch {
+    return null;
+  }
 }
