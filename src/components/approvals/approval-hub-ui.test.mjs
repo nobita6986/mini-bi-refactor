@@ -1616,81 +1616,100 @@ describe("Approval Hub Phase 4A Reconciliation & Worker Portal Disputes", () => 
     assert.ok(drawerHtml.includes(`/api/approvals/requests/${reqId}/partner-export`));
   });
 
-  it("renders Worker Portal disputes panel showing strictly verified payroll rows and keeping UI hygiene", () => {
-    const workerHtml = renderToStaticMarkup(
-      React.createElement(WorkerDisputesPanel, {
-        mode: "payroll",
-        initialData: {
-          worker: {
-            worker_account_id: "wa-1",
-            worker_id: "w-1",
-            worker_code: "CN-001",
-            display_name: "Nguyễn Văn Công",
-          },
-          periods: [
+  it("renders Worker Portal payroll view with strictly verified rows + unified complaint CTA, and keeps attendance dispute panel intact", () => {
+    const sampleData = {
+      worker: {
+        worker_account_id: "wa-1",
+        worker_id: "w-1",
+        worker_code: "CN-001",
+        display_name: "Nguyễn Văn Công",
+      },
+      periods: [
+        {
+          period_id: "22222222-2222-4222-8222-222222222222",
+          period_code: "2026-10",
+          label: "Kỳ công Tháng 10/2026",
+          status: "OPEN",
+        },
+      ],
+      episodes: [
+        {
+          entry_id: "e-1",
+          employee_code: "NV-01",
+          project_id: "PRJ_ALPHA",
+          project_name: "Dự án Alpha",
+          assignment_kind: "PRIMARY",
+          first_work_date: "2026-10-01",
+          verified_payroll_rows: [
             {
-              period_id: "22222222-2222-4222-8222-222222222222",
+              row_id: "vr-1",
               period_code: "2026-10",
-              label: "Kỳ công Tháng 10/2026",
-              status: "OPEN",
+              period_label: "Tháng 10/2026",
+              hc_workdays: 22,
+              cn_workdays: 2,
+              holiday_workdays: 0,
+              total_workdays: 24,
+              total_hours: 192,
+              match_tier: "CONFIRMED_MANUAL",
             },
-          ],
-          episodes: [
             {
-              entry_id: "e-1",
-              employee_code: "NV-01",
-              project_id: "PRJ_ALPHA",
-              project_name: "Dự án Alpha",
-              assignment_kind: "PRIMARY",
-              first_work_date: "2026-10-01",
-              verified_payroll_rows: [
-                {
-                  row_id: "vr-1",
-                  period_code: "2026-10",
-                  period_label: "Tháng 10/2026",
-                  hc_workdays: 22,
-                  cn_workdays: 2,
-                  holiday_workdays: 0,
-                  total_workdays: 24,
-                  total_hours: 192,
-                  match_tier: "CONFIRMED_MANUAL",
-                },
-                {
-                  row_id: "unverified-should-hide",
-                  period_code: "2026-10",
-                  period_label: "Chưa xác minh",
-                  hc_workdays: 99,
-                  cn_workdays: 0,
-                  holiday_workdays: 0,
-                  total_workdays: 99,
-                  total_hours: 999,
-                  match_tier: "AMBIGUOUS",
-                },
-              ],
-            },
-          ],
-          disputes: [
-            {
-              request_id: "d-1",
-              request_code: "DX-2026-888",
-              status: "COMPLETED",
-              project_id: "PRJ_ALPHA",
-              project_name: "Dự án Alpha",
-              reason_text: "Thiếu 2 công tăng ca",
-              compensation_amount_vnd: "500000",
-              created_at: "2026-12-15T05:00:00.000Z",
+              row_id: "unverified-should-hide",
+              period_code: "2026-10",
+              period_label: "Chưa xác minh",
+              hc_workdays: 99,
+              cn_workdays: 0,
+              holiday_workdays: 0,
+              total_workdays: 99,
+              total_hours: 999,
+              match_tier: "AMBIGUOUS",
             },
           ],
         },
+      ],
+      disputes: [
+        {
+          request_id: "d-1",
+          request_code: "DX-2026-888",
+          status: "COMPLETED",
+          project_id: "PRJ_ALPHA",
+          project_name: "Dự án Alpha",
+          reason_text: "Thiếu 2 công tăng ca",
+          compensation_amount_vnd: "500000",
+          created_at: "2026-12-15T05:00:00.000Z",
+        },
+      ],
+    };
+
+    const payrollHtml = renderToStaticMarkup(
+      React.createElement(WorkerDisputesPanel, {
+        mode: "payroll",
+        initialData: sampleData,
       }),
     );
+    assert.ok(payrollHtml.includes("Bảng lương của tôi"));
+    assert.ok(payrollHtml.includes("Tháng 10/2026"));
+    assert.equal(payrollHtml.includes("999h"), false);
+    assert.equal(payrollHtml.includes("DX-2026-888"), false);
+    assert.equal(payrollHtml.includes("worker-dispute-submit-btn"), false);
+    assert.ok(payrollHtml.includes("Báo sai công / lương"));
+    assert.ok(
+      payrollHtml.includes(
+        "/worker/complaints?compose=1&amp;category=PAYROLL_ADVANCE&amp;entry_id=e-1",
+      ),
+    );
 
-    assert.ok(workerHtml.includes("Công đối chiếu đã xác minh"));
-    assert.ok(workerHtml.includes("Tháng 10/2026"));
-    assert.equal(workerHtml.includes("999h"), false);
-    assert.ok(workerHtml.includes("DX-2026-888"));
-    assert.ok(workerHtml.includes("500.000"));
-    assert.ok(workerHtml.includes("Gửi khiếu nại"));
+    const attendanceHtml = renderToStaticMarkup(
+      React.createElement(WorkerDisputesPanel, {
+        mode: "attendance",
+        initialData: sampleData,
+      }),
+    );
+    assert.ok(attendanceHtml.includes("Công đối chiếu đã xác minh"));
+    assert.ok(attendanceHtml.includes("Tháng 10/2026"));
+    assert.equal(attendanceHtml.includes("999h"), false);
+    assert.ok(attendanceHtml.includes("DX-2026-888"));
+    assert.ok(attendanceHtml.includes("500.000"));
+    assert.ok(attendanceHtml.includes("Gửi khiếu nại"));
 
     for (const relPath of [
       "./approval-recon-create-dialog.tsx",

@@ -1,5 +1,6 @@
 import type { BadgeTone } from "@/components/ui/badge";
 import {
+  WORKER_COMPLAINT_CREATE_CATEGORIES,
   WORKER_COMPLAINT_MAX_PHOTOS,
   WORKER_COMPLAINT_PHOTO_MAX_BYTES,
   normalizeMultilineText,
@@ -278,4 +279,49 @@ export function formatPhotoSizeMb(bytes: number): string {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const DEEP_LINK_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type WorkerComplaintsDeepLink = {
+  readonly compose: boolean;
+  readonly category: WorkerComplaintCreateCategory | null;
+  readonly entryId: string | null;
+};
+
+export function parseWorkerComplaintsDeepLink(
+  params:
+    | URLSearchParams
+    | Record<string, string | string[] | undefined>
+    | null
+    | undefined,
+): WorkerComplaintsDeepLink {
+  const readFirst = (key: string): string | null => {
+    if (!params) return null;
+    if (params instanceof URLSearchParams) {
+      return params.get(key);
+    }
+    const raw = params[key];
+    if (typeof raw === "string") return raw;
+    if (Array.isArray(raw) && typeof raw[0] === "string") return raw[0];
+    return null;
+  };
+
+  const rawCompose = readFirst("compose")?.trim().toLowerCase() ?? "";
+  const compose = rawCompose === "1" || rawCompose === "true";
+
+  const rawCategory = readFirst("category")?.trim().toUpperCase() ?? "";
+  const category = WORKER_COMPLAINT_CREATE_CATEGORIES.includes(
+    rawCategory as WorkerComplaintCreateCategory,
+  )
+    ? (rawCategory as WorkerComplaintCreateCategory)
+    : null;
+
+  const rawEntryId = readFirst("entry_id")?.trim() ?? "";
+  const entryId = DEEP_LINK_UUID_RE.test(rawEntryId)
+    ? rawEntryId.toLowerCase()
+    : null;
+
+  return { compose, category, entryId };
 }

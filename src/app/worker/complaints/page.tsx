@@ -10,6 +10,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isPublicJobHost } from "@/lib/portal/host";
 import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
 import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
+import { parseWorkerComplaintsDeepLink } from "@/lib/worker-complaints/ui-model";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
@@ -21,9 +22,18 @@ export const metadata = {
   title: "Khiếu nại của tôi — HRPartner",
 };
 
-export default async function WorkerComplaintsPage() {
+export default async function WorkerComplaintsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await connection();
-  const host = (await headers()).get("host");
+  const [resolvedHeaders, rawSearchParams] = await Promise.all([
+    headers(),
+    searchParams ? searchParams.catch(() => ({})) : Promise.resolve({}),
+  ]);
+  const host = resolvedHeaders.get("host");
+  const deepLink = parseWorkerComplaintsDeepLink(rawSearchParams);
   const publicPortalHost = isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST);
   const actor = await resolveActorForRequest().catch(() => null);
   const workerPortalEnabled = isWorkerPortalEnabled(
@@ -56,7 +66,11 @@ export default async function WorkerComplaintsPage() {
           activeTab="complaints"
           attendanceEnabled={attendanceEnabled}
         >
-          <WorkerComplaintsWorkspace />
+          <WorkerComplaintsWorkspace
+            initialCreateOpen={deepLink.compose}
+            initialCategory={deepLink.category ?? "ATTENDANCE"}
+            initialEntryId={deepLink.entryId ?? ""}
+          />
         </WorkerPortalShell>
       );
   }

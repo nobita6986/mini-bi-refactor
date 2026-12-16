@@ -151,11 +151,13 @@ export function WorkerComplaintsWorkspace({
   initialDetail = null,
   initialCreateOpen = false,
   initialCategory = "ATTENDANCE",
+  initialEntryId = "",
 }: {
   initialState?: WorkerComplaintsLoadState;
   initialDetail?: WorkerComplaintDetail | null;
   initialCreateOpen?: boolean;
   initialCategory?: WorkerComplaintCreateCategory;
+  initialEntryId?: string;
 } = {}) {
   const [state, setState] = useState<WorkerComplaintsLoadState>(
     initialState ?? { kind: "loading" },
@@ -168,7 +170,19 @@ export function WorkerComplaintsWorkspace({
   // Create modal state
   const [createOpen, setCreateOpen] = useState(initialCreateOpen);
   const [category, setCategory] = useState<WorkerComplaintCreateCategory>(initialCategory);
-  const [entryId, setEntryId] = useState("");
+  const [entryId, setEntryId] = useState(() => {
+    const wanted = initialEntryId.trim().toLowerCase();
+    if (!wanted || initialState?.kind !== "loaded") return "";
+    return (
+      initialState.payload.episodes.find(
+        (ep) => ep.entry_id.toLowerCase() === wanted,
+      )?.entry_id ?? ""
+    );
+  });
+  const pendingDeepLinkEntryIdRef = useRef<string>(
+    initialState?.kind === "loaded" ? "" : initialEntryId.trim().toLowerCase(),
+  );
+  const deepLinkUrlCleanedRef = useRef(false);
   const [description, setDescription] = useState("");
   const [photos, setPhotos] = useState<LocalComplaintPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -219,6 +233,39 @@ export function WorkerComplaintsWorkspace({
   }, []);
 
   const isPmComplaint = category === "PROJECT_MANAGER";
+
+  const clearDeepLinkQueryOnce = useCallback(() => {
+    if (deepLinkUrlCleanedRef.current || typeof window === "undefined") return;
+    deepLinkUrlCleanedRef.current = true;
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has("compose") && !sp.has("category") && !sp.has("entry_id")) return;
+    sp.delete("compose");
+    sp.delete("category");
+    sp.delete("entry_id");
+    const nextSearch = sp.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    try {
+      window.history.replaceState(null, "", nextUrl);
+    } catch {
+      // Ignore history restriction in embedded webviews
+    }
+  }, []);
+
+  useEffect(() => {
+    if (state.kind !== "loaded") return;
+    if (initialCreateOpen) {
+      clearDeepLinkQueryOnce();
+    }
+    const pending = pendingDeepLinkEntryIdRef.current;
+    if (!pending) return;
+    pendingDeepLinkEntryIdRef.current = "";
+    const matched = state.payload.episodes.find(
+      (ep) => ep.entry_id.toLowerCase() === pending,
+    );
+    if (matched) {
+      setEntryId(matched.entry_id);
+    }
+  }, [state, initialCreateOpen, clearDeepLinkQueryOnce]);
 
   const openCreateModal = useCallback((nextCategory?: WorkerComplaintCreateCategory) => {
     if (nextCategory) {
@@ -862,6 +909,7 @@ export function WorkerComplaintsWorkspace({
           if (!nextOpen && createBusy) return;
           setCreateOpen(nextOpen);
           if (!nextOpen) {
+            clearDeepLinkQueryOnce();
             setCreateError(null);
             setPhotoError(null);
           }

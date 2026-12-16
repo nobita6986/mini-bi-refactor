@@ -161,6 +161,9 @@ const { JobDetailModal } = await import("@/components/portal/job-detail-modal");
 const { QuickApplyModal } = await import("@/components/portal/quick-apply-modal");
 const { PublicWorkerNav, getPublicPortalAccountMenuLinks, getPublicPortalWorkLinks } =
   await import("@/components/worker-portal/public-worker-nav");
+const { WorkerDisputesPanel, buildPayrollComplaintHref } = await import(
+  "@/components/worker-portal/worker-disputes-panel"
+);
 
 const SAMPLE_JOB = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -440,6 +443,186 @@ describe("Worker Complaints UI model & WorkerComplaintsWorkspace SSR", () => {
     assert.match(emptyHtml, /worker-complaint-quick-pick-PAYROLL_ADVANCE/);
     assert.match(emptyHtml, /worker-complaint-quick-pick-WORKPLACE_ENVIRONMENT/);
     assert.match(emptyHtml, /worker-complaint-quick-pick-PROJECT_MANAGER/);
+  });
+
+  it("parses /worker/complaints deep-link params safely (ignores OTHER/invalid) and links /worker/payroll cleanly to unified complaints", () => {
+    const validEntryId = "30000000-0000-4000-8000-000000000001";
+    assert.deepEqual(
+      complaintModel.parseWorkerComplaintsDeepLink({
+        compose: "1",
+        category: "PAYROLL_ADVANCE",
+        entry_id: validEntryId.toUpperCase(),
+      }),
+      {
+        compose: true,
+        category: "PAYROLL_ADVANCE",
+        entryId: validEntryId,
+      },
+    );
+    assert.deepEqual(
+      complaintModel.parseWorkerComplaintsDeepLink({
+        compose: "1",
+        category: "OTHER",
+        entry_id: "not-a-uuid",
+      }),
+      {
+        compose: true,
+        category: null,
+        entryId: null,
+      },
+    );
+    assert.deepEqual(complaintModel.parseWorkerComplaintsDeepLink({}), {
+      compose: false,
+      category: null,
+      entryId: null,
+    });
+
+    // SSR deep-link pre-fill selects PAYROLL_ADVANCE radio and matching verified episode
+    const prefilledHtml = renderToStaticMarkup(
+      createElement(WorkerComplaintsWorkspace, {
+        initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
+        initialCreateOpen: true,
+        initialCategory: "PAYROLL_ADVANCE",
+        initialEntryId: validEntryId,
+      }),
+    );
+    const payrollRadioTag =
+      prefilledHtml.match(/<input\b[^>]*value="PAYROLL_ADVANCE"[^>]*>/)?.[0] ?? "";
+    assert.match(payrollRadioTag, /\bchecked(?:="")?(?:\s|\/?>)/);
+    const matchedEpisodeOption =
+      prefilledHtml.match(new RegExp(`<option\\b[^>]*value="${validEntryId}"[^>]*>`))?.[0] ?? "";
+    assert.match(matchedEpisodeOption, /\bselected(?:="")?(?:\s|>)/);
+
+    // Unknown entry_id is ignored safely
+    const unknownEntryHtml = renderToStaticMarkup(
+      createElement(WorkerComplaintsWorkspace, {
+        initialState: { kind: "loaded", payload: SAMPLE_COMPLAINTS_PAYLOAD },
+        initialCreateOpen: true,
+        initialCategory: "PAYROLL_ADVANCE",
+        initialEntryId: "99999999-0000-4000-8000-000000000099",
+      }),
+    );
+    const unmatchedEpisodeOption =
+      unknownEntryHtml.match(new RegExp(`<option\\b[^>]*value="${validEntryId}"[^>]*>`))?.[0] ?? "";
+    assert.doesNotMatch(unmatchedEpisodeOption, /\bselected(?:="")?(?:\s|>)/);
+
+    // Payroll helper & WorkerDisputesPanel(mode="payroll") remove duplicate dispute form/history & link to /worker/complaints
+    assert.equal(
+      buildPayrollComplaintHref(),
+      "/worker/complaints?compose=1&category=PAYROLL_ADVANCE",
+    );
+    assert.equal(
+      buildPayrollComplaintHref(validEntryId),
+      `/worker/complaints?compose=1&category=PAYROLL_ADVANCE&entry_id=${validEntryId}`,
+    );
+
+    const payrollSingleEpHtml = renderToStaticMarkup(
+      createElement(WorkerDisputesPanel, {
+        mode: "payroll",
+        initialData: {
+          worker: {
+            worker_account_id: "wa-1",
+            worker_id: "w-1",
+            worker_code: "NLD-001",
+            display_name: "Nguyễn Văn A",
+          },
+          periods: [
+            { period_id: "p-1", period_code: "2026-12", label: "Tháng 12/2026", status: "OPEN" },
+          ],
+          episodes: [
+            {
+              entry_id: validEntryId,
+              employee_code: "HRP-001",
+              project_id: "chflex",
+              project_name: "Cty TNHH CH FLEX VINA",
+              assignment_kind: "PRIMARY",
+              first_work_date: "2026-12-01",
+              verified_payroll_rows: [
+                {
+                  row_id: "r-1",
+                  period_code: "2026-12",
+                  period_label: "Tháng 12/2026",
+                  hc_workdays: 24,
+                  cn_workdays: 2,
+                  holiday_workdays: 0,
+                  total_workdays: 26,
+                  total_hours: 208,
+                  match_tier: "AUTO_DETERMINISTIC",
+                },
+              ],
+            },
+          ],
+          disputes: [
+            {
+              request_id: "d-old",
+              request_code: "DX-OLD-001",
+              status: "IN_PROGRESS",
+              project_id: "chflex",
+              reason_text: "Khiếu nại cũ không hiển thị trên payroll",
+              created_at: "2026-12-15T05:00:00.000Z",
+            },
+          ],
+        },
+      }),
+    );
+    assert.match(payrollSingleEpHtml, /Bảng lương của tôi/);
+    assert.match(payrollSingleEpHtml, /Tháng 12\/2026/);
+    assert.match(payrollSingleEpHtml, /Báo sai công \/ lương/);
+    assert.match(
+      payrollSingleEpHtml,
+      new RegExp(`href="/worker/complaints\\?compose=1&amp;category=PAYROLL_ADVANCE&amp;entry_id=${validEntryId}"`),
+    );
+    assert.doesNotMatch(payrollSingleEpHtml, /Khiếu nại công \/ lương|Lịch sử khiếu nại|DX-OLD-001|worker-dispute-submit-btn/);
+
+    // Multi-episode payroll renders general button + per-episode quick links
+    const ep2Id = "30000000-0000-4000-8000-000000000002";
+    const payrollMultiEpHtml = renderToStaticMarkup(
+      createElement(WorkerDisputesPanel, {
+        mode: "payroll",
+        initialData: {
+          worker: {
+            worker_account_id: "wa-1",
+            worker_id: "w-1",
+            worker_code: "NLD-001",
+            display_name: "Nguyễn Văn A",
+          },
+          periods: [],
+          episodes: [
+            {
+              entry_id: validEntryId,
+              employee_code: "HRP-001",
+              project_id: "chflex",
+              project_name: "Cty TNHH CH FLEX VINA",
+              assignment_kind: "PRIMARY",
+              first_work_date: "2026-12-01",
+              verified_payroll_rows: [],
+            },
+            {
+              entry_id: ep2Id,
+              employee_code: "HRP-002",
+              project_id: "ja",
+              project_name: "JA Solar",
+              assignment_kind: "PRIMARY",
+              first_work_date: "2026-11-01",
+              verified_payroll_rows: [],
+            },
+          ],
+          disputes: [],
+        },
+      }),
+    );
+    assert.match(payrollMultiEpHtml, /Chưa có bảng lương nào/);
+    assert.match(
+      payrollMultiEpHtml,
+      /href="\/worker\/complaints\?compose=1&amp;category=PAYROLL_ADVANCE"/,
+    );
+    assert.match(payrollMultiEpHtml, new RegExp(`entry_id=${validEntryId}`));
+    assert.match(payrollMultiEpHtml, new RegExp(`entry_id=${ep2Id}`));
+
+    const payrollPageSrc = readRel("src/app/worker/payroll/page.tsx");
+    assert.match(payrollPageSrc, /hideHeader/);
+    const complaintsPageSrc = readRel("src/app/worker/complaints/page.tsx");
+    assert.match(complaintsPageSrc, /parseWorkerComplaintsDeepLink/);
   });
 
   it("renders detail gallery & PUBLIC messages, disables reply when RESOLVED, and enables reply when OPEN", () => {
