@@ -1557,6 +1557,14 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
           }),
         }),
       },
+      "@/lib/kpi/telesale-kpi-repository": {
+        createTelesaleKpiRepository: () => ({
+          resolveActorAccess: async () => ({
+            ok: true,
+            data: { can_access: false },
+          }),
+        }),
+      },
     });
 
     const evaluateUiFlow = async (user) => {
