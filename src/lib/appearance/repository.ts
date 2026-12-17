@@ -2,6 +2,7 @@ import {
   projectAdminAppearancePayload,
   projectPublicAppearance,
   projectStoredAssetRecord,
+  projectUserAppearancePreferences,
   type AdminAppearanceSettingsPayload,
   type AppearanceErrorCode,
   type BiLayoutId,
@@ -10,6 +11,7 @@ import {
   type PublicOrgAppearance,
   type SkinPackageManifest,
   type StoredBrandingAssetRecord,
+  type UserAppearancePreferences,
 } from "./contract.ts";
 
 export type AppearanceRpcError = {
@@ -98,6 +100,15 @@ export type AppearanceRepository = {
     expectedThemeVersion: number;
     skinId: string;
   }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
+  getUserPreferences(input: {
+    authSubject: string;
+    appUserId: string;
+  }): Promise<AppearanceOutcome<UserAppearancePreferences>>;
+  saveUserPreferences(input: {
+    authSubject: string;
+    appUserId: string;
+    preferences: UserAppearancePreferences;
+  }): Promise<AppearanceOutcome<UserAppearancePreferences>>;
 };
 
 const BRANDING_CONFLICT_RE = /ORG_BRANDING_VERSION_CONFLICT:(\d+)/;
@@ -173,10 +184,17 @@ export function classifyAppearanceRpcError(
   if (rawMessage.includes("BRANDING_ASSET_INVALID")) {
     return { code: "BRANDING_ASSET_INVALID" };
   }
-  if (rawMessage.includes("APPEARANCE_VALIDATION_ERROR")) {
+  if (
+    rawMessage.includes("APPEARANCE_VALIDATION_ERROR") ||
+    rawMessage.includes("APPEARANCE_PREFERENCES_INVALID")
+  ) {
     return { code: "APPEARANCE_VALIDATION_ERROR" };
   }
-  if (rawMessage.includes("APPEARANCE_FORBIDDEN") || error.code === "42501") {
+  if (
+    rawMessage.includes("APPEARANCE_FORBIDDEN") ||
+    rawMessage.includes("APPEARANCE_PREFERENCES_FORBIDDEN") ||
+    error.code === "42501"
+  ) {
     return { code: "FORBIDDEN" };
   }
 
@@ -411,6 +429,32 @@ export function createServiceAppearanceRepository(
           p_skin_id: input.skinId,
         },
         projectAdminAppearancePayload,
+      );
+    },
+
+    getUserPreferences(input) {
+      return invoke(
+        "user_appearance_preferences_get_v1",
+        {
+          p_auth_subject: input.authSubject,
+          p_app_user_id: input.appUserId,
+        },
+        projectUserAppearancePreferences,
+      );
+    },
+
+    saveUserPreferences(input) {
+      return invoke(
+        "user_appearance_preferences_save_v1",
+        {
+          p_auth_subject: input.authSubject,
+          p_app_user_id: input.appUserId,
+          p_layout_preference: input.preferences.layoutPreference,
+          p_color_mode_preference: input.preferences.colorModePreference,
+          p_theme_id: input.preferences.themeId,
+          p_hidden_theme_ids: input.preferences.hiddenThemeIds,
+        },
+        projectUserAppearancePreferences,
       );
     },
   };

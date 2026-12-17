@@ -43,10 +43,13 @@ import {
   resolveBrandingIdentity,
 } from "@/lib/appearance/contract";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
+import { resolveServerUserAppearancePreferences } from "@/lib/appearance/server-user-preferences";
 import {
   BI_LAYOUT_PREF_COOKIE,
+  BI_PREF_SCOPE_COOKIE,
   parseLayoutPrefCookie,
   resolveEffectiveLayoutId,
+  type LayoutPreference,
 } from "@/lib/theme/theme-registry";
 import {
   DEFAULT_BI_LAYOUT_ID,
@@ -238,14 +241,34 @@ export async function AppShell({
       }),
   });
   const biInternalSurface = isBiInternalSurface(effectiveSurface);
-  const appearance = await getPublicOrgAppearance().catch(() => null);
+  const [appearance, serverUserPrefs] = await Promise.all([
+    getPublicOrgAppearance().catch(() => null),
+    biInternalSurface
+      ? resolveServerUserAppearancePreferences().catch(() => ({
+          accountScopeKey: null,
+          preferences: null,
+        }))
+      : Promise.resolve({ accountScopeKey: null, preferences: null }),
+  ]);
   const branding = resolveBrandingIdentity(appearance?.branding);
-  let rawLayoutCookie: string | undefined;
-  if (biInternalSurface) {
-    try {
-      rawLayoutCookie = (await cookies()).get(BI_LAYOUT_PREF_COOKIE)?.value;
-    } catch {
-      rawLayoutCookie = undefined;
+  let resolvedLayoutPreference: LayoutPreference = "system";
+  if (biInternalSurface && serverUserPrefs.accountScopeKey !== null) {
+    if (serverUserPrefs.preferences !== null) {
+      resolvedLayoutPreference = serverUserPrefs.preferences.layoutPreference;
+    } else {
+      try {
+        const cookieStore = await cookies();
+        if (
+          cookieStore.get(BI_PREF_SCOPE_COOKIE)?.value ===
+          serverUserPrefs.accountScopeKey
+        ) {
+          resolvedLayoutPreference = parseLayoutPrefCookie(
+            cookieStore.get(BI_LAYOUT_PREF_COOKIE)?.value,
+          );
+        }
+      } catch {
+        resolvedLayoutPreference = "system";
+      }
     }
   }
 
@@ -328,7 +351,7 @@ export async function AppShell({
       : DEFAULT_BI_LAYOUT_ID;
   const serverLayoutId: BiLayoutId = biInternalSurface
     ? resolveEffectiveLayoutId(
-        parseLayoutPrefCookie(rawLayoutCookie),
+        resolvedLayoutPreference,
         {
           layoutId: baseLayoutId,
           allowUserLayoutOverride: appearance?.theme.allowUserLayoutOverride ?? true,

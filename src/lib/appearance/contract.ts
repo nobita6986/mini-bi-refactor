@@ -6,6 +6,12 @@
  */
 
 import {
+  parseColorModePrefCookie,
+  parseLayoutPrefCookie,
+  type ColorModePreference,
+  type LayoutPreference,
+} from "../theme/theme-registry.ts";
+import {
   AppearanceValidationError,
   CANONICAL_THEME_IDS,
   CONTROL_CHAR_PATTERN,
@@ -222,6 +228,23 @@ export type SaveThemeSettingsBody = {
   allow_user_theme_override: boolean;
   allow_user_layout_override?: boolean;
 };
+
+export const USER_HIDDEN_THEMES_MAX_COUNT = 64;
+
+export type UserAppearancePreferences = {
+  layoutPreference: LayoutPreference;
+  colorModePreference: ColorModePreference;
+  themeId: string | null;
+  hiddenThemeIds: string[];
+};
+
+export const DEFAULT_USER_APPEARANCE_PREFERENCES: Readonly<UserAppearancePreferences> =
+  Object.freeze({
+    layoutPreference: "system",
+    colorModePreference: "system",
+    themeId: null,
+    hiddenThemeIds: [],
+  });
 
 export const DEFAULT_THEME_POLICY: OrgThemePolicyPublic = {
   layoutId: DEFAULT_BI_LAYOUT_ID,
@@ -871,5 +894,155 @@ export function projectStoredAssetRecord(
         ? raw.height
         : null,
     sha256: raw.sha256.trim().toLowerCase(),
+  };
+}
+
+function isValidPreferenceThemeOrSkinId(value: unknown): value is string {
+  if (typeof value !== "string" || CONTROL_CHAR_PATTERN.test(value)) {
+    return false;
+  }
+  const trimmed = value.trim();
+  return (
+    trimmed.length >= 1 &&
+    trimmed.length <= 64 &&
+    (isCanonicalThemeId(trimmed) || isValidSkinId(trimmed))
+  );
+}
+
+export function validateSaveUserPreferencesBody(
+  raw: unknown,
+): UserAppearancePreferences {
+  if (!isPlainRecord(raw)) {
+    throw new AppearanceValidationError(
+      "INVALID_JSON",
+      "Request body must be an object",
+    );
+  }
+  if (containsForbiddenAuthorityKey(raw)) {
+    throw new AppearanceValidationError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const allowedKeys = new Set([
+    "layout_preference",
+    "color_mode_preference",
+    "theme_id",
+    "hidden_theme_ids",
+  ]);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        `Unexpected field: ${key}`,
+      );
+    }
+  }
+
+  if (
+    raw.layout_preference !== "system" &&
+    raw.layout_preference !== "topnav" &&
+    raw.layout_preference !== "sidebar"
+  ) {
+    throw new AppearanceValidationError(
+      "APPEARANCE_VALIDATION_ERROR",
+      "Invalid layout_preference",
+    );
+  }
+
+  if (
+    raw.color_mode_preference !== "system" &&
+    raw.color_mode_preference !== "light" &&
+    raw.color_mode_preference !== "dark"
+  ) {
+    throw new AppearanceValidationError(
+      "APPEARANCE_VALIDATION_ERROR",
+      "Invalid color_mode_preference",
+    );
+  }
+
+  let themeId: string | null = null;
+  if (raw.theme_id !== null && raw.theme_id !== undefined) {
+    if (!isValidPreferenceThemeOrSkinId(raw.theme_id)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        "Invalid theme_id",
+      );
+    }
+    themeId = raw.theme_id.trim();
+  }
+
+  if (
+    !Array.isArray(raw.hidden_theme_ids) ||
+    raw.hidden_theme_ids.length > USER_HIDDEN_THEMES_MAX_COUNT
+  ) {
+    throw new AppearanceValidationError(
+      "APPEARANCE_VALIDATION_ERROR",
+      "Invalid hidden_theme_ids",
+    );
+  }
+
+  const hiddenThemeIds: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.hidden_theme_ids) {
+    if (!isValidPreferenceThemeOrSkinId(item)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        "Invalid item in hidden_theme_ids",
+      );
+    }
+    const normalized = item.trim();
+    if (themeId !== null && normalized === themeId) {
+      continue;
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      hiddenThemeIds.push(normalized);
+    }
+  }
+
+  return {
+    layoutPreference: raw.layout_preference,
+    colorModePreference: raw.color_mode_preference,
+    themeId,
+    hiddenThemeIds,
+  };
+}
+
+export function projectUserAppearancePreferences(
+  raw: unknown,
+): UserAppearancePreferences | null {
+  if (!isPlainRecord(raw)) return null;
+
+  const layoutPreference = parseLayoutPrefCookie(
+    typeof raw.layout_preference === "string" ? raw.layout_preference : null,
+  );
+  const colorModePreference = parseColorModePrefCookie(
+    typeof raw.color_mode_preference === "string"
+      ? raw.color_mode_preference
+      : null,
+  );
+  const themeId = isValidPreferenceThemeOrSkinId(raw.theme_id)
+    ? raw.theme_id.trim()
+    : null;
+
+  const hiddenThemeIds: string[] = [];
+  if (Array.isArray(raw.hidden_theme_ids)) {
+    const seen = new Set<string>();
+    for (const item of raw.hidden_theme_ids) {
+      if (!isValidPreferenceThemeOrSkinId(item)) continue;
+      const normalized = item.trim();
+      if (themeId !== null && normalized === themeId) continue;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        hiddenThemeIds.push(normalized);
+        if (hiddenThemeIds.length >= USER_HIDDEN_THEMES_MAX_COUNT) break;
+      }
+    }
+  }
+
+  return {
+    layoutPreference,
+    colorModePreference,
+    themeId,
+    hiddenThemeIds,
   };
 }

@@ -12,11 +12,13 @@ import {
   resolveBrandingIdentity,
 } from "@/lib/appearance/contract";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
+import { resolveServerUserAppearancePreferences } from "@/lib/appearance/server-user-preferences";
 import { isPublicJobHost } from "@/lib/portal/host";
 import { ThemeProvider } from "@/lib/theme/theme-provider";
 import {
   BI_COLOR_MODE_COOKIE,
   BI_LAYOUT_PREF_COOKIE,
+  BI_PREF_SCOPE_COOKIE,
   BI_THEME_PREF_COOKIE,
   DEFAULT_THEME_POLICY,
   buildThemeInitScript,
@@ -25,7 +27,9 @@ import {
   parseLayoutPrefCookie,
   resolveEffectiveLayoutId,
   resolveEffectiveThemeId,
+  type ColorModePreference,
   type CustomThemeDef,
+  type LayoutPreference,
   type ThemeLayoutId,
 } from "@/lib/theme/theme-registry";
 import "./globals.css";
@@ -87,21 +91,50 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const { isBiHost, isPortalRoute } = await resolveRootRequestScope();
-  const appearance = isBiHost
-    ? await getPublicOrgAppearance().catch(() => null)
+  const [appearance, serverUserPrefs] = isBiHost
+    ? await Promise.all([
+        getPublicOrgAppearance().catch(() => null),
+        resolveServerUserAppearancePreferences().catch(() => ({
+          accountScopeKey: null,
+          preferences: null,
+        })),
+      ])
+    : [null, { accountScopeKey: null, preferences: null }];
+
+  const accountScopeKey: string | null = isBiHost
+    ? serverUserPrefs.accountScopeKey
     : null;
-  let rawLayoutCookie: string | undefined;
-  let rawColorModeCookie: string | undefined;
-  let rawThemeCookie: string | undefined;
-  try {
-    const cookieStore = await cookies();
-    rawColorModeCookie = cookieStore.get(BI_COLOR_MODE_COOKIE)?.value;
-    rawThemeCookie = cookieStore.get(BI_THEME_PREF_COOKIE)?.value;
-    if (isBiHost) {
-      rawLayoutCookie = cookieStore.get(BI_LAYOUT_PREF_COOKIE)?.value;
+  const dbPreferences =
+    isBiHost && accountScopeKey !== null ? serverUserPrefs.preferences : null;
+
+  let initialLayoutPreference: LayoutPreference = "system";
+  let initialColorModePreference: ColorModePreference = "system";
+  let rawPersonalThemeId: string | null = null;
+  let initialHiddenThemeIds: readonly string[] = [];
+
+  if (accountScopeKey !== null) {
+    if (dbPreferences !== null) {
+      initialLayoutPreference = dbPreferences.layoutPreference;
+      initialColorModePreference = dbPreferences.colorModePreference;
+      rawPersonalThemeId = dbPreferences.themeId;
+      initialHiddenThemeIds = dbPreferences.hiddenThemeIds;
+    } else {
+      // Fallback to cookies ONLY when DB is temporarily unreachable AND cookie scope matches this account.
+      try {
+        const cookieStore = await cookies();
+        if (cookieStore.get(BI_PREF_SCOPE_COOKIE)?.value === accountScopeKey) {
+          initialLayoutPreference = parseLayoutPrefCookie(
+            cookieStore.get(BI_LAYOUT_PREF_COOKIE)?.value,
+          );
+          initialColorModePreference = parseColorModePrefCookie(
+            cookieStore.get(BI_COLOR_MODE_COOKIE)?.value,
+          );
+          rawPersonalThemeId = cookieStore.get(BI_THEME_PREF_COOKIE)?.value ?? null;
+        }
+      } catch {
+        // static prerender or unavailable cookie store
+      }
     }
-  } catch {
-    // static prerender or unavailable cookie store
   }
 
   const customThemes: CustomThemeDef[] =
@@ -120,10 +153,6 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       : [];
 
   const enforceOrgPolicy = isBiHost && !isPortalRoute;
-  const initialLayoutPreference = isBiHost
-    ? parseLayoutPrefCookie(rawLayoutCookie)
-    : "system";
-  const initialColorModePreference = parseColorModePrefCookie(rawColorModeCookie);
   const activeLayoutId: ThemeLayoutId | undefined = isBiHost
     ? resolveEffectiveLayoutId(
         initialLayoutPreference,
@@ -131,12 +160,16 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         enforceOrgPolicy,
       )
     : undefined;
-  const ssrThemeId = resolveEffectiveThemeId(rawThemeCookie, appearance?.theme, {
-    enforceOrgPolicy,
-    customThemes,
-    activeLayoutId,
-  });
-  const initialThemeId = rawThemeCookie ? ssrThemeId : null;
+  const ssrThemeId = resolveEffectiveThemeId(
+    rawPersonalThemeId,
+    appearance?.theme,
+    {
+      enforceOrgPolicy,
+      customThemes,
+      activeLayoutId,
+    },
+  );
+  const initialThemeId = rawPersonalThemeId;
   const ssrColorMode =
     initialColorModePreference === "system" ? undefined : initialColorModePreference;
   const colorSchemeMeta = ssrColorMode ?? "light dark";
@@ -147,6 +180,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     isBiHost,
     customThemes,
     activeLayoutId,
+    accountScopeKey: isBiHost ? accountScopeKey : undefined,
+    serverPreferences: dbPreferences,
   });
 
   return (
@@ -175,6 +210,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             initialLayoutPreference={initialLayoutPreference}
             initialColorModePreference={initialColorModePreference}
             initialThemeId={initialThemeId}
+            initialHiddenThemeIds={initialHiddenThemeIds}
+            accountScopeKey={isBiHost ? accountScopeKey : undefined}
           >
             <OrgBrandingProvider value={brandingIdentity}>
               <BiBrandingPreviewBoundary>

@@ -38,6 +38,7 @@ const mockEnv = {
   pathname: "/dashboard",
   cookies: new Map(),
   appearance: null,
+  userPreferences: { accountScopeKey: null, preferences: null },
 };
 
 function loadCjsTsModule(filePath, overrides = {}, cache = new Map()) {
@@ -687,6 +688,7 @@ const VIRTUAL_NEXT_HEADERS = pathToFileURL(path.join(repoRoot, "__virtual_tp_hea
 const VIRTUAL_NEXT_SERVER = pathToFileURL(path.join(repoRoot, "__virtual_tp_server__.mjs")).href;
 const VIRTUAL_SERVER_ONLY = pathToFileURL(path.join(repoRoot, "__virtual_tp_server_only__.mjs")).href;
 const VIRTUAL_SERVER_APPEARANCE = pathToFileURL(path.join(repoRoot, "__virtual_tp_srv_app__.mjs")).href;
+const VIRTUAL_SERVER_USER_PREFS = pathToFileURL(path.join(repoRoot, "__virtual_tp_srv_user_prefs__.mjs")).href;
 const VIRTUAL_THEME_SELECTOR = pathToFileURL(path.join(repoRoot, "__virtual_tp_selector__.mjs")).href;
 const VIRTUAL_SESSION_CTRL = pathToFileURL(path.join(repoRoot, "__virtual_tp_session__.mjs")).href;
 const VIRTUAL_NOTIF_CTRL = pathToFileURL(path.join(repoRoot, "__virtual_tp_notif__.mjs")).href;
@@ -703,6 +705,9 @@ registerHooks({
     if (specifier === "server-only") return { url: VIRTUAL_SERVER_ONLY, shortCircuit: true };
     if (specifier === "@/lib/appearance/server-appearance") {
       return { url: VIRTUAL_SERVER_APPEARANCE, shortCircuit: true };
+    }
+    if (specifier === "@/lib/appearance/server-user-preferences") {
+      return { url: VIRTUAL_SERVER_USER_PREFS, shortCircuit: true };
     }
     if (specifier === "@/components/dashboard/theme-selector") {
       return { url: VIRTUAL_THEME_SELECTOR, shortCircuit: true };
@@ -770,6 +775,13 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (url === VIRTUAL_SERVER_USER_PREFS) {
+      return {
+        format: "module",
+        source: `export async function resolveServerUserAppearancePreferences() { return globalThis.__TP_MOCK_ENV__.userPreferences; }`,
+        shortCircuit: true,
+      };
+    }
     if (url === VIRTUAL_THEME_SELECTOR) {
       return { format: "module", source: `export function ThemeSelector() { return null; }`, shortCircuit: true };
     }
@@ -831,11 +843,20 @@ test("White-label dynamic branding: projectNavMenuEntries, AppShell, login shell
     assert.doesNotMatch(item.label, /HRPartner|\bHRP\b/i);
   }
 
-  // AppShell SSR: cookie layout override + dynamic brand + bulletins label
+  // AppShell SSR: DB layout preference per authenticated account + zero leakage from stale cookies + dynamic brand
   const prevApi = process.env.DIRECT_ENTRY_API_ENABLED;
   process.env.DIRECT_ENTRY_API_ENABLED = "true";
   try {
     mockEnv.cookies = new Map([["bi_pref_layout", "sidebar"]]);
+    mockEnv.userPreferences = {
+      accountScopeKey: "acc1scope0123456",
+      preferences: {
+        layoutPreference: "sidebar",
+        colorModePreference: "dark",
+        themeId: "ocean-trust",
+        hiddenThemeIds: [],
+      },
+    };
     mockEnv.appearance = {
       branding: {
         ...acme,
@@ -909,7 +930,37 @@ test("White-label dynamic branding: projectNavMenuEntries, AppShell, login shell
       assert.equal(portalShellEl.props.navigation.brand.allowPreview, false);
       assert.equal(portalShellEl.props.navigation.layoutId, "topnav");
     }
+
+    // Logged-out / non-internal user (accountScopeKey === null) strictly ignores stale bi_pref_layout cookie on SSR
+    mockEnv.appearance.theme.allowUserLayoutOverride = true;
+    mockEnv.cookies = new Map([
+      ["bi_pref_layout", "sidebar"],
+      ["bi_pref_scope", "acc1scope0123456"],
+    ]);
+    mockEnv.userPreferences = { accountScopeKey: null, preferences: null };
+    const anonShellEl = await AppShell({
+      actor: null,
+      children: createElement("div", null, "Body"),
+    });
+    assert.equal(anonShellEl.props.serverLayoutId, "topnav");
+
+    // Account 2 with default DB preferences strictly ignores Account 1's stale bi_pref_layout cookie on SSR
+    mockEnv.userPreferences = {
+      accountScopeKey: "acc2scope9999999",
+      preferences: {
+        layoutPreference: "system",
+        colorModePreference: "system",
+        themeId: null,
+        hiddenThemeIds: [],
+      },
+    };
+    const acc2ShellEl = await AppShell({
+      actor,
+      children: createElement("div", null, "Body"),
+    });
+    assert.equal(acc2ShellEl.props.serverLayoutId, "topnav");
   } finally {
+    mockEnv.userPreferences = { accountScopeKey: null, preferences: null };
     if (prevApi === undefined) delete process.env.DIRECT_ENTRY_API_ENABLED;
     else process.env.DIRECT_ENTRY_API_ENABLED = prevApi;
   }
@@ -1109,4 +1160,219 @@ test("BiBrandingPreviewBoundary overlays preview shortName, companyLegalName, an
     assert.equal(clearedBoundary.props.value, base);
     assert.deepEqual(observed, base);
   });
+});
+
+test("Account-scoped sync & isolation: ThemeProvider PUTs to /api/appearance/preferences and isolates Account 1 -> Logout -> Account 2 on same browser", async () => {
+  const vm = await import("node:vm");
+  const dom = createFakeDom({ prefersDark: false });
+  const putRequests = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const entry = {
+      url: String(url),
+      method: init.method ?? "GET",
+      credentials: init.credentials,
+      body: init.body ? JSON.parse(String(init.body)) : null,
+      signal: init.signal ?? null,
+      aborted: Boolean(init.signal?.aborted),
+    };
+    init.signal?.addEventListener?.("abort", () => {
+      entry.aborted = true;
+    });
+    putRequests.push(entry);
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  try {
+    withDom(dom, () => {
+      const { fakeReact, beginRender, flushEffects } = createStatefulReact();
+      const cache = new Map();
+      const {
+        BI_COLOR_MODE_COOKIE,
+        BI_HIDDEN_THEMES_STORAGE_KEY,
+        BI_LAYOUT_PREF_COOKIE,
+        BI_PREF_SCOPE_COOKIE,
+        BI_PREF_SCOPE_STORAGE_KEY,
+        BI_THEME_PREF_COOKIE,
+        THEME_STORAGE_KEY,
+        buildThemeInitScript,
+        clearPersonalAppearanceBrowserStorage,
+      } = loadCjsTsModule(
+        path.join(repoRoot, "src/lib/theme/theme-registry.ts"),
+        {},
+        cache,
+      );
+      const { ThemeProvider } = loadCjsTsModule(
+        path.join(repoRoot, "src/lib/theme/theme-provider.tsx"),
+        {
+          react: fakeReact,
+          "next/navigation": { usePathname: () => "/dashboard" },
+          "@/components/appearance/bi-appearance-preview": {
+            useOptionalBiAppearancePreview: () => null,
+          },
+          "./use-mounted": { useMounted: () => true },
+        },
+        cache,
+      );
+
+      const policy = {
+        layoutId: "topnav",
+        defaultThemeId: "hr-partner",
+        enabledThemeIds: [
+          "hr-partner",
+          "royal-navy",
+          "ocean-trust",
+          "emerald-growth",
+          "violet-future",
+        ],
+        allowUserThemeOverride: true,
+        allowUserLayoutOverride: true,
+      };
+
+      const renderForAccount = (props) => {
+        beginRender();
+        const el = ThemeProvider({
+          isBiHost: true,
+          initialPolicy: policy,
+          children: null,
+          ...props,
+        });
+        flushEffects();
+        return el.props.value;
+      };
+
+      // 1. Account 1 logs in with fresh default DB preferences
+      let ctx = renderForAccount({
+        accountScopeKey: "acc1_scope_key01",
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+        initialHiddenThemeIds: [],
+      });
+      assert.equal(ctx.themeId, "hr-partner");
+      assert.equal(dom.cookieStore.get(BI_PREF_SCOPE_COOKIE), "acc1_scope_key01");
+      assert.equal(dom.storage.get(BI_PREF_SCOPE_STORAGE_KEY), "acc1_scope_key01");
+
+      // Account 1 changes layout, color mode, theme, and hides violet-future rapidly -> stale PUTs aborted, final PUT carries full 4-field state
+      ctx.setLayoutPreference("sidebar");
+      ctx.setColorModePreference("dark");
+      ctx.setTheme("emerald-growth");
+      ctx = renderForAccount({
+        accountScopeKey: "acc1_scope_key01",
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+        initialHiddenThemeIds: [],
+      });
+      ctx.toggleThemeVisibility("violet-future");
+      ctx = renderForAccount({
+        accountScopeKey: "acc1_scope_key01",
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+        initialHiddenThemeIds: [],
+      });
+
+      assert.equal(putRequests.length, 4);
+      assert.equal(putRequests[0].aborted, true);
+      assert.equal(putRequests[1].aborted, true);
+      assert.equal(putRequests[2].aborted, true);
+      assert.equal(putRequests[3].aborted, false);
+      assert.equal(putRequests[3].url, "/api/appearance/preferences");
+      assert.equal(putRequests[3].method, "PUT");
+      assert.equal(putRequests[3].credentials, "same-origin");
+      assert.deepEqual(putRequests[3].body, {
+        layout_preference: "sidebar",
+        color_mode_preference: "dark",
+        theme_id: "emerald-growth",
+        hidden_theme_ids: ["violet-future"],
+      });
+      assert.equal(dom.cookieStore.get(BI_LAYOUT_PREF_COOKIE), "sidebar");
+      assert.equal(dom.cookieStore.get(BI_COLOR_MODE_COOKIE), "dark");
+      assert.equal(dom.cookieStore.get(BI_THEME_PREF_COOKIE), "emerald-growth");
+      assert.equal(dom.storage.get(THEME_STORAGE_KEY), "emerald-growth");
+      assert.equal(
+        dom.storage.get(BI_HIDDEN_THEMES_STORAGE_KEY),
+        JSON.stringify(["violet-future"]),
+      );
+
+      // 2. Account 1 clicks Logout -> clearPersonalAppearanceBrowserStorage wipes all cookies & localStorage
+      clearPersonalAppearanceBrowserStorage();
+      assert.equal(dom.cookieStore.size, 0);
+      assert.equal(dom.storage.size, 0);
+
+      // Soft navigation to /login (accountScopeKey = null) resets ThemeProvider overrides to org defaults
+      ctx = renderForAccount({
+        accountScopeKey: null,
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+        initialHiddenThemeIds: [],
+      });
+      assert.equal(ctx.themeId, "hr-partner");
+      assert.equal(ctx.layoutPreference, "system");
+      assert.equal(ctx.effectiveLayoutId, "topnav");
+      assert.equal(ctx.colorModePreference, "system");
+      assert.equal(ctx.mode, "light");
+      assert.deepEqual(ctx.hiddenThemeIds, []);
+      assert.equal(dom.attrs.get("data-theme"), "hr-partner");
+      assert.equal(dom.attrs.get("data-color-mode"), "light");
+
+      // 3. Even if stale cookies/localStorage from Account 1 somehow survived on the browser,
+      //    when Account 2 logs in (both via <script id="theme-init"> AND ThemeProvider),
+      //    Account 1's cache is purged and Account 2's DB config is rendered 100%!
+      dom.cookieStore.set(BI_PREF_SCOPE_COOKIE, "acc1_scope_key01");
+      dom.cookieStore.set(BI_LAYOUT_PREF_COOKIE, "sidebar");
+      dom.cookieStore.set(BI_COLOR_MODE_COOKIE, "dark");
+      dom.cookieStore.set(BI_THEME_PREF_COOKIE, "emerald-growth");
+      dom.storage.set(BI_PREF_SCOPE_STORAGE_KEY, "acc1_scope_key01");
+      dom.storage.set(THEME_STORAGE_KEY, "emerald-growth");
+      dom.storage.set(BI_HIDDEN_THEMES_STORAGE_KEY, JSON.stringify(["violet-future"]));
+
+      const acc2DbPrefs = {
+        layoutPreference: "system",
+        colorModePreference: "system",
+        themeId: null,
+        hiddenThemeIds: [],
+      };
+      const initScriptAcc2 = buildThemeInitScript({
+        policy,
+        isBiHost: true,
+        activeLayoutId: "topnav",
+        accountScopeKey: "acc2_scope_key02",
+        serverPreferences: acc2DbPrefs,
+      });
+      vm.runInNewContext(initScriptAcc2, {
+        window: dom.windowObj,
+        localStorage: dom.windowObj.localStorage,
+        document: dom.documentObj,
+      });
+
+      assert.equal(dom.attrs.get("data-theme"), "hr-partner");
+      assert.equal(dom.attrs.get("data-color-mode"), "light");
+      assert.equal(dom.cookieStore.get(BI_PREF_SCOPE_COOKIE), "acc2_scope_key02");
+      assert.equal(dom.cookieStore.has(BI_THEME_PREF_COOKIE), false);
+      assert.equal(dom.cookieStore.has(BI_LAYOUT_PREF_COOKIE), false);
+      assert.equal(dom.cookieStore.has(BI_COLOR_MODE_COOKIE), false);
+      assert.equal(dom.storage.has(THEME_STORAGE_KEY), false);
+      assert.equal(dom.storage.has(BI_HIDDEN_THEMES_STORAGE_KEY), false);
+
+      ctx = renderForAccount({
+        accountScopeKey: "acc2_scope_key02",
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+        initialHiddenThemeIds: [],
+      });
+      assert.equal(ctx.themeId, "hr-partner");
+      assert.equal(ctx.layoutPreference, "system");
+      assert.equal(ctx.effectiveLayoutId, "topnav");
+      assert.equal(ctx.colorModePreference, "system");
+      assert.deepEqual(ctx.hiddenThemeIds, []);
+      assert.equal(putRequests.length, 4, "hydrating Account 2 must not fire an unsolicited PUT");
+    });
+  } finally {
+    if (prevFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = prevFetch;
+  }
 });

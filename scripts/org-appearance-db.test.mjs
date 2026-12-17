@@ -17,6 +17,7 @@ const TABLES = [
   "org_branding_revisions",
   "org_branding_state",
   "org_theme_settings",
+  "user_appearance_preferences",
 ];
 
 const PUBLIC_SERVICE_RPCS = [
@@ -32,6 +33,8 @@ const PUBLIC_SERVICE_RPCS = [
   "public.branding_revisions_before_v1(uuid,text,integer)",
   "public.org_theme_settings_save_v1(uuid,integer,text,text[],boolean)",
   "public.org_theme_layout_settings_save_v3(uuid,integer,text,text,text[],boolean,boolean)",
+  "public.user_appearance_preferences_get_v1(uuid,uuid)",
+  "public.user_appearance_preferences_save_v1(uuid,uuid,text,text,text,text[])",
 ];
 
 const INTERNAL_HELPERS = [
@@ -515,4 +518,177 @@ test("migration 20261217190000 supports white-label identity, allow_user_layout_
     `select column_name from information_schema.columns where table_schema = 'public' and table_name = 'org_theme_settings' and column_name = 'allow_user_layout_override'`,
   );
   assert.equal(colsAfter.length, 0);
+});
+
+test("migration 20261217204500 syncs personal appearance preferences per app_user_id, isolates accounts, and rejects Partner/Worker/disabled", async () => {
+  // Verify migration 20261217190000 checksum untouched and 20261217204500 has 0 CR / 0 '@'
+  const m363Bytes = await readFile(
+    path.join(MIGRATION_DIR, "20261217190000_personal_layout_and_whitelabel_branding.sql"),
+  );
+  assert.equal(
+    createHash("sha256").update(m363Bytes).digest("hex"),
+    "53214a80a312820f831b6ad6e60a121943cf7d5f1a89f8aa8ff8e1cc6813b75b",
+    "migration 20261217190000 checksum must remain identical to UAT",
+  );
+  const m364Bytes = await readFile(
+    path.join(MIGRATION_DIR, "20261217204500_user_personal_appearance_preferences.sql"),
+  );
+  assert.equal(m364Bytes.includes(13), false, "migration 20261217204500 must have 0 CR bytes");
+  assert.equal(m364Bytes.includes(64), false, "migration 20261217204500 must have 0 '@' characters");
+
+  const db = await createHeadDatabase();
+  const acc1 = await seedUser(db, {
+    displayName: "Internal Staff 1",
+    groupCode: "HR_CATALOG_OPERATOR",
+  });
+  const acc2 = await seedUser(db, {
+    displayName: "Internal Staff 2",
+    groupCode: "HR_CATALOG_OPERATOR",
+  });
+  const disabledUser = await seedUser(db, {
+    displayName: "Disabled Staff",
+    groupCode: "HR_CATALOG_OPERATOR",
+    enabled: false,
+  });
+  const partnerUser = await seedUser(db, {
+    displayName: "Partner Vendor User",
+  });
+  await db.query(
+    `insert into public.vendors (vendor_id, display_name) values ('VND_PREF_TEST', 'Vendor Pref Test')`,
+  );
+  await db.query(
+    `update public.partner_accounts
+        set app_user_id = $1::uuid,
+            username = 'vnd_pref_test',
+            account_state = 'ACTIVE_MUST_CHANGE_PASSWORD',
+            activated_at = now(),
+            must_change_password = true
+      where vendor_id = 'VND_PREF_TEST'`,
+    [partnerUser.appUserId],
+  );
+
+  const workerUser = await seedUser(db, {
+    displayName: "Worker Portal User",
+  });
+  await db.query(
+    `insert into public.worker_accounts (
+       cccd_normalized, cccd_last4, internal_login_code, app_user_id,
+       display_name, account_state, activated_at
+     ) values (
+       '088200001234', '1234', 'nld_0123456789abcdef0123456789abcdef', $1::uuid,
+       'Worker Portal User', 'ACTIVE', now()
+     )`,
+    [workerUser.appUserId],
+  );
+
+  // 1. Fresh Account 1 reads default preferences with found=false
+  const { rows: [acc1Init] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc1.authSubject, acc1.appUserId],
+  );
+  assert.deepEqual(acc1Init.res, {
+    found: false,
+    layout_preference: "system",
+    color_mode_preference: "system",
+    theme_id: null,
+    hidden_theme_ids: [],
+  });
+
+  // 2. Account 1 saves preferences (duplicates, control chars, and active theme_id filtered from hidden_theme_ids)
+  const { rows: [acc1Saved] } = await db.query(
+    `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, 'sidebar', 'dark', 'emerald-growth', $3::text[]) as res`,
+    [
+      acc1.authSubject,
+      acc1.appUserId,
+      ["violet-future", "emerald-growth", "violet-future", "bad\u0007item", "  "],
+    ],
+  );
+  assert.deepEqual(acc1Saved.res, {
+    found: true,
+    layout_preference: "sidebar",
+    color_mode_preference: "dark",
+    theme_id: "emerald-growth",
+    hidden_theme_ids: ["violet-future"],
+  });
+
+  // 3. Reading Account 1 from "another machine / browser" returns exact saved state 100%
+  const { rows: [acc1FromMachineB] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc1.authSubject, acc1.appUserId],
+  );
+  assert.deepEqual(acc1FromMachineB.res, {
+    found: true,
+    layout_preference: "sidebar",
+    color_mode_preference: "dark",
+    theme_id: "emerald-growth",
+    hidden_theme_ids: ["violet-future"],
+  });
+
+  // 4. Account 2 reads default 'system' with zero leakage from Account 1
+  const { rows: [acc2Read] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc2.authSubject, acc2.appUserId],
+  );
+  assert.deepEqual(acc2Read.res, {
+    found: false,
+    layout_preference: "system",
+    color_mode_preference: "system",
+    theme_id: null,
+    hidden_theme_ids: [],
+  });
+
+  // 5. Account 2 saves its own preferences without affecting Account 1
+  await db.query(
+    `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, 'topnav', 'light', 'royal-navy', $3::text[])`,
+    [acc2.authSubject, acc2.appUserId, ["ocean-trust"]],
+  );
+  const { rows: [acc1StillIntact] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc1.authSubject, acc1.appUserId],
+  );
+  assert.equal(acc1StillIntact.res.theme_id, "emerald-growth");
+  assert.equal(acc1StillIntact.res.layout_preference, "sidebar");
+
+  // 6. Partner, Worker, disabled user, and cross-account spoofing are rejected with 42501 on save and return found=false on get
+  for (const [sub, uid, label] of [
+    [partnerUser.authSubject, partnerUser.appUserId, "Partner"],
+    [workerUser.authSubject, workerUser.appUserId, "Worker"],
+    [disabledUser.authSubject, disabledUser.appUserId, "Disabled"],
+    [acc1.authSubject, acc2.appUserId, "Cross-account spoof"],
+    [null, acc1.appUserId, "Null auth_subject"],
+  ]) {
+    await assert.rejects(
+      db.query(
+        `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, 'sidebar', 'dark', 'ocean-trust', array[]::text[])`,
+        [sub, uid],
+      ),
+      (err) => err.code === "42501" && err.message.includes("APPEARANCE_PREFERENCES_FORBIDDEN"),
+      `${label} must be rejected with 42501`,
+    );
+    const { rows: [deniedGet] } = await db.query(
+      `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+      [sub, uid],
+    );
+    assert.equal(deniedGet.res.found, false, `${label} get must return found=false`);
+    assert.equal(deniedGet.res.layout_preference, "system");
+    assert.equal(deniedGet.res.theme_id, null);
+  }
+
+  // 7. Invalid inputs reject with 22023
+  for (const [lay, mode, thm, hid] of [
+    ["floating", "system", null, []],
+    ["system", "sepia", null, []],
+    ["system", "system", "   ", []],
+    ["system", "system", "bad\u0007theme", []],
+    ["system", "system", "x".repeat(65), []],
+    ["system", "system", null, Array.from({ length: 65 }, (_, i) => `t-${i}`)],
+  ]) {
+    await assert.rejects(
+      db.query(
+        `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, $3, $4, $5, $6::text[])`,
+        [acc1.authSubject, acc1.appUserId, lay, mode, thm, hid],
+      ),
+      (err) => err.code === "22023" && err.message.includes("APPEARANCE_PREFERENCES_INVALID"),
+    );
+  }
 });

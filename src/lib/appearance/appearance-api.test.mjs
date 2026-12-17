@@ -10,9 +10,11 @@ import {
   handleGetAdminAppearance,
   handleGetAdminBrandingAsset,
   handleGetPublicBrandingAsset,
+  handleGetUserAppearancePreferences,
   handleInstallSkinPackage,
   handleMutateAdminBranding,
   handleMutateAdminTheme,
+  handlePutUserAppearancePreferences,
   handleUploadBrandingAsset,
 } from "./appearance-api.ts";
 import { createBrandingStorage } from "./branding-storage.ts";
@@ -223,6 +225,23 @@ function makePgliteRpc(db) {
             args.p_actor_user_id,
             args.p_expected_theme_version,
             args.p_skin_id,
+          ];
+          break;
+        case "user_appearance_preferences_get_v1":
+          query =
+            "select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res";
+          params = [args.p_auth_subject, args.p_app_user_id];
+          break;
+        case "user_appearance_preferences_save_v1":
+          query =
+            "select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text[]) as res";
+          params = [
+            args.p_auth_subject,
+            args.p_app_user_id,
+            args.p_layout_preference,
+            args.p_color_mode_preference,
+            args.p_theme_id,
+            args.p_hidden_theme_ids,
           ];
           break;
         default:
@@ -1298,4 +1317,166 @@ test("white-label identity fields and allow_user_layout_override roundtrip, pres
   );
   assert.equal(keepLayoutLock.status, 200);
   assert.equal((await keepLayoutLock.json()).data.theme.allowUserLayoutOverride, false);
+});
+
+test("GET & PUT /api/appearance/preferences enforce CSRF, authority headers, internal BI actor isolation, and synced Set-Cookie headers", async () => {
+  const db = await createAppearanceDb();
+  const repository = createServiceAppearanceRepository(makePgliteRpc(db));
+
+  const internalSession = (authId, appId) => async () => ({
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: authId,
+        app_user_id: appId,
+        display_name: "Staff",
+        enabled: true,
+        capabilities: [],
+        scopes: [],
+        self_recruiter_suggestion: null,
+        session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+      },
+    },
+    response_headers: {},
+  });
+
+  // 1. CSRF & disallowed authority headers rejected
+  const csrfDenied = await handlePutUserAppearancePreferences(
+    new Request(`${ORIGIN}/api/appearance/preferences`, {
+      method: "PUT",
+      headers: {
+        Origin: FOREIGN_ORIGIN,
+        Host: "bi.hrpartner.vn",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        layout_preference: "sidebar",
+        color_mode_preference: "dark",
+        theme_id: "emerald-growth",
+        hidden_theme_ids: [],
+      }),
+    }),
+    { resolveSession: internalSession(HR_AUTH_ID, HR_APP_ID), repository },
+  );
+  assert.equal(csrfDenied.status, 403);
+
+  const headerDenied = await handleGetUserAppearancePreferences(
+    new Request(`${ORIGIN}/api/appearance/preferences`, {
+      headers: { "x-app-user-id": HR_APP_ID },
+    }),
+    { resolveSession: internalSession(HR_AUTH_ID, HR_APP_ID), repository },
+  );
+  assert.equal(headerDenied.status, 400);
+
+  // 2. Partner & Worker actors rejected with 403 FORBIDDEN; unauthenticated rejected with 401
+  const unauthRes = await handleGetUserAppearancePreferences(
+    new Request(`${ORIGIN}/api/appearance/preferences`),
+    {
+      resolveSession: async () => ({
+        actor: { ok: false, reason: "UNAUTHENTICATED" },
+        response_headers: {},
+      }),
+      repository,
+    },
+  );
+  assert.equal(unauthRes.status, 401);
+
+  const partnerRes = await handlePutUserAppearancePreferences(
+    new Request(`${ORIGIN}/api/appearance/preferences`, {
+      method: "PUT",
+      headers: {
+        Origin: ORIGIN,
+        Host: "bi.hrpartner.vn",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        layout_preference: "sidebar",
+        color_mode_preference: "dark",
+        theme_id: "emerald-growth",
+        hidden_theme_ids: [],
+      }),
+    }),
+    {
+      resolveSession: async () => ({
+        actor: {
+          ok: true,
+          actor: {
+            auth_subject: HR_AUTH_ID,
+            app_user_id: HR_APP_ID,
+            display_name: "Vendor",
+            enabled: true,
+            capabilities: [],
+            scopes: [],
+            self_recruiter_suggestion: null,
+            partner_account: {
+              partner_account_id: ADMIN_AUTH_ID,
+              partner_kind: "VENDOR",
+              vendor_id: "V1",
+              collaborator_id: null,
+              partner_id: "V1",
+              partner_display_name: "Vendor",
+              partner_active: true,
+              canonical_code: "v1",
+              username: "v1",
+              account_state: "ACTIVE",
+              activated_at: "2026-12-01T00:00:00Z",
+              must_change_password: false,
+              password_changed_at: "2026-12-01T00:00:00Z",
+            },
+            session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+          },
+        },
+        response_headers: {},
+      }),
+      repository,
+    },
+  );
+  assert.equal(partnerRes.status, 403);
+
+  // 3. HR Operator (non-admin internal BI staff) saves personal preferences -> persists in DB + emits synced Set-Cookie headers
+  const saveHr = await handlePutUserAppearancePreferences(
+    new Request(`${ORIGIN}/api/appearance/preferences`, {
+      method: "PUT",
+      headers: {
+        Origin: ORIGIN,
+        Host: "bi.hrpartner.vn",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        layout_preference: "sidebar",
+        color_mode_preference: "dark",
+        theme_id: "emerald-growth",
+        hidden_theme_ids: ["violet-future", "emerald-growth"],
+      }),
+    }),
+    { resolveSession: internalSession(HR_AUTH_ID, HR_APP_ID), repository },
+  );
+  assert.equal(saveHr.status, 200);
+  const savedPayload = await saveHr.json();
+  assert.equal(savedPayload.ok, true);
+  assert.match(savedPayload.data.account_scope_key, /^[0-9a-f]{16}$/);
+  assert.equal(savedPayload.data.account_scope_key.includes(HR_APP_ID.slice(0, 8)), false);
+  assert.equal(savedPayload.data.layout_preference, "sidebar");
+  assert.equal(savedPayload.data.color_mode_preference, "dark");
+  assert.equal(savedPayload.data.theme_id, "emerald-growth");
+  assert.deepEqual(savedPayload.data.hidden_theme_ids, ["violet-future"]);
+
+  const setCookies = saveHr.headers.getSetCookie();
+  assert.ok(setCookies.some((c) => c.startsWith(`bi_pref_scope=${savedPayload.data.account_scope_key};`)));
+  assert.ok(setCookies.some((c) => c.startsWith("bi_pref_layout=sidebar;")));
+  assert.ok(setCookies.some((c) => c.startsWith("bi_pref_color_mode=dark;")));
+  assert.ok(setCookies.some((c) => c.startsWith("bi_pref_theme=emerald-growth;")));
+
+  // 4. Admin account reading GET /api/appearance/preferences gets isolated default state and distinct account_scope_key
+  const getAdmin = await handleGetUserAppearancePreferences(
+    new Request(`${ORIGIN}/api/appearance/preferences`),
+    { resolveSession: internalSession(ADMIN_AUTH_ID, ADMIN_APP_ID), repository },
+  );
+  assert.equal(getAdmin.status, 200);
+  const adminPayload = await getAdmin.json();
+  assert.notEqual(adminPayload.data.account_scope_key, savedPayload.data.account_scope_key);
+  assert.equal(adminPayload.data.layout_preference, "system");
+  assert.equal(adminPayload.data.color_mode_preference, "system");
+  assert.equal(adminPayload.data.theme_id, null);
+  assert.deepEqual(adminPayload.data.hidden_theme_ids, []);
 });

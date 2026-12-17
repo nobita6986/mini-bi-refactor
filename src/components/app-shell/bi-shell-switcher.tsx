@@ -35,7 +35,7 @@ export function BiShellSwitcher({
   const previewContext = useOptionalBiAppearancePreview();
   const themeContext = useOptionalTheme();
   const previewLayoutId = previewContext?.preview?.layoutId;
-  const userLayoutId = themeContext?.canUserSelectLayout
+  const userLayoutId = themeContext?.isBiInternal
     ? themeContext.effectiveLayoutId
     : undefined;
   const effectiveLayoutId: BiLayoutId =
