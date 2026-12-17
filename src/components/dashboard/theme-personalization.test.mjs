@@ -1045,10 +1045,15 @@ test("BiBrandingPreviewBoundary overlays preview shortName, companyLegalName, an
       },
       cache,
     );
+    let boundaryEl = null;
     function evalTree(node) {
       if (!node || typeof node !== "object") return node;
       if (Array.isArray(node)) return node.map(evalTree);
-      if (typeof node.type === "function") return evalTree(node.type(node.props));
+      if (typeof node.type === "function") {
+        const rendered = node.type(node.props);
+        if (node.type === BiBrandingPreviewBoundary) boundaryEl = rendered;
+        return evalTree(rendered);
+      }
       if (node.props?.children !== undefined) evalTree(node.props.children);
       return node;
     }
@@ -1058,6 +1063,7 @@ test("BiBrandingPreviewBoundary overlays preview shortName, companyLegalName, an
       return null;
     }
     const render = () => {
+      boundaryEl = null;
       r.beginRender();
       evalTree(
         r.fakeReact.createElement(
@@ -1074,9 +1080,12 @@ test("BiBrandingPreviewBoundary overlays preview shortName, companyLegalName, an
           ),
         ),
       );
+      return boundaryEl;
     };
 
-    render();
+    const initialBoundary = render();
+    assert.equal(initialBoundary.type, P);
+    assert.equal(initialBoundary.props.value, base);
     assert.deepEqual(observed, base);
 
     stored = JSON.stringify({
@@ -1085,12 +1094,19 @@ test("BiBrandingPreviewBoundary overlays preview shortName, companyLegalName, an
       companyLegalName: "Acme Staffing JSC",
       supportHotline: "",
     });
-    render();
+    const activeBoundary = render();
+    assert.equal(activeBoundary.type, P);
     assert.deepEqual(observed, {
       brandName: "AcmeStaff",
       shortName: "ACME",
       companyLegalName: "Acme Staffing JSC",
       supportHotline: "",
     });
+
+    stored = null;
+    const clearedBoundary = render();
+    assert.equal(clearedBoundary.type, P);
+    assert.equal(clearedBoundary.props.value, base);
+    assert.deepEqual(observed, base);
   });
 });

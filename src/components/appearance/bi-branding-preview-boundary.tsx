@@ -31,6 +31,6 @@ export function BiBrandingPreviewBoundary({ children }: { children: ReactNode })
     };
   }, [base, preview]);
 
-  if (!merged) return children;
-  return <OrgBrandingProvider value={merged}>{children}</OrgBrandingProvider>;
+  if (!base) return children;
+  return <OrgBrandingProvider value={merged ?? base}>{children}</OrgBrandingProvider>;
 }
