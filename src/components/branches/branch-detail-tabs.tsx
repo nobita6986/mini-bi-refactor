@@ -50,7 +50,7 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { hcmTodayIso, VnDateField } from "@/components/ui/vn-date-field";
 import {
-  BRANCH_CODE_PATTERN,
+  BRANCH_WAREHOUSE_CODE_PATTERN,
   BRANCH_WAREHOUSE_KINDS,
   type BranchAttachmentCategory,
   type BranchAttachmentItem,
@@ -1916,8 +1916,10 @@ export function BranchWarehousesTab({
 
     if (dialogMode.kind === "create") {
       const code = draft.warehouseCode.trim().toUpperCase();
-      if (!BRANCH_CODE_PATTERN.test(code)) {
-        setFormError("Mã kho chỉ gồm chữ in hoa, số và ký tự . _ : - (tối đa 64 ký tự).");
+      if (!BRANCH_WAREHOUSE_CODE_PATTERN.test(code)) {
+        setFormError(
+          "Mã kho phải từ 2 đến 64 ký tự, chỉ gồm chữ in hoa, số và ký tự . _ : -.",
+        );
         return;
       }
 
@@ -2178,6 +2180,7 @@ export function BranchWarehousesTab({
                 id="warehouse-code-input"
                 className={cn(INPUT_CLASS, "font-mono uppercase")}
                 required
+                minLength={2}
                 maxLength={64}
                 placeholder="VD: KHO-PHU-BN01"
                 value={draft.warehouseCode}
@@ -2199,7 +2202,7 @@ export function BranchWarehousesTab({
                 id="warehouse-name-input"
                 className={INPUT_CLASS}
                 required
-                maxLength={255}
+                maxLength={256}
                 placeholder="VD: Kho đồng phục & CCDC Bắc Ninh"
                 value={draft.displayName}
                 disabled={busy}
@@ -2255,7 +2258,7 @@ export function BranchWarehousesTab({
             <input
               id="warehouse-location-input"
               className={INPUT_CLASS}
-              maxLength={300}
+              maxLength={500}
               placeholder="VD: Tầng 2 — Phòng kho hành chính"
               value={draft.addressOrLocation}
               disabled={busy}
@@ -2272,7 +2275,7 @@ export function BranchWarehousesTab({
             <textarea
               id="warehouse-notes-input"
               rows={2}
-              maxLength={1000}
+              maxLength={2000}
               className="w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
               placeholder="Quy định xuất nhập kho hoặc nhóm vật tư lưu trữ…"
               value={draft.notes}

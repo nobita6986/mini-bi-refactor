@@ -900,8 +900,7 @@ begin
   join public.direct_entry_app_users emp
     on emp.app_user_id = a.app_user_id
   cross join lateral public.attendance__internal_resolve_employee_identity(emp.app_user_id) ident
-  where b.branch_kind = 'BRANCH'
-    and (v_include_inactive or a.valid_to is null);
+  where (v_include_inactive or a.valid_to is null);
 
   select coalesce(
     jsonb_agg(
@@ -1975,6 +1974,209 @@ grant execute on function public.attendance_record_checkin(
   timestamp with time zone, text, timestamp with time zone, bigint, text, text, text, integer, text, timestamp with time zone
 ) to service_role;
 
+-- 5.5 public.attendance_assign_employee_branch_admin (from 20261121090000:3053)
+--     Blocks assigning employees to HO via legacy /admin/attendance/config RPC
+--     (legacy RPC is strictly for outside-HQ branches; Branch 360 uses branch_assign_staff_v1).
+create or replace function public.attendance_assign_employee_branch_admin(
+  p_auth_subject uuid,
+  p_app_user_id uuid,
+  p_target_app_user_id uuid,
+  p_branch_id uuid,
+  p_valid_from date,
+  p_expected_version integer,
+  p_idempotency_key uuid,
+  p_request_fingerprint text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_can_manage boolean;
+  v_existing public.attendance_branch_assignments%rowtype;
+  v_branch public.attendance_branches%rowtype;
+  v_target_user public.direct_entry_app_users%rowtype;
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_today_vn date := coalesce(
+    nullif(current_setting('direct_entry.test_authorization_date', true), '')::date,
+    (v_now at time zone 'Asia/Ho_Chi_Minh')::date
+  );
+  v_valid_from date := coalesce(p_valid_from, v_today_vn);
+  v_inserted public.attendance_branch_assignments%rowtype;
+  v_lock_person_ids uuid[];
+  v_check_now timestamptz;
+begin
+  v_can_manage := public.attendance__internal_assert_report_reader(
+    p_auth_subject,
+    p_app_user_id
+  );
+
+  if not v_can_manage then
+    raise exception 'ATTENDANCE_BRANCH_WRITE_DENIED'
+      using errcode = '42501';
+  end if;
+
+  if p_idempotency_key is null
+     or p_request_fingerprint is null
+     or p_request_fingerprint !~ '^[0-9a-f]{64}$' then
+    raise exception 'ATTENDANCE_IDEMPOTENCY_INVALID'
+      using errcode = '22023';
+  end if;
+
+  if p_target_app_user_id is null
+     or p_branch_id is null
+     or p_expected_version is null
+     or p_expected_version < 1 then
+    raise exception 'ATTENDANCE_BRANCH_ASSIGNMENT_INVALID'
+      using errcode = '22023';
+  end if;
+
+  perform pg_advisory_xact_lock(
+    hashtext('attendance_branch_assignments_user'),
+    hashtext(p_target_app_user_id::text)
+  );
+
+  select *
+    into v_existing
+  from public.attendance_branch_assignments a
+  where a.idempotency_key = p_idempotency_key;
+
+  if found then
+    if v_existing.request_fingerprint <> p_request_fingerprint then
+      raise exception 'IDEMPOTENCY_CONFLICT'
+        using errcode = '23505';
+    end if;
+
+    select *
+      into v_branch
+    from public.attendance_branches b
+    where b.branch_id = v_existing.branch_id;
+
+    return jsonb_build_object(
+      'replayed', true,
+      'assignment', jsonb_build_object(
+        'assignment_id', v_existing.assignment_id,
+        'app_user_id', v_existing.app_user_id,
+        'branch_id', v_existing.branch_id,
+        'branch_code', v_branch.branch_code,
+        'branch_name', v_branch.display_name,
+        'valid_from', v_existing.valid_from,
+        'valid_to', v_existing.valid_to,
+        'version', v_existing.version
+      )
+    );
+  end if;
+
+  if v_valid_from > v_today_vn then
+    raise exception 'ATTENDANCE_BRANCH_ASSIGNMENT_FUTURE_DATE'
+      using errcode = '22023';
+  end if;
+
+  if v_valid_from < v_today_vn then
+    raise exception 'ATTENDANCE_BRANCH_ASSIGNMENT_PAST_DATE'
+      using errcode = '22023';
+  end if;
+
+  select pg_catalog.array_agg(distinct l.person_id order by l.person_id asc)
+    into v_lock_person_ids
+    from public.organization_account_person_links l
+   where l.app_user_id = p_target_app_user_id
+     and l.ended_at is null;
+
+  if coalesce(pg_catalog.cardinality(v_lock_person_ids), 0) > 0 then
+    perform op.person_id
+      from public.organization_persons op
+     where op.person_id = any(v_lock_person_ids)
+     order by op.person_id asc
+     for share;
+  end if;
+
+  select *
+    into v_target_user
+  from public.direct_entry_app_users u
+  where u.app_user_id = p_target_app_user_id
+  for share;
+
+  v_check_now := pg_catalog.clock_timestamp();
+
+  if not found
+     or v_target_user.enabled is distinct from true
+     or public.attendance__internal_is_non_employee_account(p_target_app_user_id, v_check_now)
+     or public.attendance__internal_is_person_inactive_as_of(p_target_app_user_id, v_check_now) then
+    raise exception 'ATTENDANCE_BRANCH_TARGET_USER_INVALID'
+      using errcode = '22023';
+  end if;
+
+  select *
+    into v_branch
+  from public.attendance_branches b
+  where b.branch_id = p_branch_id
+  for share;
+
+  if not found then
+    raise exception 'ATTENDANCE_BRANCH_NOT_FOUND'
+      using errcode = 'P0002';
+  end if;
+
+  if v_branch.branch_kind <> 'BRANCH' then
+    raise exception 'ATTENDANCE_BRANCH_INVALID'
+      using errcode = '22023';
+  end if;
+
+  if v_branch.version <> p_expected_version then
+    raise exception 'ATTENDANCE_BRANCH_VERSION_CONFLICT'
+      using errcode = 'PT409';
+  end if;
+
+  if not v_branch.active then
+    raise exception 'ATTENDANCE_BRANCH_INACTIVE'
+      using errcode = '22023';
+  end if;
+
+  insert into public.attendance_branch_assignments (
+    app_user_id,
+    branch_id,
+    valid_from,
+    valid_to,
+    version,
+    assigned_by_user_id,
+    idempotency_key,
+    request_fingerprint
+  )
+  values (
+    p_target_app_user_id,
+    p_branch_id,
+    v_valid_from,
+    null,
+    1,
+    p_app_user_id,
+    p_idempotency_key,
+    p_request_fingerprint
+  )
+  returning * into v_inserted;
+
+  return jsonb_build_object(
+    'replayed', false,
+    'assignment', jsonb_build_object(
+      'assignment_id', v_inserted.assignment_id,
+      'app_user_id', v_inserted.app_user_id,
+      'branch_id', v_inserted.branch_id,
+      'branch_code', v_branch.branch_code,
+      'branch_name', v_branch.display_name,
+      'valid_from', v_inserted.valid_from,
+      'valid_to', v_inserted.valid_to,
+      'version', v_inserted.version
+    )
+  );
+end;
+$$;
+
+revoke all on function public.attendance_assign_employee_branch_admin(uuid, uuid, uuid, uuid, date, integer, uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.attendance_assign_employee_branch_admin(uuid, uuid, uuid, uuid, date, integer, uuid, text)
+  to service_role;
+
 -- =============================================================================
 -- SECTION 6: Self-Authorizing Branch 360 Public RPCs (service_role-only)
 -- =============================================================================
@@ -2855,6 +3057,10 @@ begin
       if exists (select 1 from public.attendance_branches b where b.branch_kind = 'HO') then
         raise exception 'BRANCH_SINGLE_HO_CONFLICT' using errcode = 'PT409';
       end if;
+      if (p_latitude is null or p_longitude is null)
+         and exists (select 1 from public.attendance_hq_location_revisions) then
+        raise exception 'BRANCH_INPUT_INVALID' using errcode = '22023';
+      end if;
     elsif v_branch_code = 'HO' then
       raise exception 'BRANCH_CODE_CONFLICT' using errcode = 'PT409';
     end if;
@@ -2987,6 +3193,14 @@ begin
          or (p_branch_kind is not null and v_branch_kind <> 'HO')
          or v_lifecycle_status <> 'ACTIVE' then
         raise exception 'BRANCH_HO_IMMUTABLE' using errcode = '22023';
+      end if;
+      if (p_latitude is null or p_longitude is null)
+         and (
+           v_current.latitude is not null
+           or v_current.longitude is not null
+           or exists (select 1 from public.attendance_hq_location_revisions)
+         ) then
+        raise exception 'BRANCH_INPUT_INVALID' using errcode = '22023';
       end if;
       v_branch_kind := 'HO';
     else
@@ -5107,6 +5321,7 @@ declare
     'public.attendance_list_branches_admin(uuid, uuid, boolean)',
     'public.attendance_set_hq_location(uuid, uuid, double precision, double precision, integer, uuid, text)',
     'public.attendance_upsert_branch_admin(uuid, uuid, uuid, text, text, text, double precision, double precision, boolean, integer, uuid, text)',
+    'public.attendance_assign_employee_branch_admin(uuid, uuid, uuid, uuid, date, integer, uuid, text)',
     'public.attendance_record_checkin(uuid, uuid, uuid, text, double precision, double precision, double precision, text, text, timestamp with time zone, text, timestamp with time zone, bigint, text, text, text, integer, text, timestamp with time zone)',
     'public.branch_check_nav_access_v1(uuid, uuid)',
     'public.branch_list_v1(uuid, uuid, text, text, text)',
@@ -5209,6 +5424,7 @@ declare
     'public.attendance_list_branches_admin(uuid, uuid, boolean)',
     'public.attendance_set_hq_location(uuid, uuid, double precision, double precision, integer, uuid, text)',
     'public.attendance_upsert_branch_admin(uuid, uuid, uuid, text, text, text, double precision, double precision, boolean, integer, uuid, text)',
+    'public.attendance_assign_employee_branch_admin(uuid, uuid, uuid, uuid, date, integer, uuid, text)',
     'public.attendance_record_checkin(uuid, uuid, uuid, text, double precision, double precision, double precision, text, text, timestamp with time zone, text, timestamp with time zone, bigint, text, text, text, integer, text, timestamp with time zone)',
     'public.branch_check_nav_access_v1(uuid, uuid)',
     'public.branch_list_v1(uuid, uuid, text, text, text)',

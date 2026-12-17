@@ -309,17 +309,16 @@ export function classifyBranchApiFailure(status: number, payload: unknown): Bran
   }
   if (status === 409 || (rawCode !== null && rawCode.includes("CONFLICT"))) {
     const isVersionConflict =
-      rawCode === null ||
-      rawCode.includes("VERSION") ||
-      rawCode.includes("OCC") ||
-      status === 409;
+      rawCode !== null && (rawCode.includes("VERSION") || rawCode.includes("OCC"));
     return {
       kind: "conflict",
       isVersionConflict,
-      code: rawCode ?? "VERSION_CONFLICT",
+      code: rawCode ?? "CONFLICT",
       message:
         serverMessage ??
-        "Dữ liệu chi nhánh vừa được cập nhật ở nơi khác. Vui lòng tải lại dữ liệu mới nhất.",
+        (isVersionConflict
+          ? "Dữ liệu chi nhánh vừa được cập nhật ở nơi khác. Vui lòng tải lại dữ liệu mới nhất."
+          : "Dữ liệu bị trùng hoặc xung đột nghiệp vụ. Vui lòng kiểm tra lại."),
       rotateIdempotencyKey: true,
     };
   }
@@ -403,11 +402,11 @@ function parseOptionalCoordinates(
 function parseRadiusMeters(rawRadius: string): { ok: true; radius: number } | { ok: false; message: string } {
   const trimmed = rawRadius.trim() || "200";
   if (!/^\d+$/.test(trimmed)) {
-    return { ok: false, message: "Bán kính chấm công phải là số nguyên dương (50 - 5000 m)." };
+    return { ok: false, message: "Bán kính chấm công phải là số nguyên từ 50 đến 2.000 mét." };
   }
   const radius = Number(trimmed);
-  if (!Number.isSafeInteger(radius) || radius < 10 || radius > 10000) {
-    return { ok: false, message: "Bán kính chấm công phải từ 10 đến 10.000 mét." };
+  if (!Number.isSafeInteger(radius) || radius < 50 || radius > 2000) {
+    return { ok: false, message: "Bán kính chấm công phải từ 50 đến 2.000 mét." };
   }
   return { ok: true, radius };
 }
@@ -432,7 +431,9 @@ export function buildCreateBranchPayload(draft: CreateBranchFormDraft):
       };
     }
   | { ok: false; message: string } {
-  const branchCode = draft.branchCode.trim().toUpperCase();
+  const isHo = draft.branchKind === "HO";
+  const branchCode = isHo ? "HO" : draft.branchCode.trim().toUpperCase();
+  const lifecycleStatus: BranchLifecycleStatus = isHo ? "ACTIVE" : draft.lifecycleStatus;
   if (!BRANCH_CODE_PATTERN.test(branchCode)) {
     return {
       ok: false,
@@ -454,7 +455,7 @@ export function buildCreateBranchPayload(draft: CreateBranchFormDraft):
       branch_code: branchCode,
       display_name: displayName,
       branch_kind: draft.branchKind,
-      lifecycle_status: draft.lifecycleStatus,
+      lifecycle_status: lifecycleStatus,
       address: draft.address.trim(),
       province_id: draft.provinceId || null,
       phone: draft.phone.trim(),
@@ -505,6 +506,10 @@ export function profileToEditMasterDraft(profile: BranchProfileDetail): EditBran
 export function buildPatchBranchMasterPayload(
   draft: EditBranchMasterDraft,
   expectedVersion: number,
+  options?: {
+    branchKind?: BranchKind;
+    hadExistingCoordinates?: boolean;
+  },
 ):
   | {
       ok: true;
@@ -526,7 +531,9 @@ export function buildPatchBranchMasterPayload(
       };
     }
   | { ok: false; message: string } {
-  const branchCode = draft.branchCode.trim().toUpperCase();
+  const isHo = options?.branchKind === "HO";
+  const branchCode = isHo ? "HO" : draft.branchCode.trim().toUpperCase();
+  const lifecycleStatus: BranchLifecycleStatus = isHo ? "ACTIVE" : draft.lifecycleStatus;
   if (!BRANCH_CODE_PATTERN.test(branchCode)) {
     return {
       ok: false,
@@ -539,6 +546,17 @@ export function buildPatchBranchMasterPayload(
   }
   const coords = parseOptionalCoordinates(draft.latitude, draft.longitude);
   if (!coords.ok) return coords;
+  if (
+    isHo &&
+    options?.hadExistingCoordinates === true &&
+    (coords.latitude === null || coords.longitude === null)
+  ) {
+    return {
+      ok: false,
+      message:
+        "Trụ sở chính (HO) đã cấu hình GPS chấm công, chỉ được cập nhật sang tọa độ mới, không được xóa trắng.",
+    };
+  }
   const radius = parseRadiusMeters(draft.geofenceRadiusMeters);
   if (!radius.ok) return radius;
 
@@ -547,7 +565,7 @@ export function buildPatchBranchMasterPayload(
     body: {
       branch_code: branchCode,
       display_name: displayName,
-      lifecycle_status: draft.lifecycleStatus,
+      lifecycle_status: lifecycleStatus,
       address: draft.address.trim(),
       province_id: draft.provinceId || null,
       phone: draft.phone.trim(),

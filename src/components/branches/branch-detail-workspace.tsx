@@ -108,6 +108,60 @@ export type BranchDetailInitialTestState = {
   readonly todayIsoForTest?: string;
 };
 
+type BranchDetailFetchOutcome =
+  | { kind: "ok"; data: BranchDetailResult }
+  | {
+      kind: "access_loss";
+      loss: "unauthenticated" | "forbidden" | "not_found" | "account_unavailable";
+    }
+  | { kind: "error"; message: string };
+
+async function requestBranchDetailOutcome(
+  branchId: string,
+  signal?: AbortSignal,
+): Promise<BranchDetailFetchOutcome> {
+  try {
+    const res = await fetch(`/api/branches/${encodeURIComponent(branchId)}`, {
+      method: "GET",
+      cache: "no-store",
+      signal,
+      headers: { Accept: "application/json" },
+    });
+    const payload: unknown = await res.json().catch(() => null);
+
+    if (!res.ok) {
+      const failure = classifyBranchApiFailure(res.status, payload);
+      if (failure.kind === "unauthenticated") {
+        return { kind: "access_loss", loss: "unauthenticated" };
+      }
+      if (failure.kind === "not_found") {
+        return { kind: "access_loss", loss: "not_found" };
+      }
+      if (failure.kind === "forbidden") {
+        return {
+          kind: "access_loss",
+          loss: failure.code === "ACTOR_NOT_AVAILABLE" ? "account_unavailable" : "forbidden",
+        };
+      }
+      return { kind: "error", message: failure.message };
+    }
+
+    const parsed = extractBranchEnvelopeData<BranchDetailResult>(payload);
+    if (!parsed || !parsed.profile || !parsed.permissions) {
+      return {
+        kind: "error",
+        message: "Dữ liệu hồ sơ chi nhánh 360° không đúng định dạng quy định.",
+      };
+    }
+    return { kind: "ok", data: parsed };
+  } catch {
+    return {
+      kind: "error",
+      message: "Không thể kết nối máy chủ để tải hồ sơ chi nhánh.",
+    };
+  }
+}
+
 export function BranchDetailWorkspace({
   branchId,
   initialTab: initialTabProp = null,
@@ -179,100 +233,41 @@ export function BranchDetailWorkspace({
   const [leaseKey, setLeaseKey] = useState(() => createBranchIdempotencyKey());
 
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const requestSeqRef = useRef(0);
+
+  const applyFetchOutcome = useCallback((outcome: BranchDetailFetchOutcome) => {
+    if (outcome.kind === "access_loss") {
+      setAccessLoss(outcome.loss);
+    } else if (outcome.kind === "error") {
+      setError(outcome.message);
+    } else {
+      setDetail(outcome.data);
+      setError(null);
+      setAccessLoss(null);
+    }
+    setLoading(false);
+  }, []);
 
   const fetchDetail = useCallback(
     async (signal?: AbortSignal) => {
-      try {
-        const res = await fetch(`/api/branches/${encodeURIComponent(branchId)}`, {
-          method: "GET",
-          cache: "no-store",
-          signal,
-          headers: { Accept: "application/json" },
-        });
-        const payload: unknown = await res.json().catch(() => null);
-        if (signal?.aborted) return;
-
-        if (!res.ok) {
-          const failure = classifyBranchApiFailure(res.status, payload);
-          if (failure.kind === "unauthenticated") setAccessLoss("unauthenticated");
-          else if (failure.kind === "not_found") setAccessLoss("not_found");
-          else if (failure.kind === "forbidden") {
-            setAccessLoss(
-              failure.code === "ACTOR_NOT_AVAILABLE" ? "account_unavailable" : "forbidden",
-            );
-          } else {
-            setError(failure.message);
-          }
-          setLoading(false);
-          return;
-        }
-
-        const parsed = extractBranchEnvelopeData<BranchDetailResult>(payload);
-        if (!parsed || !parsed.profile || !parsed.permissions) {
-          setError("Dữ liệu hồ sơ chi nhánh 360° không đúng định dạng quy định.");
-          setLoading(false);
-          return;
-        }
-        setDetail(parsed);
-        setError(null);
-        setAccessLoss(null);
-        setLoading(false);
-      } catch {
-        if (signal?.aborted) return;
-        setError("Không thể kết nối máy chủ để tải hồ sơ chi nhánh.");
-        setLoading(false);
-      }
+      const reqSeq = ++requestSeqRef.current;
+      const outcome = await requestBranchDetailOutcome(branchId, signal);
+      if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
+      applyFetchOutcome(outcome);
     },
-    [branchId],
+    [applyFetchOutcome, branchId],
   );
 
   useEffect(() => {
     if (initialTestState?.detail !== undefined) return;
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const res = await fetch(`/api/branches/${encodeURIComponent(branchId)}`, {
-          method: "GET",
-          cache: "no-store",
-          signal: controller.signal,
-          headers: { Accept: "application/json" },
-        });
-        const payload: unknown = await res.json().catch(() => null);
-        if (controller.signal.aborted) return;
-
-        if (!res.ok) {
-          const failure = classifyBranchApiFailure(res.status, payload);
-          if (failure.kind === "unauthenticated") setAccessLoss("unauthenticated");
-          else if (failure.kind === "not_found") setAccessLoss("not_found");
-          else if (failure.kind === "forbidden") {
-            setAccessLoss(
-              failure.code === "ACTOR_NOT_AVAILABLE" ? "account_unavailable" : "forbidden",
-            );
-          } else {
-            setError(failure.message);
-          }
-          setLoading(false);
-          return;
-        }
-
-        const parsed = extractBranchEnvelopeData<BranchDetailResult>(payload);
-        if (!parsed || !parsed.profile || !parsed.permissions) {
-          setError("Dữ liệu hồ sơ chi nhánh 360° không đúng định dạng quy định.");
-          setLoading(false);
-          return;
-        }
-        setDetail(parsed);
-        setError(null);
-        setAccessLoss(null);
-        setLoading(false);
-      } catch {
-        if (controller.signal.aborted) return;
-        setError("Không thể kết nối máy chủ để tải hồ sơ chi nhánh.");
-        setLoading(false);
-      }
-    })();
+    const reqSeq = ++requestSeqRef.current;
+    void requestBranchDetailOutcome(branchId, controller.signal).then((outcome) => {
+      if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
+      applyFetchOutcome(outcome);
+    });
     return () => controller.abort();
-  }, [branchId, initialTestState?.detail]);
+  }, [applyFetchOutcome, branchId, initialTestState?.detail]);
 
   const reloadDetail = useCallback(async () => {
     setReloadBusy(true);
@@ -384,7 +379,11 @@ export function BranchDetailWorkspace({
     if (!detail || !masterDraft || masterBusy) return;
     setMasterError(null);
 
-    const built = buildPatchBranchMasterPayload(masterDraft, detail.profile.version);
+    const built = buildPatchBranchMasterPayload(masterDraft, detail.profile.version, {
+      branchKind: detail.profile.branch_kind,
+      hadExistingCoordinates:
+        detail.profile.latitude !== null && detail.profile.longitude !== null,
+    });
     if (!built.ok) {
       setMasterError(built.message);
       return;
@@ -879,7 +878,7 @@ export function BranchDetailWorkspace({
                         id="edit-branch-name"
                         className={INPUT_CLASS}
                         required
-                        maxLength={255}
+                        maxLength={256}
                         value={masterDraft.displayName}
                         disabled={masterBusy}
                         onChange={(e) =>
@@ -902,8 +901,10 @@ export function BranchDetailWorkspace({
                       <select
                         id="edit-branch-status"
                         className={INPUT_CLASS}
-                        value={masterDraft.lifecycleStatus}
-                        disabled={masterBusy}
+                        value={
+                          profile.branch_kind === "HO" ? "ACTIVE" : masterDraft.lifecycleStatus
+                        }
+                        disabled={masterBusy || profile.branch_kind === "HO"}
                         onChange={(e) =>
                           setMasterDraft((prev) =>
                             prev
@@ -973,7 +974,7 @@ export function BranchDetailWorkspace({
                         id="edit-branch-phone"
                         type="tel"
                         className={INPUT_CLASS}
-                        maxLength={50}
+                        maxLength={32}
                         value={masterDraft.phone}
                         disabled={masterBusy}
                         onChange={(e) =>
@@ -1115,8 +1116,8 @@ export function BranchDetailWorkspace({
                         <input
                           id="edit-branch-radius"
                           type="number"
-                          min={10}
-                          max={10000}
+                          min={50}
+                          max={2000}
                           step={10}
                           className={cn(INPUT_CLASS, "font-mono")}
                           value={masterDraft.geofenceRadiusMeters}
@@ -1253,7 +1254,7 @@ export function BranchDetailWorkspace({
                     <input
                       id="lease-landlord-name"
                       className={INPUT_CLASS}
-                      maxLength={255}
+                      maxLength={256}
                       value={leaseDraft.landlordName}
                       disabled={leaseBusy}
                       onChange={(e) =>
@@ -1273,7 +1274,7 @@ export function BranchDetailWorkspace({
                       id="lease-landlord-phone"
                       type="tel"
                       className={INPUT_CLASS}
-                      maxLength={50}
+                      maxLength={32}
                       value={leaseDraft.landlordPhone}
                       disabled={leaseBusy}
                       onChange={(e) =>

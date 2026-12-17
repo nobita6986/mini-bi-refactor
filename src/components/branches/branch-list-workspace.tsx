@@ -447,7 +447,7 @@ export function BranchListWorkspace({
                 id="branch-search-input"
                 type="search"
                 value={searchInput}
-                maxLength={200}
+                maxLength={160}
                 data-testid="branch-search-input"
                 placeholder="Mã, tên, địa chỉ, Trưởng chi nhánh…"
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -805,8 +805,8 @@ export function BranchListWorkspace({
                   required
                   maxLength={64}
                   placeholder="VD: CN-BACNINH"
-                  value={createDraft.branchCode}
-                  disabled={createBusy}
+                  value={createDraft.branchKind === "HO" ? "HO" : createDraft.branchCode}
+                  disabled={createBusy || createDraft.branchKind === "HO"}
                   onChange={(e) =>
                     setCreateDraft((prev) => ({
                       ...prev,
@@ -828,7 +828,7 @@ export function BranchListWorkspace({
                   data-testid="create-branch-name-input"
                   className={INPUT_CLASS}
                   required
-                  maxLength={255}
+                  maxLength={256}
                   placeholder="VD: Chi nhánh Bắc Ninh"
                   value={createDraft.displayName}
                   disabled={createBusy}
@@ -849,12 +849,20 @@ export function BranchListWorkspace({
                   className={INPUT_CLASS}
                   value={createDraft.branchKind}
                   disabled={createBusy}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextKind = e.target.value as BranchKind;
                     setCreateDraft((prev) => ({
                       ...prev,
-                      branchKind: e.target.value as BranchKind,
-                    }))
-                  }
+                      branchKind: nextKind,
+                      branchCode:
+                        nextKind === "HO"
+                          ? "HO"
+                          : prev.branchCode === "HO"
+                            ? ""
+                            : prev.branchCode,
+                      lifecycleStatus: nextKind === "HO" ? "ACTIVE" : prev.lifecycleStatus,
+                    }));
+                  }}
                 >
                   <option value="BRANCH">Chi nhánh</option>
                   <option value="HO">Trụ sở chính (HO)</option>
@@ -871,8 +879,10 @@ export function BranchListWorkspace({
                 <select
                   id="create-branch-status"
                   className={INPUT_CLASS}
-                  value={createDraft.lifecycleStatus}
-                  disabled={createBusy}
+                  value={
+                    createDraft.branchKind === "HO" ? "ACTIVE" : createDraft.lifecycleStatus
+                  }
+                  disabled={createBusy || createDraft.branchKind === "HO"}
                   onChange={(e) =>
                     setCreateDraft((prev) => ({
                       ...prev,
@@ -951,7 +961,7 @@ export function BranchListWorkspace({
                   id="create-branch-phone"
                   type="tel"
                   className={INPUT_CLASS}
-                  maxLength={50}
+                  maxLength={32}
                   placeholder="VD: 0222 3888 999"
                   value={createDraft.phone}
                   disabled={createBusy}
@@ -1027,8 +1037,8 @@ export function BranchListWorkspace({
                 <input
                   id="create-branch-radius"
                   type="number"
-                  min={10}
-                  max={10000}
+                  min={50}
+                  max={2000}
                   step={10}
                   className={cn(INPUT_CLASS, "font-mono")}
                   value={createDraft.geofenceRadiusMeters}

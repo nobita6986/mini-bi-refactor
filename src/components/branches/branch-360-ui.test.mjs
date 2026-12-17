@@ -118,6 +118,7 @@ const {
   EMPTY_BRANCH_LIST_FILTERS,
   buildBranchListUrl,
   buildCreateBranchPayload,
+  buildPatchBranchMasterPayload,
   buildPatchLeasePayload,
   classifyBranchApiFailure,
   evaluateLeaseExpiryWarning,
@@ -748,6 +749,109 @@ describe("Branch 360° Hub UI & Model (Phase 1)", () => {
       }).isVersionConflict,
       true,
     );
+    assert.equal(
+      classifyBranchApiFailure(409, {
+        ok: false,
+        error: { code: "VERSION_CONFLICT", message: "OCC conflict" },
+      }).isVersionConflict,
+      true,
+    );
+    assert.equal(
+      classifyBranchApiFailure(409, {
+        ok: false,
+        error: { code: "BRANCH_WAREHOUSE_CODE_CONFLICT", message: "Duplicate warehouse code" },
+      }).isVersionConflict,
+      false,
+    );
+    assert.equal(
+      classifyBranchApiFailure(409, {
+        ok: false,
+        error: { code: "BRANCH_MANAGER_INTERVAL_OVERLAP", message: "Manager interval overlap" },
+      }).isVersionConflict,
+      false,
+    );
+
+    // 50..2000m geofence radius & HO GPS clearing guard
+    assert.equal(
+      buildCreateBranchPayload({
+        branchCode: "CN-BN",
+        displayName: "Chi nhánh Bắc Ninh",
+        branchKind: "BRANCH",
+        lifecycleStatus: "ACTIVE",
+        provinceId: "",
+        address: "",
+        phone: "",
+        email: "",
+        latitude: "",
+        longitude: "",
+        geofenceRadiusMeters: "49",
+        openedOn: "",
+        operationalNotes: "",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      buildCreateBranchPayload({
+        branchCode: "CN-BN",
+        displayName: "Chi nhánh Bắc Ninh",
+        branchKind: "BRANCH",
+        lifecycleStatus: "ACTIVE",
+        provinceId: "",
+        address: "",
+        phone: "",
+        email: "",
+        latitude: "",
+        longitude: "",
+        geofenceRadiusMeters: "2001",
+        openedOn: "",
+        operationalNotes: "",
+      }).ok,
+      false,
+    );
+    const hoClearGpsAttempt = buildPatchBranchMasterPayload(
+      {
+        branchCode: "HO",
+        displayName: "Trụ sở chính HRPartner",
+        lifecycleStatus: "ACTIVE",
+        provinceId: "",
+        address: "",
+        phone: "",
+        email: "",
+        latitude: "",
+        longitude: "",
+        geofenceRadiusMeters: "200",
+        openedOn: "",
+        closedOn: "",
+        operationalNotes: "",
+      },
+      2,
+      { branchKind: "HO", hadExistingCoordinates: true },
+    );
+    assert.equal(hoClearGpsAttempt.ok, false);
+    assert.match(
+      hoClearGpsAttempt.message,
+      /Trụ sở chính \(HO\) đã cấu hình GPS chấm công, chỉ được cập nhật sang tọa độ mới, không được xóa trắng/,
+    );
+
+    const hoEditModalHtml = renderToStaticMarkup(
+      createElement(BranchDetailWorkspace, {
+        branchId: HO_BRANCH_ID,
+        initialTab: "overview",
+        initialTestState: {
+          detail: makeDetail(PERMS_EXECUTIVE, {
+            branch_id: HO_BRANCH_ID,
+            branch_code: "HO",
+            display_name: "Trụ sở chính HRPartner",
+            branch_kind: "HO",
+          }),
+          initialTab: "overview",
+          editMasterOpen: true,
+        },
+      }),
+    );
+    assert.match(hoEditModalHtml, /id="edit-branch-status"[^>]*disabled/);
+    assert.match(hoEditModalHtml, /id="edit-branch-phone"[^>]*maxLength="32"/);
+    assert.match(hoEditModalHtml, /id="edit-branch-radius"[^>]*min="50"[^>]*max="2000"/);
 
     // Navigation predicate & Attendance Config bridge banner check
     assert.equal(

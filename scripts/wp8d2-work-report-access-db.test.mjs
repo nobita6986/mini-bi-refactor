@@ -1559,6 +1559,9 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
           }),
         }),
       },
+      "@/lib/branches/branch-repository": {
+        checkBranchNavAccess: async () => false,
+      },
       "@/lib/workday-payroll/repository": {
         createWorkdayPayrollRepository: () => ({
           getActorAccess: async () => ({

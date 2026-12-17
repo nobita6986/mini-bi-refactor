@@ -586,6 +586,81 @@ test("Branch 360 Phase 1 (#363, PGlite): RLS/ACL, bot_reporting isolation, HO <-
     longitude: 105.784112,
   });
 
+  // Once HO / HQ has coordinates, clearing HO GPS to NULL via branch_upsert_v1 MUST fail 22023 BRANCH_INPUT_INVALID
+  await assert.rejects(
+    () =>
+      serviceRpc(
+        db,
+        "branch_upsert_v1",
+        [
+          FULL_ADMIN.auth,
+          FULL_ADMIN.app,
+          hoItem.branch_id,
+          "HO",
+          "Trụ sở chính HRPartner (HO)",
+          "HO",
+          "ACTIVE",
+          "Tòa nhà Keangnam, Hà Nội",
+          null,
+          "0243000111",
+          "ho@hrpartner.vn",
+          null,
+          null,
+          250,
+          "2024-01-01",
+          null,
+          "Xóa trắng GPS",
+          2,
+          nextUuid(),
+          computeBranchRequestFingerprint({ op: "ho_clear_gps_forbidden" }),
+        ],
+        [
+          "uuid",
+          "uuid",
+          "uuid",
+          "text",
+          "text",
+          "text",
+          "text",
+          "text",
+          "uuid",
+          "text",
+          "text",
+          "double precision",
+          "double precision",
+          "integer",
+          "date",
+          "date",
+          "text",
+          "integer",
+          "uuid",
+          "text",
+        ],
+      ),
+    (err) => err.code === "22023" && /BRANCH_INPUT_INVALID/.test(err.message),
+  );
+
+  // Legacy attendance_assign_employee_branch_admin MUST block assigning directly to HO
+  await assert.rejects(
+    () =>
+      serviceRpc(
+        db,
+        "attendance_assign_employee_branch_admin",
+        [
+          FULL_ADMIN.auth,
+          FULL_ADMIN.app,
+          STAFF_HO.app,
+          hoItem.branch_id,
+          TODAY_VN,
+          2,
+          nextUuid(),
+          computeBranchRequestFingerprint({ op: "legacy_assign_ho_forbidden" }),
+        ],
+        ["uuid", "uuid", "uuid", "uuid", "date", "integer", "uuid", "text"],
+      ),
+    (err) => err.code === "22023" && /ATTENDANCE_BRANCH_INVALID/.test(err.message),
+  );
+
   // Cannot pause/close HO or create a second HO
   await assert.rejects(
     () =>
@@ -693,7 +768,9 @@ test("Branch 360 Phase 1 (#363, PGlite): RLS/ACL, bot_reporting isolation, HO <-
     (err) => err.code === "PT409" && /BRANCH_SINGLE_HO_CONFLICT/.test(err.message),
   );
 
-  // Assign STAFF_HO directly to HO and verify attendance_record_checkin STILL records distance_target_kind = 'HQ'!
+  // Assign STAFF_HO directly to HO and verify:
+  // (1) legacy attendance_list_branches_admin still hides HO from branches[] while surfacing HO assignment in assignments[]
+  // (2) attendance_record_checkin STILL records distance_target_kind = 'HQ'!
   await serviceRpc(
     db,
     "branch_assign_staff_v1",
@@ -708,6 +785,17 @@ test("Branch 360 Phase 1 (#363, PGlite): RLS/ACL, bot_reporting isolation, HO <-
     ],
     ["uuid", "uuid", "uuid", "uuid", "date", "uuid", "text"],
   );
+
+  const legacyAfterHoAssign = await serviceRpc(
+    db,
+    "attendance_list_branches_admin",
+    [FULL_ADMIN.auth, FULL_ADMIN.app, true],
+    ["uuid", "uuid", "boolean"],
+  );
+  assert.deepEqual(legacyAfterHoAssign.branches, []);
+  assert.equal(legacyAfterHoAssign.assignments.length, 1);
+  assert.equal(legacyAfterHoAssign.assignments[0].branch_code, "HO");
+  assert.equal(legacyAfterHoAssign.assignments[0].app_user_id, STAFF_HO.app);
 
   const nowIso = new Date().toISOString();
   const photoSha = "e".repeat(64);
