@@ -111,6 +111,7 @@ export type NavCapability =
   | "work_report_delegations"
   | "approvals"
   | "admin_approvals"
+  | "branches"
   | "workforce_offboarding"
   | "crm_operate"
   | "crm_manage"
@@ -739,6 +740,18 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Network,
     status: "current",
     capability: "admin_security",
+    group: "admin",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "admin-branches",
+    label: "Chi nhánh",
+    path: "/branches",
+    matchPaths: ["/branches"],
+    description: "Quản lý hồ sơ 360° Trụ sở chính (HO), các chi nhánh, Trưởng chi nhánh, kho và mặt bằng.",
+    icon: Building2,
+    status: "current",
+    capability: "branches",
     group: "admin",
     visibility: { desktop: true, mobile: true },
   },

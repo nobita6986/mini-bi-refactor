@@ -116,6 +116,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "admin-users": Users,
   "admin-permission-groups": ShieldCheck,
   "admin-departments": Network,
+  "admin-branches": Building2,
   "admin-settings-appearance": Palette,
   "admin-approvals": SlidersHorizontal,
   "partner-public-jobs": ClipboardList,

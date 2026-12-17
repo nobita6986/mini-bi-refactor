@@ -240,6 +240,9 @@ function createHarness() {
         }),
       }),
     },
+    "@/lib/branches/branch-repository": {
+      checkBranchNavAccess: async () => false,
+    },
     "@/lib/workday-payroll/repository": {
       createWorkdayPayrollRepository: () => ({
         getActorAccess: async () => ({

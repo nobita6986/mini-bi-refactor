@@ -37,6 +37,7 @@ import {
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { resolveSessionWithBoundedRetry } from "@/lib/auth/direct-entry-session-retry";
 import { createApprovalRepository } from "@/lib/approvals/repository";
+import { checkBranchNavAccess } from "@/lib/branches/branch-repository";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { createChangeRequestReadRepository } from "@/lib/direct-entry/change-request-read-repository";
 import { createCrmRepository } from "@/lib/crm/crm-repository";
@@ -52,6 +53,7 @@ import { createWorkdayPayrollRepository } from "@/lib/workday-payroll/repository
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
   adminAuthorityNavPredicate,
+  branchesNavPredicate,
   hasActiveDepartmentHeadRole,
   type NavActorProjection,
   salaryAdvanceNavPredicate,
@@ -433,6 +435,25 @@ export const resolveApprovalConfigAccessForRequest = cache(
   },
 );
 
+export const resolveBranchNavAccessForRequest = cache(
+  async (): Promise<{ canAccess: boolean }> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return { canAccess: false };
+    }
+    const canAccess = await checkBranchNavAccess({
+      authSubject: actor.actor.auth_subject,
+      appUserId: actor.actor.app_user_id,
+    }).catch(() => false);
+    return { canAccess: canAccess === true };
+  },
+);
+
 export const resolveWorkdayPayrollAccessForRequest = cache(
   async (): Promise<{ canAccess: boolean }> => {
     const actor = await resolveActorForRequest();
@@ -589,6 +610,7 @@ export const resolveNavActorForAppShell = cache(
       approvalConfigAccess,
       workdayPayrollAccess,
       workerComplaintsAccess,
+      branchNavAccess,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -628,6 +650,10 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
         ? resolveWorkerComplaintsAccessForRequest()
+        : Promise.resolve(null),
+      (directEntryApiEnabled || input.adminNavigationEnabled) &&
+      !branchesNavPredicate(projection)
+        ? resolveBranchNavAccessForRequest()
         : Promise.resolve(null),
     ]);
 
@@ -692,6 +718,9 @@ export const resolveNavActorForAppShell = cache(
         workerComplaintsAccess?.can_view_hr_bod_only === true)
     ) {
       projection.hasWorkerReferralsAccess = true;
+    }
+    if (branchNavAccess?.canAccess) {
+      projection.hasBranchHubAccess = true;
     }
     return projection;
   },
