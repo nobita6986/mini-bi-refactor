@@ -26,6 +26,7 @@ import {
   clearPersonalAppearanceBrowserStorage,
   dedupeCustomThemes,
   getThemeFromList,
+  isBiAuthPublicPathname,
   isPortalPathname,
   isThemeCompatibleWithLayout,
   isThemeIdValidInList,
@@ -51,6 +52,13 @@ import {
 } from "./theme-registry";
 import { useMounted } from "./use-mounted";
 
+export type SyncedUserAppearancePreferences = {
+  layoutPreference: LayoutPreference;
+  colorModePreference: ColorModePreference;
+  themeId: string | null;
+  hiddenThemeIds: readonly string[];
+};
+
 export interface ThemeContextValue {
   themeId: string;
   theme: ThemeDef;
@@ -75,12 +83,18 @@ export interface ThemeContextValue {
   setColorModePreference: (pref: ColorModePreference) => void;
   toggleThemeVisibility: (id: string) => void;
   resetPersonalPreferences: () => void;
+  accountScopeKey: string | null;
+  syncServerAccountPreferences: (
+    scopeKey: string | null,
+    preferences: SyncedUserAppearancePreferences | null,
+  ) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 const DARK_MODE_QUERY = "(prefers-color-scheme: dark)";
 const PREF_COOKIE_MAX_AGE = 31536000;
 const RESET_THEME_SENTINEL = "";
+const EMPTY_HIDDEN_THEME_IDS: readonly string[] = [];
 
 function currentMode(): ColorMode {
   if (typeof window === "undefined") return "light";
@@ -176,6 +190,18 @@ type PersistedUserPrefsSnapshot = {
   hiddenThemeIds: string[];
 };
 
+type ServerAccountSyncState = {
+  latchedPropScope: string | null | undefined;
+  scopeKey: string | null;
+  preferences: SyncedUserAppearancePreferences | null;
+};
+
+function normalizeScopeKey(value: string | null | undefined): string | null {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
 function syncScopedAppearanceBrowserStorage(
   scope: string,
   prefs: PersistedUserPrefsSnapshot,
@@ -242,12 +268,96 @@ export function ThemeProvider({
   const mounted = useMounted();
   const pathname = getOptionalPathname();
   const isPortal = isPortalPathname(pathname);
+  const isAuthPublicRoute = isBiAuthPublicPathname(pathname);
   const enforceOrgPolicy = Boolean(isBiHost && !isPortal);
-  const hasScopeGate = accountScopeKey !== undefined;
-  const activeAccountScope =
-    typeof accountScopeKey === "string" && accountScopeKey.trim().length > 0
-      ? accountScopeKey.trim()
+  const propAccountScope = normalizeScopeKey(accountScopeKey);
+
+  const [serverAccountSync, setServerAccountSync] =
+    useState<ServerAccountSyncState | null>(null);
+  const hasScopeGate =
+    accountScopeKey !== undefined ||
+    serverAccountSync !== null ||
+    Boolean(isBiHost && isAuthPublicRoute);
+
+  let activeServerSync =
+    serverAccountSync !== null &&
+    serverAccountSync.latchedPropScope === accountScopeKey
+      ? serverAccountSync
       : null;
+
+  if (isAuthPublicRoute && hasScopeGate && propAccountScope !== null) {
+    if (
+      !serverAccountSync ||
+      serverAccountSync.latchedPropScope !== accountScopeKey ||
+      serverAccountSync.scopeKey !== null
+    ) {
+      const authResetSync: ServerAccountSyncState = {
+        latchedPropScope: accountScopeKey,
+        scopeKey: null,
+        preferences: null,
+      };
+      activeServerSync = authResetSync;
+      setServerAccountSync(authResetSync);
+    } else {
+      activeServerSync = serverAccountSync;
+    }
+  } else if (
+    serverAccountSync !== null &&
+    serverAccountSync.latchedPropScope !== accountScopeKey
+  ) {
+    setServerAccountSync(null);
+  }
+
+  const activeAccountScope: string | null = isAuthPublicRoute
+    ? null
+    : activeServerSync !== null
+      ? activeServerSync.scopeKey
+      : propAccountScope;
+
+  const usingServerSyncBaseline =
+    (isAuthPublicRoute && hasScopeGate) || activeServerSync !== null;
+  const syncedPrefs = isAuthPublicRoute
+    ? null
+    : (activeServerSync?.preferences ?? null);
+
+  const baseInitialLayoutPreference: LayoutPreference | undefined =
+    usingServerSyncBaseline
+      ? syncedPrefs
+        ? syncedPrefs.layoutPreference
+        : activeAccountScope === null
+          ? "system"
+          : undefined
+      : initialLayoutPreference;
+
+  const baseInitialColorModePreference: ColorModePreference | undefined =
+    usingServerSyncBaseline
+      ? syncedPrefs
+        ? syncedPrefs.colorModePreference
+        : activeAccountScope === null
+          ? "system"
+          : undefined
+      : initialColorModePreference;
+
+  const baseInitialThemeId: string | null | undefined = usingServerSyncBaseline
+    ? syncedPrefs
+      ? syncedPrefs.themeId
+      : activeAccountScope === null
+        ? null
+        : undefined
+    : initialThemeId;
+
+  const baseInitialHiddenThemeIds: readonly string[] | undefined =
+    usingServerSyncBaseline
+      ? syncedPrefs
+        ? syncedPrefs.hiddenThemeIds
+        : activeAccountScope === null
+          ? EMPTY_HIDDEN_THEME_IDS
+          : undefined
+      : initialHiddenThemeIds;
+
+  const effectiveScopeToken: string | null | undefined = hasScopeGate
+    ? activeAccountScope
+    : undefined;
 
   const dedupedCustomThemes = useMemo(
     () => (enforceOrgPolicy ? dedupeCustomThemes(customThemes) : []),
@@ -273,7 +383,7 @@ export function ThemeProvider({
       : null;
 
   const [prevScopeKey, setPrevScopeKey] = useState<string | null | undefined>(
-    accountScopeKey,
+    effectiveScopeToken,
   );
   const [layoutPrefOverride, setLayoutPrefOverride] =
     useState<LayoutPreference | null>(null);
@@ -284,9 +394,9 @@ export function ThemeProvider({
   >(undefined);
   const [rawHiddenOverride, setRawHiddenOverride] = useState<unknown>(undefined);
 
-  const scopeChanged = prevScopeKey !== accountScopeKey;
+  const scopeChanged = prevScopeKey !== effectiveScopeToken;
   if (scopeChanged) {
-    setPrevScopeKey(accountScopeKey);
+    setPrevScopeKey(effectiveScopeToken);
     setLayoutPrefOverride(null);
     setColorModeOverride(null);
     setThemeIdOverride(undefined);
@@ -306,16 +416,16 @@ export function ThemeProvider({
 
   const layoutPreference: LayoutPreference =
     activeLayoutOverride ??
-    (initialLayoutPreference !== undefined
-      ? parseLayoutPrefCookie(initialLayoutPreference)
+    (baseInitialLayoutPreference !== undefined
+      ? parseLayoutPrefCookie(baseInitialLayoutPreference)
       : canReadFallbackBrowserCache
         ? parseLayoutPrefCookie(readCookieValue(BI_LAYOUT_PREF_COOKIE))
         : "system");
 
   const colorModePreference: ColorModePreference =
     activeColorModeOverride ??
-    (initialColorModePreference !== undefined
-      ? parseColorModePrefCookie(initialColorModePreference)
+    (baseInitialColorModePreference !== undefined
+      ? parseColorModePrefCookie(baseInitialColorModePreference)
       : canReadFallbackBrowserCache
         ? parseColorModePrefCookie(readCookieValue(BI_COLOR_MODE_COOKIE))
         : "system");
@@ -352,8 +462,8 @@ export function ThemeProvider({
       ? null
       : activeThemeIdOverride !== undefined
         ? activeThemeIdOverride
-        : initialThemeId !== undefined
-          ? initialThemeId
+        : baseInitialThemeId !== undefined
+          ? baseInitialThemeId
           : canReadFallbackBrowserCache
             ? (readCookieValue(BI_THEME_PREF_COOKIE) ?? readRawStoredThemeId())
             : null;
@@ -421,8 +531,8 @@ export function ThemeProvider({
       normalizeHiddenThemeIds(
         activeRawHiddenOverride !== undefined
           ? activeRawHiddenOverride
-          : initialHiddenThemeIds !== undefined
-            ? initialHiddenThemeIds
+          : baseInitialHiddenThemeIds !== undefined
+            ? baseInitialHiddenThemeIds
             : canReadFallbackBrowserCache
               ? readRawStoredHiddenThemeIds()
               : [],
@@ -431,7 +541,7 @@ export function ThemeProvider({
       ),
     [
       activeRawHiddenOverride,
-      initialHiddenThemeIds,
+      baseInitialHiddenThemeIds,
       canReadFallbackBrowserCache,
       enabledIds,
       themeId,
@@ -450,7 +560,7 @@ export function ThemeProvider({
       : null;
 
   const latestPrefsRef = useRef<PersistedUserPrefsSnapshot>({
-    scopeKey: accountScopeKey,
+    scopeKey: effectiveScopeToken,
     layoutPreference,
     colorModePreference,
     themeId: personalThemeId,
@@ -459,14 +569,14 @@ export function ThemeProvider({
 
   useEffect(() => {
     latestPrefsRef.current = {
-      scopeKey: accountScopeKey,
+      scopeKey: effectiveScopeToken,
       layoutPreference,
       colorModePreference,
       themeId: personalThemeId,
       hiddenThemeIds,
     };
   }, [
-    accountScopeKey,
+    effectiveScopeToken,
     layoutPreference,
     colorModePreference,
     personalThemeId,
@@ -475,22 +585,65 @@ export function ThemeProvider({
 
   const readBasePrefsSnapshot = useCallback(
     (): PersistedUserPrefsSnapshot =>
-      latestPrefsRef.current.scopeKey === accountScopeKey
+      latestPrefsRef.current.scopeKey === effectiveScopeToken
         ? latestPrefsRef.current
         : {
-            scopeKey: accountScopeKey,
+            scopeKey: effectiveScopeToken,
             layoutPreference,
             colorModePreference,
             themeId: personalThemeId,
             hiddenThemeIds,
           },
     [
-      accountScopeKey,
+      effectiveScopeToken,
       colorModePreference,
       hiddenThemeIds,
       layoutPreference,
       personalThemeId,
     ],
+  );
+
+  const syncServerAccountPreferences = useCallback(
+    (
+      nextScopeRaw: string | null,
+      nextPreferences: SyncedUserAppearancePreferences | null,
+    ) => {
+      const normalizedNextScope = normalizeScopeKey(nextScopeRaw);
+      setServerAccountSync((prev) => {
+        if (
+          prev &&
+          prev.latchedPropScope === accountScopeKey &&
+          prev.scopeKey === normalizedNextScope &&
+          prev.preferences?.layoutPreference ===
+            nextPreferences?.layoutPreference &&
+          prev.preferences?.colorModePreference ===
+            nextPreferences?.colorModePreference &&
+          prev.preferences?.themeId === nextPreferences?.themeId &&
+          JSON.stringify(prev.preferences?.hiddenThemeIds ?? null) ===
+            JSON.stringify(nextPreferences?.hiddenThemeIds ?? null)
+        ) {
+          return prev;
+        }
+        return {
+          latchedPropScope: accountScopeKey,
+          scopeKey: normalizedNextScope,
+          preferences:
+            normalizedNextScope !== null && nextPreferences
+              ? {
+                  layoutPreference: parseLayoutPrefCookie(
+                    nextPreferences.layoutPreference,
+                  ),
+                  colorModePreference: parseColorModePrefCookie(
+                    nextPreferences.colorModePreference,
+                  ),
+                  themeId: nextPreferences.themeId ?? null,
+                  hiddenThemeIds: [...nextPreferences.hiddenThemeIds],
+                }
+              : null,
+        };
+      });
+    },
+    [accountScopeKey],
   );
 
   const saveAbortRef = useRef<AbortController | null>(null);
@@ -561,7 +714,7 @@ export function ThemeProvider({
       clearPersonalAppearanceBrowserStorage();
     }
     syncScopedAppearanceBrowserStorage(activeAccountScope, {
-      scopeKey: accountScopeKey,
+      scopeKey: effectiveScopeToken,
       layoutPreference,
       colorModePreference,
       themeId: personalThemeId,
@@ -571,7 +724,7 @@ export function ThemeProvider({
     mounted,
     hasScopeGate,
     activeAccountScope,
-    accountScopeKey,
+    effectiveScopeToken,
     layoutPreference,
     colorModePreference,
     personalThemeId,
@@ -638,7 +791,7 @@ export function ThemeProvider({
       );
       const nextPrefs: PersistedUserPrefsSnapshot = {
         ...basePrefs,
-        scopeKey: accountScopeKey,
+        scopeKey: effectiveScopeToken,
         themeId: theme.id,
         hiddenThemeIds: nextHidden,
       };
@@ -660,10 +813,10 @@ export function ThemeProvider({
       }
     },
     [
-      accountScopeKey,
       activeAccountScope,
       allThemes,
       effectiveLayoutId,
+      effectiveScopeToken,
       enabledIds,
       enforceOrgPolicy,
       hasScopeGate,
@@ -682,7 +835,7 @@ export function ThemeProvider({
       const next = parseLayoutPrefCookie(pref);
       const nextPrefs: PersistedUserPrefsSnapshot = {
         ...readBasePrefsSnapshot(),
-        scopeKey: accountScopeKey,
+        scopeKey: effectiveScopeToken,
         layoutPreference: next,
       };
       latestPrefsRef.current = nextPrefs;
@@ -695,8 +848,8 @@ export function ThemeProvider({
       }
     },
     [
-      accountScopeKey,
       activeAccountScope,
+      effectiveScopeToken,
       enforceOrgPolicy,
       hasScopeGate,
       persistPreferencesToServer,
@@ -710,7 +863,7 @@ export function ThemeProvider({
       const next = parseColorModePrefCookie(pref);
       const nextPrefs: PersistedUserPrefsSnapshot = {
         ...readBasePrefsSnapshot(),
-        scopeKey: accountScopeKey,
+        scopeKey: effectiveScopeToken,
         colorModePreference: next,
       };
       latestPrefsRef.current = nextPrefs;
@@ -732,8 +885,8 @@ export function ThemeProvider({
       }
     },
     [
-      accountScopeKey,
       activeAccountScope,
+      effectiveScopeToken,
       hasScopeGate,
       persistPreferencesToServer,
       readBasePrefsSnapshot,
@@ -751,7 +904,7 @@ export function ThemeProvider({
       );
       const nextPrefs: PersistedUserPrefsSnapshot = {
         ...basePrefs,
-        scopeKey: accountScopeKey,
+        scopeKey: effectiveScopeToken,
         hiddenThemeIds: next,
       };
       latestPrefsRef.current = nextPrefs;
@@ -775,8 +928,8 @@ export function ThemeProvider({
       }
     },
     [
-      accountScopeKey,
       activeAccountScope,
+      effectiveScopeToken,
       enabledIds,
       hasScopeGate,
       persistPreferencesToServer,
@@ -787,7 +940,7 @@ export function ThemeProvider({
 
   const resetPersonalPreferences = useCallback(() => {
     const nextPrefs: PersistedUserPrefsSnapshot = {
-      scopeKey: accountScopeKey,
+      scopeKey: effectiveScopeToken,
       layoutPreference: "system",
       colorModePreference: "system",
       themeId: null,
@@ -815,7 +968,7 @@ export function ThemeProvider({
     } else {
       clearPersonalAppearanceBrowserStorage();
     }
-  }, [accountScopeKey, activeAccountScope, hasScopeGate, persistPreferencesToServer]);
+  }, [activeAccountScope, effectiveScopeToken, hasScopeGate, persistPreferencesToServer]);
 
   const canUserSelectTheme = !enforceOrgPolicy || policy.allowUserThemeOverride;
   const canUserSelectLayout = enforceOrgPolicy && policy.allowUserLayoutOverride;
@@ -846,6 +999,8 @@ export function ThemeProvider({
       setColorModePreference,
       toggleThemeVisibility,
       resetPersonalPreferences,
+      accountScopeKey: activeAccountScope,
+      syncServerAccountPreferences,
     };
   }, [
     themeId,
@@ -867,6 +1022,8 @@ export function ThemeProvider({
     setColorModePreference,
     toggleThemeVisibility,
     resetPersonalPreferences,
+    activeAccountScope,
+    syncServerAccountPreferences,
   ]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

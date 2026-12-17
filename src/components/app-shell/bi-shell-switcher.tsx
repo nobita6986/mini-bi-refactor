@@ -1,10 +1,13 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useEffect, useLayoutEffect } from "react";
 
 import { useOptionalBiAppearancePreview } from "@/components/appearance/bi-appearance-preview";
 import type { BiLayoutId } from "@/lib/appearance/skin-package-contract";
-import { useOptionalTheme } from "@/lib/theme/theme-provider";
+import {
+  useOptionalTheme,
+  type SyncedUserAppearancePreferences,
+} from "@/lib/theme/theme-provider";
 import { cn } from "@/lib/utils";
 
 import { ActivePageLabel } from "./active-page-label";
@@ -12,8 +15,13 @@ import type { AppShellLayoutProps } from "./shell-types";
 import { SidebarAside, SidebarUtilityBar } from "./sidebar-shell";
 import { TopNavHeaderBar } from "./top-nav-shell";
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 export type BiShellSwitcherProps = AppShellLayoutProps & {
   serverLayoutId: BiLayoutId;
+  serverAccountScopeKey?: string | null;
+  serverUserPreferences?: SyncedUserAppearancePreferences | null;
 };
 
 /**
@@ -24,6 +32,8 @@ export type BiShellSwitcherProps = AppShellLayoutProps & {
  */
 export function BiShellSwitcher({
   serverLayoutId,
+  serverAccountScopeKey,
+  serverUserPreferences,
   navigation,
   children,
   headerActions,
@@ -35,9 +45,45 @@ export function BiShellSwitcher({
   const previewContext = useOptionalBiAppearancePreview();
   const themeContext = useOptionalTheme();
   const previewLayoutId = previewContext?.preview?.layoutId;
-  const userLayoutId = themeContext?.isBiInternal
-    ? themeContext.effectiveLayoutId
-    : undefined;
+  const normalizedServerScope =
+    serverAccountScopeKey === undefined
+      ? undefined
+      : typeof serverAccountScopeKey === "string" &&
+          serverAccountScopeKey.trim().length > 0
+        ? serverAccountScopeKey.trim()
+        : null;
+  const isScopeMismatch =
+    normalizedServerScope !== undefined &&
+    themeContext !== null &&
+    themeContext.accountScopeKey !== normalizedServerScope;
+
+  const syncServerAccountPreferences =
+    themeContext?.syncServerAccountPreferences;
+  const currentContextScope = themeContext?.accountScopeKey;
+
+  useIsomorphicLayoutEffect(() => {
+    if (
+      normalizedServerScope === undefined ||
+      !syncServerAccountPreferences ||
+      currentContextScope === normalizedServerScope
+    ) {
+      return;
+    }
+    syncServerAccountPreferences(
+      normalizedServerScope,
+      serverUserPreferences ?? null,
+    );
+  }, [
+    currentContextScope,
+    normalizedServerScope,
+    serverUserPreferences,
+    syncServerAccountPreferences,
+  ]);
+
+  const userLayoutId =
+    !isScopeMismatch && themeContext?.isBiInternal
+      ? themeContext.effectiveLayoutId
+      : undefined;
   const effectiveLayoutId: BiLayoutId =
     previewLayoutId === "sidebar" || previewLayoutId === "topnav"
       ? previewLayoutId

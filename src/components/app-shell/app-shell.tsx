@@ -375,6 +375,8 @@ export async function AppShell({
     return (
       <BiShellSwitcher
         serverLayoutId={serverLayoutId}
+        serverAccountScopeKey={serverUserPrefs.accountScopeKey}
+        serverUserPreferences={serverUserPrefs.preferences}
         navigation={navigation}
         headerActions={headerActions}
         notificationsControl={notificationsControl}

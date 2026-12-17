@@ -94,23 +94,24 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const [appearance, serverUserPrefs] = isBiHost
     ? await Promise.all([
         getPublicOrgAppearance().catch(() => null),
-        resolveServerUserAppearancePreferences().catch(() => ({
-          accountScopeKey: null,
-          preferences: null,
-        })),
+        !isPortalRoute
+          ? resolveServerUserAppearancePreferences().catch(() => ({
+              accountScopeKey: null,
+              preferences: null,
+            }))
+          : Promise.resolve({ accountScopeKey: null, preferences: null }),
       ])
     : [null, { accountScopeKey: null, preferences: null }];
 
-  const accountScopeKey: string | null = isBiHost
-    ? serverUserPrefs.accountScopeKey
-    : null;
+  const accountScopeKey: string | null =
+    isBiHost && !isPortalRoute ? serverUserPrefs.accountScopeKey : null;
   const dbPreferences =
-    isBiHost && accountScopeKey !== null ? serverUserPrefs.preferences : null;
+    accountScopeKey !== null ? serverUserPrefs.preferences : null;
 
   let initialLayoutPreference: LayoutPreference = "system";
   let initialColorModePreference: ColorModePreference = "system";
   let rawPersonalThemeId: string | null = null;
-  let initialHiddenThemeIds: readonly string[] = [];
+  let initialHiddenThemeIds: readonly string[] | undefined = undefined;
 
   if (accountScopeKey !== null) {
     if (dbPreferences !== null) {

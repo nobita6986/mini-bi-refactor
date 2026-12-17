@@ -246,6 +246,9 @@ function createStatefulReact() {
     useEffect(effect) {
       pendingEffects.push(effect);
     },
+    useLayoutEffect(effect) {
+      pendingEffects.push(effect);
+    },
     useSyncExternalStore(_sub, getSnapshot) {
       return getSnapshot();
     },
@@ -1371,6 +1374,348 @@ test("Account-scoped sync & isolation: ThemeProvider PUTs to /api/appearance/pre
       assert.deepEqual(ctx.hiddenThemeIds, []);
       assert.equal(putRequests.length, 4, "hydrating Account 2 must not fire an unsolicited PUT");
     });
+  } finally {
+    if (prevFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = prevFetch;
+  }
+});
+
+test("Soft-navigation across session boundaries (/login <-> /dashboard), BiShellSwitcher sync, scope-first storage wipe & DB-fallback hidden themes", async () => {
+  const dom = createFakeDom({ prefersDark: false });
+  const putRequests = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    putRequests.push({
+      url: String(url),
+      method: init.method ?? "GET",
+      body: init.body ? JSON.parse(String(init.body)) : null,
+    });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  try {
+    withDom(dom, () => {
+      let currentPathname = "/login";
+      const { fakeReact, beginRender, flushEffects, contextValues } =
+        createStatefulReact();
+      const cache = new Map();
+      const {
+        BI_COLOR_MODE_COOKIE,
+        BI_HIDDEN_THEMES_STORAGE_KEY,
+        BI_LAYOUT_PREF_COOKIE,
+        BI_PREF_SCOPE_COOKIE,
+        BI_PREF_SCOPE_STORAGE_KEY,
+        BI_THEME_PREF_COOKIE,
+        THEME_STORAGE_KEY,
+        clearPersonalAppearanceBrowserStorage,
+      } = loadCjsTsModule(
+        path.join(repoRoot, "src/lib/theme/theme-registry.ts"),
+        {},
+        cache,
+      );
+      const themeProviderMod = loadCjsTsModule(
+        path.join(repoRoot, "src/lib/theme/theme-provider.tsx"),
+        {
+          react: fakeReact,
+          "next/navigation": { usePathname: () => currentPathname },
+          "@/components/appearance/bi-appearance-preview": {
+            useOptionalBiAppearancePreview: () => null,
+          },
+          "./use-mounted": { useMounted: () => true },
+        },
+        cache,
+      );
+      const { ThemeProvider } = themeProviderMod;
+      const { BiShellSwitcher } = loadCjsTsModule(
+        path.join(repoRoot, "src/components/app-shell/bi-shell-switcher.tsx"),
+        {
+          react: fakeReact,
+          "@/components/appearance/bi-appearance-preview": {
+            useOptionalBiAppearancePreview: () => null,
+          },
+          "@/lib/theme/theme-provider": themeProviderMod,
+          "./active-page-label": { ActivePageLabel: () => null },
+          "./sidebar-shell": {
+            SidebarAside: () => null,
+            SidebarUtilityBar: () => null,
+          },
+          "./top-nav-shell": { TopNavHeaderBar: () => null },
+        },
+        cache,
+      );
+
+      const policy = {
+        layoutId: "topnav",
+        defaultThemeId: "hr-partner",
+        enabledThemeIds: [
+          "hr-partner",
+          "royal-navy",
+          "ocean-trust",
+          "emerald-growth",
+          "violet-future",
+        ],
+        allowUserThemeOverride: true,
+        allowUserLayoutOverride: true,
+      };
+
+      const baseNavigation = {
+        surface: "bi_internal",
+        layoutId: "sidebar",
+        brand: {
+          href: "/dashboard",
+          logoSrc: "/brand/hrpartner-logo.png",
+          fallbackLogoSrc: "/brand/hrpartner-logo.png",
+          logoAlt: "HRPartner",
+          logoWidth: 100,
+          logoHeight: 40,
+          unoptimized: false,
+          name: "HRPartner",
+          allowPreview: true,
+        },
+        desktopItems: [],
+        mobileItems: [],
+        activeLabelItems: [],
+      };
+
+      const renderRootAndShell = (rootProps, shellProps = null) => {
+        beginRender();
+        const providerEl = ThemeProvider({
+          isBiHost: true,
+          initialPolicy: policy,
+          children: null,
+          ...rootProps,
+        });
+        // Wire ThemeContext.Provider value into fakeReact context map
+        contextValues.set(providerEl.type._context ?? null, providerEl.props.value);
+        providerEl.type({ value: providerEl.props.value, children: null });
+        const shellEl = shellProps
+          ? BiShellSwitcher({
+              navigation: {
+                ...baseNavigation,
+                layoutId: shellProps.serverLayoutId,
+              },
+              children: null,
+              ...shellProps,
+            })
+          : null;
+        return { ctx: providerEl.props.value, shellEl };
+      };
+
+      // 1. Scope-first deletion order in clearPersonalAppearanceBrowserStorage()
+      dom.cookieStore.set(BI_PREF_SCOPE_COOKIE, "acc1_scope");
+      dom.cookieStore.set(BI_LAYOUT_PREF_COOKIE, "sidebar");
+      dom.cookieStore.set(BI_COLOR_MODE_COOKIE, "dark");
+      dom.cookieStore.set(BI_THEME_PREF_COOKIE, "emerald-growth");
+      dom.storage.set(BI_PREF_SCOPE_STORAGE_KEY, "acc1_scope");
+      dom.storage.set(THEME_STORAGE_KEY, "emerald-growth");
+      dom.storage.set(BI_COLOR_MODE_COOKIE, "dark");
+      dom.storage.set(BI_HIDDEN_THEMES_STORAGE_KEY, JSON.stringify(["violet-future"]));
+      dom.cookieWrites.length = 0;
+
+      const removedStorageKeys = [];
+      const origRemoveItem = dom.windowObj.localStorage.removeItem;
+      dom.windowObj.localStorage.removeItem = (k) => {
+        removedStorageKeys.push(k);
+        origRemoveItem(k);
+      };
+      clearPersonalAppearanceBrowserStorage();
+      dom.windowObj.localStorage.removeItem = origRemoveItem;
+
+      assert.ok(
+        dom.cookieWrites[0]?.startsWith(`${BI_PREF_SCOPE_COOKIE}=;`),
+        "bi_pref_scope cookie must be expired FIRST",
+      );
+      assert.equal(
+        removedStorageKeys[0],
+        BI_PREF_SCOPE_STORAGE_KEY,
+        "bi_pref_scope localStorage key must be removed FIRST to block cross-tab write-back",
+      );
+
+      // 2. Cold open on /login (RootLayout accountScopeKey = null) -> soft login to /dashboard
+      //    BEFORE RootLayout refreshes (RootLayout props stay accountScopeKey = null!)
+      currentPathname = "/login";
+      let pass = renderRootAndShell({
+        accountScopeKey: null,
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+      });
+      flushEffects();
+      assert.equal(pass.ctx.accountScopeKey, null);
+      assert.equal(pass.ctx.themeId, "hr-partner");
+
+      // Soft-navigate to /dashboard where AppShell passes acc1's DB preferences to BiShellSwitcher
+      currentPathname = "/dashboard";
+      const acc1ServerPrefs = {
+        layoutPreference: "sidebar",
+        colorModePreference: "dark",
+        themeId: "emerald-growth",
+        hiddenThemeIds: ["violet-future"],
+      };
+      pass = renderRootAndShell(
+        {
+          accountScopeKey: null,
+          initialLayoutPreference: "system",
+          initialColorModePreference: "system",
+          initialThemeId: null,
+        },
+        {
+          serverLayoutId: "sidebar",
+          serverAccountScopeKey: "acc1_scope_key01",
+          serverUserPreferences: acc1ServerPrefs,
+        },
+      );
+      // Frame 1 (even BEFORE layout effect flushes): BiShellSwitcher MUST render serverLayoutId ("sidebar"), zero flash!
+      assert.equal(
+        pass.shellEl.props["data-bi-layout"],
+        "sidebar",
+        "First render frame after soft login must use serverLayoutId without flashing topnav",
+      );
+
+      // Flush layout effect -> BiShellSwitcher syncs acc1 preferences into ThemeProvider
+      flushEffects();
+      pass = renderRootAndShell(
+        {
+          accountScopeKey: null,
+          initialLayoutPreference: "system",
+          initialColorModePreference: "system",
+          initialThemeId: null,
+        },
+        {
+          serverLayoutId: "sidebar",
+          serverAccountScopeKey: "acc1_scope_key01",
+          serverUserPreferences: acc1ServerPrefs,
+        },
+      );
+      flushEffects();
+
+      assert.equal(pass.ctx.accountScopeKey, "acc1_scope_key01");
+      assert.equal(pass.ctx.themeId, "emerald-growth");
+      assert.equal(pass.ctx.colorModePreference, "dark");
+      assert.equal(pass.ctx.mode, "dark");
+      assert.equal(pass.ctx.layoutPreference, "sidebar");
+      assert.equal(pass.ctx.effectiveLayoutId, "sidebar");
+      assert.deepEqual(pass.ctx.hiddenThemeIds, ["violet-future"]);
+      assert.equal(dom.attrs.get("data-theme"), "emerald-growth");
+      assert.equal(dom.attrs.get("data-color-mode"), "dark");
+      assert.equal(dom.cookieStore.get(BI_PREF_SCOPE_COOKIE), "acc1_scope_key01");
+      assert.equal(
+        putRequests.length,
+        0,
+        "syncServerAccountPreferences must NEVER fire an unsolicited PUT request",
+      );
+
+      // 3. Session expires on Account 1 -> soft redirect to /login WITHOUT clicking Logout
+      //    and WITHOUT RootLayout re-running (RootLayout props still carry acc1_scope_key01!)
+      currentPathname = "/login";
+      pass = renderRootAndShell({
+        accountScopeKey: "acc1_scope_key01",
+        initialLayoutPreference: "sidebar",
+        initialColorModePreference: "dark",
+        initialThemeId: "emerald-growth",
+        initialHiddenThemeIds: ["violet-future"],
+      });
+      flushEffects();
+      // Re-render once to settle latched reset state
+      pass = renderRootAndShell({
+        accountScopeKey: "acc1_scope_key01",
+        initialLayoutPreference: "sidebar",
+        initialColorModePreference: "dark",
+        initialThemeId: "emerald-growth",
+        initialHiddenThemeIds: ["violet-future"],
+      });
+      flushEffects();
+
+      assert.equal(pass.ctx.accountScopeKey, null);
+      assert.equal(pass.ctx.themeId, "hr-partner");
+      assert.equal(pass.ctx.mode, "light");
+      assert.equal(pass.ctx.effectiveLayoutId, "topnav");
+      assert.deepEqual(pass.ctx.hiddenThemeIds, []);
+      assert.equal(dom.attrs.get("data-theme"), "hr-partner");
+      assert.equal(dom.attrs.get("data-color-mode"), "light");
+      assert.equal(dom.cookieStore.size, 0, "/login must wipe residual bi_pref_* cookies");
+      assert.equal(dom.storage.size, 0, "/login must wipe residual bi_pref_* localStorage");
+
+      // 4. Account 2 logs in softly from /login -> /dashboard (RootLayout STILL hasn't refreshed!)
+      currentPathname = "/dashboard";
+      const acc2ServerPrefs = {
+        layoutPreference: "topnav",
+        colorModePreference: "light",
+        themeId: "ocean-trust",
+        hiddenThemeIds: ["royal-navy"],
+      };
+      pass = renderRootAndShell(
+        {
+          accountScopeKey: "acc1_scope_key01",
+          initialLayoutPreference: "sidebar",
+          initialColorModePreference: "dark",
+          initialThemeId: "emerald-growth",
+          initialHiddenThemeIds: ["violet-future"],
+        },
+        {
+          serverLayoutId: "topnav",
+          serverAccountScopeKey: "acc2_scope_key02",
+          serverUserPreferences: acc2ServerPrefs,
+        },
+      );
+      assert.equal(pass.shellEl.props["data-bi-layout"], "topnav");
+      flushEffects();
+      pass = renderRootAndShell(
+        {
+          accountScopeKey: "acc1_scope_key01",
+          initialLayoutPreference: "sidebar",
+          initialColorModePreference: "dark",
+          initialThemeId: "emerald-growth",
+          initialHiddenThemeIds: ["violet-future"],
+        },
+        {
+          serverLayoutId: "topnav",
+          serverAccountScopeKey: "acc2_scope_key02",
+          serverUserPreferences: acc2ServerPrefs,
+        },
+      );
+      flushEffects();
+
+      assert.equal(pass.ctx.accountScopeKey, "acc2_scope_key02");
+      assert.equal(pass.ctx.themeId, "ocean-trust");
+      assert.equal(pass.ctx.mode, "light");
+      assert.equal(pass.ctx.effectiveLayoutId, "topnav");
+      assert.deepEqual(pass.ctx.hiddenThemeIds, ["royal-navy"]);
+      assert.equal(dom.cookieStore.get(BI_PREF_SCOPE_COOKIE), "acc2_scope_key02");
+      assert.equal(putRequests.length, 0, "Account 2 soft login must fire 0 unsolicited PUTs");
+
+      // 5. DB temporarily unreachable (initialHiddenThemeIds = undefined) with matching scope cookie preserves localStorage hidden themes
+      dom.cookieStore.set(BI_PREF_SCOPE_COOKIE, "acc3_scope_key03");
+      dom.storage.set(BI_PREF_SCOPE_STORAGE_KEY, "acc3_scope_key03");
+      dom.storage.set(BI_HIDDEN_THEMES_STORAGE_KEY, JSON.stringify(["emerald-growth"]));
+      pass = renderRootAndShell({
+        accountScopeKey: "acc3_scope_key03",
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        initialThemeId: null,
+        initialHiddenThemeIds: undefined,
+      });
+      flushEffects();
+      assert.deepEqual(
+        pass.ctx.hiddenThemeIds,
+        ["emerald-growth"],
+        "undefined initialHiddenThemeIds on transient DB outage must preserve scoped localStorage hidden themes",
+      );
+    });
+
+    // Source check on RootLayout & LoginGate guards
+    const rootLayoutSrc = readRel("src/app/layout.tsx");
+    assert.match(
+      rootLayoutSrc,
+      /!isPortalRoute\s*\?\s*resolveServerUserAppearancePreferences\(\)/,
+      "RootLayout must skip resolveServerUserAppearancePreferences on portal routes",
+    );
+    assert.match(
+      rootLayoutSrc,
+      /let initialHiddenThemeIds:\s*readonly string\[\]\s*\|\s*undefined\s*=\s*undefined;/,
+    );
+    const loginGateSrc = readRel("src/components/auth/login-gate.tsx");
+    assert.match(loginGateSrc, /router\.replace\(destination\);\s*router\.refresh\?\.\(\);/);
   } finally {
     if (prevFetch === undefined) delete globalThis.fetch;
     else globalThis.fetch = prevFetch;
