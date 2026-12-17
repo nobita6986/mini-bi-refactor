@@ -1,8 +1,12 @@
+import {
+  DEFAULT_BI_SUPPORT_HOTLINE,
+  formatHotlineHref,
+} from "../appearance/contract.ts";
 import { JOB_PORTAL_NAME } from "./brand";
 
 export const BOD_COMPLAINT_HOTLINE = {
-  display: "0366 060 116",
-  tel: "0366060116",
+  display: DEFAULT_BI_SUPPORT_HOTLINE,
+  tel: formatHotlineHref(DEFAULT_BI_SUPPORT_HOTLINE).replace(/^tel:/, ""),
 } as const;
 
 export const HRP_COMPANY_PROFILE = {

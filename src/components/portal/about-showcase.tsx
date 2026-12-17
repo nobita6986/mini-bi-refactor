@@ -22,7 +22,10 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { PortalInfoFooter } from "@/components/portal/hrp-info-sections";
+import {
+  PortalInfoFooter,
+  usePortalDisplayBranding,
+} from "@/components/portal/hrp-info-sections";
 import {
   HRP_ABOUT_SECTIONS,
   HRP_COMPANY_PROFILE,
@@ -125,7 +128,7 @@ const AUDIENCE_CONTENT: Record<
     headline: "Công bố nhu cầu nhân lực và điều phối tuyển chọn đồng bộ",
     points: [
       "Tiếp cận nguồn ứng viên tại nhiều tỉnh thành miền Bắc qua mạng lưới cộng tác viên.",
-      "Phối hợp chặt chẽ cùng HRP trong khâu sàng lọc, phỏng vấn và ổn định nhân sự tại nhà máy.",
+      "Phối hợp chặt chẽ cùng đội ngũ tuyển dụng trong khâu sàng lọc, phỏng vấn và ổn định nhân sự tại nhà máy.",
     ],
     ctaHref: "/lien-he",
     ctaLabel: "Liên hệ hợp tác nhân sự",
@@ -228,6 +231,12 @@ export function AboutShowcase() {
   const chapterRef = useRef<number>(0);
   const lockedProgressRef = useRef<number | null>(null);
 
+  const displayBrand = usePortalDisplayBranding();
+  const chapterStops = CHAPTER_STOPS.map((stop) => {
+    if (stop.id === 1) return { ...stop, label: displayBrand.brandName };
+    if (stop.id === 3) return { ...stop, label: displayBrand.portalName };
+    return stop;
+  });
   const hrpSection = HRP_ABOUT_SECTIONS[0];
   const portalSection = HRP_ABOUT_SECTIONS[1];
   const currentService =
@@ -829,7 +838,9 @@ export function AboutShowcase() {
                 ref={ch1SandwichRef}
                 className="portal-about-sandwich portal-about-sandwich-cover"
               >
-                <span className="portal-about-sandwich-word">HRP VIỆT NAM</span>
+                <span className="portal-about-sandwich-word">
+                  {displayBrand.brandName.toUpperCase()}
+                </span>
               </div>
 
               <div ref={ch1MidRef} className="portal-about-plane portal-about-z-mid">
@@ -864,11 +875,11 @@ export function AboutShowcase() {
                   prefetch={false}
                   href="/viec-lam"
                   className="portal-about-brand-lockup"
-                  aria-label={`${HRP_COMPANY_PROFILE.brandName} — Trang việc làm`}
+                  aria-label={`${displayBrand.brandName} — Trang việc làm`}
                 >
                   <img
                     src="/brand/hrpartner-logo.png"
-                    alt={HRP_COMPANY_PROFILE.brandName}
+                    alt={displayBrand.brandName}
                     width={150}
                     height={116}
                     className="portal-about-brand-logo"
@@ -877,12 +888,12 @@ export function AboutShowcase() {
                   />
                   <span className="portal-about-brand-divider" aria-hidden="true" />
                   <span className="portal-about-brand-caption">
-                    <strong>HRP VIỆT NAM</strong>
-                    <span>HRPartner.vn</span>
+                    <strong>{displayBrand.brandName.toUpperCase()}</strong>
+                    <span>{displayBrand.isCustom ? displayBrand.portalName : "HRPartner.vn"}</span>
                   </span>
                 </Link>
                 <h1 id="portal-about-hero-title">
-                  HRP Việt Nam
+                  {displayBrand.brandName}
                   <br />
                   Kết nối doanh nghiệp và người lao động
                 </h1>
@@ -1019,7 +1030,7 @@ export function AboutShowcase() {
                   <div
                     className="portal-about-service-tabs"
                     role="tablist"
-                    aria-label="Danh mục dịch vụ của HRP Việt Nam"
+                    aria-label={`Danh mục dịch vụ của ${displayBrand.brandName}`}
                   >
                     {HRP_SERVICES.map((service, index) => {
                       const Icon = SERVICE_ICONS[service.id];
@@ -1132,7 +1143,9 @@ export function AboutShowcase() {
                 ref={ch4SandwichRef}
                 className="portal-about-sandwich portal-about-sandwich-bridge"
               >
-                <span className="portal-about-sandwich-word">HRPARTNER</span>
+                <span className="portal-about-sandwich-word">
+                  {displayBrand.isCustom ? displayBrand.portalName.toUpperCase() : "HRPARTNER"}
+                </span>
               </div>
 
               <div ref={ch4MidRef} className="portal-about-plane portal-about-z-mid">
@@ -1257,14 +1270,14 @@ export function AboutShowcase() {
                 <div className="portal-about-finale-panel">
                   <img
                     src="/brand/hrpartner-logo.png"
-                    alt={HRP_COMPANY_PROFILE.brandName}
+                    alt={displayBrand.brandName}
                     width={120}
                     height={93}
                     className="portal-about-finale-logo"
                     loading="lazy"
                   />
                   <h2 id="portal-about-finale-heading">
-                    {HRP_COMPANY_PROFILE.legalName}
+                    {displayBrand.legalName}
                   </h2>
                   <p className="portal-about-finale-sub">
                     {HRP_COMPANY_PROFILE.englishName}
@@ -1276,18 +1289,27 @@ export function AboutShowcase() {
                     MST: {HRP_COMPANY_PROFILE.taxCode}
                   </p>
 
-                  <div className="portal-about-hotlines">
-                    {HRP_COMPANY_PROFILE.hotlines.map((hotline) => (
-                      <a
-                        key={hotline.tel}
-                        href={`tel:${hotline.tel}`}
-                        className="portal-about-hotline-link"
-                      >
-                        <Phone size={16} aria-hidden="true" />
-                        <span>{hotline.display}</span>
-                      </a>
-                    ))}
-                  </div>
+                  {displayBrand.hotlines.length > 0 ? (
+                    <div className="portal-about-hotlines">
+                      {displayBrand.hotlines.map((hotline) =>
+                        hotline.href ? (
+                          <a
+                            key={hotline.href}
+                            href={hotline.href}
+                            className="portal-about-hotline-link"
+                          >
+                            <Phone size={16} aria-hidden="true" />
+                            <span>{hotline.display}</span>
+                          </a>
+                        ) : (
+                          <span key={hotline.display} className="portal-about-hotline-link">
+                            <Phone size={16} aria-hidden="true" />
+                            <span>{hotline.display}</span>
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
 
                   <div className="portal-about-cta-row">
                     <Link
@@ -1326,9 +1348,9 @@ export function AboutShowcase() {
         {/* Minimal side chapter indicator rail (desktop cinema mode only) */}
         <nav
           className="portal-about-rail"
-          aria-label="Các chương giới thiệu HRP Việt Nam"
+          aria-label={`Các chương giới thiệu ${displayBrand.brandName}`}
         >
-          {CHAPTER_STOPS.map((stop) => {
+          {chapterStops.map((stop) => {
             const isCurrent = activeChapter === stop.id;
             return (
               <button
@@ -1366,14 +1388,14 @@ export function AboutShowcase() {
             <div className="portal-about-dialog-brand">
               <img
                 src="/brand/hrpartner-logo.png"
-                alt={HRP_COMPANY_PROFILE.brandName}
+                alt={displayBrand.brandName}
                 width={96}
                 height={74}
                 className="portal-about-dialog-logo"
                 loading="lazy"
               />
               <h2 id="portal-about-dialog-title">
-                {HRP_COMPANY_PROFILE.legalName}
+                {displayBrand.legalName}
               </h2>
             </div>
             <button
@@ -1401,16 +1423,22 @@ export function AboutShowcase() {
               <dt>Trụ sở</dt>
               <dd>{HRP_COMPANY_PROFILE.address}</dd>
             </div>
-            <div>
-              <dt>Hotline</dt>
-              <dd className="portal-about-dialog-links portal-about-tabular">
-                {HRP_COMPANY_PROFILE.hotlines.map((hotline) => (
-                  <a key={hotline.tel} href={`tel:${hotline.tel}`}>
-                    {hotline.display}
-                  </a>
-                ))}
-              </dd>
-            </div>
+            {displayBrand.hotlines.length > 0 ? (
+              <div>
+                <dt>Hotline</dt>
+                <dd className="portal-about-dialog-links portal-about-tabular">
+                  {displayBrand.hotlines.map((hotline) =>
+                    hotline.href ? (
+                      <a key={hotline.href} href={hotline.href}>
+                        {hotline.display}
+                      </a>
+                    ) : (
+                      <span key={hotline.display}>{hotline.display}</span>
+                    ),
+                  )}
+                </dd>
+              </div>
+            ) : null}
             <div>
               <dt>Email</dt>
               <dd>

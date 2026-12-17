@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "@/lib/appearance/contract";
 import type { CrmOffboardingOriginKind } from "@/lib/crm/crm-contract";
 
 export type CrmApiResult<T> =
@@ -157,7 +161,7 @@ export async function crmApiFetch<T>(
 export function getOffboardingOriginBadge(
   originKind: CrmOffboardingOriginKind | null | undefined,
   partnerName?: string | null,
-  opts?: { includeDirect?: boolean },
+  opts?: { includeDirect?: boolean; branding?: Partial<OrgBrandingIdentity> | null },
 ): { label: string; detail: string | null; tone: "warning" | "info" | "neutral" } | null {
   const detail = partnerName?.trim() || null;
   if (originKind === "VENDOR") {
@@ -167,7 +171,7 @@ export function getOffboardingOriginBadge(
     return { label: "NLĐ nghỉ · CTV", detail, tone: "info" };
   }
   if (originKind === "HRP_DIRECT" && opts?.includeDirect) {
-    return { label: "HRP trực tiếp", detail: null, tone: "neutral" };
+    return { label: `${resolveBrandingIdentity(opts.branding).shortName} trực tiếp`, detail: null, tone: "neutral" };
   }
   return null;
 }

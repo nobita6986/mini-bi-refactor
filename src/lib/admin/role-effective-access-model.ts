@@ -187,7 +187,7 @@ export const CAPABILITY_PRESENTATION_MAP: Readonly<Record<Capability, Capability
   report_delegate: { label: "Ủy quyền duyệt / giao báo cáo", domain: "work_reports" },
   vendor_finance_view: { label: "Xem công nợ & sổ cái Vendor", domain: "vendor_finance" },
   vendor_finance_record: { label: "Ghi nhận thanh toán & tạm ứng Vendor", domain: "vendor_finance" },
-  bulletin_manage: { label: "Quản trị Bản tin HRPartner", domain: "internal_bulletins" },
+  bulletin_manage: { label: "Quản trị Bản tin nội bộ", domain: "internal_bulletins" },
   worker_account_provision: { label: "Tạo tài khoản NLĐ", domain: "external_portal_accounts" },
   vendor_account_provision: { label: "Tạo tài khoản Vendor", domain: "external_portal_accounts" },
 };

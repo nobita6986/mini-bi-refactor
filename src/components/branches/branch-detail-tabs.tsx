@@ -49,6 +49,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { hcmTodayIso, VnDateField } from "@/components/ui/vn-date-field";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   BRANCH_WAREHOUSE_CODE_PATTERN,
   BRANCH_WAREHOUSE_KINDS,
@@ -1205,6 +1206,7 @@ export function BranchStaffTab({
   onVersionConflict: (message: string) => void;
 }) {
   const notify = useNotify();
+  const { shortName } = useOrgBranding();
   const { permissions, staff, employee_options: employeeOptions } = detail;
 
   const [assignOpen, setAssignOpen] = useState(false);
@@ -1366,7 +1368,9 @@ export function BranchStaffTab({
           )}
         >
           <div className="space-y-0.5">
-            <div className="text-xs font-semibold text-[var(--navy)]">Đối soát chấm công HRP</div>
+            <div className="text-xs font-semibold text-[var(--navy)]">
+              Đối soát chấm công {shortName}
+            </div>
             <div className="text-xs text-muted">Mở báo cáo chấm công &amp; bảng công tháng</div>
           </div>
           <Link
@@ -2325,6 +2329,7 @@ export function BranchFinanceTab({
 }: {
   permissions: BranchDetailPermissions;
 }) {
+  const { shortName } = useOrgBranding();
   const isExecutiveOrFinance =
     permissions.tier === "EXECUTIVE" || permissions.tier === "FINANCE";
 
@@ -2359,7 +2364,7 @@ export function BranchFinanceTab({
         <div className={cn(styles.mutedPanel, "p-3.5 space-y-1")}>
           <div className="text-xs font-semibold text-[var(--navy)]">Chi phí Lương NLĐ &amp; Đối tác</div>
           <p className="text-xs text-muted">
-            Đối chiếu chi phí lương NLĐ trực tiếp HRP và công nợ đối soát Vendor / CTV.
+            Đối chiếu chi phí lương NLĐ trực tiếp {shortName} và công nợ đối soát Vendor / CTV.
           </p>
         </div>
         <div className={cn(styles.mutedPanel, "p-3.5 space-y-1")}>

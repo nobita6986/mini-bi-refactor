@@ -17,6 +17,7 @@ const TABLES = [
   "org_branding_revisions",
   "org_branding_state",
   "org_theme_settings",
+  "user_appearance_preferences",
 ];
 
 const PUBLIC_SERVICE_RPCS = [
@@ -26,10 +27,14 @@ const PUBLIC_SERVICE_RPCS = [
   "public.org_appearance_admin_get_v1(uuid)",
   "public.org_branding_register_asset_v1(uuid,uuid,text,text,text,integer,integer,integer,text)",
   "public.org_branding_save_revision_v1(uuid,integer,text,text,uuid,uuid)",
+  "public.org_branding_save_revision_v2(uuid,integer,text,text,uuid,uuid,text,text,text)",
   "public.org_branding_restore_revision_v1(uuid,integer,uuid)",
   "public.org_branding_delete_revision_v1(uuid,integer,uuid)",
   "public.branding_revisions_before_v1(uuid,text,integer)",
   "public.org_theme_settings_save_v1(uuid,integer,text,text[],boolean)",
+  "public.org_theme_layout_settings_save_v3(uuid,integer,text,text,text[],boolean,boolean)",
+  "public.user_appearance_preferences_get_v1(uuid,uuid)",
+  "public.user_appearance_preferences_save_v1(uuid,uuid,text,text,text,text[])",
 ];
 
 const INTERNAL_HELPERS = [
@@ -406,4 +411,284 @@ test("branding save/restore and theme save remain strictly independent and enfor
     ),
     (err) => err.code === "P0002" && err.message.includes("BRANDING_REVISION_NOT_FOUND"),
   );
+});
+
+test("migration 20261217190000 supports white-label identity, allow_user_layout_override, v1 compat, and restore", async () => {
+  const db = await createHeadDatabase();
+  const fullAdmin = await seedUser(db, {
+    displayName: "System Owner",
+    groupCode: "SYSTEM_ADMIN",
+  });
+
+  const { rows: [init] } = await db.query(`select public.org_appearance_get_public_v1() as payload`);
+  assert.equal(init.payload.branding.short_name, "HRP");
+  assert.equal(init.payload.branding.company_legal_name, "HRPartner");
+  assert.equal(init.payload.branding.support_hotline, "0366 060 116");
+  assert.equal(init.payload.theme.allow_user_layout_override, true);
+
+  const { rows: [saved] } = await db.query(
+    `select public.org_branding_save_revision_v2($1::uuid, 1, 'AcmeStaff', 'Acme BI', null, null, 'ACME', 'Acme Staffing JSC', '1900 8888') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(saved.payload.branding.short_name, "ACME");
+  assert.equal(saved.payload.branding.company_legal_name, "Acme Staffing JSC");
+  assert.equal(saved.payload.branding.support_hotline, "1900 8888");
+  const rev2Id = saved.payload.revisions[0].revision_id;
+  const rev1Id = saved.payload.revisions[1].revision_id;
+
+  // Legacy v1 call preserves active white-label identity columns.
+  const { rows: [v1Saved] } = await db.query(
+    `select public.org_branding_save_revision_v1($1::uuid, 2, 'AcmeStaff v2', 'Acme BI v2', null, null) as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(v1Saved.payload.branding.short_name, "ACME");
+  assert.equal(v1Saved.payload.branding.company_legal_name, "Acme Staffing JSC");
+  assert.equal(v1Saved.payload.branding.support_hotline, "1900 8888");
+
+  // Validation rejects empty/overlong/control-char identity fields.
+  for (const args of [
+    ["", "Legal", ""],
+    ["x".repeat(25), "Legal", ""],
+    ["AC\u0007ME", "Legal", ""],
+    ["ACME", "", ""],
+    ["ACME", "x".repeat(161), ""],
+    ["ACME", "Legal", "1".repeat(33)],
+    ["ACME", "Legal", "1900\u0007"],
+  ]) {
+    await assert.rejects(
+      db.query(
+        `select public.org_branding_save_revision_v2($1::uuid, 3, 'Acme', 'Acme BI', null, null, $2, $3, $4)`,
+        [fullAdmin.appUserId, ...args],
+      ),
+      (err) => err.code === "22023",
+    );
+  }
+
+  // Restore rev 1 then rev 2 verifies all 3 identity columns are cloned.
+  const { rows: [r1] } = await db.query(
+    `select public.org_branding_restore_revision_v1($1::uuid, 3, $2::uuid) as payload`,
+    [fullAdmin.appUserId, rev1Id],
+  );
+  assert.equal(r1.payload.branding.short_name, "HRP");
+  assert.equal(r1.payload.branding.company_legal_name, "HRPartner");
+  assert.equal(r1.payload.branding.support_hotline, "0366 060 116");
+
+  const { rows: [r2] } = await db.query(
+    `select public.org_branding_restore_revision_v1($1::uuid, 4, $2::uuid) as payload`,
+    [fullAdmin.appUserId, rev2Id],
+  );
+  assert.equal(r2.payload.branding.short_name, "ACME");
+  assert.equal(r2.payload.branding.company_legal_name, "Acme Staffing JSC");
+  assert.equal(r2.payload.branding.support_hotline, "1900 8888");
+
+  // Theme v3 toggles allow_user_layout_override and preserves when null.
+  const { rows: [t1] } = await db.query(
+    `select public.org_theme_layout_settings_save_v3($1::uuid, 1, 'sidebar', 'hr-partner', $2::text[], true, false) as payload`,
+    [fullAdmin.appUserId, ["hr-partner"]],
+  );
+  assert.equal(t1.payload.theme.layout_id, "sidebar");
+  assert.equal(t1.payload.theme.allow_user_layout_override, false);
+
+  const { rows: [t2] } = await db.query(
+    `select public.org_theme_layout_settings_save_v3($1::uuid, 2, 'topnav', 'hr-partner', $2::text[], false, null) as payload`,
+    [fullAdmin.appUserId, ["hr-partner"]],
+  );
+  assert.equal(t2.payload.theme.allow_user_layout_override, false);
+
+  // Atomic rollback check on standalone chain.
+  const rb = new PGlite();
+  await rb.exec(AUTH_PROLOGUE);
+  for (const name of [
+    "20261204120000_org_appearance_and_branding.sql",
+    "20261204220000_org_layout_and_skin_packages.sql",
+    "20261204230000_public_jobs_portal_branding.sql",
+    "20261205090000_branding_revision_delete.sql",
+  ]) {
+    await rb.exec(await readFile(path.join(MIGRATION_DIR, name), "utf8"));
+  }
+  const migSql = await readFile(
+    path.join(MIGRATION_DIR, "20261217190000_personal_layout_and_whitelabel_branding.sql"),
+    "utf8",
+  );
+  assert.equal(migSql.includes("\r"), false, "migration #363 must use strict LF");
+  await rb.exec("begin");
+  await rb.exec(stripOuterTransaction(migSql));
+  await rb.exec("rollback");
+  const { rows: colsAfter } = await rb.query(
+    `select column_name from information_schema.columns where table_schema = 'public' and table_name = 'org_theme_settings' and column_name = 'allow_user_layout_override'`,
+  );
+  assert.equal(colsAfter.length, 0);
+});
+
+test("migration 20261217204500 syncs personal appearance preferences per app_user_id, isolates accounts, and rejects Partner/Worker/disabled", async () => {
+  // Verify migration 20261217190000 checksum untouched and 20261217204500 has 0 CR / 0 '@'
+  const m363Bytes = await readFile(
+    path.join(MIGRATION_DIR, "20261217190000_personal_layout_and_whitelabel_branding.sql"),
+  );
+  assert.equal(
+    createHash("sha256").update(m363Bytes).digest("hex"),
+    "53214a80a312820f831b6ad6e60a121943cf7d5f1a89f8aa8ff8e1cc6813b75b",
+    "migration 20261217190000 checksum must remain identical to UAT",
+  );
+  const m364Bytes = await readFile(
+    path.join(MIGRATION_DIR, "20261217204500_user_personal_appearance_preferences.sql"),
+  );
+  assert.equal(m364Bytes.includes(13), false, "migration 20261217204500 must have 0 CR bytes");
+  assert.equal(m364Bytes.includes(64), false, "migration 20261217204500 must have 0 '@' characters");
+
+  const db = await createHeadDatabase();
+  const acc1 = await seedUser(db, {
+    displayName: "Internal Staff 1",
+    groupCode: "HR_CATALOG_OPERATOR",
+  });
+  const acc2 = await seedUser(db, {
+    displayName: "Internal Staff 2",
+    groupCode: "HR_CATALOG_OPERATOR",
+  });
+  const disabledUser = await seedUser(db, {
+    displayName: "Disabled Staff",
+    groupCode: "HR_CATALOG_OPERATOR",
+    enabled: false,
+  });
+  const partnerUser = await seedUser(db, {
+    displayName: "Partner Vendor User",
+  });
+  await db.query(
+    `insert into public.vendors (vendor_id, display_name) values ('VND_PREF_TEST', 'Vendor Pref Test')`,
+  );
+  await db.query(
+    `update public.partner_accounts
+        set app_user_id = $1::uuid,
+            username = 'vnd_pref_test',
+            account_state = 'ACTIVE_MUST_CHANGE_PASSWORD',
+            activated_at = now(),
+            must_change_password = true
+      where vendor_id = 'VND_PREF_TEST'`,
+    [partnerUser.appUserId],
+  );
+
+  const workerUser = await seedUser(db, {
+    displayName: "Worker Portal User",
+  });
+  await db.query(
+    `insert into public.worker_accounts (
+       cccd_normalized, cccd_last4, internal_login_code, app_user_id,
+       display_name, account_state, activated_at
+     ) values (
+       '088200001234', '1234', 'nld_0123456789abcdef0123456789abcdef', $1::uuid,
+       'Worker Portal User', 'ACTIVE', now()
+     )`,
+    [workerUser.appUserId],
+  );
+
+  // 1. Fresh Account 1 reads default preferences with found=false
+  const { rows: [acc1Init] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc1.authSubject, acc1.appUserId],
+  );
+  assert.deepEqual(acc1Init.res, {
+    found: false,
+    layout_preference: "system",
+    color_mode_preference: "system",
+    theme_id: null,
+    hidden_theme_ids: [],
+  });
+
+  // 2. Account 1 saves preferences (duplicates, control chars, and active theme_id filtered from hidden_theme_ids)
+  const { rows: [acc1Saved] } = await db.query(
+    `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, 'sidebar', 'dark', 'emerald-growth', $3::text[]) as res`,
+    [
+      acc1.authSubject,
+      acc1.appUserId,
+      ["violet-future", "emerald-growth", "violet-future", "bad\u0007item", "  "],
+    ],
+  );
+  assert.deepEqual(acc1Saved.res, {
+    found: true,
+    layout_preference: "sidebar",
+    color_mode_preference: "dark",
+    theme_id: "emerald-growth",
+    hidden_theme_ids: ["violet-future"],
+  });
+
+  // 3. Reading Account 1 from "another machine / browser" returns exact saved state 100%
+  const { rows: [acc1FromMachineB] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc1.authSubject, acc1.appUserId],
+  );
+  assert.deepEqual(acc1FromMachineB.res, {
+    found: true,
+    layout_preference: "sidebar",
+    color_mode_preference: "dark",
+    theme_id: "emerald-growth",
+    hidden_theme_ids: ["violet-future"],
+  });
+
+  // 4. Account 2 reads default 'system' with zero leakage from Account 1
+  const { rows: [acc2Read] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc2.authSubject, acc2.appUserId],
+  );
+  assert.deepEqual(acc2Read.res, {
+    found: false,
+    layout_preference: "system",
+    color_mode_preference: "system",
+    theme_id: null,
+    hidden_theme_ids: [],
+  });
+
+  // 5. Account 2 saves its own preferences without affecting Account 1
+  await db.query(
+    `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, 'topnav', 'light', 'royal-navy', $3::text[])`,
+    [acc2.authSubject, acc2.appUserId, ["ocean-trust"]],
+  );
+  const { rows: [acc1StillIntact] } = await db.query(
+    `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+    [acc1.authSubject, acc1.appUserId],
+  );
+  assert.equal(acc1StillIntact.res.theme_id, "emerald-growth");
+  assert.equal(acc1StillIntact.res.layout_preference, "sidebar");
+
+  // 6. Partner, Worker, disabled user, and cross-account spoofing are rejected with 42501 on save and return found=false on get
+  for (const [sub, uid, label] of [
+    [partnerUser.authSubject, partnerUser.appUserId, "Partner"],
+    [workerUser.authSubject, workerUser.appUserId, "Worker"],
+    [disabledUser.authSubject, disabledUser.appUserId, "Disabled"],
+    [acc1.authSubject, acc2.appUserId, "Cross-account spoof"],
+    [null, acc1.appUserId, "Null auth_subject"],
+  ]) {
+    await assert.rejects(
+      db.query(
+        `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, 'sidebar', 'dark', 'ocean-trust', array[]::text[])`,
+        [sub, uid],
+      ),
+      (err) => err.code === "42501" && err.message.includes("APPEARANCE_PREFERENCES_FORBIDDEN"),
+      `${label} must be rejected with 42501`,
+    );
+    const { rows: [deniedGet] } = await db.query(
+      `select public.user_appearance_preferences_get_v1($1::uuid, $2::uuid) as res`,
+      [sub, uid],
+    );
+    assert.equal(deniedGet.res.found, false, `${label} get must return found=false`);
+    assert.equal(deniedGet.res.layout_preference, "system");
+    assert.equal(deniedGet.res.theme_id, null);
+  }
+
+  // 7. Invalid inputs reject with 22023
+  for (const [lay, mode, thm, hid] of [
+    ["floating", "system", null, []],
+    ["system", "sepia", null, []],
+    ["system", "system", "   ", []],
+    ["system", "system", "bad\u0007theme", []],
+    ["system", "system", "x".repeat(65), []],
+    ["system", "system", null, Array.from({ length: 65 }, (_, i) => `t-${i}`)],
+  ]) {
+    await assert.rejects(
+      db.query(
+        `select public.user_appearance_preferences_save_v1($1::uuid, $2::uuid, $3, $4, $5, $6::text[])`,
+        [acc1.authSubject, acc1.appUserId, lay, mode, thm, hid],
+      ),
+      (err) => err.code === "22023" && err.message.includes("APPEARANCE_PREFERENCES_INVALID"),
+    );
+  }
 });

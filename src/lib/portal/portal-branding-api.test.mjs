@@ -26,9 +26,12 @@ import {
   DEFAULT_PORTAL_LOGIN_TITLE,
   DEFAULT_PORTAL_LOGO_SRC,
   DEFAULT_PORTAL_SLOGAN,
+  DEFAULT_PORTAL_SUPPORT_HOTLINE,
   PORTAL_APP_TITLE_MAX_LENGTH,
   PORTAL_BRAND_NAME_MAX_LENGTH,
   PORTAL_SLOGAN_MAX_LENGTH,
+  PORTAL_SUPPORT_HOTLINE_MAX_LENGTH,
+  buildPortalLoginTitle,
   resolvePortalLoginDocumentTitle,
   validatePortalBrandingMutationBody,
 } from "./portal-branding-contract.ts";
@@ -123,6 +126,19 @@ function makePgliteRpc(db) {
         case "portal_branding_admin_get_v1":
           query = "select public.portal_branding_admin_get_v1($1::uuid) as res";
           params = [args.p_actor_user_id];
+          break;
+        case "portal_branding_save_revision_v2":
+          query =
+            "select public.portal_branding_save_revision_v2($1::uuid, $2::integer, $3::text, $4::text, $5::text, $6::uuid, $7::text) as res";
+          params = [
+            args.p_actor_user_id,
+            args.p_expected_version,
+            args.p_brand_name,
+            args.p_app_title,
+            args.p_slogan,
+            args.p_logo_asset_id,
+            args.p_support_hotline,
+          ];
           break;
         case "portal_branding_save_revision_v1":
           query =
@@ -311,6 +327,10 @@ test("portal-branding-contract validates defaults, titles, control chars, length
   assert.equal(DEFAULT_PORTAL_LOGIN_TITLE, "Đăng nhập — HRPartner");
   assert.equal(DEFAULT_PORTAL_SLOGAN, "Bản đồ 3D Khu công nghiệp & Nhà máy");
   assert.equal(DEFAULT_PORTAL_LOGO_SRC, "/brand/hrpartner-logo.png");
+  assert.equal(DEFAULT_PORTAL_SUPPORT_HOTLINE, "0366 060 116");
+  assert.equal(buildPortalLoginTitle(), DEFAULT_PORTAL_LOGIN_TITLE);
+  assert.equal(buildPortalLoginTitle("  "), DEFAULT_PORTAL_LOGIN_TITLE);
+  assert.equal(buildPortalLoginTitle(" AcmeStaff "), "Đăng nhập — AcmeStaff");
 
   assert.equal(resolvePortalLoginDocumentTitle(DEFAULT_PORTAL_BRANDING), DEFAULT_PORTAL_LOGIN_TITLE);
   assert.equal(
@@ -364,6 +384,28 @@ test("portal-branding-contract validates defaults, titles, control chars, length
       brand_name: "Brand",
       app_title: "Title",
       slogan: "a".repeat(PORTAL_SLOGAN_MAX_LENGTH + 1),
+      logo_asset_id: null,
+    }),
+  );
+  assert.throws(() =>
+    validatePortalBrandingMutationBody({
+      action: "apply",
+      expected_version: 1,
+      brand_name: "Brand",
+      app_title: "Title",
+      slogan: "Slogan",
+      support_hotline: "1".repeat(PORTAL_SUPPORT_HOTLINE_MAX_LENGTH + 1),
+      logo_asset_id: null,
+    }),
+  );
+  assert.throws(() =>
+    validatePortalBrandingMutationBody({
+      action: "apply",
+      expected_version: 1,
+      brand_name: "Brand",
+      app_title: "Title",
+      slogan: "Slogan",
+      support_hotline: "1900\u0007",
       logo_asset_id: null,
     }),
   );
@@ -672,6 +714,72 @@ test("portal_logo sanitization, object key prefix, and admin portal-branding API
   assert.equal(newDefaults.active.isDefault, true);
   assert.equal(newDefaults.active.revisionNumber, 5);
   assert.equal(newDefaults.defaultRevisionId, null);
+
+  // support_hotline roundtrip: set, preserve when omitted, clear to "", paginate, restore.
+  const setHotline = await handleMutateAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 6,
+        brand_name: "Acme Jobs",
+        app_title: "Acme Jobs",
+        slogan: "Việc làm Acme",
+        support_hotline: " 1900 9999 ",
+        logo_asset_id: null,
+      },
+    }),
+    portalDeps,
+  );
+  assert.equal(setHotline.status, 200);
+  const hotlineRev = (await setHotline.json()).data;
+  assert.equal(hotlineRev.active.supportHotline, "1900 9999");
+
+  const omitHotline = await handleMutateAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 7,
+        brand_name: "Acme Jobs v2",
+        app_title: "Acme Jobs v2",
+        slogan: "Việc làm Acme",
+        logo_asset_id: null,
+      },
+    }),
+    portalDeps,
+  );
+  assert.equal(omitHotline.status, 200);
+  assert.equal((await omitHotline.json()).data.active.supportHotline, "1900 9999");
+
+  const clearHotline = await handleMutateAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 8,
+        brand_name: "Acme Jobs v3",
+        app_title: "Acme Jobs v3",
+        slogan: "Việc làm Acme",
+        support_hotline: "",
+        logo_asset_id: null,
+      },
+    }),
+    portalDeps,
+  );
+  assert.equal(clearHotline.status, 200);
+  assert.equal((await clearHotline.json()).data.active.supportHotline, "");
+
+  const pagedHotline = await handleGetAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding?before_revision_number=8"),
+    portalDeps,
+  );
+  assert.equal(pagedHotline.status, 200);
+  const pagedData = (await pagedHotline.json()).data;
+  assert.equal(
+    pagedData.revisions.find((r) => r.revisionId === hotlineRev.active.revisionId).supportHotline,
+    "1900 9999",
+  );
 });
 
 test("server-portal-branding caches for 5s, invalidates immediately, and fails safe to default", async () => {

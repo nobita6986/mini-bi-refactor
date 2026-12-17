@@ -177,6 +177,17 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "next/link") return { __esModule: true, default: stubComponent("Link") };
   if (request === "lucide-react") return uiModuleProxy("lucide-react");
   if (request === "radix-ui/dialog") return dialogStub;
+  if (request === "@/lib/appearance/branding-context") {
+    return {
+      __esModule: true,
+      useOrgBranding: () => ({
+        brandName: "HRPartner",
+        shortName: "HRP",
+        companyLegalName: "HRPartner",
+        supportHotline: "0366 060 116",
+      }),
+    };
+  }
   if (request.endsWith(".css")) return new Proxy({}, { get: (_, prop) => String(prop) });
   if (
     request.startsWith("@/components/ui/") ||

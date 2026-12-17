@@ -1,5 +1,9 @@
 import type { BadgeTone } from "@/components/ui/badge";
 import {
+  DEFAULT_BI_SUPPORT_HOTLINE,
+  formatHotlineHref,
+} from "../appearance/contract.ts";
+import {
   WORKER_COMPLAINT_CREATE_CATEGORIES,
   WORKER_COMPLAINT_MAX_PHOTOS,
   WORKER_COMPLAINT_PHOTO_MAX_BYTES,
@@ -83,8 +87,8 @@ export const WORKER_COMPLAINT_QUALITY_VERDICT_OPTIONS: ReadonlyArray<{
   { value: "SPAM_DUPLICATE", label: "Spam & Lặp" },
 ];
 
-export const OFFICIAL_BOD_HOTLINE_DISPLAY = "0366 060 116";
-export const OFFICIAL_BOD_HOTLINE_TEL = "0366060116";
+export const OFFICIAL_BOD_HOTLINE_DISPLAY = DEFAULT_BI_SUPPORT_HOTLINE;
+export const OFFICIAL_BOD_HOTLINE_TEL = formatHotlineHref(DEFAULT_BI_SUPPORT_HOTLINE).replace(/^tel:/, "");
 
 export const WORKER_COMPLAINT_ALLOWED_PHOTO_MIMES = new Set([
   "image/jpeg",

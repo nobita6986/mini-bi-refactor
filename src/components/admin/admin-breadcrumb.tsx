@@ -4,11 +4,13 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
 import { resolveAdminBreadcrumbs } from "@/lib/admin/admin-navigation";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 
 export function AdminBreadcrumb() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const items = resolveAdminBreadcrumbs(pathname, searchParams);
+  const branding = useOrgBranding();
+  const items = resolveAdminBreadcrumbs(pathname, searchParams, branding);
 
   if (items.length === 0) return null;
 

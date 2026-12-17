@@ -1278,8 +1278,14 @@ export const JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_INTERNAL_SIGNATURES = Object.f
   "public.recruitment_post__internal_resolve_contact(public.recruitment_project_briefs)",
   "public.recruitment_post__internal_portal_item(uuid, boolean)",
 ]);
+export const USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME =
+  "20261217204500_user_personal_appearance_preferences.sql";
+export const USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES = Object.freeze([
+  "public.user_appearance_preferences_get_v1(uuid, uuid)",
+  "public.user_appearance_preferences_save_v1(uuid, uuid, text, text, text, text[])",
+]);
 export const BRANCH_360_PHASE1_MIGRATION_NAME =
-  "20261217190000_branch_360_phase1_foundation.sql";
+  "20261217224500_branch_360_phase1_foundation.sql";
 export const BRANCH_360_PHASE1_RPC_SIGNATURES = Object.freeze([
   "public.branch_check_nav_access_v1(uuid, uuid)",
   "public.branch_list_v1(uuid, uuid, text, text, text)",
@@ -1389,7 +1395,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1798,6 +1804,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     jobsContactPhoneAndFinanceFixesApplied: has(
       JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME,
     ),
+    userPersonalAppearancePreferencesApplied: has(
+      USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME,
+    ),
     branch360Phase1Applied: has(
       BRANCH_360_PHASE1_MIGRATION_NAME,
     ),
@@ -1929,6 +1938,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerComplaintsAndReferralsApplied = false,
     workerComplaintsGovernanceV2Applied = false,
     jobsContactPhoneAndFinanceFixesApplied = false,
+    userPersonalAppearancePreferencesApplied = false,
     branch360Phase1Applied = false,
   } = flags ?? {};
 
@@ -2177,6 +2187,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(jobsContactPhoneAndFinanceFixesApplied
       ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
       : []),
+    ...(userPersonalAppearancePreferencesApplied
+      ? USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES
+      : []),
     ...(branch360Phase1Applied
       ? BRANCH_360_PHASE1_RPC_SIGNATURES
       : []),
@@ -2311,7 +2324,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

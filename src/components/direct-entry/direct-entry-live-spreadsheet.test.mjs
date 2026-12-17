@@ -283,7 +283,7 @@ test("hidden XLSX CTAs retain import/template handlers and mobile staged editor 
   // P1.7-H06: quick editor co "Lưu trước để tải hồ sơ" hint.
   assert.match(live, /Lưu trước để tải hồ sơ/);
   // P1.7-H05 / Branch B CTV: Nguon tuyen gom 3 option (HRP, Vendor, CTV)
-  assert.match(live, /<option value="hrp">HRP \(trực tiếp\)<\/option>/);
+  assert.match(live, /<option value="hrp">\{shortName\} \(trực tiếp\)<\/option>/);
   assert.match(live, /<option value="vendor">Vendor<\/option>/);
   assert.match(live, /<option value="ctv">CTV<\/option>/);
   assert.equal(live.includes('<optgroup label="HRP">'), false,
@@ -364,7 +364,7 @@ test("syncDraftsAndSubmissions, reload-failure surface, HRP-first quick/persiste
   ]) {
     assert.match(live, new RegExp(`data-testid="${testId}"`), testId);
   }
-  assert.match(live, /Chọn nhân viên HRP phụ trách trước/);
+  assert.match(live, /Chọn nhân viên \$\{shortName\} phụ trách trước/);
   assert.match(live, /issue\.clientRowId === target\.clientRowId && issue\.severity === "error"/);
   assert.match(live, /missingCccdSubmissionIds=\{missingCccdSubmissionIds\}/);
   assert.match(live, /officialSubmitCccdBlockReason\(/);

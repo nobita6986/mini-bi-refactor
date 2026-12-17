@@ -18,7 +18,7 @@ import { decideWorkerPortalPageAccess } from "@/lib/worker-portal/portal-access"
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Bảng lương của tôi — HRPartner",
+  title: "Bảng lương của tôi — Cổng Người lao động",
 };
 
 export default async function WorkerPayrollPage() {

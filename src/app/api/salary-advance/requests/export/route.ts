@@ -1,5 +1,6 @@
 import "server-only";
 
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { failJson } from "@/lib/http/direct-entry-api-guard";
@@ -12,6 +13,8 @@ export const dynamic = "force-dynamic";
 const dependencies = {
   resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
   repository: createSalaryAdvanceRepository(),
+  resolveBranding: async () =>
+    (await getPublicOrgAppearance().catch(() => null))?.branding ?? null,
 };
 
 export async function GET(request: Request): Promise<Response> {

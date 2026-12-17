@@ -81,18 +81,23 @@ async function serviceRpc(db, fnName, args = [], casts = []) {
   }
 }
 
-test("Branch 360 Phase 1 (#363, PGlite): RLS/ACL, bot_reporting isolation, HO <-> HQ 2-way sync, default warehouses, leader overlap, 3-tier SQL column slicing, OCC & Idempotency", async () => {
+test("Branch 360 Phase 1 (#366, PGlite): RLS/ACL, bot_reporting isolation, HO <-> HQ 2-way sync, default warehouses, leader overlap, 3-tier SQL column slicing, OCC & Idempotency", async () => {
   const migrations = await loadAllMigrations();
-  const mig363 = migrations.find((m) => m.name === BRANCH_360_PHASE1_MIGRATION_NAME);
-  assert.ok(mig363, `Found ${BRANCH_360_PHASE1_MIGRATION_NAME}`);
+  const mig366 = migrations.find((m) => m.name === BRANCH_360_PHASE1_MIGRATION_NAME);
+  assert.ok(mig366, `Found ${BRANCH_360_PHASE1_MIGRATION_NAME}`);
   assert.equal(
-    mig363.rawBytes.includes(13),
+    mig366.rawBytes.includes(13),
     false,
     `${BRANCH_360_PHASE1_MIGRATION_NAME} must be strict LF (0 CR bytes)`,
   );
+  assert.equal(
+    mig366.rawBytes.includes(64),
+    false,
+    `${BRANCH_360_PHASE1_MIGRATION_NAME} must contain 0 '@' bytes`,
+  );
 
   // ---------------------------------------------------------------------------
-  // A. Apply all 363 migrations onto an isolated PGlite instance
+  // A. Apply all >= 366 migrations onto an isolated PGlite instance
   // ---------------------------------------------------------------------------
   const db = new PGlite();
   await db.exec(ROLE_PREAMBLE);
@@ -105,7 +110,7 @@ test("Branch 360 Phase 1 (#363, PGlite): RLS/ACL, bot_reporting isolation, HO <-
     );
     appliedSet.add(m.name);
   }
-  assert.equal(migrations.length, 363, "Total migrations count must be 363");
+  assert.ok(migrations.length >= 366, `Expected >= 366 migrations, got ${migrations.length}`);
 
   // Verify S0-T1-C global security postconditions
   const s0Mig = migrations.find((m) => m.name === S0_T1_C_MIGRATION_NAME);

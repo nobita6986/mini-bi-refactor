@@ -11,6 +11,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { PersonnelTeamMembershipManager } from "@/components/admin/personnel-team-membership-manager";
 import {
   buildPersonnelListQuery,
@@ -165,6 +166,8 @@ export function PersonnelCatalogManager({
   canManageAccountLinks?: boolean;
   initialRecruiterId?: string | null;
 } = {}) {
+  const branding = useOrgBranding();
+  const { shortName } = branding;
   const [listState, setListState] = useState<ListState>({ kind: "loading" });
   const [focusedRecruiterId, setFocusedRecruiterId] = useState<string | null>(initialRecruiterId);
   const [focusedState, setFocusedState] = useState<
@@ -690,6 +693,7 @@ export function PersonnelCatalogManager({
         validFrom: form.validFrom,
         reason: form.reason,
         idempotencyKey,
+        branding,
       });
       if (!request.ok) {
         setFormError(request.message);
@@ -846,7 +850,7 @@ export function PersonnelCatalogManager({
           <p className="mt-1 max-w-2xl text-sm text-muted">
             {team
               ? (membersOnly ? "Danh sách hồ sơ đang được phân vào tổ đội này." : "Chọn hồ sơ để phân công hoặc chuyển tổ đội.")
-              : "Quản lý hồ sơ tính công tuyển dụng và dữ liệu HRP (phân biệt với hồ sơ Nhân sự nội bộ trong cơ cấu tổ chức). Vị trí trong hồ sơ chỉ là thuộc tính nghiệp vụ, không cấp quyền truy cập."}
+              : `Quản lý hồ sơ tính công tuyển dụng và dữ liệu ${shortName} (phân biệt với hồ sơ Nhân sự nội bộ trong cơ cấu tổ chức). Vị trí trong hồ sơ chỉ là thuộc tính nghiệp vụ, không cấp quyền truy cập.`}
           </p>
         </div>
         {team && <button type="button" className="min-h-11 rounded-md border border-border px-4 text-sm font-medium"
@@ -1018,7 +1022,7 @@ export function PersonnelCatalogManager({
                             Xác nhận liên kết 1-1: Tài khoản <span className="font-mono">{selectedLinkCandidate.login_id}</span> ({selectedLinkCandidate.display_name}) ↔ Hồ sơ nhân sự <span className="font-mono">{dialog.personnel.personnel_code}</span> ({dialog.personnel.display_name})
                           </p>
                           <p>
-                            Thao tác này chỉ liên kết hai bản ghi hiện có, giữ nguyên mã nhân sự, tên hiển thị, vị trí, nhóm công tác và lịch sử hồ sơ. Tài khoản chỉ được cấp quyền nhập liệu HRP cơ bản của cá nhân (scope own), không tự động cấp quyền quản trị hoặc trưởng nhóm.
+                            Thao tác này chỉ liên kết hai bản ghi hiện có, giữ nguyên mã nhân sự, tên hiển thị, vị trí, nhóm công tác và lịch sử hồ sơ. Tài khoản chỉ được cấp quyền nhập liệu {shortName} cơ bản của cá nhân (scope own), không tự động cấp quyền quản trị hoặc trưởng nhóm.
                           </p>
                         </div>
                       ) : null}
@@ -1153,7 +1157,7 @@ export function PersonnelCatalogManager({
                     ) : null}
                     {dialog?.kind === "create" ? (
                       <div className="rounded-md border border-border bg-surface-muted/40 px-3 py-2 text-xs text-muted sm:col-span-2">
-                        Ngày hiệu lực HRP được hệ thống áp dụng ngay theo ngày nghiệp vụ hiện tại (giờ Việt Nam).
+                        Ngày hiệu lực {shortName} được hệ thống áp dụng ngay theo ngày nghiệp vụ hiện tại (giờ Việt Nam).
                       </div>
                     ) : null}
                   </div>
@@ -1267,7 +1271,7 @@ export function PersonnelCatalogManager({
                 <strong className="text-foreground">
                   {focusedState.personnel.team_names.join(", ") || "Chưa xếp nhóm"}
                 </strong>{" "}
-                · Hiệu lực HRP: {formatHrpDate(focusedState.personnel.hrp_valid_from)}
+                · Hiệu lực {shortName}: {formatHrpDate(focusedState.personnel.hrp_valid_from)}
               </p>
               <div className="flex flex-wrap gap-2">
                 <Dialog.Trigger asChild>
@@ -1416,7 +1420,7 @@ export function PersonnelCatalogManager({
                       <th scope="col" className="px-3.5 py-3 font-semibold">Nhân sự</th>
                       <th scope="col" className="px-3.5 py-3 font-semibold">Nhóm</th>
                       <th scope="col" className="px-3.5 py-3 font-semibold">Trạng thái</th>
-                      <th scope="col" className="px-3.5 py-3 font-semibold">Hiệu lực HRP</th>
+                      <th scope="col" className="px-3.5 py-3 font-semibold">Hiệu lực {shortName}</th>
                       <th scope="col" className="px-3.5 py-3 font-semibold text-right">Thao tác</th>
                     </tr>
                   </thead>
@@ -1438,7 +1442,7 @@ export function PersonnelCatalogManager({
                             ) : null}
                           </div>
                         </td>
-                        <td data-label="Hiệu lực HRP" className="px-3.5 py-2.5 font-mono tabular-nums whitespace-nowrap">{formatHrpDate(personnel.hrp_valid_from)}</td>
+                        <td data-label={`Hiệu lực ${shortName}`} className="px-3.5 py-2.5 font-mono tabular-nums whitespace-nowrap">{formatHrpDate(personnel.hrp_valid_from)}</td>
                         <td data-card-actions="true" className="px-3.5 py-2.5 text-right">
                           <div className="inline-flex flex-wrap md:flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                             {canLinkAccounts &&

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
@@ -84,6 +85,7 @@ export type ApprovalApiDependencies = {
   nowMs?: () => number;
   precheckTimeoutMs?: number;
   waitUntil?: (promise: Promise<unknown>) => void;
+  resolveBranding?(): Promise<Partial<OrgBrandingIdentity> | null>;
 };
 
 export function approvalError(code: ApprovalErrorCode): Response {
@@ -1477,11 +1479,17 @@ export async function handleExportWorkdayPartnerXlsx(
   if (!exportRes.ok) return approvalError(exportRes.code);
 
   try {
-    const workbook = await buildPartnerExportWorkbook({
-      period_code: exportRes.data.period_code,
-      request: exportRes.data.request,
-      rows: exportRes.data.rows,
-    });
+    const branding = dependencies.resolveBranding
+      ? await dependencies.resolveBranding().catch(() => null)
+      : null;
+    const workbook = await buildPartnerExportWorkbook(
+      {
+        period_code: exportRes.data.period_code,
+        request: exportRes.data.request,
+        rows: exportRes.data.rows,
+      },
+      branding,
+    );
     return new Response(Buffer.from(workbook.bytes), {
       status: 200,
       headers: {

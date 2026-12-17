@@ -283,6 +283,8 @@ import {
   JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES,
   JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES,
   JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_INTERNAL_SIGNATURES,
+  USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME,
+  USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES,
   BRANCH_360_PHASE1_MIGRATION_NAME,
   BRANCH_360_PHASE1_RPC_SIGNATURES,
   BRANCH_360_PHASE1_INTERNAL_SIGNATURES,
@@ -300,7 +302,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1453,6 +1455,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME)
           ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
           : []),
+        ...(names.includes(USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME)
+          ? USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES
+          : []),
         ...(names.includes(BRANCH_360_PHASE1_MIGRATION_NAME)
           ? BRANCH_360_PHASE1_RPC_SIGNATURES
           : []),
@@ -1695,6 +1700,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME)
             ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
+            : []),
+          ...(names.includes(USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME)
+            ? USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES
             : []),
           ...(names.includes(BRANCH_360_PHASE1_MIGRATION_NAME)
             ? BRANCH_360_PHASE1_RPC_SIGNATURES
@@ -5794,8 +5802,61 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME)) {
+          const userAppearanceNormalized = (
+            await readFile(
+              path.join(MIGRATION_DIR, USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME),
+              "utf8",
+            )
+          )
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES) {
+            assert.ok(
+              userAppearanceNormalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `User appearance RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              userAppearanceNormalized.includes(
+                `grant execute on function ${sig.toLowerCase()} to service_role;`,
+              ),
+              `User appearance RPC ${sig} grants EXECUTE only to service_role`,
+            );
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} ACL/definer invalid`,
+            );
+          }
+        }
+
         if (names.includes(BRANCH_360_PHASE1_MIGRATION_NAME)) {
-          const m363Normalized = (
+          const m366Normalized = (
             await readFile(path.join(MIGRATION_DIR, BRANCH_360_PHASE1_MIGRATION_NAME), "utf8")
           )
             .replace(/\s+/g, " ")
@@ -5804,14 +5865,14 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             .toLowerCase();
           for (const sig of BRANCH_360_PHASE1_RPC_SIGNATURES) {
             assert.ok(
-              m363Normalized.includes(
+              m366Normalized.includes(
                 `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
               ),
-              `Migration 363 RPC ${sig} revokes inherited grants`,
+              `Migration 366 RPC ${sig} revokes inherited grants`,
             );
             assert.ok(
-              m363Normalized.includes(`grant execute on function ${sig.toLowerCase()} to service_role;`),
-              `Migration 363 RPC ${sig} grants EXECUTE only to service_role`,
+              m366Normalized.includes(`grant execute on function ${sig.toLowerCase()} to service_role;`),
+              `Migration 366 RPC ${sig} grants EXECUTE only to service_role`,
             );
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
@@ -6976,10 +7037,23 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   );
                 }
               }
+              if (names.includes(USER_PERSONAL_APPEARANCE_PREFERENCES_MIGRATION_NAME)) {
+                for (const sig of USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse user appearance RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
               if (names.includes(BRANCH_360_PHASE1_MIGRATION_NAME)) {
                 for (const sig of BRANCH_360_PHASE1_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
-                  assert.ok(match, `parse migration 363 RPC sig ${sig}`);
+                  assert.ok(match, `parse migration 366 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

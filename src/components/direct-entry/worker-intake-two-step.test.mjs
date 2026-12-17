@@ -136,9 +136,9 @@ test("Req 3 & Item 7 Step 2: searchable CatalogFilterCombobox for project/recrui
   // Combobox configuration & placeholders for each provider_type
   assert.match(component, /Gõ tên hoặc mã dự án\.\.\./);
   assert.match(component, /Chọn nguồn tuyển trước/);
-  assert.match(component, /Gõ tên, mã hoặc login nhân viên HRP\.\.\./);
+  assert.match(component, /Gõ tên, mã hoặc login nhân viên \$\{shortName\}\.\.\./);
   assert.match(component, /Gõ tìm tên hoặc mã Vendor\.\.\./);
-  assert.match(component, /Gõ tìm nhân viên HRP phụ trách\.\.\./);
+  assert.match(component, /Gõ tìm nhân viên \$\{shortName\} phụ trách\.\.\./);
   assert.match(component, /Gõ tên hoặc mã CTV\.\.\./);
   assert.match(component, /searchOptionId=\{false\}/);
   assert.match(component, /collaborator_id:\s*value === "" \? "" : curr\.step2Form\.collaborator_id/);
@@ -150,7 +150,7 @@ test("Req 3 & Item 7 Step 2: searchable CatalogFilterCombobox for project/recrui
   );
   assert.match(
     component,
-    /!draft\.step2Form\.recruiter_id\s*\?\s*"Chọn nhân viên HRP phụ trách trước"\s*:\s*"Gõ tên hoặc mã CTV\.\.\."/,
+    /!draft\.step2Form\.recruiter_id\s*\?\s*`Chọn nhân viên \$\{shortName\} phụ trách trước`\s*:\s*"Gõ tên hoặc mã CTV\.\.\."/,
   );
 
   // Source-switch clearing rules
@@ -164,8 +164,8 @@ test("Req 3 & Item 7 Step 2: searchable CatalogFilterCombobox for project/recrui
   );
 
   // Validation messages & untouched payload + await onSaved?.()
-  assert.match(component, /Vui lòng chọn Nguồn tuyển \(HRP \/ Vendor \/ CTV\)\./);
-  assert.match(component, /Vui lòng chọn nhân viên HRP phụ trách trước\./);
+  assert.match(component, /Vui lòng chọn Nguồn tuyển \(\$\{shortName\} \/ Vendor \/ CTV\)\./);
+  assert.match(component, /Vui lòng chọn nhân viên \$\{shortName\} phụ trách trước\./);
   assert.match(component, /Vui lòng chọn Người tuyển \/ Vendor\./);
   assert.match(component, /Vui lòng chọn Cộng tác viên \(CTV\)\./);
   assert.match(component, /recruiter_id:\s*f2\.recruiter_id/);
@@ -777,6 +777,17 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       if (request === "@/components/ui/notify-provider") {
         const noop = () => {};
         return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
+      }
+      if (request === "@/lib/appearance/branding-context") {
+        return {
+          __esModule: true,
+          useOrgBranding: () => ({
+            brandName: "HRPartner",
+            shortName: "HRP",
+            companyLegalName: "HRPartner",
+            supportHotline: "0366 060 116",
+          }),
+        };
       }
       if (request === "@/components/direct-entry/crm-pending-handoffs-panel") {
         return {

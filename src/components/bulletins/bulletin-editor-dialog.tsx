@@ -18,10 +18,11 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+import { formatBulletinDefaultAuthor } from "@/lib/bulletins/contract";
 import {
   BULLETIN_CATEGORIES,
   BULLETIN_CATEGORY_LABELS,
-  BULLETIN_DEFAULT_AUTHOR_DISPLAY,
   BULLETIN_STATUS_LABELS,
   bulletinUiErrorMessage,
   classifyBulletinAccessLoss,
@@ -118,14 +119,16 @@ function BulletinEditorContent({
   onReloadConflict?: () => void;
   onAccessRevoked?: (kind: BulletinAccessLossKind) => void;
 }) {
+  const branding = useOrgBranding();
+  const defaultAuthorDisplay = formatBulletinDefaultAuthor(branding);
   const [activeTab, setActiveTab] = useState<EditorTab>("edit");
   const [activeBulletin, setActiveBulletin] = useState<BulletinItem | null>(
     editingItem,
   );
   const [values, setValues] = useState<BulletinFormValues>(() =>
     editingItem
-      ? createBulletinFormValuesFromItem(editingItem)
-      : createEmptyBulletinFormValues(),
+      ? createBulletinFormValuesFromItem(editingItem, branding)
+      : createEmptyBulletinFormValues(branding),
   );
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<keyof BulletinFormValues, string>>
@@ -745,7 +748,7 @@ function BulletinEditorContent({
                       authorDisplay: e.target.value,
                     }))
                   }
-                  placeholder={BULLETIN_DEFAULT_AUTHOR_DISPLAY}
+                  placeholder={defaultAuthorDisplay}
                   className={INPUT_CLASS}
                 />
                 {fieldErrors.authorDisplay ? (

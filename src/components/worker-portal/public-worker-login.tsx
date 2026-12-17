@@ -15,6 +15,7 @@ export function PublicWorkerLogin({
   workerAttendanceEnabled = false,
   brandName,
   logoSrc,
+  supportHotline,
 }: {
   allowedModes?: ReadonlyArray<LoginMode>;
   workerPortalEnabled?: boolean;
@@ -22,6 +23,7 @@ export function PublicWorkerLogin({
   workerAttendanceEnabled?: boolean;
   brandName?: string;
   logoSrc?: string;
+  supportHotline?: string;
 } = {}) {
   const resolvedWorkerEnabled =
     workerPortalEnabled ?? isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
@@ -53,6 +55,7 @@ export function PublicWorkerLogin({
       backLabel="Về trang chủ"
       brandName={brandName}
       logoSrc={logoSrc}
+      supportHotline={supportHotline}
       fallbackLogoSrc={DEFAULT_PORTAL_LOGO_SRC}
     >
       <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>

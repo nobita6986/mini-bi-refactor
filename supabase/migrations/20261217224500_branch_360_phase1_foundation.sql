@@ -1,5 +1,5 @@
 -- =============================================================================
--- Migration #363: Branch 360 Phase 1 Foundation — Profile, HO, Branch Leaders,
+-- Migration #366: Branch 360 Phase 1 Foundation — Profile, HO, Branch Leaders,
 --                 Default Warehouses, Company Attachments, Append-Only Events,
 --                 3-Tier Self-Authorizing RPCs & SQL Column Slicing
 -- =============================================================================
@@ -5347,7 +5347,7 @@ begin
    where c.oid = 'public.direct_entry_app_users'::pg_catalog.regclass;
 
   if v_base_owner is null or v_base_owner_oid is null or not coalesce(v_base_owner_bypassrls, false) then
-    raise exception 'Migration 20261217190000 owner_align failed: base owner missing or lacks BYPASSRLS'
+    raise exception 'Migration 20261217224500 owner_align failed: base owner missing or lacks BYPASSRLS'
       using errcode = '55000';
   end if;
 
@@ -5377,7 +5377,7 @@ begin
   foreach v_sig in array v_all_sigs loop
     v_oid := pg_catalog.to_regprocedure(v_sig);
     if v_oid is null then
-      raise exception 'Migration 20261217190000 owner_align failed: missing function %', v_sig
+      raise exception 'Migration 20261217224500 owner_align failed: missing function %', v_sig
         using errcode = '55000';
     end if;
     select p.proowner into v_proc_owner from pg_catalog.pg_proc p where p.oid = v_oid;
@@ -5485,7 +5485,7 @@ begin
      );
 
   if v_col_count <> 18 then
-    raise exception 'Migration 20261217190000 postcheck failed: expected 18 new attendance_branches columns, got %', v_col_count
+    raise exception 'Migration 20261217224500 postcheck failed: expected 18 new attendance_branches columns, got %', v_col_count
       using errcode = '55000';
   end if;
 
@@ -5496,7 +5496,7 @@ begin
        and c.table_name = 'direct_entry_projects'
        and c.column_name = 'branch_id'
   ) then
-    raise exception 'Migration 20261217190000 postcheck failed: missing direct_entry_projects.branch_id'
+    raise exception 'Migration 20261217224500 postcheck failed: missing direct_entry_projects.branch_id'
       using errcode = '55000';
   end if;
 
@@ -5510,7 +5510,7 @@ begin
        and c.relname = v_tbl;
 
     if not found or not coalesce(v_rec.relrowsecurity, false) or not coalesce(v_rec.relforcerowsecurity, false) then
-      raise exception 'Migration 20261217190000 postcheck failed: table public.% missing ENABLE + FORCE RLS', v_tbl
+      raise exception 'Migration 20261217224500 postcheck failed: table public.% missing ENABLE + FORCE RLS', v_tbl
         using errcode = '55000';
     end if;
 
@@ -5522,7 +5522,7 @@ begin
        and g.grantee in ('PUBLIC', 'anon', 'authenticated', 'service_role', 'bot_reporting_owner', 'n8n_bi_reader');
 
     if v_bad_grants <> 0 then
-      raise exception 'Migration 20261217190000 postcheck failed: table public.% has % unexpected grant(s)', v_tbl, v_bad_grants
+      raise exception 'Migration 20261217224500 postcheck failed: table public.% has % unexpected grant(s)', v_tbl, v_bad_grants
         using errcode = '55000';
     end if;
   end loop;
@@ -5531,7 +5531,7 @@ begin
   if exists (select 1 from pg_catalog.pg_roles r where r.rolname = 'bot_reporting_owner') then
     foreach v_col in array v_forbidden_bot_cols loop
       if pg_catalog.has_column_privilege('bot_reporting_owner', 'public.attendance_branches'::regclass, v_col, 'SELECT') then
-        raise exception 'Migration 20261217190000 postcheck failed: bot_reporting_owner has forbidden SELECT on attendance_branches.%', v_col
+        raise exception 'Migration 20261217224500 postcheck failed: bot_reporting_owner has forbidden SELECT on attendance_branches.%', v_col
           using errcode = '55000';
       end if;
     end loop;
@@ -5541,7 +5541,7 @@ begin
   foreach v_sig in array v_service_rpcs loop
     v_oid := pg_catalog.to_regprocedure(v_sig);
     if v_oid is null then
-      raise exception 'Migration 20261217190000 postcheck failed: missing service RPC %', v_sig
+      raise exception 'Migration 20261217224500 postcheck failed: missing service RPC %', v_sig
         using errcode = '55000';
     end if;
 
@@ -5554,7 +5554,7 @@ begin
     if not coalesce(v_rec.prosecdef, false)
        or not ('search_path=pg_catalog, public' = any(coalesce(v_rec.proconfig, array[]::text[])))
        or not coalesce(v_rec.owner_bypassrls, false) then
-      raise exception 'Migration 20261217190000 postcheck failed: definer/search_path/BYPASSRLS invalid on %', v_sig
+      raise exception 'Migration 20261217224500 postcheck failed: definer/search_path/BYPASSRLS invalid on %', v_sig
         using errcode = '55000';
     end if;
 
@@ -5562,7 +5562,7 @@ begin
        or pg_catalog.has_function_privilege('public', v_oid, 'EXECUTE')
        or pg_catalog.has_function_privilege('anon', v_oid, 'EXECUTE')
        or pg_catalog.has_function_privilege('authenticated', v_oid, 'EXECUTE') then
-      raise exception 'Migration 20261217190000 postcheck failed: RPC ACL invalid on %', v_sig
+      raise exception 'Migration 20261217224500 postcheck failed: RPC ACL invalid on %', v_sig
         using errcode = '55000';
     end if;
   end loop;
@@ -5571,7 +5571,7 @@ begin
   foreach v_sig in array v_internal_fns loop
     v_oid := pg_catalog.to_regprocedure(v_sig);
     if v_oid is null then
-      raise exception 'Migration 20261217190000 postcheck failed: missing internal helper %', v_sig
+      raise exception 'Migration 20261217224500 postcheck failed: missing internal helper %', v_sig
         using errcode = '55000';
     end if;
 
@@ -5584,7 +5584,7 @@ begin
     if not coalesce(v_rec.prosecdef, false)
        or not ('search_path=pg_catalog, public' = any(coalesce(v_rec.proconfig, array[]::text[])))
        or not coalesce(v_rec.owner_bypassrls, false) then
-      raise exception 'Migration 20261217190000 postcheck failed: internal definer/search_path/BYPASSRLS invalid on %', v_sig
+      raise exception 'Migration 20261217224500 postcheck failed: internal definer/search_path/BYPASSRLS invalid on %', v_sig
         using errcode = '55000';
     end if;
 
@@ -5592,7 +5592,7 @@ begin
        or pg_catalog.has_function_privilege('anon', v_oid, 'EXECUTE')
        or pg_catalog.has_function_privilege('authenticated', v_oid, 'EXECUTE')
        or pg_catalog.has_function_privilege('service_role', v_oid, 'EXECUTE') then
-      raise exception 'Migration 20261217190000 postcheck failed: internal helper % has unexpected EXECUTE grant', v_sig
+      raise exception 'Migration 20261217224500 postcheck failed: internal helper % has unexpected EXECUTE grant', v_sig
         using errcode = '55000';
     end if;
   end loop;

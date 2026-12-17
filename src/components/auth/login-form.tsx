@@ -8,6 +8,8 @@ import Image from "next/image";
 import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+import { DEFAULT_BI_SHORT_NAME } from "@/lib/appearance/contract";
 import {
   authUiErrorMessage,
   authUiLoginErrorMessage,
@@ -19,7 +21,7 @@ import { normalizeWorkerLoginCccd } from "@/lib/worker-portal/ui-helpers";
 export type LoginMode = "hrp" | "partner" | "worker";
 
 const LOGIN_MODE_LABELS: Readonly<Record<LoginMode, string>> = {
-  hrp: "HRP",
+  hrp: DEFAULT_BI_SHORT_NAME,
   partner: "Vendor/CTV",
   worker: "NLĐ",
 };
@@ -65,6 +67,7 @@ export function LoginForm({
       ? allowedModes
       : ["hrp", "partner"];
   const router = useRouter();
+  const { shortName } = useOrgBranding();
   const [loginMode, setLoginMode] = useState<LoginMode>(() =>
     resolveInitialLoginMode(effectiveModes, rawNext),
   );
@@ -173,7 +176,7 @@ export function LoginForm({
               }}
               className="xmas-mode-tab"
             >
-              {LOGIN_MODE_LABELS[mode]}
+              {mode === "hrp" ? shortName : LOGIN_MODE_LABELS[mode]}
             </button>
           ))}
         </div>

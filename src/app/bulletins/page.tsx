@@ -4,6 +4,8 @@ import { connection } from "next/server";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { BulletinWorkspace } from "@/components/bulletins/bulletin-workspace";
+import { resolveBrandingIdentity } from "@/lib/appearance/contract";
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import {
   canManageBulletins,
   decideBulletinsPageAccess,
@@ -13,9 +15,11 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
-  title: "Bản tin HRPartner",
-};
+export async function generateMetadata() {
+  const appearance = await getPublicOrgAppearance().catch(() => null);
+  const { brandName } = resolveBrandingIdentity(appearance?.branding);
+  return { title: `Bản tin ${brandName}` };
+}
 
 export default async function BulletinsPage() {
   await connection();

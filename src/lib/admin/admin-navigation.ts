@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   adminAreaNavPredicate,
   adminSecurityNavPredicate,
   attendanceReportNavPredicate,
@@ -145,6 +149,7 @@ function normalizeAdminPath(pathname: string | null | undefined): string {
 export function resolveAdminBreadcrumbs(
   pathname: string | null | undefined,
   searchParams?: SearchParamsLike,
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): readonly AdminBreadcrumbItem[] {
   const path = normalizeAdminPath(pathname);
   if (!path.startsWith("/admin")) return [];
@@ -223,7 +228,10 @@ export function resolveAdminBreadcrumbs(
     return [{ label: "Công & Phép" }, { label: "Cấu hình chấm công" }];
   }
   if (path === "/admin/attendance" || path.startsWith("/admin/attendance/")) {
-    return [{ label: "Công & Phép" }, { label: "Báo cáo chấm công HRP" }];
+    return [
+      { label: "Công & Phép" },
+      { label: `Báo cáo chấm công ${resolveBrandingIdentity(branding).shortName}` },
+    ];
   }
 
   if (path === "/admin/approvals" || path.startsWith("/admin/approvals/")) {

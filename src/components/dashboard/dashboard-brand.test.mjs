@@ -38,7 +38,7 @@ test("AppShell remains the single global home for HRPartner brand and ThemeSelec
   const chromeSrc = readFileSync(topNavShellPath, "utf8");
   const sidebarSrc = readFileSync(sidebarShellPath, "utf8");
   const brandLogoSrc = readFileSync(join(repoRoot, "src", "components", "appearance", "bi-brand-logo.tsx"), "utf8");
-  assert.ok(src.includes('name: "HRPartner"'), "AppShell must retain the global brand");
+  assert.ok(src.includes("name: branding.brandName"), "AppShell must retain the dynamic global brand");
   assert.ok(
     chromeSrc.includes("<BiBrandLogo") && chromeSrc.includes("defaultName={navigation.brand.name}"),
     "TopNavShell must render the global brand via BiBrandLogo",
@@ -58,8 +58,8 @@ test("AppShell remains the single global home for HRPartner brand and ThemeSelec
   );
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
   assert.equal(src.split("<ThemeSelector />").length - 1, 1, "AppShell must render one desktop ThemeSelector");
-  assert.ok(src.includes('logoSrc: "/brand/hrpartner-logo.png"'));
-  assert.ok(src.includes('logoAlt: "HRPartner"'));
+  assert.ok(src.includes("logoSrc: DEFAULT_BI_LOGO_SRC"));
+  assert.ok(src.includes("logoAlt: branding.brandName"));
   assert.ok(src.includes("logoWidth: 2166") && src.includes("logoHeight: 1706"));
   assert.ok(!src.includes("rounded-md bg-primary") && !chromeSrc.includes("rounded-md bg-primary") && !sidebarSrc.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
   assert.ok(chromeSrc.includes("max-w-[1440px]") && !chromeSrc.includes("max-w-7xl"));
@@ -122,8 +122,11 @@ test("theme selector uses shared state, unique IDs, compact trigger and safe dra
   assert.ok(src.includes("aria-controls={menuId}") && src.includes("id={menuId}"));
   assert.ok(!src.includes('id="theme-menu"'), "separate instances must not duplicate a fixed DOM id");
   assert.ok(src.includes("compact?: boolean"));
-  assert.match(src, /const \{ themeId, setTheme, enabledThemes, canUserSelectTheme \} = useTheme\(\)/);
-  assert.match(src, /if \(!canUserSelectTheme\)/);
+  assert.match(
+    src,
+    /const\s*\{[\s\S]*?\bthemeId\b[\s\S]*?\bsetTheme\b[\s\S]*?\benabledThemes\b[\s\S]*?\bcanUserSelectTheme\b[\s\S]*?\}\s*=\s*useTheme\(\)/,
+  );
+  assert.match(src, /\{canUserSelectTheme\s*\?/);
   assert.equal((trigger.match(/<CurrentSwatches \/>/g) ?? []).length, 1);
   assert.doesNotMatch(trigger, /<span[^>]*>\s*(?:Màu giao diện|▾|▸)/);
   assert.doesNotMatch(trigger, /Chevron|Arrow/);

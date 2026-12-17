@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
 import { useNotify } from "@/components/ui/notify-provider";
@@ -43,6 +44,7 @@ function isDetailEnvelope(value: unknown): value is { detail: TeamReportDetail }
 }
 
 function DetailTable({ rows, caption }: { rows: TeamReportRow[]; caption: string }) {
+  const { shortName } = useOrgBranding();
   return (
     <div className="overflow-x-auto rounded-xl border border-border bg-surface">
       <table className="r22-report-table w-full min-w-[760px] text-left text-sm">
@@ -52,7 +54,7 @@ function DetailTable({ rows, caption }: { rows: TeamReportRow[]; caption: string
             <th scope="col" className="px-3 py-3">Ngày</th>
             <th scope="col" className="px-3 py-3">Dự án</th>
             <th scope="col" className="px-3 py-3">Người tuyển</th>
-            <th scope="col" className="px-3 py-3">HRP/Vendor</th>
+            <th scope="col" className="px-3 py-3">{shortName}/Vendor</th>
             <th scope="col" className="px-3 py-3">Loại hình</th>
             <th scope="col" className="px-3 py-3 text-right">Số người</th>
             <th scope="col" className="px-3 py-3">Ngày bắt đầu</th>

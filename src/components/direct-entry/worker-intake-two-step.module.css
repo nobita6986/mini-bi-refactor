@@ -434,10 +434,18 @@
   color: var(--status-success-text, var(--semantic-success, #047857));
 }
 
+:global(:root[data-color-mode="dark"]) .stepItemDone,
+:global(:root[data-color-mode="dark"]) .badgeSuccess,
+:global(:root[data-color-mode="dark"]) .alertSuccess {
+  border-color: var(--status-success-border, color-mix(in srgb, #34d399 42%, var(--border)));
+  background: var(--status-success-bg, color-mix(in srgb, #34d399 16%, var(--surface)));
+  color: var(--status-success-text, #6ee7b7);
+}
+
 @media (prefers-color-scheme: dark) {
-  .stepItemDone,
-  .badgeSuccess,
-  .alertSuccess {
+  :global(:root:not([data-color-mode="light"])) .stepItemDone,
+  :global(:root:not([data-color-mode="light"])) .badgeSuccess,
+  :global(:root:not([data-color-mode="light"])) .alertSuccess {
     border-color: var(--status-success-border, color-mix(in srgb, #34d399 42%, var(--border)));
     background: var(--status-success-bg, color-mix(in srgb, #34d399 16%, var(--surface)));
     color: var(--status-success-text, #6ee7b7);

@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   personnelCatalogCreateResult,
   personnelCatalogItem,
   personnelCatalogList,
@@ -133,10 +137,12 @@ export function buildPersonnelCreateRequest(input: {
   validFrom: string;
   reason?: string | null;
   idempotencyKey: string;
+  branding?: Partial<OrgBrandingIdentity> | null;
 }): RequestResult {
+  const { shortName } = resolveBrandingIdentity(input.branding);
   const failure = validatePersonnelCode(input.personnelCode) ?? validateName(input.displayName)
     ?? (validatePosition(input.personnelPosition) ? null : "Vị trí nhân sự không hợp lệ.")
-    ?? (parseIsoDate(input.validFrom) ? null : "Ngày hiệu lực HRP không hợp lệ.")
+    ?? (parseIsoDate(input.validFrom) ? null : `Ngày hiệu lực ${shortName} không hợp lệ.`)
     ?? validateReason(input.reason) ?? validateUuid(input.idempotencyKey);
   if (failure) return { ok: false, message: failure };
   return {

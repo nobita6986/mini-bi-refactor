@@ -275,8 +275,12 @@
   white-space: nowrap;
 }
 
+:global(:root[data-color-mode="dark"]) .poolProposedBadge {
+  color: #fed7aa;
+}
+
 @media (prefers-color-scheme: dark) {
-  .poolProposedBadge {
+  :global(:root:not([data-color-mode="light"])) .poolProposedBadge {
     color: #fed7aa;
   }
 }
