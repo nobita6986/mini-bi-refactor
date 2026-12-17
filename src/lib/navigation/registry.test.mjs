@@ -21,6 +21,7 @@ const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
 const EXPECTED_CURRENT_IDS = [
   "admin-approvals",
+  "admin-branches",
   "admin-departments",
   "admin-permission-groups",
   "admin-settings-appearance",
@@ -167,6 +168,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "admin-users",
           "admin-permission-groups",
           "admin-departments",
+          "admin-branches",
           "admin-settings-appearance",
           "admin-approvals",
         ],
@@ -426,6 +428,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "admin_security",
     "admin_permission_groups",
     "admin_approvals",
+    "branches",
     "catalog_admin_area",
     "recruitment_location_catalog",
     "vendor_catalog",
@@ -571,6 +574,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/admin/settings")?.id, "admin-settings-appearance");
   assert.equal(findEntryByPath("/admin/settings/appearance")?.id, "admin-settings-appearance");
   assert.equal(findEntryByPath("/admin/approvals")?.id, "admin-approvals");
+  assert.equal(findEntryByPath("/branches")?.id, "admin-branches");
+  assert.equal(findEntryByPath("/branches/11111111-1111-4111-8111-111111111111")?.id, "admin-branches");
   assert.equal(findEntryByPath("/admin/departments")?.id, "admin-departments");
   assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin-departments");
   assert.equal(

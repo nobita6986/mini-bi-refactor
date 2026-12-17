@@ -520,6 +520,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
   });
   assert.deepEqual(result.map((e) => e.id).sort(), [
     "admin-approvals",
+    "admin-branches",
     "admin-departments",
     "admin-permission-groups",
     "admin-settings-appearance",
@@ -611,6 +612,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
   assert.deepEqual(ids, [
     "admin-approvals",
+    "admin-branches",
     "admin-departments",
     "admin-permission-groups",
     "admin-settings-appearance",
@@ -922,6 +924,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     "group:attendance-leave",
     "group:work",
     "group:finance",
+    "group:admin",
   ]);
   assert.deepEqual(bodMenu.groups, [
     {
@@ -956,6 +959,11 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       id: "finance",
       label: "Tài chính",
       children: ["finance", "finance-reports", "salary-advances"],
+    },
+    {
+      id: "admin",
+      label: "Quản trị",
+      children: ["admin-branches"],
     },
   ]);
   assert.equal(bodMenu.ids.includes("attendance-report"), true);
@@ -1037,6 +1045,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "admin-users",
         "admin-permission-groups",
         "admin-departments",
+        "admin-branches",
         "admin-settings-appearance",
         "admin-approvals",
       ],

@@ -67,6 +67,7 @@ export type NavActorProjection = {
   hasWorkdayPayrollAccess?: boolean;
   hasWorkerComplaintsAccess?: boolean;
   hasWorkerReferralsAccess?: boolean;
+  hasBranchHubAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -702,6 +703,12 @@ export const adminApprovalConfigNavPredicate: NavCapabilityPredicate = (actor) =
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasApprovalConfigAdminAccess === true);
 
+export const branchesNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    attendanceFullAdminOrBodNavPredicate(actor) ||
+    actor.hasBranchHubAccess === true);
+
 export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasWorkdayPayrollAccess === true);
@@ -793,6 +800,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_delegations: workReportDelegationPredicate,
   approvals: approvalsNavPredicate,
   admin_approvals: adminApprovalConfigNavPredicate,
+  branches: branchesNavPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   crm_operate: crmOperateNavPredicate,
   crm_manage: crmManageNavPredicate,

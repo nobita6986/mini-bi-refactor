@@ -313,6 +313,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:p1.6-w04-s02": 0.1,
   "test:branch-360-phase1-db": 8,
   "test:branch-360-phase1-api": 1,
+  "test:branch-360-phase1-ui": 1,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 241.1,
