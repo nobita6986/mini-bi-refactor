@@ -12,19 +12,26 @@ export function FloatingContactActions({
 } = {}) {
   const { tel, zalo, facebook } = getPortalContactSettings();
   const resolvedBrandName = brandName?.trim() || HRP_COMPANY_PROFILE.brandName;
-  const customTelHref = supportHotline?.trim() ? formatHotlineHref(supportHotline) : "";
-  const phoneHref = customTelHref || `tel:${tel}`;
+  const trimmedHotline = typeof supportHotline === "string" ? supportHotline.trim() : null;
+  const phoneHref =
+    trimmedHotline !== null
+      ? trimmedHotline
+        ? formatHotlineHref(trimmedHotline)
+        : ""
+      : `tel:${tel}`;
 
   return (
     <aside className="portal-floating-contact" aria-label="Liên hệ tuyển dụng">
-      <a
-        className="portal-floating-contact-phone"
-        href={phoneHref}
-        aria-label="Gọi hotline tuyển dụng"
-        title="Gọi hotline tuyển dụng"
-      >
-        <Phone aria-hidden="true" />
-      </a>
+      {phoneHref && (
+        <a
+          className="portal-floating-contact-phone"
+          href={phoneHref}
+          aria-label="Gọi hotline tuyển dụng"
+          title="Gọi hotline tuyển dụng"
+        >
+          <Phone aria-hidden="true" />
+        </a>
+      )}
       {zalo && (
         <a
           className="portal-floating-contact-zalo"

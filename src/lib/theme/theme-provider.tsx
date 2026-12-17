@@ -314,28 +314,23 @@ export function ThemeProvider({
     }
   }, [mounted, themeId, mode, colorModePreference, applyThemeToDom]);
 
-  const [rawHiddenOverride, setRawHiddenOverride] = useState<string[] | null>(null);
-  const [, setStorageSyncTick] = useState(0);
+  const [rawHiddenOverride, setRawHiddenOverride] = useState<unknown>(undefined);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onStorage = (event: StorageEvent) => {
-      if (
-        event.key === null ||
-        event.key === THEME_STORAGE_KEY ||
-        event.key === BI_COLOR_MODE_COOKIE ||
-        event.key === BI_HIDDEN_THEMES_STORAGE_KEY
-      ) {
-        if (event.key === null || event.key === THEME_STORAGE_KEY) {
-          setThemeId(event.newValue ?? RESET_THEME_SENTINEL);
-        }
-        if (event.key === null || event.key === BI_COLOR_MODE_COOKIE) {
-          setColorModeOverride(parseColorModePrefCookie(event.newValue));
-        }
-        if (event.key === null || event.key === BI_HIDDEN_THEMES_STORAGE_KEY) {
-          setRawHiddenOverride(null);
-        }
-        setStorageSyncTick((n) => n + 1);
+      if (event.key === null || event.key === THEME_STORAGE_KEY) {
+        setThemeId(event.newValue ?? RESET_THEME_SENTINEL);
+      }
+      if (event.key === null || event.key === BI_COLOR_MODE_COOKIE) {
+        setColorModeOverride(parseColorModePrefCookie(event.newValue));
+      }
+      if (event.key === null || event.key === BI_HIDDEN_THEMES_STORAGE_KEY) {
+        setRawHiddenOverride(
+          event.key === null || event.newValue === null
+            ? []
+            : readRawStoredHiddenThemeIds(),
+        );
       }
     };
     window.addEventListener("storage", onStorage);
@@ -410,7 +405,11 @@ export function ThemeProvider({
   const hiddenThemeIds = useMemo(
     () =>
       normalizeHiddenThemeIds(
-        rawHiddenOverride ?? (mounted ? readRawStoredHiddenThemeIds() : []),
+        rawHiddenOverride !== undefined
+          ? rawHiddenOverride
+          : mounted
+            ? readRawStoredHiddenThemeIds()
+            : [],
         enabledIds,
         themeId,
       ),

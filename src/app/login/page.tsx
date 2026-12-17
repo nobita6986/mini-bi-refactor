@@ -88,6 +88,7 @@ export default async function LoginPage() {
             workerAttendanceEnabled={workerAttendanceEnabled}
             brandName={portalBranding.brandName}
             logoSrc={portalBranding.logoUrl}
+            supportHotline={portalBranding.supportHotline}
           />
         </div>
       </OrgBrandingProvider>

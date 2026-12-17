@@ -381,4 +381,33 @@ test("portal branding save/restore, 409 optimistic lock, draft vs published visi
       (err) => err.code === "22023" && err.message.includes("PORTAL_BRANDING_VALIDATION_ERROR"),
     );
   }
+
+  // Hotline-only change or clear to "" must mark is_default = false; default hotline restores is_default = true.
+  const { rows: [hlOnly] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 7, 'Việc làm HRPartner', 'Việc làm HRPartner', 'Bản đồ 3D Khu công nghiệp & Nhà máy', null, '1900 7777') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlOnly.payload.active.is_default, false);
+  assert.equal(hlOnly.payload.revisions[0].is_default, false);
+
+  const { rows: [hlOnlyCleared] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 8, 'Việc làm HRPartner', 'Việc làm HRPartner', 'Bản đồ 3D Khu công nghiệp & Nhà máy', null, '') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlOnlyCleared.payload.active.is_default, false);
+  assert.equal(hlOnlyCleared.payload.revisions[0].is_default, false);
+
+  const { rows: [hlOnlyDefault] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 9, 'Việc làm HRPartner', 'Việc làm HRPartner', 'Bản đồ 3D Khu công nghiệp & Nhà máy', null, '0366 060 116') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlOnlyDefault.payload.active.is_default, true);
+  assert.equal(hlOnlyDefault.payload.revisions[0].is_default, true);
+
+  const { rows: [paged] } = await db.query(
+    `select public.branding_revisions_before_v1($1::uuid, 'portal', $2::integer) as payload`,
+    [fullAdmin.appUserId, hlOnlyDefault.payload.active.revision_number],
+  );
+  assert.equal(paged.payload.revisions[0].is_default, false);
+  assert.equal(paged.payload.revisions[1].is_default, false);
 });

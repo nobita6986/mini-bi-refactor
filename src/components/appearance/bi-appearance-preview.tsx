@@ -179,7 +179,10 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
   const brandName = sanitizePreviewText(record.brandName, 80);
   const shortName = sanitizePreviewText(record.shortName, 24);
   const companyLegalName = sanitizePreviewText(record.companyLegalName, 160);
-  const supportHotline = sanitizePreviewText(record.supportHotline, 32);
+  const supportHotline =
+    typeof record.supportHotline === "string"
+      ? record.supportHotline.trim().slice(0, 32)
+      : undefined;
   const appTitle = sanitizePreviewText(record.appTitle);
   const logoUrl = sanitizePreviewAssetUrl(record.logoUrl);
   const faviconUrl = sanitizePreviewAssetUrl(record.faviconUrl);
@@ -199,7 +202,7 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
     !brandName &&
     !shortName &&
     !companyLegalName &&
-    !supportHotline &&
+    supportHotline === undefined &&
     !appTitle &&
     !logoUrl &&
     !faviconUrl &&
@@ -213,7 +216,7 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
     ...(brandName ? { brandName } : {}),
     ...(shortName ? { shortName } : {}),
     ...(companyLegalName ? { companyLegalName } : {}),
-    ...(supportHotline ? { supportHotline } : {}),
+    ...(supportHotline !== undefined ? { supportHotline } : {}),
     ...(appTitle ? { appTitle } : {}),
     ...(logoUrl ? { logoUrl } : {}),
     ...(faviconUrl ? { faviconUrl } : {}),

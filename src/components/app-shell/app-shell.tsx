@@ -238,12 +238,8 @@ export async function AppShell({
       }),
   });
   const biInternalSurface = isBiInternalSurface(effectiveSurface);
-  const appearance = biInternalSurface
-    ? await getPublicOrgAppearance().catch(() => null)
-    : null;
-  const branding = resolveBrandingIdentity(
-    biInternalSurface ? appearance?.branding : null,
-  );
+  const appearance = await getPublicOrgAppearance().catch(() => null);
+  const branding = resolveBrandingIdentity(appearance?.branding);
   let rawLayoutCookie: string | undefined;
   if (biInternalSurface) {
     try {

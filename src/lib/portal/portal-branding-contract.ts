@@ -406,13 +406,15 @@ function computeIsDefaultPortalBranding(input: {
   brandName: string;
   appTitle: string;
   slogan: string;
+  supportHotline: string;
   logoAssetId: string | null;
 }): boolean {
   return (
     input.logoAssetId === null &&
     input.brandName.trim() === DEFAULT_PORTAL_BRAND_NAME &&
     input.appTitle.trim() === DEFAULT_PORTAL_APP_TITLE &&
-    input.slogan.trim() === DEFAULT_PORTAL_SLOGAN
+    input.slogan.trim() === DEFAULT_PORTAL_SLOGAN &&
+    input.supportHotline.trim() === DEFAULT_PORTAL_SUPPORT_HOTLINE
   );
 }
 
@@ -458,6 +460,7 @@ export function projectPublicPortalBranding(
           brandName,
           appTitle,
           slogan,
+          supportHotline,
           logoAssetId,
         });
 
@@ -558,6 +561,7 @@ export function projectAdminPortalBrandingPayload(
               brandName,
               appTitle,
               slogan,
+              supportHotline,
               logoAssetId,
             }),
     });

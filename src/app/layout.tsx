@@ -4,6 +4,7 @@ import { Be_Vietnam_Pro, Geist_Mono } from "next/font/google";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { BiAppearancePreviewProvider } from "@/components/appearance/bi-appearance-preview";
+import { BiBrandingPreviewBoundary } from "@/components/appearance/bi-branding-preview-boundary";
 import { NotifyProvider } from "@/components/ui/notify-provider";
 import { OrgBrandingProvider } from "@/lib/appearance/branding-context";
 import {
@@ -176,9 +177,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             initialThemeId={initialThemeId}
           >
             <OrgBrandingProvider value={brandingIdentity}>
-              <NotifyProvider>
-                <NuqsAdapter>{children}</NuqsAdapter>
-              </NotifyProvider>
+              <BiBrandingPreviewBoundary>
+                <NotifyProvider>
+                  <NuqsAdapter>{children}</NuqsAdapter>
+                </NotifyProvider>
+              </BiBrandingPreviewBoundary>
             </OrgBrandingProvider>
           </ThemeProvider>
         </BiAppearancePreviewProvider>

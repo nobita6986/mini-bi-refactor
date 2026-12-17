@@ -296,7 +296,8 @@ export function ThemeSelector({
                   </legend>
                   <div className="grid grid-cols-3 gap-1">
                     {LAYOUT_OPTIONS.map((option) => {
-                      const checked = layoutPreference === option.value;
+                      const checked =
+                        (canUserSelectLayout ? layoutPreference : "system") === option.value;
                       return (
                         <label
                           key={option.value}

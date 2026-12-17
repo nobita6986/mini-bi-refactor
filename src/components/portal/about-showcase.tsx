@@ -1289,18 +1289,27 @@ export function AboutShowcase() {
                     MST: {HRP_COMPANY_PROFILE.taxCode}
                   </p>
 
-                  <div className="portal-about-hotlines">
-                    {displayBrand.hotlines.map((hotline) => (
-                      <a
-                        key={hotline.href}
-                        href={hotline.href}
-                        className="portal-about-hotline-link"
-                      >
-                        <Phone size={16} aria-hidden="true" />
-                        <span>{hotline.display}</span>
-                      </a>
-                    ))}
-                  </div>
+                  {displayBrand.hotlines.length > 0 ? (
+                    <div className="portal-about-hotlines">
+                      {displayBrand.hotlines.map((hotline) =>
+                        hotline.href ? (
+                          <a
+                            key={hotline.href}
+                            href={hotline.href}
+                            className="portal-about-hotline-link"
+                          >
+                            <Phone size={16} aria-hidden="true" />
+                            <span>{hotline.display}</span>
+                          </a>
+                        ) : (
+                          <span key={hotline.display} className="portal-about-hotline-link">
+                            <Phone size={16} aria-hidden="true" />
+                            <span>{hotline.display}</span>
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
 
                   <div className="portal-about-cta-row">
                     <Link
@@ -1414,16 +1423,22 @@ export function AboutShowcase() {
               <dt>Trụ sở</dt>
               <dd>{HRP_COMPANY_PROFILE.address}</dd>
             </div>
-            <div>
-              <dt>Hotline</dt>
-              <dd className="portal-about-dialog-links portal-about-tabular">
-                {displayBrand.hotlines.map((hotline) => (
-                  <a key={hotline.href} href={hotline.href}>
-                    {hotline.display}
-                  </a>
-                ))}
-              </dd>
-            </div>
+            {displayBrand.hotlines.length > 0 ? (
+              <div>
+                <dt>Hotline</dt>
+                <dd className="portal-about-dialog-links portal-about-tabular">
+                  {displayBrand.hotlines.map((hotline) =>
+                    hotline.href ? (
+                      <a key={hotline.href} href={hotline.href}>
+                        {hotline.display}
+                      </a>
+                    ) : (
+                      <span key={hotline.display}>{hotline.display}</span>
+                    ),
+                  )}
+                </dd>
+              </div>
+            ) : null}
             <div>
               <dt>Email</dt>
               <dd>

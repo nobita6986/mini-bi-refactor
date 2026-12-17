@@ -166,7 +166,8 @@ export function PersonnelCatalogManager({
   canManageAccountLinks?: boolean;
   initialRecruiterId?: string | null;
 } = {}) {
-  const { shortName } = useOrgBranding();
+  const branding = useOrgBranding();
+  const { shortName } = branding;
   const [listState, setListState] = useState<ListState>({ kind: "loading" });
   const [focusedRecruiterId, setFocusedRecruiterId] = useState<string | null>(initialRecruiterId);
   const [focusedState, setFocusedState] = useState<
@@ -692,6 +693,7 @@ export function PersonnelCatalogManager({
         validFrom: form.validFrom,
         reason: form.reason,
         idempotencyKey,
+        branding,
       });
       if (!request.ok) {
         setFormError(request.message);

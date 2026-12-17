@@ -211,7 +211,7 @@ export function DashboardFilters({
           <Field id="f-provider" label={`${shortName}/Vendor`}>
             <select id="f-provider" className={inputClass} value={filters.provider ?? ""} onChange={(e) => applyFilters({ provider: e.target.value || null })}>
               <option value="">Tất cả</option>
-              {PROVIDER_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.display}</option>)}
+              {PROVIDER_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.key === "hrp_direct" ? `${shortName} trực tiếp` : o.display}</option>)}
             </select>
           </Field>
           <Field id="f-collaborator" label="Cộng tác viên">

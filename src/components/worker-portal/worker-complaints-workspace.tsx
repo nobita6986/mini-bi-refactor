@@ -753,6 +753,12 @@ export function WorkerComplaintsWorkspace({
   const totalPages = Math.max(1, Math.ceil(payload.total / PAGE_LIMIT));
   const currentPage = Math.floor(offset / PAGE_LIMIT) + 1;
   const detailClosed = detail ? isComplaintClosedStatus(detail.status) : false;
+  const detailHotlineDisplay = detail ? (detail.hotline_phone ?? supportHotline).trim() : "";
+  const detailHotlineHref = detail?.hotline_tel
+    ? formatHotlineHref(detail.hotline_tel)
+    : detailHotlineDisplay
+      ? formatHotlineHref(detailHotlineDisplay)
+      : "";
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5" data-testid="worker-complaints-workspace">
@@ -1345,19 +1351,25 @@ export function WorkerComplaintsWorkspace({
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--navy)]">
                   Nơi tiếp nhận &amp; Người xử lý
                 </h3>
-                {(detail.hotline_phone ?? supportHotline.trim()) ? (
-                  <a
-                    href={
-                      detail.hotline_tel
-                        ? `tel:${detail.hotline_tel}`
-                        : formatHotlineHref(detail.hotline_phone ?? supportHotline)
-                    }
-                    data-testid="worker-complaint-hotline-link"
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/35 bg-surface px-3 py-1 text-xs font-semibold text-primary shadow-2xs transition hover:bg-primary hover:text-on-primary"
-                  >
-                    <Phone className="h-3.5 w-3.5" aria-hidden />
-                    <span>Hotline {detail.hotline_phone ?? supportHotline.trim()}</span>
-                  </a>
+                {detailHotlineDisplay ? (
+                  detailHotlineHref ? (
+                    <a
+                      href={detailHotlineHref}
+                      data-testid="worker-complaint-hotline-link"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/35 bg-surface px-3 py-1 text-xs font-semibold text-primary shadow-2xs transition hover:bg-primary hover:text-on-primary"
+                    >
+                      <Phone className="h-3.5 w-3.5" aria-hidden />
+                      <span>Hotline {detailHotlineDisplay}</span>
+                    </a>
+                  ) : (
+                    <span
+                      data-testid="worker-complaint-hotline-link"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/35 bg-surface px-3 py-1 text-xs font-semibold text-primary shadow-2xs"
+                    >
+                      <Phone className="h-3.5 w-3.5" aria-hidden />
+                      <span>Hotline {detailHotlineDisplay}</span>
+                    </span>
+                  )
                 ) : null}
               </div>
 
@@ -1365,19 +1377,19 @@ export function WorkerComplaintsWorkspace({
                 <p className="mt-2 text-sm leading-relaxed text-foreground">
                   <Lock className="mr-1.5 inline h-4 w-4 text-emerald-700 dark:text-emerald-300" aria-hidden />
                   Gửi riêng Phòng Nhân sự &amp; Ban Điều hành (Quản lý dự án không xem được)
-                  {(detail.hotline_phone ?? supportHotline.trim()) ? (
+                  {detailHotlineDisplay ? (
                     <>
                       {" "}· Hotline{" "}
-                      <a
-                        href={
-                          detail.hotline_tel
-                            ? `tel:${detail.hotline_tel}`
-                            : formatHotlineHref(detail.hotline_phone ?? supportHotline)
-                        }
-                        className="font-semibold text-primary underline underline-offset-2"
-                      >
-                        {detail.hotline_phone ?? supportHotline.trim()}
-                      </a>
+                      {detailHotlineHref ? (
+                        <a
+                          href={detailHotlineHref}
+                          className="font-semibold text-primary underline underline-offset-2"
+                        >
+                          {detailHotlineDisplay}
+                        </a>
+                      ) : (
+                        <span className="font-semibold text-foreground">{detailHotlineDisplay}</span>
+                      )}
                     </>
                   ) : null}
                 </p>
@@ -1688,20 +1700,16 @@ export function WorkerComplaintsWorkspace({
                     >
                       <span>
                         Đã được Ban Điều hành xem xét và chốt kết quả
-                        {(detail.hotline_phone ?? supportHotline.trim()) ? (
+                        {detailHotlineDisplay ? (
                           <>
                             {" "}· Hotline{" "}
-                            <strong>{detail.hotline_phone ?? supportHotline.trim()}</strong>
+                            <strong>{detailHotlineDisplay}</strong>
                           </>
                         ) : null}
                       </span>
-                      {(detail.hotline_phone ?? supportHotline.trim()) ? (
+                      {detailHotlineHref ? (
                         <a
-                          href={
-                            detail.hotline_tel
-                              ? `tel:${detail.hotline_tel}`
-                              : formatHotlineHref(detail.hotline_phone ?? supportHotline)
-                          }
+                          href={detailHotlineHref}
                           className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-emerald-600/15 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
                         >
                           <Phone className="h-3.5 w-3.5" aria-hidden />

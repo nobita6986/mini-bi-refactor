@@ -598,6 +598,7 @@ as $function$
       and pg_catalog.btrim(rev.brand_name) = 'Việc làm HRPartner'
       and pg_catalog.btrim(rev.app_title) = 'Việc làm HRPartner'
       and pg_catalog.btrim(rev.slogan) = 'Bản đồ 3D Khu công nghiệp & Nhà máy'
+      and pg_catalog.btrim(rev.support_hotline) = '0366 060 116'
     )
   )
   from public.portal_branding_state st
@@ -660,6 +661,7 @@ begin
                      and pg_catalog.btrim(r.brand_name) = 'Việc làm HRPartner'
                      and pg_catalog.btrim(r.app_title) = 'Việc làm HRPartner'
                      and pg_catalog.btrim(r.slogan) = 'Bản đồ 3D Khu công nghiệp & Nhà máy'
+                     and pg_catalog.btrim(r.support_hotline) = '0366 060 116'
                    )
                  ) as item
             from public.portal_branding_revisions r
@@ -695,6 +697,7 @@ begin
                    and pg_catalog.btrim(r.brand_name) = 'Việc làm HRPartner'
                    and pg_catalog.btrim(r.app_title) = 'Việc làm HRPartner'
                    and pg_catalog.btrim(r.slogan) = 'Bản đồ 3D Khu công nghiệp & Nhà máy'
+                   and pg_catalog.btrim(r.support_hotline) = '0366 060 116'
                  )
                ) as item
           from public.portal_branding_revisions r
@@ -1025,7 +1028,8 @@ begin
                (rev.logo_asset_id is null
                 and rev.brand_name = 'Việc làm HRPartner'
                 and rev.app_title = 'Việc làm HRPartner'
-                and rev.slogan = 'Bản đồ 3D Khu công nghiệp & Nhà máy') as is_default
+                and rev.slogan = 'Bản đồ 3D Khu công nghiệp & Nhà máy'
+                and pg_catalog.btrim(rev.support_hotline) = '0366 060 116') as is_default
           from public.portal_branding_revisions rev
           join public.portal_branding_state st on st.id = 1
           left join public.org_branding_assets logo_asset on logo_asset.asset_id = rev.logo_asset_id

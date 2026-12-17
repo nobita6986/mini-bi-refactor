@@ -237,7 +237,7 @@ function clearPreviewSection(
     brandName ||
     shortName ||
     companyLegalName ||
-    supportHotline ||
+    supportHotline !== undefined ||
     appTitle ||
     logoUrl ||
     faviconUrl
@@ -246,7 +246,7 @@ function clearPreviewSection(
       ...(brandName ? { brandName } : {}),
       ...(shortName ? { shortName } : {}),
       ...(companyLegalName ? { companyLegalName } : {}),
-      ...(supportHotline ? { supportHotline } : {}),
+      ...(supportHotline !== undefined ? { supportHotline } : {}),
       ...(appTitle ? { appTitle } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       ...(faviconUrl ? { faviconUrl } : {}),
@@ -593,7 +593,7 @@ export function AppearanceSettingsManager() {
       brandName,
       shortName,
       companyLegalName,
-      ...(supportHotline ? { supportHotline } : {}),
+      supportHotline,
       appTitle,
       logoUrl: draftLogoUrl || DEFAULT_BI_LOGO_SRC,
       faviconUrl: draftFaviconUrl || DEFAULT_BI_FAVICON_SRC,
@@ -904,7 +904,7 @@ export function AppearanceSettingsManager() {
       ...(brandName ? { brandName } : {}),
       ...(shortName ? { shortName } : {}),
       ...(companyLegalName ? { companyLegalName } : {}),
-      ...(supportHotline ? { supportHotline } : {}),
+      ...(supportHotline !== undefined ? { supportHotline } : {}),
       ...(appTitle ? { appTitle } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       ...(faviconUrl ? { faviconUrl } : {}),
@@ -1165,7 +1165,7 @@ export function AppearanceSettingsManager() {
         ...(brandName ? { brandName } : {}),
         ...(shortName ? { shortName } : {}),
         ...(companyLegalName ? { companyLegalName } : {}),
-        ...(supportHotline ? { supportHotline } : {}),
+        ...(supportHotline !== undefined ? { supportHotline } : {}),
         ...(appTitle ? { appTitle } : {}),
         ...(logoUrl ? { logoUrl } : {}),
         ...(faviconUrl ? { faviconUrl } : {}),

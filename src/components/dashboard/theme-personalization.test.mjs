@@ -186,6 +186,9 @@ function createFakeDom({ prefersDark = false, protocol = "https:" } = {}) {
     setPrefersDark(next) {
       dark = next;
     },
+    dispatchStorage(event) {
+      for (const cb of windowListeners.get("storage") ?? []) cb(event);
+    },
   };
 }
 
@@ -536,6 +539,24 @@ test("ThemeProvider & ThemeSelector: scheme visibility guard (cannot hide active
     };
 
     let ctx = renderCtx();
+
+    // Cross-tab storage sync on a fresh tab (rawHiddenOverride still undefined)
+    dom.storage.set("bi_pref_hidden_themes", JSON.stringify(["emerald-growth"]));
+    dom.dispatchStorage({
+      key: "bi_pref_hidden_themes",
+      newValue: JSON.stringify(["emerald-growth"]),
+    });
+    ctx = renderCtx();
+    assert.deepEqual(ctx.hiddenThemeIds, ["emerald-growth"]);
+    assert.deepEqual(
+      ctx.visibleThemes.map((t) => t.id),
+      ["hr-partner", "ocean-trust"],
+    );
+    dom.storage.delete("bi_pref_hidden_themes");
+    dom.dispatchStorage({ key: "bi_pref_hidden_themes", newValue: null });
+    ctx = renderCtx();
+    assert.deepEqual(ctx.hiddenThemeIds, []);
+
     ctx.setTheme("ocean-trust");
     ctx.setLayoutPreference("sidebar");
     ctx.setColorModePreference("dark");
@@ -577,6 +598,7 @@ test("ThemeProvider & ThemeSelector: scheme visibility guard (cannot hide active
     const selReact = createStatefulReact();
     const lockedCtx = {
       ...ctx,
+      layoutPreference: "sidebar",
       canUserSelectTheme: false,
       canUserSelectLayout: false,
       allowUserLayoutOverride: false,
@@ -607,6 +629,12 @@ test("ThemeProvider & ThemeSelector: scheme visibility guard (cannot hide active
     assert.match(lockedText, /Chế độ hiển thị/);
     assert.doesNotMatch(lockedText, /Bảng màu cá nhân/);
     assert.match(lockedText, /Khôi phục mặc định/);
+    // Locked layout radio must highlight "system" instead of stale personal "sidebar" preference
+    const layoutRadios = collectNodes(tree, (n) => n.type === "input" && n.props.type === "radio" && ["system", "topnav", "sidebar"].includes(n.props.value));
+    const sidebarRadio = layoutRadios.find((r) => r.props.value === "sidebar");
+    const systemLayoutRadio = layoutRadios.find((r) => r.props.value === "system");
+    assert.equal(sidebarRadio.props.checked, false);
+    assert.equal(systemLayoutRadio.props.checked, true);
 
     // Verify customize list disables active theme checkbox
     const unlockedReact = createStatefulReact();
@@ -775,7 +803,7 @@ const { CURRENT_NAV_ENTRIES, projectNavMenuEntries } = await import("@/lib/navig
 const { AppShell } = await import("@/components/app-shell/app-shell");
 const { ChristmasLoginShell } = await import("@/components/auth/christmas-login-shell");
 const { OrgBrandingProvider } = await import("@/lib/appearance/branding-context");
-const { PortalInfoFooter } = await import("@/components/portal/hrp-info-sections");
+const { PortalInfoFooter, PortalContactHotlines, PortalContactHotlineRow } = await import("@/components/portal/hrp-info-sections");
 const { FloatingContactActions } = await import("@/components/portal/floating-contact-actions");
 const { QuickApplySuccessPanel } = await import("@/components/portal/quick-apply-modal");
 
@@ -866,6 +894,21 @@ test("White-label dynamic branding: projectNavMenuEntries, AppShell, login shell
     assert.match(topnavHtml, /data-bi-layout="topnav"/);
     assert.match(topnavHtml, /Bản tin AcmeStaff/);
     assert.doesNotMatch(topnavHtml, /HRPartner|\bHRP\b/i);
+
+    // Non-BI AppShell surfaces (partner_portal & worker_portal) inherit org brand name while keeping static logoSrc and topnav layout
+    for (const surface of ["partner_portal", "worker_portal"]) {
+      const portalShellEl = await AppShell({
+        actor,
+        surface,
+        publicPortalHost: surface === "partner_portal",
+        children: createElement("div", null, "Body"),
+      });
+      assert.equal(portalShellEl.props.navigation.brand.name, "AcmeStaff");
+      assert.equal(portalShellEl.props.navigation.brand.logoAlt, "AcmeStaff");
+      assert.equal(portalShellEl.props.navigation.brand.logoSrc, "/brand/hrpartner-logo.png");
+      assert.equal(portalShellEl.props.navigation.brand.allowPreview, false);
+      assert.equal(portalShellEl.props.navigation.layoutId, "topnav");
+    }
   } finally {
     if (prevApi === undefined) delete process.env.DIRECT_ENTRY_API_ENABLED;
     else process.env.DIRECT_ENTRY_API_ENABLED = prevApi;
@@ -915,4 +958,139 @@ test("White-label dynamic branding: projectNavMenuEntries, AppShell, login shell
   assert.match(portalHtml, /Nhắn tin với AcmeStaff qua Zalo/);
   assert.match(portalHtml, /Nhận lịch phỏng vấn qua Zalo AcmeStaff/);
   assert.doesNotMatch(portalHtml, /HRPartner|\bHRP\b/i);
+
+  // Cleared portal supportHotline ("") hides hotline row & floating phone CTA without leaking HRPartner numbers
+  const hiddenHotlineHtml = renderToStaticMarkup(
+    createElement(
+      OrgBrandingProvider,
+      { value: { ...acme, supportHotline: "" } },
+      createElement(PortalContactHotlineRow, { extraTel: "0988111222" }),
+      createElement(PortalContactHotlines, { extraTel: "0988111222" }),
+      createElement(FloatingContactActions, { brandName: acme.brandName, supportHotline: "" }),
+      createElement(FloatingContactActions, { brandName: acme.brandName, supportHotline: "N/A" }),
+    ),
+  );
+  assert.doesNotMatch(hiddenHotlineHtml, /portal-floating-contact-phone|portal-contact-row|Hotline|0366|0211|0988111222|href="tel:/);
+
+  // Hotline-only edit on default portal brand renders custom hotline without leaking defaults
+  const hotlineOnlyHtml = renderToStaticMarkup(
+    createElement(
+      OrgBrandingProvider,
+      { value: { brandName: "Việc làm HRPartner", shortName: "HRP", companyLegalName: "HRPartner", supportHotline: "1900 7777" } },
+      createElement(PortalContactHotlineRow, { extraTel: "0988111222" }),
+      createElement(FloatingContactActions, { supportHotline: "1900 7777" }),
+    ),
+  );
+  assert.match(hotlineOnlyHtml, /href="tel:19007777"/);
+  assert.doesNotMatch(hotlineOnlyHtml, /0366|0211|0988111222/);
+
+  // Public portal layout does not gate customSupportHotline behind !portalBranding.isDefault
+  const portalLayoutSrc = readRel("src/app/portal/layout.tsx");
+  assert.doesNotMatch(portalLayoutSrc, /!portalBranding\.isDefault\s*&&\s*[\s\S]{0,60}supportHotline/);
+
+  // Public portal login forwards supportHotline after logoSrc
+  const loginPageSrc = readRel("src/app/login/page.tsx");
+  assert.match(
+    loginPageSrc,
+    /<PublicWorkerLogin[\s\S]*?brandName=\{portalBranding\.brandName\}[\s\S]*?logoSrc=\{portalBranding\.logoUrl\}[\s\S]*?supportHotline=\{portalBranding\.supportHotline\}/,
+  );
+  const publicWorkerLoginSrc = readRel("src/components/worker-portal/public-worker-login.tsx");
+  assert.match(publicWorkerLoginSrc, /supportHotline\?:\s*string/);
+  assert.match(publicWorkerLoginSrc, /supportHotline=\{supportHotline\}/);
+  assert.match(
+    readRel("src/app/layout.tsx"),
+    /<OrgBrandingProvider[^>]*>\s*<BiBrandingPreviewBoundary>/,
+  );
+});
+
+test("BiBrandingPreviewBoundary overlays preview shortName, companyLegalName, and cleared supportHotline", () => {
+  const r = createStatefulReact();
+  const base = {
+    brandName: "HRPartner",
+    shortName: "HRP",
+    companyLegalName: "HRPartner",
+    supportHotline: "0366 060 116",
+  };
+  let stored = null;
+  const dom = createFakeDom();
+  dom.windowObj.sessionStorage = {
+    getItem: () => stored,
+    setItem: (_k, v) => { stored = v; },
+    removeItem: () => { stored = null; },
+  };
+  withDom(dom, () => {
+    const cache = new Map();
+    const { OrgBrandingProvider: P, useOrgBranding: useB } = loadCjsTsModule(
+      path.join(repoRoot, "src/lib/appearance/branding-context.tsx"),
+      { react: r.fakeReact },
+      cache,
+    );
+    const { BiAppearancePreviewProvider, useOptionalBiAppearancePreview } = loadCjsTsModule(
+      path.join(repoRoot, "src/components/appearance/bi-appearance-preview.tsx"),
+      {
+        react: r.fakeReact,
+        "next/navigation": { usePathname: () => "/dashboard" },
+      },
+      cache,
+    );
+    const { BiBrandingPreviewBoundary } = loadCjsTsModule(
+      path.join(repoRoot, "src/components/appearance/bi-branding-preview-boundary.tsx"),
+      {
+        react: r.fakeReact,
+        "./bi-appearance-preview": { useOptionalBiAppearancePreview },
+        "@/lib/appearance/branding-context": {
+          OrgBrandingProvider: P,
+          useOptionalOrgBranding: useB,
+        },
+      },
+      cache,
+    );
+    function evalTree(node) {
+      if (!node || typeof node !== "object") return node;
+      if (Array.isArray(node)) return node.map(evalTree);
+      if (typeof node.type === "function") return evalTree(node.type(node.props));
+      if (node.props?.children !== undefined) evalTree(node.props.children);
+      return node;
+    }
+    let observed = null;
+    function Reader() {
+      observed = useB();
+      return null;
+    }
+    const render = () => {
+      r.beginRender();
+      evalTree(
+        r.fakeReact.createElement(
+          BiAppearancePreviewProvider,
+          null,
+          r.fakeReact.createElement(
+            P,
+            { value: base },
+            r.fakeReact.createElement(
+              BiBrandingPreviewBoundary,
+              null,
+              r.fakeReact.createElement(Reader),
+            ),
+          ),
+        ),
+      );
+    };
+
+    render();
+    assert.deepEqual(observed, base);
+
+    stored = JSON.stringify({
+      brandName: "AcmeStaff",
+      shortName: "ACME",
+      companyLegalName: "Acme Staffing JSC",
+      supportHotline: "",
+    });
+    render();
+    assert.deepEqual(observed, {
+      brandName: "AcmeStaff",
+      shortName: "ACME",
+      companyLegalName: "Acme Staffing JSC",
+      supportHotline: "",
+    });
+  });
 });

@@ -5,6 +5,7 @@ import {
   Cpu,
   Package,
   PackageOpen,
+  Phone,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -40,6 +41,8 @@ export type PortalDisplayHotline = {
 
 export function usePortalDisplayBranding(): {
   isCustom: boolean;
+  isHotlineHidden: boolean;
+  isCustomHotline: boolean;
   brandName: string;
   portalName: string;
   legalName: string;
@@ -54,22 +57,26 @@ export function usePortalDisplayBranding(): {
       rawBrand !== DEFAULT_PORTAL_BRAND_NAME,
   );
   const rawHotline = branding?.supportHotline?.trim() ?? "";
-  const customHotlineHref =
-    rawHotline &&
+  const isHotlineHidden = branding !== null && rawHotline === "";
+  const isCustomHotline =
+    branding !== null &&
+    rawHotline !== "" &&
     rawHotline !== DEFAULT_BI_SUPPORT_HOTLINE &&
-    rawHotline !== DEFAULT_PORTAL_SUPPORT_HOTLINE
-      ? formatHotlineHref(rawHotline)
-      : "";
+    rawHotline !== DEFAULT_PORTAL_SUPPORT_HOTLINE;
 
-  const hotlines: PortalDisplayHotline[] = customHotlineHref
-    ? [{ display: rawHotline, href: customHotlineHref }]
-    : HRP_COMPANY_PROFILE.hotlines.map((item) => ({
-        display: item.display,
-        href: `tel:${item.tel}`,
-      }));
+  const hotlines: PortalDisplayHotline[] = isHotlineHidden
+    ? []
+    : isCustomHotline
+      ? [{ display: rawHotline, href: formatHotlineHref(rawHotline) }]
+      : HRP_COMPANY_PROFILE.hotlines.map((item) => ({
+          display: item.display,
+          href: `tel:${item.tel}`,
+        }));
 
   return {
     isCustom,
+    isHotlineHidden,
+    isCustomHotline,
     brandName: isCustom ? rawBrand : HRP_COMPANY_PROFILE.brandName,
     portalName: isCustom ? rawBrand : DEFAULT_PORTAL_BRAND_NAME,
     legalName: isCustom
@@ -106,15 +113,40 @@ export function PortalBrandText({
 
 export function PortalContactHotlines({ extraTel }: { extraTel: string | null }) {
   const display = usePortalDisplayBranding();
+  const showExtraTel =
+    !display.isCustom && !display.isHotlineHidden && !display.isCustomHotline && Boolean(extraTel);
+  if (display.hotlines.length === 0 && !showExtraTel) return null;
   return (
     <div className="portal-contact-links">
-      {display.hotlines.map((hotline) => (
-        <a key={hotline.href} href={hotline.href}>
-          {hotline.display}
-        </a>
-      ))}
-      {!display.isCustom && extraTel ? <a href={`tel:${extraTel}`}>{extraTel}</a> : null}
+      {display.hotlines.map((hotline) =>
+        hotline.href ? (
+          <a key={hotline.href} href={hotline.href}>
+            {hotline.display}
+          </a>
+        ) : (
+          <span key={hotline.display}>{hotline.display}</span>
+        ),
+      )}
+      {showExtraTel && extraTel ? <a href={`tel:${extraTel}`}>{extraTel}</a> : null}
     </div>
+  );
+}
+
+export function PortalContactHotlineRow({ extraTel }: { extraTel: string | null }) {
+  const display = usePortalDisplayBranding();
+  const showExtraTel =
+    !display.isCustom && !display.isHotlineHidden && !display.isCustomHotline && Boolean(extraTel);
+  if (display.hotlines.length === 0 && !showExtraTel) return null;
+  return (
+    <li className="portal-contact-row">
+      <span className="portal-contact-icon" aria-hidden="true">
+        <Phone size={16} />
+      </span>
+      <div>
+        <strong>Hotline</strong>
+        <PortalContactHotlines extraTel={extraTel} />
+      </div>
+    </li>
   );
 }
 

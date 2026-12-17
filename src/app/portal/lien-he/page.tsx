@@ -6,12 +6,11 @@ import {
   Mail,
   MapPin,
   MessageCircle,
-  Phone,
 } from "lucide-react";
 import {
   HrpServicesSection,
   PortalBrandText,
-  PortalContactHotlines,
+  PortalContactHotlineRow,
   PortalInfoFooter,
 } from "@/components/portal/hrp-info-sections";
 import { HRP_COMPANY_PROFILE } from "@/lib/portal/company-profile";
@@ -91,15 +90,7 @@ export default function Contact() {
               </div>
             </li>
 
-            <li className="portal-contact-row">
-              <span className="portal-contact-icon" aria-hidden="true">
-                <Phone size={16} />
-              </span>
-              <div>
-                <strong>Hotline</strong>
-                <PortalContactHotlines extraTel={extraTel} />
-              </div>
-            </li>
+            <PortalContactHotlineRow extraTel={extraTel} />
 
             {zaloLink && (
               <li className="portal-contact-row">

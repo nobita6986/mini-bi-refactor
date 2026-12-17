@@ -8,6 +8,7 @@ import { OrgBrandingProvider } from "@/lib/appearance/branding-context";
 import { resolveBrandingIdentity } from "@/lib/appearance/contract";
 import {
   DEFAULT_PORTAL_BRANDING,
+  DEFAULT_PORTAL_BRAND_NAME,
   DEFAULT_PORTAL_SUPPORT_HOTLINE,
 } from "@/lib/portal/portal-branding-contract";
 import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
@@ -44,18 +45,15 @@ export default async function PortalLayout({
     getPublicWorkerNavContext(),
     getPublicPortalBranding().catch(() => DEFAULT_PORTAL_BRANDING),
   ]);
+  const isCustomBrandName = portalBranding.brandName !== DEFAULT_PORTAL_BRAND_NAME;
+  const trimmedHotline = portalBranding.supportHotline.trim();
   const portalBrandingIdentity = resolveBrandingIdentity({
     brandName: portalBranding.brandName,
-    companyLegalName: portalBranding.isDefault
-      ? undefined
-      : portalBranding.brandName,
-    supportHotline: portalBranding.supportHotline,
+    companyLegalName: isCustomBrandName ? portalBranding.brandName : undefined,
+    supportHotline: trimmedHotline,
   });
   const customSupportHotline =
-    !portalBranding.isDefault &&
-    portalBranding.supportHotline.trim() !== DEFAULT_PORTAL_SUPPORT_HOTLINE
-      ? portalBranding.supportHotline
-      : undefined;
+    trimmedHotline !== DEFAULT_PORTAL_SUPPORT_HOTLINE ? trimmedHotline : undefined;
   return (
     <OrgBrandingProvider value={portalBrandingIdentity}>
       <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
@@ -70,7 +68,7 @@ export default async function PortalLayout({
           />
           {children}
           <FloatingContactActions
-            brandName={portalBranding.isDefault ? undefined : portalBranding.brandName}
+            brandName={isCustomBrandName ? portalBranding.brandName : undefined}
             supportHotline={customSupportHotline}
           />
         </PortalNoelProvider>
