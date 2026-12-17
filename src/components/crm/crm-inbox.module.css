@@ -238,8 +238,12 @@
   transition: background-color 140ms ease, color 140ms ease;
 }
 
+:global(:root[data-color-mode="dark"]) .slaToggleBtn:not([aria-pressed="true"]) {
+  color: #fda4af;
+}
+
 @media (prefers-color-scheme: dark) {
-  .slaToggleBtn {
+  :global(:root:not([data-color-mode="light"])) .slaToggleBtn:not([aria-pressed="true"]) {
     color: #fda4af;
   }
 }
@@ -591,11 +595,18 @@
   border: 1px solid color-mix(in srgb, #2563eb 30%, var(--border));
 }
 
+:global(:root[data-color-mode="dark"]) .channelBadge[data-kind="ZALO_OA"] {
+  color: #7dd3fc;
+}
+:global(:root[data-color-mode="dark"]) .channelBadge[data-kind="FACEBOOK_PAGE"] {
+  color: #93c5fd;
+}
+
 @media (prefers-color-scheme: dark) {
-  .channelBadge[data-kind="ZALO_OA"] {
+  :global(:root:not([data-color-mode="light"])) .channelBadge[data-kind="ZALO_OA"] {
     color: #7dd3fc;
   }
-  .channelBadge[data-kind="FACEBOOK_PAGE"] {
+  :global(:root:not([data-color-mode="light"])) .channelBadge[data-kind="FACEBOOK_PAGE"] {
     color: #93c5fd;
   }
 }
@@ -665,11 +676,18 @@
   color: #be123c;
 }
 
+:global(:root[data-color-mode="dark"]) .windowStrip[data-tone="api"] {
+  color: #7dd3fc;
+}
+:global(:root[data-color-mode="dark"]) .windowStrip[data-tone="expired"] {
+  color: #fda4af;
+}
+
 @media (prefers-color-scheme: dark) {
-  .windowStrip[data-tone="api"] {
+  :global(:root:not([data-color-mode="light"])) .windowStrip[data-tone="api"] {
     color: #7dd3fc;
   }
-  .windowStrip[data-tone="expired"] {
+  :global(:root:not([data-color-mode="light"])) .windowStrip[data-tone="expired"] {
     color: #fda4af;
   }
 }

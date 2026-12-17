@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -630,6 +631,7 @@ export function WorkforceDeepSection({
   loadMoreProjectsError?: boolean;
   onLoadMoreProjects?: () => void;
 }) {
+  const { shortName } = useOrgBranding();
   const [activeDimensionKind, setActiveDimensionKind] =
     useState<WorkforceDimensionKind>("project");
 
@@ -1524,7 +1526,7 @@ export function WorkforceDeepSection({
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-sm font-semibold text-foreground">
-                Chất lượng lực lượng theo chiều phân tích (Dự án / Nhóm / Người tuyển / HRP-Vendor)
+                Chất lượng lực lượng theo chiều phân tích (Dự án / Nhóm / Người tuyển / {shortName}-Vendor)
               </h3>
               <p className="mt-0.5 text-xs text-muted">
                 Đối soát đồng nhất hiện trạng tại ngày {formatVnDate(dimensions.asOfDate)}, tỷ lệ bố trí việc từ chờ việc, thâm niên {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} và giữ chân liên tục D7 / D30 / D90 theo từng chiều.

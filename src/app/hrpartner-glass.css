@@ -16,8 +16,19 @@
     background-color: var(--glass-canvas);
   }
 
+  html[data-theme="hrpartner-glass"][data-color-mode="dark"] [data-ui-surface="bi_internal"] {
+    --glass-canvas: #171616;
+    --glass-pane: rgb(53 50 47 / 84%);
+    --glass-control: #33302e;
+    --glass-tile: rgb(255 246 239 / 7%);
+    --glass-sheen: linear-gradient(128deg, rgb(255 245 233 / 13%), transparent 57%);
+    --glass-line: rgb(242 225 210 / 24%);
+    --glass-shadow: 0 18px 42px rgb(0 0 0 / 22%);
+    --glass-highlight: inset 0 1px 0 rgb(255 246 239 / 13%);
+  }
+
   @media (prefers-color-scheme: dark) {
-    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] {
+    html[data-theme="hrpartner-glass"]:not([data-color-mode="light"]) [data-ui-surface="bi_internal"] {
       --glass-canvas: #171616;
       --glass-pane: rgb(53 50 47 / 84%);
       --glass-control: #33302e;

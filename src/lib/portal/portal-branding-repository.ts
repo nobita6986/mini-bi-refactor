@@ -36,6 +36,7 @@ export type PortalBrandingRepository = {
     brandName: string;
     appTitle: string;
     slogan: string;
+    supportHotline?: string;
     logoAssetId: string | null;
   }): Promise<PortalBrandingOutcome<AdminPortalBrandingSettingsPayload>>;
   restoreRevision(input: {
@@ -185,7 +186,7 @@ export function createServicePortalBrandingRepository(
 
     saveRevision(input) {
       return invoke(
-        "portal_branding_save_revision_v1",
+        "portal_branding_save_revision_v2",
         {
           p_actor_user_id: input.actorUserId,
           p_expected_version: input.expectedVersion,
@@ -193,6 +194,7 @@ export function createServicePortalBrandingRepository(
           p_app_title: input.appTitle,
           p_slogan: input.slogan,
           p_logo_asset_id: input.logoAssetId,
+          p_support_hotline: input.supportHotline ?? null,
         },
         projectAdminPortalBrandingPayload,
       );

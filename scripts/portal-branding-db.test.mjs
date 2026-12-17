@@ -21,6 +21,7 @@ const SERVICE_RPCS = [
   "public.portal_branding_get_public_v1()",
   "public.portal_branding_admin_get_v1(uuid)",
   "public.portal_branding_save_revision_v1(uuid,integer,text,text,text,uuid)",
+  "public.portal_branding_save_revision_v2(uuid,integer,text,text,text,uuid,text)",
   "public.portal_branding_restore_revision_v1(uuid,integer,uuid)",
   "public.portal_branding_delete_revision_v1(uuid,integer,uuid)",
   "public.org_branding_register_asset_v1(uuid,uuid,text,text,text,integer,integer,integer,text)",
@@ -343,4 +344,70 @@ test("portal branding save/restore, 409 optimistic lock, draft vs published visi
       err.code === "PT409" &&
       err.message.includes("PORTAL_BRANDING_VERSION_CONFLICT:3"),
   );
+
+  // support_hotline: default, v2 set, v1 preserve, restore, validation, and empty clear.
+  assert.equal(restored.active.support_hotline, "0366 060 116");
+  const { rows: [hlSaved] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 3, 'Acme Jobs', 'Acme Jobs', 'Slogan', null, '1900 8888') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlSaved.payload.active.support_hotline, "1900 8888");
+  const hlRevId = hlSaved.payload.active.revision_id;
+
+  const { rows: [v1Preserved] } = await db.query(
+    `select public.portal_branding_save_revision_v1($1::uuid, 4, 'Acme Jobs 2', 'Acme Jobs 2', 'Slogan 2', null) as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(v1Preserved.payload.active.support_hotline, "1900 8888");
+
+  const { rows: [hlCleared] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 5, 'Acme Jobs 3', 'Acme Jobs 3', 'Slogan 3', null, '') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlCleared.payload.active.support_hotline, "");
+
+  const { rows: [hlRestored] } = await db.query(
+    `select public.portal_branding_restore_revision_v1($1::uuid, 6, $2::uuid) as payload`,
+    [fullAdmin.appUserId, hlRevId],
+  );
+  assert.equal(hlRestored.payload.active.support_hotline, "1900 8888");
+
+  for (const badHotline of ["1".repeat(33), "1900\u0007"]) {
+    await assert.rejects(
+      db.query(
+        `select public.portal_branding_save_revision_v2($1::uuid, 7, 'A', 'A', 'A', null, $2)`,
+        [fullAdmin.appUserId, badHotline],
+      ),
+      (err) => err.code === "22023" && err.message.includes("PORTAL_BRANDING_VALIDATION_ERROR"),
+    );
+  }
+
+  // Hotline-only change or clear to "" must mark is_default = false; default hotline restores is_default = true.
+  const { rows: [hlOnly] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 7, 'Việc làm HRPartner', 'Việc làm HRPartner', 'Bản đồ 3D Khu công nghiệp & Nhà máy', null, '1900 7777') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlOnly.payload.active.is_default, false);
+  assert.equal(hlOnly.payload.revisions[0].is_default, false);
+
+  const { rows: [hlOnlyCleared] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 8, 'Việc làm HRPartner', 'Việc làm HRPartner', 'Bản đồ 3D Khu công nghiệp & Nhà máy', null, '') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlOnlyCleared.payload.active.is_default, false);
+  assert.equal(hlOnlyCleared.payload.revisions[0].is_default, false);
+
+  const { rows: [hlOnlyDefault] } = await db.query(
+    `select public.portal_branding_save_revision_v2($1::uuid, 9, 'Việc làm HRPartner', 'Việc làm HRPartner', 'Bản đồ 3D Khu công nghiệp & Nhà máy', null, '0366 060 116') as payload`,
+    [fullAdmin.appUserId],
+  );
+  assert.equal(hlOnlyDefault.payload.active.is_default, true);
+  assert.equal(hlOnlyDefault.payload.revisions[0].is_default, true);
+
+  const { rows: [paged] } = await db.query(
+    `select public.branding_revisions_before_v1($1::uuid, 'portal', $2::integer) as payload`,
+    [fullAdmin.appUserId, hlOnlyDefault.payload.active.revision_number],
+  );
+  assert.equal(paged.payload.revisions[0].is_default, false);
+  assert.equal(paged.payload.revisions[1].is_default, false);
 });

@@ -19,7 +19,7 @@ import { decideWorkerPortalPageAccess } from "@/lib/worker-portal/portal-access"
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Khiếu nại của tôi — HRPartner",
+  title: "Khiếu nại của tôi — Cổng Người lao động",
 };
 
 export default async function WorkerComplaintsPage({

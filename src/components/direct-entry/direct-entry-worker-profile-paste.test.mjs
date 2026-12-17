@@ -108,7 +108,7 @@ test("dialog: section theo nhom va ghi chu CCCD/team/provider", () => {
   }
   assert.match(dialog, /WORKER_PROFILE_CCCD_NOTE/);
   assert.match(dialog, /Ảnh CCCD mặt trước\/sau được tải riêng sau khi hồ sơ được lưu\./);
-  assert.match(dialog, /Hệ thống sẽ xác nhận chi nhánh\/team và HRP\/Vendor từ danh mục/);
+  assert.match(dialog, /Hệ thống sẽ xác nhận chi nhánh\/team và \{shortName\}\/Vendor từ danh mục/);
   assert.match(dialog, /data-testid=\{"profile-detail-toggle-" \+ row\.sourceRow\}/);
   assert.match(dialog, /aria-expanded=\{expanded\}/);
 });

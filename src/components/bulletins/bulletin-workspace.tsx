@@ -24,6 +24,7 @@ import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   BULLETIN_CATEGORY_FILTER_OPTIONS,
   BULLETIN_CATEGORY_LABELS,
@@ -93,6 +94,7 @@ export function BulletinWorkspace({
 }: {
   canManage?: boolean;
 }) {
+  const { brandName } = useOrgBranding();
   const [filters, setFilters] = useState<BulletinArchiveFilterState>(() =>
     createInitialFilters(canManage),
   );
@@ -153,7 +155,7 @@ export function BulletinWorkspace({
       const ticket = getTracker(listTrackerRef).begin();
       setLoading(true);
       setListError(null);
-      setLiveAnnouncement("Đang tải danh sách bản tin HRPartner…");
+      setLiveAnnouncement(`Đang tải danh sách bản tin ${brandName}…`);
 
       const url = buildBulletinArchiveUrl(activeFilters, { canManage });
 
@@ -207,7 +209,7 @@ export function BulletinWorkspace({
         setLiveAnnouncement("Không thể tải danh sách bản tin.");
       }
     },
-    [canManage, handleAccessRevoked],
+    [brandName, canManage, handleAccessRevoked],
   );
 
   useEffect(() => {
@@ -625,7 +627,7 @@ export function BulletinWorkspace({
             Phiên đăng nhập đã hết hạn
           </h1>
           <p className="mb-5 text-sm text-muted">
-            Vui lòng đăng nhập lại để tiếp tục xem Bản tin HRPartner.
+            Vui lòng đăng nhập lại để tiếp tục xem Bản tin {brandName}.
           </p>
           <Link
             href="/login?next=%2Fbulletins"
@@ -650,8 +652,8 @@ export function BulletinWorkspace({
       </div>
 
       <PageHeader
-        eyebrow="Lưu trữ vĩnh viễn · HRPartner"
-        title="Bản tin HRPartner"
+        eyebrow={`Lưu trữ vĩnh viễn · ${brandName}`}
+        title={`Bản tin ${brandName}`}
         badge={
           <StatusBadge
             tone={unreadCount > 0 ? "primary" : "neutral"}
@@ -719,7 +721,7 @@ export function BulletinWorkspace({
         </StatusBanner>
       ) : null}
 
-      <search aria-label="Tìm kiếm và lọc bản tin HRPartner">
+      <search aria-label={`Tìm kiếm và lọc bản tin ${brandName}`}>
         <form onSubmit={handleFilterFormSubmit}>
           <FilterToolbar
             dataTestId="bulletins-filter-toolbar"
@@ -1004,7 +1006,7 @@ export function BulletinWorkspace({
           data-testid="bulletins-loading"
           className="rounded-xl border border-border bg-surface p-8 text-center text-sm text-muted"
         >
-          Đang tải danh sách bản tin HRPartner…
+          Đang tải danh sách bản tin {brandName}…
         </div>
       ) : null}
 

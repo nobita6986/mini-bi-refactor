@@ -5,6 +5,7 @@ import { Dialog } from "radix-ui";
 import { DataGrid, renderTextEditor, type Column, type RenderEditCellProps } from "react-data-grid";
 import "react-data-grid/lib/styles.css";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { RecruiterTypeahead, type PickerOption } from "@/components/direct-entry/typeahead-picker-smoke";
 import {
   editDirectEntryRow,
@@ -83,7 +84,7 @@ const columns: readonly Column<DirectEntryRow>[] = [
   },
   {
     key: "provider",
-    name: "HRP/Vendor",
+    name: "Nguồn/Vendor",
     width: 110,
     renderCell: ({ row }) => pickerOptions.find(({ id }) => id === row.recruiterId)?.provider ?? "—",
   },
@@ -115,6 +116,7 @@ function Field({
 }
 
 function DemoDirectEntryShell() {
+  const { shortName } = useOrgBranding();
   const [rows, setRows] = useState<DirectEntryRow[]>(() => [...INITIAL_DIRECT_ENTRY_ROWS]);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [localSaved, setLocalSaved] = useState(false);
@@ -255,7 +257,7 @@ function DemoDirectEntryShell() {
                   />
                 </div>
                 <p className={styles.derivedValue}>
-                  HRP/Vendor được suy ra: <strong>{pickerOptions.find(({ id }) => id === selectedRow.recruiterId)?.provider}</strong>
+                  {shortName}/Vendor được suy ra: <strong>{pickerOptions.find(({ id }) => id === selectedRow.recruiterId)?.provider}</strong>
                 </p>
                 <Field label="Loại hình làm việc">
                   <output>Danh mục động chỉ có khi kết nối máy chủ.</output>

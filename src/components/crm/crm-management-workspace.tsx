@@ -82,6 +82,7 @@ import {
   type CrmTagColorKey,
   type ManageStopCareResult,
 } from "@/lib/crm/crm-contract";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   crmApiFetch,
   crmJsonRequest,
@@ -597,7 +598,7 @@ const POOL_ORIGIN_FILTER_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "", label: "Tất cả nguồn đợt cũ" },
-  { value: "HRP_DIRECT", label: "HRP trực tiếp" },
+  { value: "HRP_DIRECT", label: "trực tiếp" },
   { value: "HRP_CTV", label: "Cộng tác viên (CTV)" },
   { value: "VENDOR", label: "Nguồn Vendor" },
 ];
@@ -835,6 +836,8 @@ export function CrmManagementWorkspace({
   initialTags?: CrmTag[];
 }) {
   const notify = useNotify();
+  const branding = useOrgBranding();
+  const { brandName, shortName } = branding;
   const router = useRouter();
   const pathname = usePathname();
 
@@ -3416,7 +3419,7 @@ export function CrmManagementWorkspace({
                         >
                           {POOL_ORIGIN_FILTER_OPTIONS.map((opt) => (
                             <option key={opt.value || "ALL"} value={opt.value}>
-                              {opt.label}
+                              {opt.value === "HRP_DIRECT" ? `${shortName} ${opt.label}` : opt.label}
                             </option>
                           ))}
                         </select>
@@ -3729,7 +3732,7 @@ export function CrmManagementWorkspace({
                       const originBadge = getOffboardingOriginBadge(
                         item.offboarding_origin_kind,
                         item.offboarding_partner_name,
-                        { includeDirect: true },
+                        { includeDirect: true, branding },
                       );
                       return (
                         <tr key={item.care_cycle_id} className={DATA_TABLE_ROW_CLASS}>
@@ -4522,7 +4525,7 @@ export function CrmManagementWorkspace({
                     Khiếu nại ghi công từ nhân sự
                   </h2>
                   <p className="text-xs text-muted">
-                    Đối chiếu bằng chứng chăm sóc với đợt làm việc thực tế tại dự án. Khi chấp nhận khiếu nại, hệ thống chuyển ghi công và tự động cập nhật luôn Người tuyển trên hồ sơ NLĐ sang người khiếu nại (nếu thuộc nhân sự tuyển dụng HRP).
+                    Đối chiếu bằng chứng chăm sóc với đợt làm việc thực tế tại dự án. Khi chấp nhận khiếu nại, hệ thống chuyển ghi công và tự động cập nhật luôn Người tuyển trên hồ sơ NLĐ sang người khiếu nại (nếu thuộc nhân sự tuyển dụng {shortName}).
                   </p>
                 </div>
                 <StatusBadge
@@ -6393,7 +6396,7 @@ export function CrmManagementWorkspace({
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2">
                   <div className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 border border-border/60">
-                    <span className="text-muted">Giao NVTD gốc (HRP/CTV)</span>
+                    <span className="text-muted">Giao NVTD gốc ({shortName}/CTV)</span>
                     <strong className={`text-foreground ${styles.tabNums}`}>
                       {cleanupPreview.to_original_recruiter_count}
                     </strong>
@@ -6534,7 +6537,7 @@ export function CrmManagementWorkspace({
                   .filter(Boolean)
                   .join(" · ") || "đã chọn"}
               </strong>
-              . Hệ thống sẽ đồng thời cập nhật Người tuyển trên đợt làm việc này sang nhân sự phụ trách (nếu thuộc nhân sự tuyển dụng HRP).
+              . Hệ thống sẽ đồng thời cập nhật Người tuyển trên đợt làm việc này sang nhân sự phụ trách (nếu thuộc nhân sự tuyển dụng {shortName}).
             </StatusBanner>
           ) : (
             <StatusBanner tone="warning">
@@ -6624,7 +6627,7 @@ export function CrmManagementWorkspace({
                 required
                 maxLength={160}
                 className={styles.inputControl}
-                placeholder="VD: HRPartner Tuyển dụng Miền Bắc"
+                placeholder={`VD: ${brandName} Tuyển dụng Miền Bắc`}
                 value={chDisplayName}
                 onChange={(e) => setChDisplayName(e.target.value)}
               />

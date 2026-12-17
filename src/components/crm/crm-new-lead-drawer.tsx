@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, ShieldCheck, UserCheck, UserPlus, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   CRM_MANUAL_SOURCE_CHANNELS,
   normalizeCrmPhone,
@@ -35,6 +36,7 @@ export function CrmNewLeadDrawer({
   onCreated: (careCycleId?: string | null) => void;
 }) {
   const notify = useNotify();
+  const { brandName } = useOrgBranding();
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [sourceChannel, setSourceChannel] = useState<CrmManualSourceChannel>("MANUAL");
@@ -270,7 +272,7 @@ export function CrmNewLeadDrawer({
                 <div className="flex items-center gap-1.5 font-semibold">
                   <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
                   <span>
-                    NLĐ cũ của HRPartner ({phoneCheck.former_worker.worker_code ?? "Đã có hồ sơ"} —{" "}
+                    NLĐ cũ của {brandName} ({phoneCheck.former_worker.worker_code ?? "Đã có hồ sơ"} —{" "}
                     {phoneCheck.former_worker.last_project_name
                       ? `nghỉ tại ${phoneCheck.former_worker.last_project_name}`
                       : "đã từng làm việc"}

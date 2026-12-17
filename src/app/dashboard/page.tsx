@@ -4,6 +4,8 @@ import { connection } from "next/server";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
+import { resolveBrandingIdentity } from "@/lib/appearance/contract";
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import {
   canViewCccdReviewReport,
   canViewDeepWorkforceReport,
@@ -112,10 +114,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   if ((tab === "deep" || tab === "team" || tab === "cccd-review") && sourcePresent) {
     redirect(normalizedDashboardPath(params, tab, true));
   }
-  const [report, options] = await Promise.all([
+  const [report, options, appearance] = await Promise.all([
     fetchCutoverReporting(params, actor.actor),
     fetchCutoverReportingOptions(actor.actor),
+    getPublicOrgAppearance().catch(() => null),
   ]);
+  const { shortName } = resolveBrandingIdentity(appearance?.branding);
   // P3-W06C: the dashboard audience comes from the DB-authoritative W05A scoped
   // payload, never from a UI role. A failed read passes null so the view fails
   // closed to the narrowest scope instead of claiming the company-wide one.
@@ -125,6 +129,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       optionsResult={options}
       audience={report.ok ? report.audience : null}
       canViewCccdReview={canViewCccdReview}
+      shortName={shortName}
     />
   );
 }

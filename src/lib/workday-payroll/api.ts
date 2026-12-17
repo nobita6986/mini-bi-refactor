@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
+import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
@@ -68,6 +69,7 @@ export type WorkdayPayrollApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: WorkdayPayrollRepository;
   storage?: WorkdayPayrollStorage;
+  resolveBranding?(): Promise<Partial<OrgBrandingIdentity> | null>;
 };
 
 function workdayError(
@@ -250,9 +252,13 @@ export async function handleDownloadWorkdayTemplate(
 
   const url = parseUrl(request);
   const periodCode = url?.searchParams.get("period_code")?.trim() || undefined;
-  const bytes = await buildWorkdayPayrollTemplateXlsx({
-    period_code: periodCode,
-  });
+  const branding = dependencies.resolveBranding
+    ? await dependencies.resolveBranding().catch(() => null)
+    : null;
+  const bytes = await buildWorkdayPayrollTemplateXlsx(
+    { period_code: periodCode },
+    branding,
+  );
   return new Response(Buffer.from(bytes), {
     status: 200,
     headers: buildWorkdayTemplateDownloadHeaders(bytes.byteLength),

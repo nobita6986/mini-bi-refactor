@@ -42,8 +42,8 @@ test("remaining business dashboard KPIs and charts stay rendered", () => {
     "Số ngày có tuyển",
     "Xu hướng tuyển dụng",
     "Theo dự án",
-    "Theo HRP/Vendor",
-    "Tỷ lệ HRP/Vendor theo dự án",
+    "Theo ${shortName}/Vendor",
+    "Tỷ lệ ${shortName}/Vendor theo dự án",
     "Theo người tuyển",
     "Theo loại hình làm việc",
   ]) {

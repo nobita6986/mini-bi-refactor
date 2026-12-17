@@ -7,11 +7,19 @@ import { ChristmasLoginShell } from "@/components/auth/christmas-login-shell";
 import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
 import { PublicWorkerLogin } from "@/components/worker-portal/public-worker-login";
+import { OrgBrandingProvider } from "@/lib/appearance/branding-context";
+import {
+  DEFAULT_BI_APP_TITLE,
+  DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_LOGO_SRC,
+  resolveBrandingIdentity,
+} from "@/lib/appearance/contract";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { getServerMaintenanceState } from "@/lib/maintenance/server-maintenance";
 import { isPublicJobHost, resolvePublicPortalUrl } from "@/lib/portal/host";
 import {
   DEFAULT_PORTAL_BRANDING,
+  buildPortalLoginTitle,
   resolvePortalLoginDocumentTitle,
 } from "@/lib/portal/portal-branding-contract";
 import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
@@ -28,7 +36,7 @@ export async function generateMetadata(): Promise<Metadata> {
   try {
     host = (await headers()).get("host");
   } catch {
-    return { title: { absolute: "Đăng nhập — HRPartner" } };
+    return { title: { absolute: buildPortalLoginTitle(DEFAULT_BI_BRAND_NAME) } };
   }
   if (isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
     const portalBranding = await getPublicPortalBranding().catch(
@@ -39,8 +47,8 @@ export async function generateMetadata(): Promise<Metadata> {
     };
   }
   const appearance = await getPublicOrgAppearance().catch(() => null);
-  const appTitle = appearance?.branding.appTitle ?? "Hệ thống báo cáo HRP";
-  return { title: { absolute: `Đăng nhập — ${appTitle}` } };
+  const appTitle = appearance?.branding.appTitle ?? DEFAULT_BI_APP_TITLE;
+  return { title: { absolute: buildPortalLoginTitle(appTitle) } };
 }
 
 export default async function LoginPage() {
@@ -63,17 +71,27 @@ export default async function LoginPage() {
     const portalBranding = await getPublicPortalBranding().catch(
       () => DEFAULT_PORTAL_BRANDING,
     );
+    const portalBrandingIdentity = resolveBrandingIdentity({
+      brandName: portalBranding.brandName,
+      companyLegalName: portalBranding.isDefault
+        ? undefined
+        : portalBranding.brandName,
+      supportHotline: portalBranding.supportHotline,
+    });
     return (
-      <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
-        <PublicWorkerLogin
-          allowedModes={allowedModes}
-          workerPortalEnabled={workerPortalEnabled}
-          partnerPortalEnabled={partnerPortalEnabled}
-          workerAttendanceEnabled={workerAttendanceEnabled}
-          brandName={portalBranding.brandName}
-          logoSrc={portalBranding.logoUrl}
-        />
-      </div>
+      <OrgBrandingProvider value={portalBrandingIdentity}>
+        <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
+          <PublicWorkerLogin
+            allowedModes={allowedModes}
+            workerPortalEnabled={workerPortalEnabled}
+            partnerPortalEnabled={partnerPortalEnabled}
+            workerAttendanceEnabled={workerAttendanceEnabled}
+            brandName={portalBranding.brandName}
+            logoSrc={portalBranding.logoUrl}
+            supportHotline={portalBranding.supportHotline}
+          />
+        </div>
+      </OrgBrandingProvider>
     );
   }
 
@@ -82,6 +100,7 @@ export default async function LoginPage() {
     getPublicOrgAppearance().catch(() => null),
     getServerMaintenanceState().catch(() => null),
   ]);
+  const branding = resolveBrandingIdentity(appearance?.branding);
   const biMaintenanceActive = maintenance?.biEnabled === true;
   const biMaintenanceMessage = biMaintenanceActive
     ? maintenance.biMessage
@@ -91,12 +110,14 @@ export default async function LoginPage() {
     <div data-ui-surface="bi_login" className="flex min-h-full flex-1 flex-col">
       <ChristmasLoginShell
         portalKind="bi"
-        subtitle="Đăng nhập để tiếp tục sử dụng hệ thống điều hành HRPartner."
+        subtitle={`Đăng nhập để tiếp tục sử dụng hệ thống điều hành ${branding.brandName}.`}
         backHref={homeHref}
         backLabel="Về trang chủ"
-        brandName={appearance?.branding.brandName}
+        brandName={branding.brandName}
+        companyLegalName={branding.companyLegalName}
+        supportHotline={appearance?.branding.supportHotline}
         logoSrc={appearance?.branding.logoUrl}
-        fallbackLogoSrc="/brand/hrpartner-logo.png"
+        fallbackLogoSrc={DEFAULT_BI_LOGO_SRC}
       >
         <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
           <LoginGate

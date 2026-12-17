@@ -1,5 +1,6 @@
 import "server-only";
 
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { handleDownloadWorkdayTemplate } from "@/lib/workday-payroll/api";
@@ -12,6 +13,8 @@ function dependencies() {
   return {
     resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
     repository: createWorkdayPayrollRepository(),
+    resolveBranding: async () =>
+      (await getPublicOrgAppearance().catch(() => null))?.branding ?? null,
   };
 }
 

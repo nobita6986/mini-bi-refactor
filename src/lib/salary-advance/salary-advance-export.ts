@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   neutralizeSpreadsheetCell,
   SPREADSHEET_FORMULA_TRIGGER_RE,
 } from "../export/spreadsheet-security.ts";
@@ -137,11 +141,13 @@ export function projectSalaryAdvanceExportRow(
 
 export async function buildSalaryAdvanceExportXlsx(
   requests: readonly SalaryAdvanceRequestSummary[],
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): Promise<Uint8Array> {
+  const { brandName } = resolveBrandingIdentity(branding);
   const imported = await import("exceljs");
   const excel = imported.default;
   const workbook = new excel.Workbook();
-  workbook.creator = "HR Partner BI";
+  workbook.creator = `${brandName} BI`;
   workbook.created = new Date();
 
   const sheet = workbook.addWorksheet("Đối soát ứng lương");

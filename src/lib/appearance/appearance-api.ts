@@ -6,6 +6,12 @@ import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, noStoreJson } from "../http/direct-entry-api-guard.ts";
 import {
+  BI_COLOR_MODE_COOKIE,
+  BI_LAYOUT_PREF_COOKIE,
+  BI_PREF_SCOPE_COOKIE,
+  BI_THEME_PREF_COOKIE,
+} from "../theme/theme-registry.ts";
+import {
   APPEARANCE_JSON_MAX_BODY_BYTES,
   AppearanceValidationError,
   FAVICON_MAX_BYTES,
@@ -24,11 +30,13 @@ import {
   validateBrandingMutationBody,
   validatePositiveVersion,
   validateSaveThemeSettingsBody,
+  validateSaveUserPreferencesBody,
   validateSkinPackageManifest,
   type AppearanceErrorCode,
   type BrandingAssetKind,
   type InstalledSkinPackagePublic,
   type UploadedBrandingAsset,
+  type UserAppearancePreferences,
 } from "./contract.ts";
 import {
   sanitizeBrandingAsset,
@@ -36,6 +44,7 @@ import {
 } from "./branding-storage.ts";
 import type { AppearanceRepository } from "./repository.ts";
 import { invalidateOrgAppearanceCache } from "./server-appearance.ts";
+import { computeAppearanceAccountScopeKey } from "./account-scope.ts";
 
 const DISALLOWED_AUTHORITY_HEADERS = [
   "x-app-user-id",
@@ -465,6 +474,9 @@ export async function handleMutateAdminBranding(
             actorUserId: adminOutcome.actor.app_user_id,
             expectedVersion: parsed.expected_version,
             brandName: parsed.brand_name,
+            shortName: parsed.short_name,
+            companyLegalName: parsed.company_legal_name,
+            supportHotline: parsed.support_hotline,
             appTitle: parsed.app_title,
             logoAssetId: parsed.logo_asset_id,
             faviconAssetId: parsed.favicon_asset_id,
@@ -519,6 +531,7 @@ export async function handleMutateAdminTheme(
       defaultThemeId: parsed.default_theme_id,
       enabledThemeIds: parsed.enabled_theme_ids,
       allowUserThemeOverride: parsed.allow_user_theme_override,
+      allowUserLayoutOverride: parsed.allow_user_layout_override,
     });
 
     if (!result.ok) {
@@ -863,4 +876,205 @@ export async function handleDeleteSkinPackage(
 
   await notifyAppearanceChanged(dependencies);
   return appearanceOk(result.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 9. GET & PUT /api/appearance/preferences (Authenticated Internal BI Actor)
+// -----------------------------------------------------------------------------
+const USER_PREF_COOKIE_MAX_AGE = 31536000;
+
+async function resolveVerifiedInternalBiActor(
+  resolveSession: () => Promise<DirectEntrySessionResult>,
+): Promise<
+  | { ok: true; actor: TrustedFullAdminActor }
+  | { ok: false; response: Response }
+> {
+  let session: DirectEntrySessionResult;
+  try {
+    session = await resolveSession();
+  } catch {
+    return { ok: false, response: appearanceError("APPEARANCE_UNAVAILABLE") };
+  }
+
+  if (!session.actor.ok) {
+    if (session.actor.reason === "UNAUTHENTICATED") {
+      return { ok: false, response: appearanceError("UNAUTHENTICATED") };
+    }
+    if (
+      session.actor.reason === "ACTOR_MAPPING_MISSING" ||
+      session.actor.reason === "ACTOR_DISABLED" ||
+      session.actor.reason === "ACTOR_PENDING_ACTIVATION"
+    ) {
+      return { ok: false, response: appearanceError("ACTOR_NOT_AVAILABLE") };
+    }
+    return { ok: false, response: appearanceError("APPEARANCE_UNAVAILABLE") };
+  }
+
+  const actor = session.actor.actor;
+  if (
+    !actor ||
+    !isAppearanceUuid(actor.auth_subject) ||
+    !isAppearanceUuid(actor.app_user_id)
+  ) {
+    return { ok: false, response: appearanceError("ACTOR_NOT_AVAILABLE") };
+  }
+
+  if (actor.partner_account !== undefined || actor.worker_account !== undefined) {
+    return { ok: false, response: appearanceError("FORBIDDEN") };
+  }
+
+  if (actor.enabled !== true) {
+    return { ok: false, response: appearanceError("ACTOR_NOT_AVAILABLE") };
+  }
+
+  return {
+    ok: true,
+    actor: {
+      auth_subject: actor.auth_subject.trim().toLowerCase(),
+      app_user_id: actor.app_user_id.trim().toLowerCase(),
+    },
+  };
+}
+
+function isSecureAppearanceRequest(request: Request): boolean {
+  const forwarded = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwarded) return forwarded === "https";
+  return request.url.startsWith("https://");
+}
+
+function formatPrefSetCookieHeader(
+  name: string,
+  value: string | null,
+  secure: boolean,
+): string {
+  const secureSuffix = secure ? "; Secure" : "";
+  if (value === null || value === "") {
+    return `${name}=; Path=/; Max-Age=0; SameSite=Lax${secureSuffix}`;
+  }
+  return `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${USER_PREF_COOKIE_MAX_AGE}; SameSite=Lax${secureSuffix}`;
+}
+
+function buildSyncedUserPreferencesResponse(
+  request: Request,
+  accountScopeKey: string,
+  preferences: UserAppearancePreferences,
+): Response {
+  const base = appearanceOk(
+    {
+      account_scope_key: accountScopeKey,
+      layout_preference: preferences.layoutPreference,
+      color_mode_preference: preferences.colorModePreference,
+      theme_id: preferences.themeId,
+      hidden_theme_ids: preferences.hiddenThemeIds,
+    },
+    200,
+  );
+  const secure = isSecureAppearanceRequest(request);
+  const headers = new Headers(base.headers);
+  headers.append(
+    "Set-Cookie",
+    formatPrefSetCookieHeader(BI_PREF_SCOPE_COOKIE, accountScopeKey, secure),
+  );
+  headers.append(
+    "Set-Cookie",
+    formatPrefSetCookieHeader(
+      BI_LAYOUT_PREF_COOKIE,
+      preferences.layoutPreference === "system"
+        ? null
+        : preferences.layoutPreference,
+      secure,
+    ),
+  );
+  headers.append(
+    "Set-Cookie",
+    formatPrefSetCookieHeader(
+      BI_COLOR_MODE_COOKIE,
+      preferences.colorModePreference === "system"
+        ? null
+        : preferences.colorModePreference,
+      secure,
+    ),
+  );
+  headers.append(
+    "Set-Cookie",
+    formatPrefSetCookieHeader(BI_THEME_PREF_COOKIE, preferences.themeId, secure),
+  );
+  return new Response(base.body, {
+    status: base.status,
+    headers,
+  });
+}
+
+export async function handleGetUserAppearancePreferences(
+  request: Request,
+  dependencies: Pick<AppearanceApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return appearanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const actorOutcome = await resolveVerifiedInternalBiActor(
+    dependencies.resolveSession,
+  );
+  if (!actorOutcome.ok) return actorOutcome.response;
+
+  const result = await dependencies.repository.getUserPreferences({
+    authSubject: actorOutcome.actor.auth_subject,
+    appUserId: actorOutcome.actor.app_user_id,
+  });
+  if (!result.ok) {
+    return appearanceError(result.code);
+  }
+
+  const accountScopeKey = computeAppearanceAccountScopeKey(
+    actorOutcome.actor.app_user_id,
+  );
+  return buildSyncedUserPreferencesResponse(request, accountScopeKey, result.data);
+}
+
+export async function handlePutUserAppearancePreferences(
+  request: Request,
+  dependencies: Pick<AppearanceApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  if (!isSameOriginAuthRequest(request)) {
+    return appearanceError("CSRF_REJECTED");
+  }
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return appearanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const actorOutcome = await resolveVerifiedInternalBiActor(
+    dependencies.resolveSession,
+  );
+  if (!actorOutcome.ok) return actorOutcome.response;
+
+  const bodyOutcome = await readBoundedJsonBody(request);
+  if (!bodyOutcome.ok) return bodyOutcome.response;
+
+  try {
+    const parsed = validateSaveUserPreferencesBody(bodyOutcome.value);
+    const result = await dependencies.repository.saveUserPreferences({
+      authSubject: actorOutcome.actor.auth_subject,
+      appUserId: actorOutcome.actor.app_user_id,
+      preferences: parsed,
+    });
+    if (!result.ok) {
+      return appearanceError(result.code);
+    }
+
+    const accountScopeKey = computeAppearanceAccountScopeKey(
+      actorOutcome.actor.app_user_id,
+    );
+    return buildSyncedUserPreferencesResponse(
+      request,
+      accountScopeKey,
+      result.data,
+    );
+  } catch (error) {
+    return errorResponseFromCaught(error);
+  }
 }

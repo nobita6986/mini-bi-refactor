@@ -1,5 +1,9 @@
 import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   hasAnyValidPairedGrant,
   hasPairedCapability,
   type ActorResolution,
@@ -25,6 +29,7 @@ import {
   BULLETIN_MAX_ARCHIVE_PAGE_SIZE,
   BULLETIN_MAX_ATTACHMENT_BYTES,
   BULLETIN_STATUSES,
+  formatBulletinDefaultAuthor,
   isPlainRecord,
   type BulletinArchiveData,
   type BulletinArchiveQuery,
@@ -490,7 +495,9 @@ export function parseMarkAllReadEnvelope(
 
 export function bulletinUiErrorMessage(
   code: BulletinErrorCode | string | null | undefined,
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): string {
+  const scopeLabel = branding ? resolveBrandingIdentity(branding).brandName : "nội bộ";
   switch (code) {
     case "UNAUTHENTICATED":
       return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
@@ -500,7 +507,7 @@ export function bulletinUiErrorMessage(
       return "Yêu cầu bị từ chối do kiểm tra nguồn gốc phiên làm việc. Vui lòng tải lại trang.";
     case "BULLETIN_FORBIDDEN":
     case "BULLETIN_ACTOR_FORBIDDEN":
-      return "Bạn không có quyền quản trị hoặc thực hiện thao tác này trên Bản tin HRPartner.";
+      return `Bạn không có quyền quản trị hoặc thực hiện thao tác này trên Bản tin ${scopeLabel}.`;
     case "NOT_FOUND":
     case "BULLETIN_NOT_FOUND":
       return "Bản tin không tồn tại hoặc chưa được xuất bản.";
@@ -548,7 +555,7 @@ export function bulletinUiErrorMessage(
       return "Kho lưu trữ tệp đính kèm hiện tạm thời gián đoạn. Vui lòng thử lại sau.";
     case "BULLETIN_UNAVAILABLE":
     default:
-      return "Không thể tải hoặc xử lý bản tin HRPartner lúc này. Vui lòng thử lại.";
+      return `Không thể tải hoặc xử lý bản tin ${scopeLabel} lúc này. Vui lòng thử lại.`;
   }
 }
 
@@ -562,20 +569,23 @@ export type BulletinFormValues = {
   readonly isPinned: boolean;
 };
 
-export function createEmptyBulletinFormValues(): BulletinFormValues {
+export function createEmptyBulletinFormValues(
+  branding: Partial<OrgBrandingIdentity> | null = null,
+): BulletinFormValues {
   return {
     title: "",
     category: "HR_NEWS",
     badgeText: "",
     summary: "",
     contentSections: [""],
-    authorDisplay: BULLETIN_DEFAULT_AUTHOR_DISPLAY,
+    authorDisplay: formatBulletinDefaultAuthor(branding),
     isPinned: false,
   };
 }
 
 export function createBulletinFormValuesFromItem(
   item: BulletinItem,
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): BulletinFormValues {
   return {
     title: item.title,
@@ -584,7 +594,7 @@ export function createBulletinFormValuesFromItem(
     summary: item.summary ?? "",
     contentSections:
       item.content_sections.length > 0 ? [...item.content_sections] : [""],
-    authorDisplay: item.author_display || BULLETIN_DEFAULT_AUTHOR_DISPLAY,
+    authorDisplay: item.author_display || formatBulletinDefaultAuthor(branding),
     isPinned: item.is_pinned,
   };
 }

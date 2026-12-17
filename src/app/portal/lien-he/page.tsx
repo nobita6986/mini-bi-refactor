@@ -6,21 +6,31 @@ import {
   Mail,
   MapPin,
   MessageCircle,
-  Phone,
 } from "lucide-react";
 import {
   HrpServicesSection,
+  PortalBrandText,
+  PortalContactHotlineRow,
   PortalInfoFooter,
 } from "@/components/portal/hrp-info-sections";
 import { HRP_COMPANY_PROFILE } from "@/lib/portal/company-profile";
 import { getPortalContactSettings } from "@/lib/portal/contact-settings";
+import { DEFAULT_PORTAL_BRANDING } from "@/lib/portal/portal-branding-contract";
+import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
 
-export const metadata: Metadata = {
-  title: "Liên hệ — HRP Việt Nam",
-  description:
-    "Thông tin liên hệ Công ty TNHH HRP Việt Nam — địa chỉ, hotline tuyển dụng, email và bản đồ văn phòng tại Phú Thọ.",
-  alternates: { canonical: "/lien-he" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const portalBranding = await getPublicPortalBranding().catch(
+    () => DEFAULT_PORTAL_BRANDING,
+  );
+  const name = portalBranding.isDefault
+    ? HRP_COMPANY_PROFILE.brandName
+    : portalBranding.brandName;
+  return {
+    title: `Liên hệ — ${name}`,
+    description: `Thông tin liên hệ ${name} — địa chỉ, hotline tuyển dụng, email và bản đồ văn phòng.`,
+    alternates: { canonical: "/lien-he" },
+  };
+}
 
 export default function Contact() {
   const { tel, zalo: zaloLink } = getPortalContactSettings();
@@ -34,7 +44,13 @@ export default function Contact() {
     <main className="jobs-info portal-info-page">
       <section className="portal-info-hero">
         <p className="portal-info-eyebrow">Liên hệ tuyển dụng</p>
-        <h1>Liên hệ Công ty TNHH HRP Việt Nam</h1>
+        <h1>
+          <PortalBrandText
+            field="legalName"
+            fallback={`Công ty TNHH ${HRP_COMPANY_PROFILE.brandName}`}
+            prefix="Liên hệ "
+          />
+        </h1>
         <p className="portal-info-lead">
           Hỗ trợ người lao động tìm việc làm tại các khu công nghiệp phía Bắc và
           tư vấn giải pháp nhân sự cho doanh nghiệp.
@@ -46,7 +62,9 @@ export default function Contact() {
           className="portal-info-card"
           aria-labelledby="contact-company-heading"
         >
-          <h2 id="contact-company-heading">{HRP_COMPANY_PROFILE.legalName}</h2>
+          <h2 id="contact-company-heading">
+            <PortalBrandText field="legalName" fallback={HRP_COMPANY_PROFILE.legalName} />
+          </h2>
           <p className="portal-contact-subtitle">
             {HRP_COMPANY_PROFILE.englishName}
           </p>
@@ -72,22 +90,7 @@ export default function Contact() {
               </div>
             </li>
 
-            <li className="portal-contact-row">
-              <span className="portal-contact-icon" aria-hidden="true">
-                <Phone size={16} />
-              </span>
-              <div>
-                <strong>Hotline</strong>
-                <div className="portal-contact-links">
-                  {HRP_COMPANY_PROFILE.hotlines.map((hotline) => (
-                    <a key={hotline.tel} href={`tel:${hotline.tel}`}>
-                      {hotline.display}
-                    </a>
-                  ))}
-                  {extraTel && <a href={`tel:${extraTel}`}>{extraTel}</a>}
-                </div>
-              </div>
-            </li>
+            <PortalContactHotlineRow extraTel={extraTel} />
 
             {zaloLink && (
               <li className="portal-contact-row">
@@ -150,7 +153,7 @@ export default function Contact() {
           <h2 id="contact-map-heading">Bản đồ văn phòng</h2>
           <div className="portal-map-frame">
             <iframe
-              title="HRP Việt Nam - Bản đồ"
+              title="Bản đồ văn phòng"
               loading="lazy"
               referrerPolicy="no-referrer-when-downgrade"
               src={HRP_COMPANY_PROFILE.mapEmbedUrl}
@@ -184,7 +187,11 @@ export default function Contact() {
           href="/gioi-thieu"
           className="portal-info-btn-secondary"
         >
-          Giới thiệu về HRP Việt Nam
+          <PortalBrandText
+            field="brandName"
+            fallback={HRP_COMPANY_PROFILE.brandName}
+            prefix="Giới thiệu về "
+          />
         </Link>
       </div>
 

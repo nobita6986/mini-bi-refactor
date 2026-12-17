@@ -15,6 +15,10 @@ import path from "node:path";
 import ts from "typescript";
 
 import {
+  DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_LOGO_SRC,
+} from "../../lib/appearance/contract.ts";
+import {
   isAppShellEntryAllowedInSurface,
   isBiInternalSurface,
   resolveAppShellBrandHref,
@@ -66,8 +70,10 @@ test("app-shell.tsx: không import @/lib/ai-* (server boundary)", () => {
 });
 
 test("top-nav-shell.tsx & app-shell.tsx: có header cấu trúc đúng, surface/layout attributes, và không overflow-hidden/transition-all", () => {
-  assert.ok(appShellSource.includes('name: "HRPartner"'), "phải cấu hình brand 'HRPartner'");
-  assert.ok(appShellSource.includes('logoAlt: "HRPartner"'), "alt logo phải là 'HRPartner'");
+  assert.equal(DEFAULT_BI_BRAND_NAME, "HRPartner");
+  assert.ok(appShellSource.includes("resolveBrandingIdentity("), "phải resolve branding động từ org appearance");
+  assert.ok(appShellSource.includes("name: branding.brandName"), "brand name phải lấy từ branding đã resolve");
+  assert.ok(appShellSource.includes("logoAlt: branding.brandName"), "alt logo phải lấy từ branding đã resolve");
   assert.ok(topNavShellSource.includes("<BiBrandLogo"), "phải render brand qua BiBrandLogo");
   assert.ok(topNavShellSource.includes("defaultName={navigation.brand.name}"), "brand name phải lấy từ brand model");
   assert.ok(topNavShellSource.includes("logoAlt={navigation.brand.logoAlt}"), "alt logo phải lấy từ brand model");
@@ -98,8 +104,8 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
     appShellSource,
     /new Set\(\[\s*"work-reports",\s*"work-report-assignments",\s*"work-report-reviews",\s*"work-report-analytics",\s*"work-report-templates",\s*"work-report-delegations",?\s*\]\)/,
   );
-  assert.match(appShellSource, /projectNavMenuEntries\(desktopItems,\s*actor\)/);
-  assert.match(appShellSource, /projectNavMenuEntries\(mobileItems,\s*actor\)/);
+  assert.match(appShellSource, /projectNavMenuEntries\(desktopItems,\s*actor,\s*branding\)/);
+  assert.match(appShellSource, /projectNavMenuEntries\(mobileItems,\s*actor,\s*branding\)/);
   assert.match(appShellSource, /desktopItems:\s*desktopMenuItems/);
   assert.match(appShellSource, /mobileItems:\s*mobileMenuItems/);
   assert.match(appShellSource, /activeLabelItems,/);
@@ -112,8 +118,9 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
 });
 
 test("public partner portal serves the header logo from its static asset path", () => {
-  assert.match(appShellSource, /logoSrc:\s*"\/brand\/hrpartner-logo\.png"/);
-  assert.match(appShellSource, /fallbackLogoSrc:\s*"\/brand\/hrpartner-logo\.png"/);
+  assert.equal(DEFAULT_BI_LOGO_SRC, "/brand/hrpartner-logo.png");
+  assert.match(appShellSource, /logoSrc:\s*DEFAULT_BI_LOGO_SRC/);
+  assert.match(appShellSource, /fallbackLogoSrc:\s*DEFAULT_BI_LOGO_SRC/);
   assert.match(appShellSource, /allowPreview:\s*biInternalSurface/);
   assert.match(appShellSource, /unoptimized:\s*publicPortalHost/);
   const logo = topNavShellSource.match(/<BiBrandLogo\b[\s\S]*?\/>/);
@@ -269,7 +276,7 @@ test("desktop-nav nhận các entry đã filter từ AppShell, không tự quy�
 });
 
 test("desktop nav client boundary only receives serializable fields; icons stay local", () => {
-  assert.match(appShellSource, /const desktopMenuItems = projectNavMenuEntries\(desktopItems,\s*actor\)/);
+  assert.match(appShellSource, /const desktopMenuItems = projectNavMenuEntries\(desktopItems,\s*actor,\s*branding\)/);
   assert.match(appShellSource, /desktopItems:\s*desktopMenuItems/);
   assert.match(topNavShellSource, /<DesktopNav items=\{navigation\.desktopItems\} \/>/);
   assert.doesNotMatch(desktopNavSource, /\bNavEntry\b/, "client nav must not accept registry entries with component icons");
@@ -454,8 +461,9 @@ test("header controls keep Megaphone quick link for Bản tin HRPartner, remove 
     /biInternalSurface && !\(publicPortalHost \|\| actor\?\.worker_account\) && canViewBulletins/,
   );
   assert.match(appShellSource, /href="\/bulletins"/);
-  assert.match(appShellSource, /aria-label="Bản tin HRPartner"/);
-  assert.match(appShellSource, /title="Bản tin HRPartner"/);
+  assert.match(appShellSource, /const bulletinsLabel = `Bản tin \$\{branding\.brandName\}`;/);
+  assert.match(appShellSource, /aria-label=\{bulletinsLabel\}/);
+  assert.match(appShellSource, /title=\{bulletinsLabel\}/);
   assert.match(appShellSource, /data-testid="bulletins-header-link"/);
   assert.match(appShellSource, /<Megaphone className="h-4 w-4" aria-hidden="true" \/>/);
 

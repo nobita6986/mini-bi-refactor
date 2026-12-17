@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   formatWorkerShiftDateVi,
   formatWorkerShiftStatusLabel,
   formatWorkerShiftTimeVi,
@@ -45,11 +49,13 @@ export function sanitizeSpreadsheetCellText(
 
 export async function buildWorkerAttendanceReconciliationXlsx(
   rows: readonly WorkerAttendanceReconciliationItem[],
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): Promise<Uint8Array> {
+  const { brandName } = resolveBrandingIdentity(branding);
   const imported = await import("exceljs");
   const excel = imported.default;
   const workbook = new excel.Workbook();
-  workbook.creator = "HR Partner BI";
+  workbook.creator = `${brandName} BI`;
   const sheet = workbook.addWorksheet("Chấm công NLĐ");
 
   sheet.addRow([...WORKER_ATTENDANCE_EXPORT_COLUMNS]);

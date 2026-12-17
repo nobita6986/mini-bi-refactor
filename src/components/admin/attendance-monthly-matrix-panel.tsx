@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { AttendanceVerificationBadge } from "@/components/attendance/attendance-verification-badge";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -69,7 +70,7 @@ import {
   type AttendanceSlotPolicyProjection,
 } from "@/lib/attendance/attendance-monthly-matrix-contract";
 import {
-  MATRIX_LEGEND_ITEMS,
+  buildMatrixLegendItems,
   MATRIX_SLOT_SHORT_LABELS,
   buildAssignEmployeeToBranchPayload,
   buildAssignEmployeeToSlotPolicyPayload,
@@ -2027,6 +2028,9 @@ export function AttendanceSlotPolicySummaryCard({
 export function AttendanceMonthlyMatrixSection() {
   const router = useRouter();
   const notify = useNotify();
+  const branding = useOrgBranding();
+  const { shortName } = branding;
+  const legendItems = useMemo(() => buildMatrixLegendItems(branding), [branding]);
   const initialMonth = useMemo(() => getVietnamCurrentYearMonth(), []);
 
   const [yearMonthInput, setYearMonthInput] = useState(initialMonth);
@@ -2371,7 +2375,7 @@ export function AttendanceMonthlyMatrixSection() {
                 htmlFor="matrix-branch-filter"
                 className="mb-1 block text-xs font-medium text-muted"
               >
-                Chi nhánh HRP
+                Chi nhánh {shortName}
               </label>
               <select
                 id="matrix-branch-filter"
@@ -2585,7 +2589,7 @@ export function AttendanceMonthlyMatrixSection() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-semibold text-foreground">
-                Chú giải màu sắc &amp; tín hiệu rà soát HR HRP
+                Chú giải màu sắc &amp; tín hiệu rà soát HR {shortName}
               </p>
               <Button
                 type="button"
@@ -2604,7 +2608,7 @@ export function AttendanceMonthlyMatrixSection() {
               className={cn("mt-2 space-y-2", !legendExpanded && "hidden")}
             >
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {MATRIX_LEGEND_ITEMS.map((item) => {
+                {legendItems.map((item) => {
                   const badgeClass =
                     item.tone === "emerald"
                       ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
@@ -2639,7 +2643,7 @@ export function AttendanceMonthlyMatrixSection() {
               <p className="text-[11px] text-muted">
                 <strong>Lưu ý nghiệp vụ:</strong> Hệ thống áp dụng thống nhất bộ mốc giờ chuẩn theo cấu hình đang có hiệu lực cho mọi nhân viên và không tự suy luận nghĩa vụ số lượt chấm của từng nhân sự. Nhãn{" "}
                 <strong className="text-foreground">“Chưa có lượt chấm”</strong> và cảnh báo{" "}
-                <strong className="text-foreground">Sớm/Muộn Xp</strong> là tín hiệu để HR HRP kiểm tra và đối chiếu theo quy định từng bộ phận.
+                <strong className="text-foreground">Sớm/Muộn Xp</strong> là tín hiệu để HR {shortName} kiểm tra và đối chiếu theo quy định từng bộ phận.
               </p>
             </div>
           </div>
@@ -2652,7 +2656,7 @@ export function AttendanceMonthlyMatrixSection() {
         ) : activeReport.items.length === 0 ? (
           <EmptyState
             title="Không có nhân sự phù hợp trong tháng đã chọn"
-            description="Thử chọn lại chi nhánh HRP hoặc xóa bộ lọc nhân sự/từ khóa."
+            description={`Thử chọn lại chi nhánh ${shortName} hoặc xóa bộ lọc nhân sự/từ khóa.`}
           />
         ) : (
           <>
@@ -2751,6 +2755,8 @@ type BranchDialogMode =
 export function AttendanceBranchesAdminSection() {
   const router = useRouter();
   const notify = useNotify();
+  const branding = useOrgBranding();
+  const { shortName } = branding;
 
   const [includeInactive, setIncludeInactive] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
@@ -2811,7 +2817,7 @@ export function AttendanceBranchesAdminSection() {
         }
         setLoadState({
           kind: "error",
-          detail: "Không thể kết nối máy chủ để tải danh sách chi nhánh HRP.",
+          detail: `Không thể kết nối máy chủ để tải danh sách chi nhánh ${shortName}.`,
         });
         return;
       }
@@ -2836,7 +2842,7 @@ export function AttendanceBranchesAdminSection() {
         setLastData(null);
         setLoadState({
           kind: "denied",
-          detail: "Tài khoản hiện tại không có quyền xem danh sách chi nhánh HRP.",
+          detail: `Tài khoản hiện tại không có quyền xem danh sách chi nhánh ${shortName}.`,
         });
         return;
       }
@@ -2844,7 +2850,7 @@ export function AttendanceBranchesAdminSection() {
       if (!response.ok || !isRecord(payload) || payload.ok !== true) {
         setLoadState({
           kind: "error",
-          detail: "Không tải được dữ liệu quản trị chi nhánh HRP. Vui lòng thử lại.",
+          detail: `Không tải được dữ liệu quản trị chi nhánh ${shortName}. Vui lòng thử lại.`,
         });
         return;
       }
@@ -2861,7 +2867,7 @@ export function AttendanceBranchesAdminSection() {
       if (!projected) {
         setLoadState({
           kind: "error",
-          detail: "Dữ liệu danh sách chi nhánh HRP không đúng định dạng chuẩn.",
+          detail: `Dữ liệu danh sách chi nhánh ${shortName} không đúng định dạng chuẩn.`,
         });
         return;
       }
@@ -2873,7 +2879,7 @@ export function AttendanceBranchesAdminSection() {
     return () => {
       controller.abort();
     };
-  }, [includeInactive, reloadToken, router]);
+  }, [includeInactive, reloadToken, router, shortName]);
 
   const activeData = loadState.kind === "ready" ? loadState.data : lastData;
   const isFetching = loadState.kind === "loading";
@@ -3003,6 +3009,7 @@ export function AttendanceBranchesAdminSection() {
         const mapped = mapBranchAdminMutationError(
           response.status,
           extractErrorCode(payload),
+          branding,
         );
         setMutationError(mapped.message);
         if (mapped.isConflict) {
@@ -3025,13 +3032,13 @@ export function AttendanceBranchesAdminSection() {
       setMutationBusy(false);
       setDialogMode({ kind: "closed" });
       notify.success({
-        title: isEdit ? "Đã cập nhật chi nhánh HRP" : "Đã tạo chi nhánh HRP mới",
+        title: isEdit ? `Đã cập nhật chi nhánh ${shortName}` : `Đã tạo chi nhánh ${shortName} mới`,
         description: `${projected.branch.branch_code} — ${projected.branch.display_name} (v${projected.branch.version})`,
       });
       requestReload();
     } catch {
       setMutationBusy(false);
-      setMutationError("Không thể kết nối máy chủ khi lưu chi nhánh HRP.");
+      setMutationError(`Không thể kết nối máy chủ khi lưu chi nhánh ${shortName}.`);
     }
   }
 
@@ -3080,6 +3087,7 @@ export function AttendanceBranchesAdminSection() {
         const mapped = mapBranchAdminMutationError(
           response.status,
           extractErrorCode(payload),
+          branding,
         );
         if (mapped.isConflict) setConflictBanner(mapped.message);
         notify.error({ title: "Không thể đổi trạng thái chi nhánh", description: mapped.message });
@@ -3118,6 +3126,7 @@ export function AttendanceBranchesAdminSection() {
       validFrom: assignValidFromInput || todayVn,
       idempotencyKey,
       todayVn,
+      branding,
     });
 
     if (!built.ok) {
@@ -3155,6 +3164,7 @@ export function AttendanceBranchesAdminSection() {
         const mapped = mapBranchAdminMutationError(
           response.status,
           extractErrorCode(payload),
+          branding,
         );
         setMutationError(mapped.message);
         if (mapped.isConflict) setConflictBanner(mapped.message);
@@ -3175,7 +3185,7 @@ export function AttendanceBranchesAdminSection() {
       setMutationBusy(false);
       setDialogMode({ kind: "closed" });
       notify.success({
-        title: "Đã gán nhân viên vào chi nhánh HRP",
+        title: `Đã gán nhân viên vào chi nhánh ${shortName}`,
         description: `Chi nhánh ${projected.assignment.branch_code} · hiệu lực từ ${formatVnDate(projected.assignment.valid_from)}`,
       });
       requestReload();
@@ -3238,6 +3248,7 @@ export function AttendanceBranchesAdminSection() {
         const mapped = mapBranchAdminMutationError(
           response.status,
           extractErrorCode(payload),
+          branding,
         );
         setMutationError(mapped.message);
         if (mapped.isConflict) setConflictBanner(mapped.message);
@@ -3276,7 +3287,7 @@ export function AttendanceBranchesAdminSection() {
     return (
       <div className="space-y-4">
         <ErrorState
-          title="Không tải được danh sách chi nhánh HRP"
+          title={`Không tải được danh sách chi nhánh ${shortName}`}
           detail={loadState.detail}
         />
         <div>
@@ -3305,7 +3316,7 @@ export function AttendanceBranchesAdminSection() {
       <Card>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <CardHeader
-            title="Quản trị Chi nhánh HRP"
+            title={`Quản trị Chi nhánh ${shortName}`}
             description="Danh mục chi nhánh văn phòng/tuyển dụng dùng để đối chiếu khoảng cách chấm công cho nhân sự được phân công."
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -3345,7 +3356,7 @@ export function AttendanceBranchesAdminSection() {
                   disabled={mutationBusy}
                   onClick={openCreateBranchDialog}
                 >
-                  Thêm chi nhánh HRP
+                  Thêm chi nhánh {shortName}
                 </Button>
               </>
             ) : activeData ? (
@@ -3356,14 +3367,14 @@ export function AttendanceBranchesAdminSection() {
 
         {!activeData ? (
           <p className="py-8 text-center text-sm text-muted">
-            Đang tải danh sách chi nhánh HRP...
+            Đang tải danh sách chi nhánh {shortName}...
           </p>
         ) : activeData.branches.length === 0 ? (
           <EmptyState
-            title="Chưa có chi nhánh HRP nào"
+            title={`Chưa có chi nhánh ${shortName} nào`}
             description={
               canManageBranches
-                ? "Bấm Thêm chi nhánh HRP để khởi tạo chi nhánh đầu tiên."
+                ? `Bấm Thêm chi nhánh ${shortName} để khởi tạo chi nhánh đầu tiên.`
                 : "Hiện chưa có chi nhánh nào được cấu hình trong hệ thống."
             }
           />
@@ -3509,7 +3520,7 @@ export function AttendanceBranchesAdminSection() {
       <Card>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <CardHeader
-            title="Phân công nhân viên theo Chi nhánh HRP"
+            title={`Phân công nhân viên theo Chi nhánh ${shortName}`}
             description="Theo dõi phân công đang hiệu lực và lịch sử phân công chi nhánh của nhân viên."
           />
           <div className="grid gap-2 sm:grid-cols-2">
@@ -3561,7 +3572,7 @@ export function AttendanceBranchesAdminSection() {
                     Nhân viên
                   </th>
                   <th scope="col" className={DATA_TABLE_TH_CLASS}>
-                    Chi nhánh HRP
+                    Chi nhánh {shortName}
                   </th>
                   <th scope="col" className={DATA_TABLE_TH_CLASS}>
                     Khoảng thời gian hiệu lực
@@ -3595,7 +3606,7 @@ export function AttendanceBranchesAdminSection() {
                           </p>
                         </div>
                       </td>
-                      <td data-label="Chi nhánh HRP" className={DATA_TABLE_TD_CLASS}>
+                      <td data-label={`Chi nhánh ${shortName}`} className={DATA_TABLE_TD_CLASS}>
                         <div className="space-y-0.5">
                           <p className="font-medium text-foreground">
                             {assignment.branch_name}
@@ -3660,7 +3671,7 @@ export function AttendanceBranchesAdminSection() {
         title={
           dialogMode.kind === "edit"
             ? `Cập nhật chi nhánh ${dialogMode.branch.branch_code}`
-            : "Thêm chi nhánh HRP mới"
+            : `Thêm chi nhánh ${shortName} mới`
         }
         description="Vĩ độ và kinh độ phải cùng nhập hoặc cùng để trống. Khi để trống, khoảng cách chấm công của chi nhánh sẽ báo chưa cấu hình tọa độ."
         closeAriaLabel="Đóng hộp thoại chi nhánh"
@@ -3810,7 +3821,7 @@ export function AttendanceBranchesAdminSection() {
         onOpenChange={(nextOpen) => {
           if (!nextOpen) closeDialog();
         }}
-        title="Phân công nhân viên vào Chi nhánh HRP"
+        title={`Phân công nhân viên vào Chi nhánh ${shortName}`}
         description="Chỉ cho phép gán nhân viên mới vào chi nhánh đang hoạt động. Khoảng hiệu lực không được chồng lấn với phân công khác của cùng nhân viên."
         closeAriaLabel="Đóng hộp thoại phân công chi nhánh"
       >
@@ -3858,7 +3869,7 @@ export function AttendanceBranchesAdminSection() {
               htmlFor="assign-branch-select"
               className="mb-1 block text-xs font-medium text-muted"
             >
-              Chi nhánh HRP (đang hoạt động)
+              Chi nhánh {shortName} (đang hoạt động)
             </label>
             <select
               id="assign-branch-select"
@@ -3914,7 +3925,7 @@ export function AttendanceBranchesAdminSection() {
         onOpenChange={(nextOpen) => {
           if (!nextOpen) closeDialog();
         }}
-        title="Kết thúc phân công Chi nhánh HRP"
+        title={`Kết thúc phân công Chi nhánh ${shortName}`}
         description={
           dialogMode.kind === "unassign"
             ? `Nhân viên: ${

@@ -1,4 +1,8 @@
 import type ExcelJS from "exceljs";
+import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
 import { neutralizeSpreadsheetCell } from "../export/spreadsheet-security.ts";
 import type {
   ClassifiedVendorFinanceContractType,
@@ -722,10 +726,12 @@ function pickTargetWorksheet(workbook: ExcelJS.Workbook): ExcelJS.Worksheet | nu
 
 export async function buildVendorFinanceBulkTemplateXlsx(
   input: VendorFinanceBulkTemplateInput = {},
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): Promise<Uint8Array> {
+  const { shortName } = resolveBrandingIdentity(branding);
   const excel = await loadExcelJs();
   const workbook = new excel.Workbook();
-  workbook.creator = "HRP BI Vendor Finance";
+  workbook.creator = `${shortName} BI Vendor Finance`;
   workbook.created = new Date();
 
   const sheet = workbook.addWorksheet(VENDOR_FINANCE_BULK_TEMPLATE_SHEET_NAME, {

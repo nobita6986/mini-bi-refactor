@@ -517,7 +517,7 @@ test("Google Maps coordinate link helper and detailed attendance GpsDetailCell w
   assert.match(managerSource, /Chi tiết lượt chấm công/);
   assert.match(managerSource, /Báo cáo tháng/);
   assert.match(managerSource, /Báo cáo giải trình/);
-  assert.match(managerSource, /Chi nhánh HRP/);
+  assert.match(managerSource, /Chi nhánh \$\{shortName\}/);
   assert.match(matrixPanelSource, /\/api\/admin\/attendance\/monthly-matrix/);
   assert.match(matrixPanelSource, /\/api\/admin\/attendance\/branches/);
   assert.match(matrixPanelSource, /\/api\/admin\/attendance\/branches\/assignments/);
@@ -1896,8 +1896,8 @@ test("Attendance Config Hotfix: dedicated 'Cấu hình chấm công' tab, slot p
   // 2. Separate 'Cấu hình chấm công' tab in config surface; no duplication in report tabs
   assert.match(
     managerSource,
-    /branches:\s*"Chi nhánh HRP"[\s\S]*?config:\s*"Cấu hình chấm công"/,
-    "Config tab labels must define 'Chi nhánh HRP' followed by 'Cấu hình chấm công'",
+    /tabId === "branches" \? `Chi nhánh \$\{shortName\}`[\s\S]*?config:\s*"Cấu hình chấm công"/,
+    "Config tab labels must define dynamic branches label followed by 'Cấu hình chấm công'",
   );
   assert.match(
     managerSource,

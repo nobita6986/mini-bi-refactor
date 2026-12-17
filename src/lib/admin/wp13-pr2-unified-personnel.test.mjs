@@ -180,6 +180,17 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "react") return reactShim;
   if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
   if (request === "server-only") return {};
+  if (request === "@/lib/appearance/branding-context") {
+    return {
+      __esModule: true,
+      useOrgBranding: () => ({
+        brandName: "HRPartner",
+        shortName: "HRP",
+        companyLegalName: "HRPartner",
+        supportHotline: "0366 060 116",
+      }),
+    };
+  }
   if (request.endsWith(".css")) {
     return new Proxy({}, { get: (_t, prop) => String(prop) });
   }

@@ -42,7 +42,7 @@ export const CRM_STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
 export { CRM_KANBAN_STAGES };
 
 export const CRM_SOURCE_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
-  WEB_PORTAL: "Web hrpartner.vn",
+  WEB_PORTAL: "Cổng việc làm",
   ZALO_OA: "Zalo OA",
   FACEBOOK: "Facebook",
   OFFBOARDING: "NLĐ cũ nghỉ",

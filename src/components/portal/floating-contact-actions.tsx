@@ -1,26 +1,44 @@
 import { Phone } from "lucide-react";
+import { formatHotlineHref } from "@/lib/appearance/contract";
+import { HRP_COMPANY_PROFILE } from "@/lib/portal/company-profile";
 import { getPortalContactSettings } from "@/lib/portal/contact-settings";
 
-export function FloatingContactActions() {
+export function FloatingContactActions({
+  brandName,
+  supportHotline,
+}: {
+  brandName?: string;
+  supportHotline?: string;
+} = {}) {
   const { tel, zalo, facebook } = getPortalContactSettings();
+  const resolvedBrandName = brandName?.trim() || HRP_COMPANY_PROFILE.brandName;
+  const trimmedHotline = typeof supportHotline === "string" ? supportHotline.trim() : null;
+  const phoneHref =
+    trimmedHotline !== null
+      ? trimmedHotline
+        ? formatHotlineHref(trimmedHotline)
+        : ""
+      : `tel:${tel}`;
 
   return (
     <aside className="portal-floating-contact" aria-label="Liên hệ tuyển dụng">
-      <a
-        className="portal-floating-contact-phone"
-        href={`tel:${tel}`}
-        aria-label="Gọi hotline tuyển dụng"
-        title="Gọi hotline tuyển dụng"
-      >
-        <Phone aria-hidden="true" />
-      </a>
+      {phoneHref && (
+        <a
+          className="portal-floating-contact-phone"
+          href={phoneHref}
+          aria-label="Gọi hotline tuyển dụng"
+          title="Gọi hotline tuyển dụng"
+        >
+          <Phone aria-hidden="true" />
+        </a>
+      )}
       {zalo && (
         <a
           className="portal-floating-contact-zalo"
           href={zalo}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="Nhắn tin với HRP Việt Nam qua Zalo (mở trong thẻ mới)"
+          aria-label={`Nhắn tin với ${resolvedBrandName} qua Zalo (mở trong thẻ mới)`}
           title="Nhắn tin qua Zalo"
         >
           <svg viewBox="0 0 48 48" aria-hidden="true">

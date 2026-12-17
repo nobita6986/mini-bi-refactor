@@ -16,7 +16,7 @@ import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Đổi mật khẩu đối tác — HR Partner",
+  title: "Đổi mật khẩu đối tác — Cổng Đối tác",
 };
 
 export default async function PartnerChangePasswordPage() {

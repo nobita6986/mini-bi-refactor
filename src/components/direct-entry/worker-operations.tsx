@@ -15,6 +15,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { Dialog } from "radix-ui";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT } from "@/components/app-shell/transfer-notifications-control";
 import {
   WORKER_LOCKED_NATIONAL_ID_HINT,
@@ -3842,6 +3843,7 @@ export function ProposeDrawer({
 }) {
   const reasonId = useId();
   const notify = useNotify();
+  const { shortName } = useOrgBranding();
   const [baseline, setBaseline] = useState<EntryBaseline | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -4414,7 +4416,7 @@ export function ProposeDrawer({
                       ["Nguồn tuyển", (baseline?.collaboratorId ?? row.collaborator_id)
                         ? "CTV"
                         : baseline?.providerType === "hrp"
-                          ? "HRP"
+                          ? shortName
                           : baseline?.providerType === "vendor"
                             ? "Vendor"
                             : "—"],

@@ -288,8 +288,14 @@
   --tag-tone: #64748b;
 }
 
+:global(:root[data-color-mode="dark"]) .tagPill {
+  border-color: color-mix(in srgb, var(--tag-tone) 42%, var(--border) 58%);
+  background: color-mix(in srgb, var(--tag-tone) 20%, var(--surface) 80%);
+  color: color-mix(in srgb, var(--tag-tone) 34%, var(--foreground) 66%);
+}
+
 @media (prefers-color-scheme: dark) {
-  .tagPill {
+  :global(:root:not([data-color-mode="light"])) .tagPill {
     border-color: color-mix(in srgb, var(--tag-tone) 42%, var(--border) 58%);
     background: color-mix(in srgb, var(--tag-tone) 20%, var(--surface) 80%);
     color: color-mix(in srgb, var(--tag-tone) 34%, var(--foreground) 66%);

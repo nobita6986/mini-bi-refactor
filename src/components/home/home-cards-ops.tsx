@@ -39,6 +39,7 @@ import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { useNotify } from "@/components/ui/notify-provider";
 import {
   CrmQuickLogPopover,
@@ -1644,6 +1645,7 @@ export function AttendanceSelfCard({
   onRefresh: () => void;
 }) {
   const notify = useNotify();
+  const { brandName } = useOrgBranding();
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
 
@@ -1821,7 +1823,7 @@ export function AttendanceSelfCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Newspaper className="h-4 w-4 text-primary" aria-hidden="true" />
-          <span className="text-xs font-semibold text-[var(--navy)]">Bản tin HRPartner</span>
+          <span className="text-xs font-semibold text-[var(--navy)]">Bản tin {brandName}</span>
           {data.bulletins.unread_count > 0 ? (
             <StatusBadge tone="danger">{data.bulletins.unread_count} chưa đọc</StatusBadge>
           ) : (
