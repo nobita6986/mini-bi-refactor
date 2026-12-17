@@ -429,12 +429,18 @@ export function PersonAssetHoldingsCard({
                         return (
                           <tr key={hist.holding_id} className={DATA_TABLE_ROW_CLASS}>
                             <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
-                              <Link
-                                href={`/assets/${encodeURIComponent(hist.asset_id || hist.asset_code)}`}
-                                className="font-semibold text-[var(--navy)] hover:text-primary hover:underline"
-                              >
-                                {hist.display_name}
-                              </Link>
+                              {mode === "self" ? (
+                                <span className="font-semibold text-[var(--navy)]">
+                                  {hist.display_name}
+                                </span>
+                              ) : (
+                                <Link
+                                  href={`/assets/${encodeURIComponent(hist.asset_id || hist.asset_code)}`}
+                                  className="font-semibold text-[var(--navy)] hover:text-primary hover:underline"
+                                >
+                                  {hist.display_name}
+                                </Link>
+                              )}
                               <div className="font-mono text-xs text-muted">{hist.asset_code}</div>
                             </td>
                             <td data-label="Số lượng" className={DATA_TABLE_TD_CLASS}>

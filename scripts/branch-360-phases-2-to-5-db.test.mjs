@@ -1139,6 +1139,64 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     assert.equal(h1.asset.available_quantity, 15);
     assert.equal(h1.asset.status, "IN_STOCK");
 
+    // Stale expected_version on asset_assign_to_person_v1 rejects with 40001 VERSION_CONFLICT
+    await assert.rejects(
+      svcRpc(
+        client,
+        "asset_assign_to_person_v1",
+        "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
+        [
+          CUSTODIAN_BN.auth,
+          CUSTODIAN_BN.app,
+          JSON.stringify({
+            asset_id: bulkId,
+            holder_person_id: CUSTODIAN_BN.personId,
+            assigned_quantity: 15,
+            expected_version: 1,
+          }),
+          nextUuid(),
+        ],
+      ),
+      (err) => err?.code === "40001" && /VERSION_CONFLICT/.test(err.message),
+    );
+
+    // Seed attachments on shared BULK asset: GENERAL, INVOICE, coworker HANDOVER_DOC, and STAFF_BN's own HANDOVER_DOC
+    const generalAttId = nextUuid();
+    const invoiceAttId = nextUuid();
+    const coworkerHandoverAttId = nextUuid();
+    const ownHandoverAttId = nextUuid();
+    for (const [aid, cat, title, fn] of [
+      [generalAttId, "GENERAL", "Hướng dẫn bảo quản áo", "guide.webp"],
+      [invoiceAttId, "INVOICE", "Hóa đơn VAT lô áo", "invoice.pdf"],
+      [coworkerHandoverAttId, "HANDOVER_DOC", "Biên bản giao Thủ kho", "handover-cust.pdf"],
+      [ownHandoverAttId, "HANDOVER_DOC", "Biên bản giao NV Bắc Ninh", "handover-staff.pdf"],
+    ]) {
+      const mime = fn.endsWith(".pdf") ? "application/pdf" : "image/webp";
+      await svcRpc(
+        client,
+        "asset_create_attachment_v1",
+        "$1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, 2048, $10, $11::uuid, $12",
+        [
+          CUSTODIAN_BN.auth,
+          CUSTODIAN_BN.app,
+          bulkId,
+          aid,
+          cat,
+          title,
+          fn,
+          `dev/company-attachments/asset/${fn}`,
+          mime,
+          sha256Hex(fn),
+          nextUuid(),
+          sha256Hex(`fp-${fn}`),
+        ],
+      );
+    }
+    await client.query(
+      `update public.company_asset_holdings set attachment_id = $1::uuid where holding_id = $2::uuid`,
+      [ownHandoverAttId, h1.holding_id],
+    );
+
     const h2 = await svcRpc(
       client,
       "asset_assign_to_person_v1",
@@ -1146,14 +1204,77 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
       [
         CUSTODIAN_BN.auth,
         CUSTODIAN_BN.app,
-        JSON.stringify({ asset_id: bulkId, holder_person_id: CUSTODIAN_BN.personId, assigned_quantity: 15 }),
+        JSON.stringify({
+          asset_id: bulkId,
+          holder_person_id: CUSTODIAN_BN.personId,
+          assigned_quantity: 15,
+          attachment_id: coworkerHandoverAttId,
+          expected_version: h1.asset.version,
+        }),
         nextUuid(),
       ],
     );
     assert.equal(h2.asset.available_quantity, 0);
     assert.equal(h2.asset.status, "IN_USE");
 
-    // Return h1 as GOOD -> restores 5 available_quantity -> IN_STOCK; return h2 as CONSUMED -> decrements total_quantity to 5
+    // Shared BULK co-holder isolation: STAFF_BN sees ONLY own entry in active_holders & active_holdings,
+    // cannot search by coworker name in MY_HOLDINGS, and sees ONLY GENERAL + own HANDOVER_DOC (never INVOICE or coworker HANDOVER_DOC)
+    const staffMyList = await svcRpc(
+      client,
+      "asset_list_v1",
+      "$1::uuid, $2::uuid, $3::jsonb",
+      [STAFF_BN.auth, STAFF_BN.app, JSON.stringify({ scope: "MY_HOLDINGS" })],
+    );
+    const bulkInMyList = staffMyList.items.find((i) => i.asset_id === bulkId);
+    assert.ok(bulkInMyList);
+    assert.deepEqual(
+      bulkInMyList.active_holders.map((ah) => ah.holder_person_id),
+      [STAFF_BN.personId],
+      "MY_HOLDINGS must strip coworker active_holders on shared BULK assets",
+    );
+
+    const staffDetailOnBulk = await svcRpc(
+      client,
+      "asset_get_detail_v1",
+      "$1::uuid, $2::uuid, $3",
+      [STAFF_BN.auth, STAFF_BN.app, bulkId],
+    );
+    assert.deepEqual(
+      staffDetailOnBulk.asset.active_holders.map((ah) => ah.holder_person_id),
+      [STAFF_BN.personId],
+      "asset_get_detail_v1 must strip coworker active_holders for regular staff",
+    );
+    assert.deepEqual(
+      staffDetailOnBulk.active_holdings.map((ah) => ah.holder_person_id),
+      [STAFF_BN.personId],
+    );
+    assert.deepEqual(
+      new Set(staffDetailOnBulk.attachments.map((a) => a.attachment_id)),
+      new Set([generalAttId, ownHandoverAttId]),
+      "regular staff sees only general/photo/warranty + own active holding attachment",
+    );
+
+    const staffOwnAttAccess = await svcRpc(
+      client,
+      "asset_get_attachment_access_v1",
+      "$1::uuid, $2::uuid, $3, $4::uuid",
+      [STAFF_BN.auth, STAFF_BN.app, bulkId, ownHandoverAttId],
+    );
+    assert.equal(staffOwnAttAccess.attachment_id, ownHandoverAttId);
+
+    for (const forbiddenAttId of [invoiceAttId, coworkerHandoverAttId]) {
+      await assert.rejects(
+        svcRpc(
+          client,
+          "asset_get_attachment_access_v1",
+          "$1::uuid, $2::uuid, $3, $4::uuid",
+          [STAFF_BN.auth, STAFF_BN.app, bulkId, forbiddenAttId],
+        ),
+        (err) => err?.code === "42501" && /ASSET_FORBIDDEN/.test(err.message),
+      );
+    }
+
+    // Return h1 as GOOD -> restores 5 available_quantity -> IN_STOCK; post-return STAFF_BN is immediately blocked 42501!
     const ret1 = await svcRpc(
       client,
       "asset_return_holding_v1",
@@ -1174,6 +1295,34 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     assert.equal(ret1.asset.available_quantity, 5);
     assert.equal(ret1.asset.total_quantity, 20);
     assert.equal(ret1.asset.status, "IN_STOCK");
+
+    await assert.rejects(
+      svcRpc(client, "asset_get_detail_v1", "$1::uuid, $2::uuid, $3", [
+        STAFF_BN.auth,
+        STAFF_BN.app,
+        bulkId,
+      ]),
+      (err) => err?.code === "42501" && /ASSET_FORBIDDEN/.test(err.message),
+    );
+    await assert.rejects(
+      svcRpc(client, "asset_get_attachment_access_v1", "$1::uuid, $2::uuid, $3, $4::uuid", [
+        STAFF_BN.auth,
+        STAFF_BN.app,
+        bulkId,
+        ownHandoverAttId,
+      ]),
+      (err) => err?.code === "42501" && /ASSET_FORBIDDEN/.test(err.message),
+    );
+
+    // Clean up test attachments before single-attachment assertion below
+    for (const [idx, aid] of [generalAttId, invoiceAttId, coworkerHandoverAttId, ownHandoverAttId].entries()) {
+      await svcRpc(
+        client,
+        "asset_delete_attachment_v1",
+        "$1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6",
+        [CUSTODIAN_BN.auth, CUSTODIAN_BN.app, bulkId, aid, nextUuid(), sha256Hex(`cleanup-att-${idx}`)],
+      );
+    }
 
     const ret2 = await svcRpc(
       client,

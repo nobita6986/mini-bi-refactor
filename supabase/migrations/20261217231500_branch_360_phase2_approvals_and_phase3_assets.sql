@@ -4230,6 +4230,7 @@ begin
                on op2.person_id = h2.holder_person_id
             where h2.asset_id = a.asset_id
               and h2.returned_at is null
+              and (v_scope = 'COMPANY' or h2.holder_person_id = v_my_person_id)
               and (
                 pg_catalog.lower(op2.full_name) like v_q_like escape '\'
                 or pg_catalog.lower(op2.employee_code) like v_q_like escape '\'
@@ -4259,8 +4260,33 @@ begin
     ),
     coalesce(
       (
-        select pg_catalog.jsonb_agg(public.asset__internal_asset_summary_json(p.asset_id))
+        select pg_catalog.jsonb_agg(
+          case
+            when v_scope = 'MY_HOLDINGS' then
+              pg_catalog.jsonb_set(
+                s.summary_json,
+                '{active_holders}',
+                coalesce(
+                  (
+                    select pg_catalog.jsonb_agg(elem)
+                      from pg_catalog.jsonb_array_elements(
+                        coalesce(s.summary_json->'active_holders', '[]'::jsonb)
+                      ) as elem
+                     where v_my_person_id is not null
+                       and (elem->>'holder_person_id')::uuid = v_my_person_id
+                  ),
+                  '[]'::jsonb
+                ),
+                true
+              )
+            else
+              s.summary_json
+          end
+        )
           from paged p
+          cross join lateral (
+            select public.asset__internal_asset_summary_json(p.asset_id) as summary_json
+          ) s
       ),
       '[]'::jsonb
     )
@@ -4373,6 +4399,7 @@ declare
   v_my_person_id uuid := nullif(v_access->>'my_person_id', '')::uuid;
   v_is_branch_mgr boolean := false;
   v_is_holder boolean := false;
+  v_asset_json jsonb;
   v_active_holdings jsonb := '[]'::jsonb;
   v_historical_holdings jsonb := '[]'::jsonb;
   v_attachments jsonb := '[]'::jsonb;
@@ -4394,6 +4421,7 @@ begin
         from public.company_asset_holdings h
        where h.asset_id = v_a.asset_id
          and h.holder_person_id = v_my_person_id
+         and h.returned_at is null
     );
   end if;
 
@@ -4486,7 +4514,23 @@ begin
     from public.company_attachments att
    where att.owner_kind = 'ASSET'
      and att.owner_id = v_a.asset_id
-     and att.deleted_at is null;
+     and att.deleted_at is null
+     and (
+       v_is_global_view
+       or v_is_branch_mgr
+       or att.category in ('ASSET_PHOTO', 'WARRANTY_CARD', 'GENERAL')
+       or (
+         v_my_person_id is not null
+         and exists (
+           select 1
+             from public.company_asset_holdings h
+            where h.asset_id = v_a.asset_id
+              and h.holder_person_id = v_my_person_id
+              and h.returned_at is null
+              and h.attachment_id = att.attachment_id
+         )
+       )
+     );
 
   if v_is_global_view or v_is_branch_mgr then
     select coalesce(
@@ -4515,6 +4559,26 @@ begin
       ) ev;
   end if;
 
+  v_asset_json := public.asset__internal_asset_summary_json(v_a.asset_id);
+  if not (v_is_global_view or v_is_branch_mgr) then
+    v_asset_json := pg_catalog.jsonb_set(
+      v_asset_json,
+      '{active_holders}',
+      coalesce(
+        (
+          select pg_catalog.jsonb_agg(elem)
+            from pg_catalog.jsonb_array_elements(
+              coalesce(v_asset_json->'active_holders', '[]'::jsonb)
+            ) as elem
+           where v_my_person_id is not null
+             and (elem->>'holder_person_id')::uuid = v_my_person_id
+        ),
+        '[]'::jsonb
+      ),
+      true
+    );
+  end if;
+
   return pg_catalog.jsonb_build_object(
     'access', v_access,
     'viewer', v_access || pg_catalog.jsonb_build_object(
@@ -4525,7 +4589,7 @@ begin
     ),
     'can_manage', (v_is_global_manage or v_is_branch_mgr),
     'can_verify_stocktake', (v_is_global_view or v_is_branch_mgr),
-    'asset', public.asset__internal_asset_summary_json(v_a.asset_id),
+    'asset', v_asset_json,
     'active_holdings', v_active_holdings,
     'historical_holdings', v_historical_holdings,
     'attachments', v_attachments,
@@ -5449,6 +5513,7 @@ declare
   v_idem public.company_asset_mutation_idempotency%rowtype;
   v_asset_id uuid;
   v_asset public.company_assets%rowtype;
+  v_expected_ver integer := null;
   v_person_id uuid;
   v_person public.organization_persons%rowtype;
   v_qty integer;
@@ -5494,6 +5559,18 @@ begin
 
   if not (v_is_global_manage or v_asset.branch_id = any(v_managed_ids)) then
     raise exception 'ASSET_FORBIDDEN' using errcode = '42501';
+  end if;
+
+  if p_payload ? 'expected_version' and pg_catalog.jsonb_typeof(p_payload->'expected_version') <> 'null' then
+    if pg_catalog.jsonb_typeof(p_payload->'expected_version') <> 'number'
+       or (p_payload->>'expected_version') !~ '^[0-9]+$'
+       or (p_payload->>'expected_version')::integer < 1 then
+      raise exception 'ASSET_INPUT_INVALID' using errcode = '22023';
+    end if;
+    v_expected_ver := (p_payload->>'expected_version')::integer;
+    if v_asset.version <> v_expected_ver then
+      raise exception 'VERSION_CONFLICT' using errcode = '40001';
+    end if;
   end if;
 
   if v_asset.status in ('MAINTENANCE', 'DISPOSED', 'LOST', 'EXPIRED') then
@@ -6718,6 +6795,7 @@ begin
         from public.company_asset_holdings h
        where h.asset_id = v_a.asset_id
          and h.holder_person_id = v_my_person_id
+         and h.returned_at is null
     );
   end if;
 
@@ -6735,6 +6813,25 @@ begin
 
   if not found then
     raise exception 'ASSET_ATTACHMENT_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  if not (v_is_global_view or v_a.branch_id = any(v_managed_ids)) then
+    if not (
+      v_att.category in ('ASSET_PHOTO', 'WARRANTY_CARD', 'GENERAL')
+      or (
+        v_my_person_id is not null
+        and exists (
+          select 1
+            from public.company_asset_holdings h
+           where h.asset_id = v_a.asset_id
+             and h.holder_person_id = v_my_person_id
+             and h.returned_at is null
+             and h.attachment_id = v_att.attachment_id
+        )
+      )
+    ) then
+      raise exception 'ASSET_FORBIDDEN' using errcode = '42501';
+    end if;
   end if;
 
   return pg_catalog.jsonb_build_object(

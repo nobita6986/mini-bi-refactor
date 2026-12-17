@@ -461,11 +461,23 @@ test("Asset API list, create, pending-intakes, 1-step intake-from-approval, QR a
     jsonRequest(`/api/assets/${ASSET_ID}/assign`, "POST", {
       holder_person_id: PERSON_ID,
       assigned_quantity: 1,
+      expected_version: 2,
     }),
     ASSET_ID,
     deps,
   );
   assert.equal(assignRes.status, 201);
+
+  const assignBadVerRes = await handleAssignAsset(
+    jsonRequest(`/api/assets/${ASSET_ID}/assign`, "POST", {
+      holder_person_id: PERSON_ID,
+      assigned_quantity: 1,
+      expected_version: 0,
+    }),
+    ASSET_ID,
+    deps,
+  );
+  assert.equal(assignBadVerRes.status, 400);
 
   const ackRes = await handleAcknowledgeAssetHolding(
     jsonRequest(`/api/assets/${ASSET_ID}/acknowledge`, "POST", {

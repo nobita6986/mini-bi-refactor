@@ -659,6 +659,7 @@ const ASSIGN_KEYS = new Set([
   "seat_or_sub_identifier",
   "handover_note",
   "attachment_id",
+  "expected_version",
   "idempotency_key",
 ]);
 
@@ -681,12 +682,24 @@ export function parseAssignAssetBody(
   }
   const attRes = parseOptionalUuid(body.attachment_id);
   if (!attRes.ok) return attRes;
+  if (
+    body.expected_version !== undefined &&
+    body.expected_version !== null &&
+    (typeof body.expected_version !== "number" ||
+      !Number.isInteger(body.expected_version) ||
+      body.expected_version < 1)
+  ) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
 
   const cleanPayload: Record<string, unknown> = {
     ...body,
     asset_id: assetRef.trim(),
     assigned_quantity: qty,
   };
+  if (cleanPayload.expected_version === null) {
+    delete cleanPayload.expected_version;
+  }
   delete cleanPayload.idempotency_key;
   return { ok: true, value: cleanPayload };
 }

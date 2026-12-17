@@ -673,7 +673,7 @@ describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI",
     assert.match(detailHtml, /Sau khi giao còn trống: 13/);
     assert.equal(BRAND_LEAK_RE.test(detailHtml), false);
 
-    // 3. PersonAssetHoldingsCard (Self mode with 1-click "Xác nhận đã nhận bàn giao")
+    // 3. PersonAssetHoldingsCard (Self mode with 1-click "Xác nhận đã nhận bàn giao" & plain-text historical rows)
     const selfHoldingsHtml = renderToStaticMarkup(
       createElement(
         OrgBrandingProvider,
@@ -684,7 +684,16 @@ describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI",
             data: {
               person_id: PERSON_ID,
               active_holdings: [makeSampleHolding()],
-              historical_holdings: [],
+              historical_holdings: [
+                makeSampleHolding({
+                  holding_id: "99999999-9999-4999-8999-999999999991",
+                  asset_id: "99999999-9999-4999-8999-999999999992",
+                  asset_code: "TS-2026-0099",
+                  display_name: "Máy tính cũ đã trả kho",
+                  returned_at: "2026-12-10T02:00:00.000Z",
+                  return_condition: "GOOD",
+                }),
+              ],
               summary: {
                 active_count: 1,
                 unacknowledged_count: 1,
@@ -697,6 +706,11 @@ describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI",
     );
     assert.match(selfHoldingsHtml, /Xác nhận đã nhận bàn giao/);
     assert.match(selfHoldingsHtml, /1 chờ ký nhận/);
+    assert.match(selfHoldingsHtml, /Máy tính cũ đã trả kho/);
+    assert.doesNotMatch(
+      selfHoldingsHtml,
+      /href="\/assets\/99999999-9999-4999-8999-999999999992"/,
+    );
     assert.equal(BRAND_LEAK_RE.test(selfHoldingsHtml), false);
 
     // 4. BranchAssetsTabPanel & ApprovalAssetIntakeDialog
