@@ -6,6 +6,12 @@
  */
 
 import {
+  parseColorModePrefCookie,
+  parseLayoutPrefCookie,
+  type ColorModePreference,
+  type LayoutPreference,
+} from "../theme/theme-registry.ts";
+import {
   AppearanceValidationError,
   CANONICAL_THEME_IDS,
   CONTROL_CHAR_PATTERN,
@@ -52,12 +58,33 @@ export {
 } from "./skin-package-contract.ts";
 
 export const DEFAULT_BI_BRAND_NAME = "HRPartner";
+export const DEFAULT_BI_SHORT_NAME = "HRP";
+export const DEFAULT_BI_COMPANY_LEGAL_NAME = "HRPartner";
+export const DEFAULT_BI_SUPPORT_HOTLINE = "0366 060 116";
 export const DEFAULT_BI_APP_TITLE = "Hệ thống báo cáo HRP";
 export const DEFAULT_BI_LOGO_SRC = "/brand/hrpartner-logo.png";
 export const DEFAULT_BI_FAVICON_SRC = "/favicon.ico";
 
 export const BRAND_NAME_MAX_LENGTH = 80;
+export const SHORT_NAME_MAX_LENGTH = 24;
+export const COMPANY_LEGAL_NAME_MAX_LENGTH = 160;
+export const SUPPORT_HOTLINE_MAX_LENGTH = 32;
 export const APP_TITLE_MAX_LENGTH = 120;
+
+export type OrgBrandingIdentity = {
+  brandName: string;
+  shortName: string;
+  companyLegalName: string;
+  supportHotline: string;
+};
+
+export const DEFAULT_ORG_BRANDING_IDENTITY: Readonly<OrgBrandingIdentity> =
+  Object.freeze({
+    brandName: DEFAULT_BI_BRAND_NAME,
+    shortName: DEFAULT_BI_SHORT_NAME,
+    companyLegalName: DEFAULT_BI_COMPANY_LEGAL_NAME,
+    supportHotline: DEFAULT_BI_SUPPORT_HOTLINE,
+  });
 export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const SKIN_RASTER_MAX_BYTES = 2 * 1024 * 1024;
 export const PORTAL_LOGO_MAX_BYTES = 2 * 1024 * 1024;
@@ -81,6 +108,9 @@ export type BrandingAssetMimeType = "image/png" | "image/webp" | "image/x-icon";
 
 export type OrgBrandingPublic = {
   brandName: string;
+  shortName: string;
+  companyLegalName: string;
+  supportHotline: string;
   appTitle: string;
   logoUrl: string;
   faviconUrl: string;
@@ -95,6 +125,7 @@ export type OrgThemePolicyPublic = {
   defaultThemeId: string;
   enabledThemeIds: readonly string[];
   allowUserThemeOverride: boolean;
+  allowUserLayoutOverride: boolean;
   version: number;
 };
 
@@ -116,6 +147,9 @@ export type BrandingRevisionSummary = {
   revisionId: string;
   revisionNumber: number;
   brandName: string;
+  shortName: string;
+  companyLegalName: string;
+  supportHotline: string;
   appTitle: string;
   logoAssetId: string | null;
   faviconAssetId: string | null;
@@ -161,6 +195,9 @@ export type ApplyBrandingBody = {
   action: "apply";
   expected_version: number;
   brand_name: string;
+  short_name?: string;
+  company_legal_name?: string;
+  support_hotline?: string;
   app_title: string;
   logo_asset_id: string | null;
   favicon_asset_id: string | null;
@@ -189,18 +226,40 @@ export type SaveThemeSettingsBody = {
   default_theme_id: string;
   enabled_theme_ids: string[];
   allow_user_theme_override: boolean;
+  allow_user_layout_override?: boolean;
 };
+
+export const USER_HIDDEN_THEMES_MAX_COUNT = 64;
+
+export type UserAppearancePreferences = {
+  layoutPreference: LayoutPreference;
+  colorModePreference: ColorModePreference;
+  themeId: string | null;
+  hiddenThemeIds: string[];
+};
+
+export const DEFAULT_USER_APPEARANCE_PREFERENCES: Readonly<UserAppearancePreferences> =
+  Object.freeze({
+    layoutPreference: "system",
+    colorModePreference: "system",
+    themeId: null,
+    hiddenThemeIds: [],
+  });
 
 export const DEFAULT_THEME_POLICY: OrgThemePolicyPublic = {
   layoutId: DEFAULT_BI_LAYOUT_ID,
   defaultThemeId: "hr-partner",
   enabledThemeIds: [...CANONICAL_THEME_IDS],
   allowUserThemeOverride: true,
+  allowUserLayoutOverride: true,
   version: 1,
 };
 
 export const DEFAULT_ORG_BRANDING_PUBLIC: OrgBrandingPublic = {
   brandName: DEFAULT_BI_BRAND_NAME,
+  shortName: DEFAULT_BI_SHORT_NAME,
+  companyLegalName: DEFAULT_BI_COMPANY_LEGAL_NAME,
+  supportHotline: DEFAULT_BI_SUPPORT_HOTLINE,
   appTitle: DEFAULT_BI_APP_TITLE,
   logoUrl: DEFAULT_BI_LOGO_SRC,
   faviconUrl: DEFAULT_BI_FAVICON_SRC,
@@ -257,46 +316,98 @@ export function validatePositiveVersion(value: unknown): number {
   return value;
 }
 
-export function validateBrandName(value: unknown): string {
+function readNonEmptyString(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : fallback;
+}
+
+export function resolveBrandingIdentity(
+  input?: Partial<OrgBrandingIdentity> | null,
+): OrgBrandingIdentity {
+  return {
+    brandName: readNonEmptyString(
+      input?.brandName,
+      DEFAULT_ORG_BRANDING_IDENTITY.brandName,
+    ),
+    shortName: readNonEmptyString(
+      input?.shortName,
+      DEFAULT_ORG_BRANDING_IDENTITY.shortName,
+    ),
+    companyLegalName: readNonEmptyString(
+      input?.companyLegalName,
+      DEFAULT_ORG_BRANDING_IDENTITY.companyLegalName,
+    ),
+    supportHotline:
+      typeof input?.supportHotline === "string"
+        ? input.supportHotline.trim()
+        : DEFAULT_ORG_BRANDING_IDENTITY.supportHotline,
+  };
+}
+
+export function formatHotlineHref(hotline: string): string {
+  if (typeof hotline !== "string") return "";
+  const stripped = hotline.trim().replace(/[^0-9+]/g, "");
+  const normalized = stripped.startsWith("+")
+    ? `+${stripped.slice(1).replace(/\+/g, "")}`
+    : stripped.replace(/\+/g, "");
+  return /\d/.test(normalized) ? `tel:${normalized}` : "";
+}
+
+function validateBoundedBrandingText(
+  value: unknown,
+  fieldName: string,
+  minLength: number,
+  maxLength: number,
+): string {
   if (typeof value !== "string") {
     throw new AppearanceValidationError(
       "APPEARANCE_VALIDATION_ERROR",
-      "brand_name must be a string",
+      `${fieldName} must be a string`,
     );
   }
   const trimmed = value.trim();
   if (
-    trimmed.length === 0 ||
-    trimmed.length > BRAND_NAME_MAX_LENGTH ||
+    trimmed.length < minLength ||
+    trimmed.length > maxLength ||
     CONTROL_CHAR_PATTERN.test(trimmed)
   ) {
     throw new AppearanceValidationError(
       "APPEARANCE_VALIDATION_ERROR",
-      "Invalid brand_name",
+      `Invalid ${fieldName}`,
     );
   }
   return trimmed;
 }
 
+export function validateBrandName(value: unknown): string {
+  return validateBoundedBrandingText(value, "brand_name", 1, BRAND_NAME_MAX_LENGTH);
+}
+
+export function validateShortName(value: unknown): string {
+  return validateBoundedBrandingText(value, "short_name", 1, SHORT_NAME_MAX_LENGTH);
+}
+
+export function validateCompanyLegalName(value: unknown): string {
+  return validateBoundedBrandingText(
+    value,
+    "company_legal_name",
+    1,
+    COMPANY_LEGAL_NAME_MAX_LENGTH,
+  );
+}
+
+export function validateSupportHotline(value: unknown): string {
+  return validateBoundedBrandingText(
+    value,
+    "support_hotline",
+    0,
+    SUPPORT_HOTLINE_MAX_LENGTH,
+  );
+}
+
 export function validateAppTitle(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new AppearanceValidationError(
-      "APPEARANCE_VALIDATION_ERROR",
-      "app_title must be a string",
-    );
-  }
-  const trimmed = value.trim();
-  if (
-    trimmed.length === 0 ||
-    trimmed.length > APP_TITLE_MAX_LENGTH ||
-    CONTROL_CHAR_PATTERN.test(trimmed)
-  ) {
-    throw new AppearanceValidationError(
-      "APPEARANCE_VALIDATION_ERROR",
-      "Invalid app_title",
-    );
-  }
-  return trimmed;
+  return validateBoundedBrandingText(value, "app_title", 1, APP_TITLE_MAX_LENGTH);
 }
 
 function validateNullableAssetId(value: unknown): string | null {
@@ -328,6 +439,9 @@ export function validateBrandingMutationBody(raw: unknown): BrandingMutationBody
       "action",
       "expected_version",
       "brand_name",
+      "short_name",
+      "company_legal_name",
+      "support_hotline",
       "app_title",
       "logo_asset_id",
       "favicon_asset_id",
@@ -344,6 +458,15 @@ export function validateBrandingMutationBody(raw: unknown): BrandingMutationBody
       action: "apply",
       expected_version,
       brand_name: validateBrandName(raw.brand_name),
+      ...(raw.short_name !== undefined
+        ? { short_name: validateShortName(raw.short_name) }
+        : {}),
+      ...(raw.company_legal_name !== undefined
+        ? { company_legal_name: validateCompanyLegalName(raw.company_legal_name) }
+        : {}),
+      ...(raw.support_hotline !== undefined
+        ? { support_hotline: validateSupportHotline(raw.support_hotline) }
+        : {}),
       app_title: validateAppTitle(raw.app_title),
       logo_asset_id: validateNullableAssetId(raw.logo_asset_id),
       favicon_asset_id: validateNullableAssetId(raw.favicon_asset_id),
@@ -397,6 +520,7 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
     "default_theme_id",
     "enabled_theme_ids",
     "allow_user_theme_override",
+    "allow_user_layout_override",
   ]);
   for (const key of Object.keys(raw)) {
     if (!allowedKeys.has(key)) {
@@ -460,12 +584,26 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
     );
   }
 
+  let allow_user_layout_override: boolean | undefined;
+  if (raw.allow_user_layout_override !== undefined) {
+    if (typeof raw.allow_user_layout_override !== "boolean") {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        "allow_user_layout_override must be boolean",
+      );
+    }
+    allow_user_layout_override = raw.allow_user_layout_override;
+  }
+
   return {
     expected_version,
     layout_id,
     default_theme_id: raw.default_theme_id,
     enabled_theme_ids: dedupedEnabled,
     allow_user_theme_override: raw.allow_user_theme_override,
+    ...(allow_user_layout_override !== undefined
+      ? { allow_user_layout_override }
+      : {}),
   };
 }
 
@@ -548,14 +686,17 @@ export function projectPublicAppearance(raw: unknown): PublicOrgAppearance | nul
   const b = raw.branding;
   const t = raw.theme;
 
-  const brandName =
-    typeof b.brand_name === "string" && b.brand_name.trim().length > 0
-      ? b.brand_name.trim()
-      : DEFAULT_BI_BRAND_NAME;
-  const appTitle =
-    typeof b.app_title === "string" && b.app_title.trim().length > 0
-      ? b.app_title.trim()
-      : DEFAULT_BI_APP_TITLE;
+  const brandName = readNonEmptyString(b.brand_name, DEFAULT_BI_BRAND_NAME);
+  const shortName = readNonEmptyString(b.short_name, DEFAULT_BI_SHORT_NAME);
+  const companyLegalName = readNonEmptyString(
+    b.company_legal_name,
+    DEFAULT_BI_COMPANY_LEGAL_NAME,
+  );
+  const supportHotline =
+    typeof b.support_hotline === "string"
+      ? b.support_hotline.trim()
+      : DEFAULT_BI_SUPPORT_HOTLINE;
+  const appTitle = readNonEmptyString(b.app_title, DEFAULT_BI_APP_TITLE);
 
   const logoAssetId = isAppearanceUuid(b.logo_asset_id)
     ? b.logo_asset_id.trim().toLowerCase()
@@ -601,10 +742,17 @@ export function projectPublicAppearance(raw: unknown): PublicOrgAppearance | nul
     typeof t.allow_user_theme_override === "boolean"
       ? t.allow_user_theme_override
       : true;
+  const allowUserLayoutOverride =
+    typeof t.allow_user_layout_override === "boolean"
+      ? t.allow_user_layout_override
+      : true;
 
   return {
     branding: {
       brandName,
+      shortName,
+      companyLegalName,
+      supportHotline,
       appTitle,
       logoUrl: logoAssetId
         ? buildBrandingAssetUrl(logoAssetId, logoSha256)
@@ -622,6 +770,7 @@ export function projectPublicAppearance(raw: unknown): PublicOrgAppearance | nul
       defaultThemeId: resolvedLayoutAndTheme.defaultThemeId,
       enabledThemeIds,
       allowUserThemeOverride,
+      allowUserLayoutOverride,
       version: readPositiveInt(t.version, 1),
     },
     skins,
@@ -659,6 +808,15 @@ export function projectAdminAppearancePayload(
         typeof item.brand_name === "string"
           ? item.brand_name
           : DEFAULT_BI_BRAND_NAME,
+      shortName: readNonEmptyString(item.short_name, DEFAULT_BI_SHORT_NAME),
+      companyLegalName: readNonEmptyString(
+        item.company_legal_name,
+        DEFAULT_BI_COMPANY_LEGAL_NAME,
+      ),
+      supportHotline:
+        typeof item.support_hotline === "string"
+          ? item.support_hotline.trim()
+          : DEFAULT_BI_SUPPORT_HOTLINE,
       appTitle:
         typeof item.app_title === "string"
           ? item.app_title
@@ -736,5 +894,155 @@ export function projectStoredAssetRecord(
         ? raw.height
         : null,
     sha256: raw.sha256.trim().toLowerCase(),
+  };
+}
+
+function isValidPreferenceThemeOrSkinId(value: unknown): value is string {
+  if (typeof value !== "string" || CONTROL_CHAR_PATTERN.test(value)) {
+    return false;
+  }
+  const trimmed = value.trim();
+  return (
+    trimmed.length >= 1 &&
+    trimmed.length <= 64 &&
+    (isCanonicalThemeId(trimmed) || isValidSkinId(trimmed))
+  );
+}
+
+export function validateSaveUserPreferencesBody(
+  raw: unknown,
+): UserAppearancePreferences {
+  if (!isPlainRecord(raw)) {
+    throw new AppearanceValidationError(
+      "INVALID_JSON",
+      "Request body must be an object",
+    );
+  }
+  if (containsForbiddenAuthorityKey(raw)) {
+    throw new AppearanceValidationError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const allowedKeys = new Set([
+    "layout_preference",
+    "color_mode_preference",
+    "theme_id",
+    "hidden_theme_ids",
+  ]);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        `Unexpected field: ${key}`,
+      );
+    }
+  }
+
+  if (
+    raw.layout_preference !== "system" &&
+    raw.layout_preference !== "topnav" &&
+    raw.layout_preference !== "sidebar"
+  ) {
+    throw new AppearanceValidationError(
+      "APPEARANCE_VALIDATION_ERROR",
+      "Invalid layout_preference",
+    );
+  }
+
+  if (
+    raw.color_mode_preference !== "system" &&
+    raw.color_mode_preference !== "light" &&
+    raw.color_mode_preference !== "dark"
+  ) {
+    throw new AppearanceValidationError(
+      "APPEARANCE_VALIDATION_ERROR",
+      "Invalid color_mode_preference",
+    );
+  }
+
+  let themeId: string | null = null;
+  if (raw.theme_id !== null && raw.theme_id !== undefined) {
+    if (!isValidPreferenceThemeOrSkinId(raw.theme_id)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        "Invalid theme_id",
+      );
+    }
+    themeId = raw.theme_id.trim();
+  }
+
+  if (
+    !Array.isArray(raw.hidden_theme_ids) ||
+    raw.hidden_theme_ids.length > USER_HIDDEN_THEMES_MAX_COUNT
+  ) {
+    throw new AppearanceValidationError(
+      "APPEARANCE_VALIDATION_ERROR",
+      "Invalid hidden_theme_ids",
+    );
+  }
+
+  const hiddenThemeIds: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.hidden_theme_ids) {
+    if (!isValidPreferenceThemeOrSkinId(item)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        "Invalid item in hidden_theme_ids",
+      );
+    }
+    const normalized = item.trim();
+    if (themeId !== null && normalized === themeId) {
+      continue;
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      hiddenThemeIds.push(normalized);
+    }
+  }
+
+  return {
+    layoutPreference: raw.layout_preference,
+    colorModePreference: raw.color_mode_preference,
+    themeId,
+    hiddenThemeIds,
+  };
+}
+
+export function projectUserAppearancePreferences(
+  raw: unknown,
+): UserAppearancePreferences | null {
+  if (!isPlainRecord(raw)) return null;
+
+  const layoutPreference = parseLayoutPrefCookie(
+    typeof raw.layout_preference === "string" ? raw.layout_preference : null,
+  );
+  const colorModePreference = parseColorModePrefCookie(
+    typeof raw.color_mode_preference === "string"
+      ? raw.color_mode_preference
+      : null,
+  );
+  const themeId = isValidPreferenceThemeOrSkinId(raw.theme_id)
+    ? raw.theme_id.trim()
+    : null;
+
+  const hiddenThemeIds: string[] = [];
+  if (Array.isArray(raw.hidden_theme_ids)) {
+    const seen = new Set<string>();
+    for (const item of raw.hidden_theme_ids) {
+      if (!isValidPreferenceThemeOrSkinId(item)) continue;
+      const normalized = item.trim();
+      if (themeId !== null && normalized === themeId) continue;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        hiddenThemeIds.push(normalized);
+        if (hiddenThemeIds.length >= USER_HIDDEN_THEMES_MAX_COUNT) break;
+      }
+    }
+  }
+
+  return {
+    layoutPreference,
+    colorModePreference,
+    themeId,
+    hiddenThemeIds,
   };
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   WORKER_PROFILE_FIELDS,
   WORKER_PROFILE_REQUIRED_HEADERS,
@@ -280,6 +281,7 @@ function DefinitionList({ entries }: { entries: readonly (readonly [string, stri
 }
 
 function RowDetail({ row }: { row: WorkerProfilePreviewRow }) {
+  const { shortName } = useOrgBranding();
   const { worker, payment, employment, derived } = row.row;
   const resolved = (value: string | null, label: string) =>
     value === null ? label + " · chưa đối chiếu được" : label;
@@ -339,10 +341,10 @@ function RowDetail({ row }: { row: WorkerProfilePreviewRow }) {
           ["Tháng", derived.effective_month || "—"],
           ["Tuổi", derived.age_years === null ? "—" : String(derived.age_years)],
           ["Chi nhánh/Team", derived.team_hint ?? "—"],
-          ["HRP/Vendor", derived.provider_hint ?? "—"],
+          [`${shortName}/Vendor`, derived.provider_hint ?? "—"],
         ]} />
         <p className={styles.profileNote}>
-          Hệ thống sẽ xác nhận chi nhánh/team và HRP/Vendor từ danh mục; các cột này không được lưu.
+          Hệ thống sẽ xác nhận chi nhánh/team và {shortName}/Vendor từ danh mục; các cột này không được lưu.
         </p>
       </section>
     </div>

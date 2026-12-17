@@ -40,15 +40,21 @@ import { StatusBanner } from "@/components/ui/status-banner";
 import {
   APP_TITLE_MAX_LENGTH,
   BRAND_NAME_MAX_LENGTH,
+  COMPANY_LEGAL_NAME_MAX_LENGTH,
   DEFAULT_BI_APP_TITLE,
   DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_COMPANY_LEGAL_NAME,
   DEFAULT_BI_FAVICON_SRC,
   DEFAULT_BI_LAYOUT_ID,
   DEFAULT_BI_LOGO_SRC,
+  DEFAULT_BI_SHORT_NAME,
+  DEFAULT_BI_SUPPORT_HOTLINE,
   FAVICON_MAX_BYTES,
   LOGO_MAX_BYTES,
   REGISTERED_BI_LAYOUT_IDS,
+  SHORT_NAME_MAX_LENGTH,
   SKIN_RASTER_MAX_BYTES,
+  SUPPORT_HOTLINE_MAX_LENGTH,
   type AdminAppearanceSettingsPayload,
   type BiLayoutId,
   type BrandingAssetKind,
@@ -218,10 +224,29 @@ function clearPreviewSection(
     }
     return;
   }
-  const { brandName, appTitle, logoUrl, faviconUrl } = previewContext.preview;
-  if (brandName || appTitle || logoUrl || faviconUrl) {
+  const {
+    brandName,
+    shortName,
+    companyLegalName,
+    supportHotline,
+    appTitle,
+    logoUrl,
+    faviconUrl,
+  } = previewContext.preview;
+  if (
+    brandName ||
+    shortName ||
+    companyLegalName ||
+    supportHotline !== undefined ||
+    appTitle ||
+    logoUrl ||
+    faviconUrl
+  ) {
     previewContext.setPreview({
       ...(brandName ? { brandName } : {}),
+      ...(shortName ? { shortName } : {}),
+      ...(companyLegalName ? { companyLegalName } : {}),
+      ...(supportHotline !== undefined ? { supportHotline } : {}),
       ...(appTitle ? { appTitle } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       ...(faviconUrl ? { faviconUrl } : {}),
@@ -241,10 +266,14 @@ export function AppearanceSettingsManager() {
   const themeContext = useOptionalTheme();
 
   const brandNameId = useId();
+  const shortNameId = useId();
+  const companyLegalNameId = useId();
+  const supportHotlineId = useId();
   const appTitleId = useId();
   const logoInputId = useId();
   const faviconInputId = useId();
   const allowOverrideId = useId();
+  const allowLayoutOverrideId = useId();
   const skinFileInputId = useId();
   const skinRasterInputId = useId();
   const skinJsonTextareaId = useId();
@@ -260,6 +289,13 @@ export function AppearanceSettingsManager() {
 
   // Card 1 — Branding draft state
   const [draftBrandName, setDraftBrandName] = useState(DEFAULT_BI_BRAND_NAME);
+  const [draftShortName, setDraftShortName] = useState(DEFAULT_BI_SHORT_NAME);
+  const [draftCompanyLegalName, setDraftCompanyLegalName] = useState(
+    DEFAULT_BI_COMPANY_LEGAL_NAME,
+  );
+  const [draftSupportHotline, setDraftSupportHotline] = useState(
+    DEFAULT_BI_SUPPORT_HOTLINE,
+  );
   const [draftAppTitle, setDraftAppTitle] = useState(DEFAULT_BI_APP_TITLE);
   const [draftLogoAssetId, setDraftLogoAssetId] = useState<string | null>(null);
   const [draftLogoUrl, setDraftLogoUrl] = useState(DEFAULT_BI_LOGO_SRC);
@@ -283,6 +319,7 @@ export function AppearanceSettingsManager() {
   );
   const [draftDefaultThemeId, setDraftDefaultThemeId] = useState<string>(DEFAULT_THEME_ID);
   const [draftAllowUserOverride, setDraftAllowUserOverride] = useState(true);
+  const [draftAllowUserLayoutOverride, setDraftAllowUserLayoutOverride] = useState(true);
   const [savingTheme, setSavingTheme] = useState(false);
   const [reloadingSection, setReloadingSection] = useState<"branding" | "theme" | null>(null);
   const [themeError, setThemeError] = useState<string | null>(null);
@@ -302,6 +339,11 @@ export function AppearanceSettingsManager() {
 
   const syncBrandingDraftFromPayload = useCallback((payload: AdminAppearanceSettingsPayload) => {
     setDraftBrandName(payload.branding.brandName);
+    setDraftShortName(payload.branding.shortName ?? DEFAULT_BI_SHORT_NAME);
+    setDraftCompanyLegalName(
+      payload.branding.companyLegalName ?? DEFAULT_BI_COMPANY_LEGAL_NAME,
+    );
+    setDraftSupportHotline(payload.branding.supportHotline ?? DEFAULT_BI_SUPPORT_HOTLINE);
     setDraftAppTitle(payload.branding.appTitle);
     setDraftLogoAssetId(payload.branding.logoAssetId);
     setDraftLogoUrl(payload.branding.logoUrl);
@@ -327,6 +369,7 @@ export function AppearanceSettingsManager() {
     setDraftEnabledThemeIds(safeEnabled);
     setDraftDefaultThemeId(safeDefault);
     setDraftAllowUserOverride(payload.theme.allowUserThemeOverride);
+    setDraftAllowUserLayoutOverride(payload.theme.allowUserLayoutOverride ?? true);
     setThemeError(null);
     setThemeHint(null);
     setThemeConflict(null);
@@ -536,6 +579,10 @@ export function AppearanceSettingsManager() {
   const handlePreviewBranding = useCallback(() => {
     if (!previewContext) return;
     const brandName = draftBrandName.trim() || DEFAULT_BI_BRAND_NAME;
+    const shortName = draftShortName.trim() || DEFAULT_BI_SHORT_NAME;
+    const companyLegalName =
+      draftCompanyLegalName.trim() || DEFAULT_BI_COMPANY_LEGAL_NAME;
+    const supportHotline = draftSupportHotline.trim();
     const appTitle = draftAppTitle.trim() || DEFAULT_BI_APP_TITLE;
     previewContext.setPreview({
       ...(previewContext.preview?.themeId ? { themeId: previewContext.preview.themeId } : {}),
@@ -544,15 +591,28 @@ export function AppearanceSettingsManager() {
         ? { customTheme: previewContext.preview.customTheme }
         : {}),
       brandName,
+      shortName,
+      companyLegalName,
+      supportHotline,
       appTitle,
       logoUrl: draftLogoUrl || DEFAULT_BI_LOGO_SRC,
       faviconUrl: draftFaviconUrl || DEFAULT_BI_FAVICON_SRC,
     });
     notify.info({
       title: "Đang xem trước thương hiệu",
-      description: "Logo, tiêu đề tab và favicon chỉ thay đổi trong phiên làm việc này.",
+      description: "Logo, tiêu đề tab, thông tin nhận diện và favicon chỉ thay đổi trong phiên làm việc này.",
     });
-  }, [draftAppTitle, draftBrandName, draftFaviconUrl, draftLogoUrl, notify, previewContext]);
+  }, [
+    draftAppTitle,
+    draftBrandName,
+    draftCompanyLegalName,
+    draftFaviconUrl,
+    draftLogoUrl,
+    draftShortName,
+    draftSupportHotline,
+    notify,
+    previewContext,
+  ]);
 
   const submitBrandingMutation = useCallback(
     async (
@@ -609,12 +669,39 @@ export function AppearanceSettingsManager() {
   const handleApplyBranding = useCallback(async () => {
     if (loadState.kind !== "ready") return;
     const brandName = draftBrandName.trim();
+    const shortName = draftShortName.trim();
+    const companyLegalName = draftCompanyLegalName.trim();
+    const supportHotline = draftSupportHotline.trim();
     const appTitle = draftAppTitle.trim();
-    if (!brandName || brandName.length > BRAND_NAME_MAX_LENGTH) {
+    const hasControlChar = (value: string) => /[\u0000-\u001f\u007f]/.test(value);
+    if (!brandName || brandName.length > BRAND_NAME_MAX_LENGTH || hasControlChar(brandName)) {
       setBrandingError(`Tên hiển thị phải từ 1 đến ${BRAND_NAME_MAX_LENGTH} ký tự.`);
       return;
     }
-    if (!appTitle || appTitle.length > APP_TITLE_MAX_LENGTH) {
+    if (!shortName || shortName.length > SHORT_NAME_MAX_LENGTH || hasControlChar(shortName)) {
+      setBrandingError(`Tên viết tắt phải từ 1 đến ${SHORT_NAME_MAX_LENGTH} ký tự.`);
+      return;
+    }
+    if (
+      !companyLegalName ||
+      companyLegalName.length > COMPANY_LEGAL_NAME_MAX_LENGTH ||
+      hasControlChar(companyLegalName)
+    ) {
+      setBrandingError(
+        `Tên pháp lý công ty phải từ 1 đến ${COMPANY_LEGAL_NAME_MAX_LENGTH} ký tự.`,
+      );
+      return;
+    }
+    if (
+      supportHotline.length > SUPPORT_HOTLINE_MAX_LENGTH ||
+      hasControlChar(supportHotline)
+    ) {
+      setBrandingError(
+        `Hotline hỗ trợ tối đa ${SUPPORT_HOTLINE_MAX_LENGTH} ký tự và không chứa ký tự điều khiển.`,
+      );
+      return;
+    }
+    if (!appTitle || appTitle.length > APP_TITLE_MAX_LENGTH || hasControlChar(appTitle)) {
       setBrandingError(`Tiêu đề tab trình duyệt phải từ 1 đến ${APP_TITLE_MAX_LENGTH} ký tự.`);
       return;
     }
@@ -628,6 +715,9 @@ export function AppearanceSettingsManager() {
           action: "apply",
           expected_version: loadState.data.branding.version,
           brand_name: brandName,
+          short_name: shortName,
+          company_legal_name: companyLegalName,
+          support_hotline: supportHotline,
           app_title: appTitle,
           logo_asset_id: draftLogoAssetId,
           favicon_asset_id: draftFaviconAssetId,
@@ -642,8 +732,11 @@ export function AppearanceSettingsManager() {
   }, [
     draftAppTitle,
     draftBrandName,
+    draftCompanyLegalName,
     draftFaviconAssetId,
     draftLogoAssetId,
+    draftShortName,
+    draftSupportHotline,
     loadState,
     submitBrandingMutation,
   ]);
@@ -798,9 +891,20 @@ export function AppearanceSettingsManager() {
         }
       : undefined;
 
-    const { brandName, appTitle, logoUrl, faviconUrl } = previewContext.preview ?? {};
+    const {
+      brandName,
+      shortName,
+      companyLegalName,
+      supportHotline,
+      appTitle,
+      logoUrl,
+      faviconUrl,
+    } = previewContext.preview ?? {};
     previewContext.setPreview({
       ...(brandName ? { brandName } : {}),
+      ...(shortName ? { shortName } : {}),
+      ...(companyLegalName ? { companyLegalName } : {}),
+      ...(supportHotline !== undefined ? { supportHotline } : {}),
       ...(appTitle ? { appTitle } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       ...(faviconUrl ? { faviconUrl } : {}),
@@ -848,6 +952,7 @@ export function AppearanceSettingsManager() {
           default_theme_id: draftDefaultThemeId,
           enabled_theme_ids: draftEnabledThemeIds,
           allow_user_theme_override: draftAllowUserOverride,
+          allow_user_layout_override: draftAllowUserLayoutOverride,
         }),
       });
       const json = (await res.json().catch(() => null)) as ApiEnvelope<AdminAppearanceSettingsPayload> | null;
@@ -891,6 +996,7 @@ export function AppearanceSettingsManager() {
       setSavingTheme(false);
     }
   }, [
+    draftAllowUserLayoutOverride,
     draftAllowUserOverride,
     draftDefaultThemeId,
     draftEnabledThemeIds,
@@ -1046,9 +1152,20 @@ export function AppearanceSettingsManager() {
       const previewLayoutId = skin.supportedLayouts.includes(draftLayoutId)
         ? draftLayoutId
         : skin.supportedLayouts[0];
-      const { brandName, appTitle, logoUrl, faviconUrl } = previewContext.preview ?? {};
+      const {
+        brandName,
+        shortName,
+        companyLegalName,
+        supportHotline,
+        appTitle,
+        logoUrl,
+        faviconUrl,
+      } = previewContext.preview ?? {};
       previewContext.setPreview({
         ...(brandName ? { brandName } : {}),
+        ...(shortName ? { shortName } : {}),
+        ...(companyLegalName ? { companyLegalName } : {}),
+        ...(supportHotline !== undefined ? { supportHotline } : {}),
         ...(appTitle ? { appTitle } : {}),
         ...(logoUrl ? { logoUrl } : {}),
         ...(faviconUrl ? { faviconUrl } : {}),
@@ -1370,6 +1487,89 @@ export function AppearanceSettingsManager() {
             <div className="min-w-0 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
+                  htmlFor={shortNameId}
+                  className="text-sm font-medium text-[var(--navy)]"
+                >
+                  Tên viết tắt
+                </label>
+                <span className="font-mono text-xs tabular-nums text-muted">
+                  {draftShortName.length}/{SHORT_NAME_MAX_LENGTH}
+                </span>
+              </div>
+              <input
+                id={shortNameId}
+                type="text"
+                maxLength={SHORT_NAME_MAX_LENGTH}
+                spellCheck={false}
+                required
+                value={draftShortName}
+                onChange={(e) => {
+                  setBrandingError(null);
+                  setDraftShortName(e.target.value);
+                }}
+                placeholder={DEFAULT_BI_SHORT_NAME}
+                className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor={supportHotlineId}
+                  className="text-sm font-medium text-[var(--navy)]"
+                >
+                  Hotline hỗ trợ / CSKH
+                </label>
+                <span className="font-mono text-xs tabular-nums text-muted">
+                  {draftSupportHotline.length}/{SUPPORT_HOTLINE_MAX_LENGTH}
+                </span>
+              </div>
+              <input
+                id={supportHotlineId}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                maxLength={SUPPORT_HOTLINE_MAX_LENGTH}
+                value={draftSupportHotline}
+                onChange={(e) => {
+                  setBrandingError(null);
+                  setDraftSupportHotline(e.target.value);
+                }}
+                placeholder={DEFAULT_BI_SUPPORT_HOTLINE}
+                className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor={companyLegalNameId}
+                  className="text-sm font-medium text-[var(--navy)]"
+                >
+                  Tên pháp lý công ty
+                </label>
+                <span className="font-mono text-xs tabular-nums text-muted">
+                  {draftCompanyLegalName.length}/{COMPANY_LEGAL_NAME_MAX_LENGTH}
+                </span>
+              </div>
+              <input
+                id={companyLegalNameId}
+                type="text"
+                maxLength={COMPANY_LEGAL_NAME_MAX_LENGTH}
+                required
+                value={draftCompanyLegalName}
+                onChange={(e) => {
+                  setBrandingError(null);
+                  setDraftCompanyLegalName(e.target.value);
+                }}
+                placeholder={DEFAULT_BI_COMPANY_LEGAL_NAME}
+                className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
                   htmlFor={appTitleId}
                   className="text-sm font-medium text-[var(--navy)]"
                 >
@@ -1394,6 +1594,18 @@ export function AppearanceSettingsManager() {
             </div>
           </div>
 
+          <p className="rounded-xl border border-border/70 bg-surface-muted/30 px-3.5 py-2 text-xs text-muted">
+            Xem nhanh nhận diện:{" "}
+            <span className="font-medium text-foreground">
+              Bản tin {draftBrandName.trim() || DEFAULT_BI_BRAND_NAME}
+            </span>
+            {" · "}
+            Báo cáo chấm công {draftShortName.trim() || DEFAULT_BI_SHORT_NAME}
+            {" · "}
+            © {new Date().getFullYear()} {draftCompanyLegalName.trim() || DEFAULT_BI_COMPANY_LEGAL_NAME}
+            {draftSupportHotline.trim() ? ` · Hotline ${draftSupportHotline.trim()}` : ""}
+          </p>
+
           {/* Logo & Favicon uploaders */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Logo */}
@@ -1412,7 +1624,7 @@ export function AppearanceSettingsManager() {
                   </Badge>
                 ) : (
                   <Badge tone={draftLogoAssetId ? "success" : "neutral"}>
-                    {draftLogoAssetId ? "Logo tùy chỉnh" : "Mặc định HRPartner"}
+                    {draftLogoAssetId ? "Logo tùy chỉnh" : "Logo mặc định hệ thống"}
                   </Badge>
                 )}
               </div>
@@ -1456,7 +1668,7 @@ export function AppearanceSettingsManager() {
                   disabled={isBusyBranding || (!draftLogoAssetId && draftLogoUrl === DEFAULT_BI_LOGO_SRC)}
                   onClick={() => handleClearAsset("logo")}
                 >
-                  Dùng logo mặc định HRPartner
+                  Dùng logo mặc định hệ thống
                 </Button>
               </div>
             </div>
@@ -1477,7 +1689,7 @@ export function AppearanceSettingsManager() {
                   </Badge>
                 ) : (
                   <Badge tone={draftFaviconAssetId ? "success" : "neutral"}>
-                    {draftFaviconAssetId ? "Favicon tùy chỉnh" : "Mặc định HRPartner"}
+                    {draftFaviconAssetId ? "Favicon tùy chỉnh" : "Favicon mặc định hệ thống"}
                   </Badge>
                 )}
               </div>
@@ -1658,7 +1870,7 @@ export function AppearanceSettingsManager() {
 
           <StatusBanner tone="info">
             <p className="font-medium">Thứ tự ưu tiên hiển thị bộ màu:</p>
-            <p className="mt-0.5">Màu cá nhân hợp lệ &amp; tương thích bố cục → Mặc định BI → HR Partner</p>
+            <p className="mt-0.5">Màu cá nhân hợp lệ &amp; tương thích bố cục → Mặc định BI → Mặc định hệ thống</p>
           </StatusBanner>
 
           {/* Bố cục Web BI */}
@@ -1858,7 +2070,7 @@ export function AppearanceSettingsManager() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-border/80 bg-surface-muted/30 p-3.5">
+          <div className="space-y-3 rounded-2xl border border-border/80 bg-surface-muted/30 p-3.5">
             <label
               htmlFor={allowOverrideId}
               className="flex min-h-11 cursor-pointer items-start gap-3"
@@ -1879,7 +2091,32 @@ export function AppearanceSettingsManager() {
                   Cho phép người dùng tự chọn bộ màu
                 </span>
                 <span className="block text-xs text-muted">
-                  Khi tắt, bộ chọn màu trên thanh điều hướng sẽ ẩn và toàn bộ người dùng dùng mặc định BI.
+                  Khi tắt, toàn bộ người dùng dùng bộ màu mặc định BI (vẫn có thể đổi chế độ Sáng/Tối).
+                </span>
+              </span>
+            </label>
+
+            <label
+              htmlFor={allowLayoutOverrideId}
+              className="flex min-h-11 cursor-pointer items-start gap-3 border-t border-border/60 pt-3"
+            >
+              <input
+                id={allowLayoutOverrideId}
+                type="checkbox"
+                checked={draftAllowUserLayoutOverride}
+                disabled={savingTheme}
+                onChange={(e) => {
+                  setThemeError(null);
+                  setDraftAllowUserLayoutOverride(e.target.checked);
+                }}
+                className="mt-1 h-5 w-5 shrink-0 rounded border-border accent-[var(--primary)]"
+              />
+              <span className="min-w-0 flex-1 space-y-0.5">
+                <span className="block text-sm font-medium text-[var(--navy)]">
+                  Cho phép người dùng tự đổi bố cục menu ngang/dọc
+                </span>
+                <span className="block text-xs text-muted">
+                  Khi tắt, người dùng sẽ bị khóa theo bố cục Web BI mặc định do quản trị chọn.
                 </span>
               </span>
             </label>
@@ -1958,7 +2195,7 @@ export function AppearanceSettingsManager() {
                   }}
                 >
                   <FileCode2 className="h-4 w-4" aria-hidden="true" />
-                  Chèn mẫu HRPartner Glass
+                  Chèn mẫu giao diện Glass
                 </Button>
               </div>
 

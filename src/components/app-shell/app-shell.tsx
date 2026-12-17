@@ -32,12 +32,25 @@
  */
 
 import type { ReactNode } from "react";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Megaphone } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
+import {
+  DEFAULT_BI_LOGO_SRC,
+  resolveBrandingIdentity,
+} from "@/lib/appearance/contract";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
+import { resolveServerUserAppearancePreferences } from "@/lib/appearance/server-user-preferences";
+import {
+  BI_LAYOUT_PREF_COOKIE,
+  BI_PREF_SCOPE_COOKIE,
+  parseLayoutPrefCookie,
+  resolveEffectiveLayoutId,
+  type LayoutPreference,
+} from "@/lib/theme/theme-registry";
 import {
   DEFAULT_BI_LAYOUT_ID,
   resolveSafeLayoutAndTheme,
@@ -227,8 +240,40 @@ export async function AppShell({
         entryVisibleInViewport: entry.visibility.mobile,
       }),
   });
-  const desktopMenuItems = projectNavMenuEntries(desktopItems, actor);
-  const mobileMenuItems = projectNavMenuEntries(mobileItems, actor);
+  const biInternalSurface = isBiInternalSurface(effectiveSurface);
+  const [appearance, serverUserPrefs] = await Promise.all([
+    getPublicOrgAppearance().catch(() => null),
+    biInternalSurface
+      ? resolveServerUserAppearancePreferences().catch(() => ({
+          accountScopeKey: null,
+          preferences: null,
+        }))
+      : Promise.resolve({ accountScopeKey: null, preferences: null }),
+  ]);
+  const branding = resolveBrandingIdentity(appearance?.branding);
+  let resolvedLayoutPreference: LayoutPreference = "system";
+  if (biInternalSurface && serverUserPrefs.accountScopeKey !== null) {
+    if (serverUserPrefs.preferences !== null) {
+      resolvedLayoutPreference = serverUserPrefs.preferences.layoutPreference;
+    } else {
+      try {
+        const cookieStore = await cookies();
+        if (
+          cookieStore.get(BI_PREF_SCOPE_COOKIE)?.value ===
+          serverUserPrefs.accountScopeKey
+        ) {
+          resolvedLayoutPreference = parseLayoutPrefCookie(
+            cookieStore.get(BI_LAYOUT_PREF_COOKIE)?.value,
+          );
+        }
+      } catch {
+        resolvedLayoutPreference = "system";
+      }
+    }
+  }
+
+  const desktopMenuItems = projectNavMenuEntries(desktopItems, actor, branding);
+  const mobileMenuItems = projectNavMenuEntries(mobileItems, actor, branding);
   const partnerPublicJobsPath = resolvePublicPortalUrl("/viec-lam", {
     publicPortalHost,
   });
@@ -255,8 +300,6 @@ export async function AppShell({
     desktopMenuItems.some((item) => item.id === "bulletins") ||
     mobileMenuItems.some((item) => item.id === "bulletins");
 
-  const biInternalSurface = isBiInternalSurface(effectiveSurface);
-
   const transferNotificationsControl =
     !biInternalSurface || Boolean(actor?.worker_account)
       ? null
@@ -265,13 +308,14 @@ export async function AppShell({
         ) : null;
 
   const notificationsControl = transferNotificationsControl;
+  const bulletinsLabel = `Bản tin ${branding.brandName}`;
 
   const bulletinsControl =
     biInternalSurface && !(publicPortalHost || actor?.worker_account) && canViewBulletins ? (
       <Link
         href="/bulletins"
-        aria-label="Bản tin HRPartner"
-        title="Bản tin HRPartner"
+        aria-label={bulletinsLabel}
+        title={bulletinsLabel}
         data-testid="bulletins-header-link"
         className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
       >
@@ -285,32 +329,36 @@ export async function AppShell({
     <UserSessionControl />
   );
 
-  const appearance = biInternalSurface
-    ? await getPublicOrgAppearance().catch(() => null)
-    : null;
-
   const brand: AppShellBrandModel = {
     href: brandHref,
-    logoSrc: "/brand/hrpartner-logo.png",
-    fallbackLogoSrc: "/brand/hrpartner-logo.png",
-    logoAlt: "HRPartner",
+    logoSrc: DEFAULT_BI_LOGO_SRC,
+    fallbackLogoSrc: DEFAULT_BI_LOGO_SRC,
+    logoAlt: branding.brandName,
     logoWidth: 2166,
     logoHeight: 1706,
     unoptimized: publicPortalHost,
-    name: "HRPartner",
+    name: branding.brandName,
     allowPreview: biInternalSurface,
   };
 
   if (biInternalSurface && appearance) {
     brand.logoSrc = appearance.branding.logoUrl;
-    brand.logoAlt = appearance.branding.brandName;
-    brand.name = appearance.branding.brandName;
   }
 
-  const serverLayoutId: BiLayoutId =
+  const baseLayoutId: BiLayoutId =
     biInternalSurface && appearance
       ? resolveSafeLayoutAndTheme(appearance.theme, appearance.skins).layoutId
       : DEFAULT_BI_LAYOUT_ID;
+  const serverLayoutId: BiLayoutId = biInternalSurface
+    ? resolveEffectiveLayoutId(
+        resolvedLayoutPreference,
+        {
+          layoutId: baseLayoutId,
+          allowUserLayoutOverride: appearance?.theme.allowUserLayoutOverride ?? true,
+        },
+        biInternalSurface,
+      )
+    : DEFAULT_BI_LAYOUT_ID;
 
   const navigation: AppShellNavigationModel = {
     surface: effectiveSurface,
@@ -327,6 +375,8 @@ export async function AppShell({
     return (
       <BiShellSwitcher
         serverLayoutId={serverLayoutId}
+        serverAccountScopeKey={serverUserPrefs.accountScopeKey}
+        serverUserPreferences={serverUserPrefs.preferences}
         navigation={navigation}
         headerActions={headerActions}
         notificationsControl={notificationsControl}

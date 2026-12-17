@@ -190,18 +190,72 @@ export const THEMES: ThemeDef[] = [
 ];
 
 export const DEFAULT_THEME_ID = "hr-partner";
+export const DEFAULT_LAYOUT_ID: ThemeLayoutId = "topnav";
 export const THEME_STORAGE_KEY = "mini-bi-theme";
 
+export const BI_LAYOUT_PREF_COOKIE = "bi_pref_layout";
+export const BI_COLOR_MODE_COOKIE = "bi_pref_color_mode";
+export const BI_THEME_PREF_COOKIE = "bi_pref_theme";
+export const BI_PREF_SCOPE_COOKIE = "bi_pref_scope";
+export const BI_PREF_SCOPE_STORAGE_KEY = "bi_pref_scope";
+export const BI_HIDDEN_THEMES_STORAGE_KEY = "bi_pref_hidden_themes";
+
+export function clearPersonalAppearanceBrowserStorage(): void {
+  if (typeof document !== "undefined") {
+    let secure = "";
+    try {
+      if (typeof window !== "undefined" && window.location?.protocol === "https:") {
+        secure = "; Secure";
+      }
+    } catch {
+      // ignore location error
+    }
+    for (const name of [
+      BI_PREF_SCOPE_COOKIE,
+      BI_LAYOUT_PREF_COOKIE,
+      BI_COLOR_MODE_COOKIE,
+      BI_THEME_PREF_COOKIE,
+    ]) {
+      try {
+        document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+      } catch {
+        // cookie unavailable
+      }
+    }
+  }
+  if (typeof window !== "undefined") {
+    for (const storageKey of [
+      BI_PREF_SCOPE_STORAGE_KEY,
+      THEME_STORAGE_KEY,
+      BI_COLOR_MODE_COOKIE,
+      BI_HIDDEN_THEMES_STORAGE_KEY,
+    ]) {
+      try {
+        window.localStorage.removeItem(storageKey);
+      } catch {
+        // storage unavailable
+      }
+    }
+  }
+}
+
+export type LayoutPreference = "system" | ThemeLayoutId;
+export type ColorModePreference = "system" | ColorMode;
+
 export type ThemePolicy = {
+  layoutId: ThemeLayoutId;
   defaultThemeId: string;
   enabledThemeIds: readonly string[];
   allowUserThemeOverride: boolean;
+  allowUserLayoutOverride: boolean;
 };
 
 export const DEFAULT_THEME_POLICY: ThemePolicy = {
+  layoutId: DEFAULT_LAYOUT_ID,
   defaultThemeId: DEFAULT_THEME_ID,
   enabledThemeIds: THEMES.map((t) => t.id),
   allowUserThemeOverride: true,
+  allowUserLayoutOverride: true,
 };
 
 const PORTAL_PATH_PREFIXES = [
@@ -212,6 +266,15 @@ const PORTAL_PATH_PREFIXES = [
   "/worker",
   "/partner",
 ] as const;
+
+export function isBiAuthPublicPathname(
+  pathname: string | null | undefined,
+): boolean {
+  if (typeof pathname !== "string" || !pathname) return false;
+  const clean =
+    pathname.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
+  return clean === "/login" || clean === "/activate";
+}
 
 export function isThemeIdValidInList(
   id: string | null | undefined,
@@ -312,16 +375,114 @@ export function normalizeThemePolicy(
         ? [defaultThemeId]
         : [...DEFAULT_THEME_POLICY.enabledThemeIds];
 
+  const layoutId: ThemeLayoutId =
+    input?.layoutId === "topnav" || input?.layoutId === "sidebar"
+      ? input.layoutId
+      : DEFAULT_THEME_POLICY.layoutId;
+
   const allowUserThemeOverride =
     typeof input?.allowUserThemeOverride === "boolean"
       ? input.allowUserThemeOverride
       : DEFAULT_THEME_POLICY.allowUserThemeOverride;
 
+  const allowUserLayoutOverride =
+    typeof input?.allowUserLayoutOverride === "boolean"
+      ? input.allowUserLayoutOverride
+      : DEFAULT_THEME_POLICY.allowUserLayoutOverride;
+
   return {
+    layoutId,
     defaultThemeId,
     enabledThemeIds,
     allowUserThemeOverride,
+    allowUserLayoutOverride,
   };
+}
+
+export function parseLayoutPrefCookie(
+  raw: string | null | undefined,
+): LayoutPreference {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return value === "topnav" || value === "sidebar" ? value : "system";
+}
+
+export function parseColorModePrefCookie(
+  raw: string | null | undefined,
+): ColorModePreference {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return value === "light" || value === "dark" ? value : "system";
+}
+
+export function resolveEffectiveLayoutId(
+  pref: LayoutPreference,
+  policy: Pick<ThemePolicy, "layoutId" | "allowUserLayoutOverride">,
+  enforceOrgPolicy = true,
+): ThemeLayoutId {
+  // Portals always keep the default topnav shell and ignore BI layout prefs/policy.
+  if (!enforceOrgPolicy) return DEFAULT_LAYOUT_ID;
+  const base: ThemeLayoutId =
+    policy?.layoutId === "topnav" || policy?.layoutId === "sidebar"
+      ? policy.layoutId
+      : DEFAULT_LAYOUT_ID;
+  if (policy?.allowUserLayoutOverride === false) return base;
+  return pref === "topnav" || pref === "sidebar" ? pref : base;
+}
+
+export function resolveEffectiveColorMode(
+  pref: ColorModePreference,
+  systemMode: ColorMode,
+): ColorMode {
+  return pref === "light" || pref === "dark" ? pref : systemMode;
+}
+
+export function normalizeHiddenThemeIds(
+  raw: unknown,
+  enabledIds: readonly string[],
+  activeThemeId: string,
+): string[] {
+  const enabled = Array.from(
+    new Set(enabledIds.filter((id): id is string => typeof id === "string" && id.length > 0)),
+  );
+  if (!Array.isArray(raw) || enabled.length === 0) return [];
+  const enabledSet = new Set(enabled);
+  const seen = new Set<string>();
+  const hidden: string[] = [];
+  for (const item of raw) {
+    if (
+      typeof item === "string" &&
+      enabledSet.has(item) &&
+      item !== activeThemeId &&
+      !seen.has(item)
+    ) {
+      seen.add(item);
+      hidden.push(item);
+    }
+  }
+  if (hidden.length >= enabled.length) {
+    const keepId = enabledSet.has(DEFAULT_THEME_ID) ? DEFAULT_THEME_ID : enabled[0];
+    return hidden.filter((id) => id !== keepId);
+  }
+  return hidden;
+}
+
+export function toggleHiddenThemeId(
+  currentHidden: readonly string[],
+  targetId: string,
+  enabledIds: readonly string[],
+  activeThemeId: string,
+): string[] {
+  const normalized = normalizeHiddenThemeIds(currentHidden, enabledIds, activeThemeId);
+  if (normalized.includes(targetId)) {
+    return normalized.filter((id) => id !== targetId);
+  }
+  if (targetId === activeThemeId) return normalized;
+  const enabled = Array.from(
+    new Set(enabledIds.filter((id): id is string => typeof id === "string" && id.length > 0)),
+  );
+  if (!enabled.includes(targetId) || enabled.length - normalized.length <= 1) {
+    return normalized;
+  }
+  return normalizeHiddenThemeIds([...normalized, targetId], enabled, activeThemeId);
 }
 
 /**
@@ -556,6 +717,13 @@ export function buildThemeInitScript(options?: {
   isBiHost?: boolean;
   customThemes?: readonly CustomThemeDef[];
   activeLayoutId?: ThemeLayoutId;
+  accountScopeKey?: string | null;
+  serverPreferences?: {
+    layoutPreference: LayoutPreference;
+    colorModePreference: ColorModePreference;
+    themeId: string | null;
+    hiddenThemeIds?: readonly string[];
+  } | null;
 }): string {
   const isBiHost = Boolean(options?.isBiHost);
   const customForBi =
@@ -576,7 +744,47 @@ export function buildThemeInitScript(options?: {
     (options?.activeLayoutId === "topnav" || options?.activeLayoutId === "sidebar")
       ? options.activeLayoutId
       : "";
+  const hasScopeGate =
+    options !== undefined &&
+    "accountScopeKey" in options &&
+    options.accountScopeKey !== undefined;
+  const normalizedScope =
+    hasScopeGate &&
+    typeof options?.accountScopeKey === "string" &&
+    options.accountScopeKey.trim().length > 0
+      ? options.accountScopeKey.trim()
+      : null;
+  const scopeJson = serializeForInlineScript(normalizedScope);
+  const sanitizedServerPrefs =
+    normalizedScope !== null && options?.serverPreferences
+      ? {
+          layoutPreference: parseLayoutPrefCookie(
+            options.serverPreferences.layoutPreference,
+          ),
+          colorModePreference: parseColorModePrefCookie(
+            options.serverPreferences.colorModePreference,
+          ),
+          themeId:
+            typeof options.serverPreferences.themeId === "string" &&
+            options.serverPreferences.themeId.trim().length > 0
+              ? options.serverPreferences.themeId.trim()
+              : null,
+          hiddenThemeIds: Array.isArray(options.serverPreferences.hiddenThemeIds)
+            ? options.serverPreferences.hiddenThemeIds.filter(
+                (item): item is string =>
+                  typeof item === "string" && item.trim().length > 0,
+              )
+            : [],
+        }
+      : null;
+  const serverPrefsJson = serializeForInlineScript(sanitizedServerPrefs);
   const key = THEME_STORAGE_KEY;
   const defaultId = DEFAULT_THEME_ID;
-  return `(function(){try{var t=${themesJson},ct=${customJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},lay="${activeLayout}",key="${key}",def="${defaultId}";function findIn(arr,x){if(typeof x!=="string")return null;for(var i=0;i<arr.length;i++){if(arr[i].id===x)return arr[i];}return null;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}var raw=null;try{raw=localStorage.getItem(key);}catch(e){}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var enforce=bh&&!isPortal;var pool=enforce&&ct.length?t.concat(ct):t;function isCompat(x){var item=findIn(pool,x);if(!item)return false;if(!item.sl||!lay)return true;return inArr(item.sl,lay);}var id=def;if(!enforce){id=findIn(t,raw)?raw:def;}else if(pol.allowUserThemeOverride&&inArr(pol.enabledThemeIds,raw)&&isCompat(raw)){id=raw;}else if(inArr(pol.enabledThemeIds,pol.defaultThemeId)&&isCompat(pol.defaultThemeId)){id=pol.defaultThemeId;}else{var matched=null;for(var eIdx=0;eIdx<pol.enabledThemeIds.length;eIdx++){if(isCompat(pol.enabledThemeIds[eIdx])){matched=pol.enabledThemeIds[eIdx];break;}}id=matched||def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=findIn(pool,id)||t[0];var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;if(enforce&&th&&typeof th.backgroundUrl==="string"&&th.backgroundUrl){el.setAttribute("data-bi-skin-bg","true");el.style.setProperty("--bi-skin-bg-image",'url("'+th.backgroundUrl+'")');}else{if(el.removeAttribute)el.removeAttribute("data-bi-skin-bg");if(el.style&&el.style.removeProperty)el.style.removeProperty("--bi-skin-bg-image");}var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
+  const themeCk = BI_THEME_PREF_COOKIE;
+  const modeCk = BI_COLOR_MODE_COOKIE;
+  const layoutCk = BI_LAYOUT_PREF_COOKIE;
+  const scopeCk = BI_PREF_SCOPE_COOKIE;
+  const scopeKey = BI_PREF_SCOPE_STORAGE_KEY;
+  const hiddenKey = BI_HIDDEN_THEMES_STORAGE_KEY;
+  return `(function(){try{var t=${themesJson},ct=${customJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},lay="${activeLayout}",key="${key}",def="${defaultId}",tCk="${themeCk}",mCk="${modeCk}",lCk="${layoutCk}",sCk="${scopeCk}",sKey="${scopeKey}",hKey="${hiddenKey}",hasScope=${hasScopeGate ? "true" : "false"},scope=${scopeJson},srv=${serverPrefsJson};function findIn(arr,x){if(typeof x!=="string")return null;for(var i=0;i<arr.length;i++){if(arr[i].id===x)return arr[i];}return null;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}function getCk(n){try{var cs=document.cookie?document.cookie.split(";"):[];for(var i=0;i<cs.length;i++){var s=cs[i].trim();if(s.indexOf(n+"=")===0)return decodeURIComponent(s.slice(n.length+1));}}catch(e){}return null;}var sec="";try{if(window.location&&window.location.protocol==="https:")sec="; Secure";}catch(e){}function setCk(n,v){try{document.cookie=v?n+"="+encodeURIComponent(v)+"; Path=/; Max-Age=31536000; SameSite=Lax"+sec:n+"=; Path=/; Max-Age=0; SameSite=Lax"+sec;}catch(e){}}function clrAll(){setCk(sCk,null);setCk(lCk,null);setCk(mCk,null);setCk(tCk,null);try{localStorage.removeItem(sKey);localStorage.removeItem(key);localStorage.removeItem(mCk);localStorage.removeItem(hKey);}catch(e){}}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var isAuthPub=p==="/login"||p==="/activate";var enforce=bh&&!isPortal;var raw=null,cMode=null,cLay=null;if(!hasScope){raw=getCk(tCk);if(!raw){try{raw=localStorage.getItem(key);}catch(e){}}cMode=getCk(mCk);cLay=getCk(lCk);}else if(scope===null||isAuthPub){clrAll();}else{var ckScope=getCk(sCk),lsScope=null;try{lsScope=localStorage.getItem(sKey);}catch(e){}if(ckScope!==scope||(lsScope&&lsScope!==scope)){clrAll();ckScope=null;}if(srv){raw=srv.themeId||null;cMode=srv.colorModePreference||"system";cLay=srv.layoutPreference||"system";setCk(sCk,scope);setCk(lCk,cLay==="topnav"||cLay==="sidebar"?cLay:null);setCk(mCk,cMode==="light"||cMode==="dark"?cMode:null);setCk(tCk,raw);try{localStorage.setItem(sKey,scope);if(raw)localStorage.setItem(key,raw);else localStorage.removeItem(key);if(cMode==="light"||cMode==="dark")localStorage.setItem(mCk,cMode);else localStorage.removeItem(mCk);if(srv.hiddenThemeIds&&srv.hiddenThemeIds.length)localStorage.setItem(hKey,JSON.stringify(srv.hiddenThemeIds));else localStorage.removeItem(hKey);}catch(e){}}else if(ckScope===scope){raw=getCk(tCk);if(!raw){try{raw=localStorage.getItem(key);}catch(e){}}cMode=getCk(mCk);cLay=getCk(lCk);}}if(enforce&&pol.allowUserLayoutOverride){if(cLay==="topnav"||cLay==="sidebar")lay=cLay;}var pool=enforce&&ct.length?t.concat(ct):t;function isCompat(x){var item=findIn(pool,x);if(!item)return false;if(!item.sl||!lay)return true;return inArr(item.sl,lay);}var id=def;if(!enforce){id=findIn(t,raw)?raw:def;}else if(pol.allowUserThemeOverride&&inArr(pol.enabledThemeIds,raw)&&isCompat(raw)){id=raw;}else if(inArr(pol.enabledThemeIds,pol.defaultThemeId)&&isCompat(pol.defaultThemeId)){id=pol.defaultThemeId;}else{var matched=null;for(var eIdx=0;eIdx<pol.enabledThemeIds.length;eIdx++){if(isCompat(pol.enabledThemeIds[eIdx])){matched=pol.enabledThemeIds[eIdx];break;}}id=matched||def;}var m="";if(cMode==="light"||cMode==="dark"){m=cMode;}else{var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}m=dark?"dark":"light";}var th=findIn(pool,id)||t[0];var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.setAttribute("data-color-mode",m);el.style.colorScheme=m;var mc=document.querySelector&&document.querySelector('meta[name="color-scheme"]');if(mc)mc.setAttribute("content",cMode==="light"||cMode==="dark"?cMode:"light dark");if(enforce&&th&&typeof th.backgroundUrl==="string"&&th.backgroundUrl){el.setAttribute("data-bi-skin-bg","true");el.style.setProperty("--bi-skin-bg-image",'url("'+th.backgroundUrl+'")');}else{if(el.removeAttribute)el.removeAttribute("data-bi-skin-bg");if(el.style&&el.style.removeProperty)el.style.removeProperty("--bi-skin-bg-image");}var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
 }

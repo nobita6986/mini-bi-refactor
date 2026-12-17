@@ -13,6 +13,12 @@ import {
 import type { OrgMaintenanceState } from "../maintenance/contract.ts";
 import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
+import {
+  BI_COLOR_MODE_COOKIE,
+  BI_LAYOUT_PREF_COOKIE,
+  BI_PREF_SCOPE_COOKIE,
+  BI_THEME_PREF_COOKIE,
+} from "../theme/theme-registry.ts";
 import { z } from "zod";
 
 const MAX_BODY_BYTES = 4096;
@@ -421,7 +427,28 @@ export async function createAuthLogoutResponse(
     const client = await dependencies.createClient();
     const { error } = await client.auth.signOut({ scope: "local" });
     if (error) return failure("AUTH_UNAVAILABLE", 503);
-    return new Response(null, { status: 204, headers: NO_STORE_HEADERS });
+    const forwardedProto = request.headers
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase();
+    const secure = forwardedProto
+      ? forwardedProto === "https"
+      : request.url.startsWith("https://");
+    const secureSuffix = secure ? "; Secure" : "";
+    const headers = new Headers(NO_STORE_HEADERS);
+    for (const cookieName of [
+      BI_LAYOUT_PREF_COOKIE,
+      BI_COLOR_MODE_COOKIE,
+      BI_THEME_PREF_COOKIE,
+      BI_PREF_SCOPE_COOKIE,
+    ]) {
+      headers.append(
+        "Set-Cookie",
+        `${cookieName}=; Path=/; Max-Age=0; SameSite=Lax${secureSuffix}`,
+      );
+    }
+    return new Response(null, { status: 204, headers });
   } catch {
     return failure("AUTH_UNAVAILABLE", 503);
   }

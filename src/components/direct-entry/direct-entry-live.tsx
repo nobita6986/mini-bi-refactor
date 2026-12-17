@@ -12,6 +12,7 @@ import { DirectEntrySubmissionList, type SubmissionTransitionRequest,
   type TransitionOutcome } from "@/components/direct-entry/direct-entry-submission-list";
 import { DirectEntryWorkerDocuments } from "@/components/direct-entry/direct-entry-worker-documents";
 import { useNotify } from "@/components/ui/notify-provider";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { isRealCalendarDate } from "@/lib/analytics/identity/identity-shared.mjs";
 import {
   validateEmployeeCode,
@@ -331,6 +332,7 @@ export function DirectEntryLive({
   initialRecruiterId?: string;
   canManageReviewHolds?: boolean;
 } = {}) {
+  const { shortName } = useOrgBranding();
   const [today] = useState(hcmDate);
   const [rows, setRows] = useState<LiveDraftRow[]>([]);
   const rowsRef = useRef(rows);
@@ -3174,7 +3176,7 @@ export function DirectEntryLive({
                               onStagedProviderTypeChange(stagedRow.clientRowId, providerType);
                             }}>
                             <option value="">Chọn nguồn</option>
-                            <option value="hrp">HRP (trực tiếp)</option>
+                            <option value="hrp">{shortName} (trực tiếp)</option>
                             <option value="vendor">Vendor</option>
                             <option value="ctv">CTV</option>
                           </select>
@@ -3201,7 +3203,7 @@ export function DirectEntryLive({
                               {stagedRow.providerType !== "ctv"
                                 ? "Chỉ áp dụng khi nguồn là CTV"
                                 : !(cells.recruiter_id ?? "").trim()
-                                  ? "Chọn nhân viên HRP phụ trách trước"
+                                  ? `Chọn nhân viên ${shortName} phụ trách trước`
                                   : "Chọn CTV"}
                             </option>
                             {(catalog?.collaborators ?? []).filter((c) => c.active)
@@ -3428,7 +3430,7 @@ export function DirectEntryLive({
                         onStagedProviderTypeChange(target.clientRowId, providerType);
                       }}>
                       <option value="">Chọn nguồn</option>
-                      <option value="hrp">HRP (trực tiếp)</option>
+                      <option value="hrp">{shortName} (trực tiếp)</option>
                       <option value="vendor">Vendor</option>
                       <option value="ctv">CTV</option>
                     </select>
@@ -3458,7 +3460,7 @@ export function DirectEntryLive({
                         {target.providerType !== "ctv"
                           ? "Chỉ áp dụng khi nguồn là CTV"
                           : !(target.cells.recruiter_id ?? "").trim()
-                            ? "Chọn nhân viên HRP phụ trách trước"
+                            ? `Chọn nhân viên ${shortName} phụ trách trước`
                             : "Chọn CTV"}
                       </option>
                       {(rowCatalog?.collaborators ?? []).filter((c) => c.active)
@@ -3631,7 +3633,7 @@ export function DirectEntryLive({
                     }}
                   >
                     <option value="">Chọn nguồn</option>
-                    <option value="hrp">HRP (trực tiếp)</option>
+                    <option value="hrp">{shortName} (trực tiếp)</option>
                     <option value="vendor">Vendor</option>
                     <option value="ctv">CTV</option>
                   </select>
@@ -3680,7 +3682,7 @@ export function DirectEntryLive({
                       : selectedRow.providerType === "vendor"
                         ? "Vendor"
                         : selectedRow.providerType === "hrp"
-                          ? "HRP"
+                          ? shortName
                           : "Chưa chọn"}
                   </strong>
                   {" · "}Team: <strong>{currentRecruiter?.team_display_name ?? "—"}</strong>
@@ -3704,7 +3706,7 @@ export function DirectEntryLive({
                       {selectedRow.providerType !== "ctv"
                         ? "Chỉ áp dụng khi nguồn là CTV"
                         : selectedRow.recruiterId.trim() === ""
-                          ? "Chọn nhân viên HRP phụ trách trước"
+                          ? `Chọn nhân viên ${shortName} phụ trách trước`
                           : "Chọn CTV"}
                     </option>
                     {selectedRow.providerType === "ctv" && selectedRow.collaboratorId !== null &&

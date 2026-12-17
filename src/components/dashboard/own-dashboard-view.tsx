@@ -1,3 +1,4 @@
+import { DEFAULT_BI_SHORT_NAME } from "@/lib/appearance/contract";
 import { buildCategorySegments, buildProjectDonutData } from "@/lib/reporting/p1-chart-data";
 import { buildDailyTrend } from "@/lib/reporting/p1-dashboard";
 import {
@@ -40,12 +41,14 @@ export function OwnDashboardView({
   comparison,
   optionsResult,
   view,
+  shortName = DEFAULT_BI_SHORT_NAME,
 }: {
   data: ReportingData;
   generatedAt: string;
   comparison?: PeriodComparisonResult;
   optionsResult: ReportingOptionsResult;
   view: ScopedDashboardView;
+  shortName?: string;
 }) {
   const summary = computeDashboardSummary(data);
   const insights = computeCompositionInsights(data);
@@ -191,16 +194,16 @@ export function OwnDashboardView({
 
             <section aria-label="Loại hình làm việc của tôi" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <Card className="lg:col-span-6">
-                <CardHeader title="Theo HRP/Vendor của tôi" description="Tỷ trọng trên tập đang lọc." />
+                <CardHeader title={`Theo ${shortName}/Vendor của tôi`} description="Tỷ trọng trên tập đang lọc." />
                 <div className="mb-3 space-y-1 rounded-lg border border-border bg-muted/10 px-3 py-2 text-xs">
                   <p className="text-foreground">
-                    HRP: <span className="font-mono font-medium">{insights.provider.hrpCount}</span> ({formatSharePct(insights.provider.hrpShareOfTotalPct)})
+                    {shortName}: <span className="font-mono font-medium">{insights.provider.hrpCount}</span> ({formatSharePct(insights.provider.hrpShareOfTotalPct)})
                     {" · "}
                     Vendor: <span className="font-mono font-medium">{insights.provider.vendorCount}</span> ({formatSharePct(insights.provider.vendorShareOfTotalPct)})
                   </p>
                   {data.adsSummary ? (
                     <p className="text-muted">
-                      HRP trực tiếp:{" "}
+                      {shortName} trực tiếp:{" "}
                       <span className="font-mono font-medium text-foreground">
                         Tự tuyển {data.adsSummary.hrpDirectSelfCount}
                       </span>
@@ -224,11 +227,11 @@ export function OwnDashboardView({
                   ) : null}
                   {insights.provider.providerFilterActive ? (
                     <p className="text-muted">
-                      Đang lọc theo HRP/Vendor (chỉ phản ánh tập đang lọc, không phải toàn bộ hồ sơ của bạn).
+                      Đang lọc theo {shortName}/Vendor (chỉ phản ánh tập đang lọc, không phải toàn bộ hồ sơ của bạn).
                     </p>
                   ) : null}
                 </div>
-                <ProviderDonut segments={buildCategorySegments(data.byProvider)} title="Biểu đồ HRP/Vendor của tôi" />
+                <ProviderDonut segments={buildCategorySegments(data.byProvider)} title={`Biểu đồ ${shortName}/Vendor của tôi`} />
               </Card>
               <Card className="lg:col-span-6">
                 <CardHeader title="Theo loại hình làm việc của tôi" description="Tỷ trọng trên tập đang lọc." />

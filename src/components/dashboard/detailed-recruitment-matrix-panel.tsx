@@ -10,6 +10,8 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+import { DEFAULT_BI_SHORT_NAME } from "@/lib/appearance/contract";
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -86,7 +88,7 @@ export const DETAILED_MATRIX_PROVIDER_OPTIONS: readonly {
   label: string;
 }[] = [
   { key: "hrp", label: "Tổng tuyển của NVTD" },
-  { key: "hrp_direct", label: "HRP trực tiếp" },
+  { key: "hrp_direct", label: `${DEFAULT_BI_SHORT_NAME} trực tiếp` },
   { key: "hrp_ctv", label: "Qua CTV" },
   { key: "vendor", label: "Vendor" },
 ] as const;
@@ -260,6 +262,7 @@ export function DetailedRecruitmentMatrixPanel({
   generatedAt?: string;
   optionsResult: ReportingOptionsResult;
 }) {
+  const { shortName } = useOrgBranding();
   const filterSignature = buildDetailedMatrixFilterSignature(data);
   const [selectedProvider, setSelectedProvider] =
     useState<DetailedMatrixProvider>("hrp");
@@ -554,8 +557,10 @@ export function DetailedRecruitmentMatrixPanel({
     TREND_RESOLUTION_OPTIONS.find((opt) => opt.key === resolution) ??
     TREND_RESOLUTION_OPTIONS[0];
   const activeProviderLabel =
-    DETAILED_MATRIX_PROVIDER_OPTIONS.find((opt) => opt.key === selectedProvider)
-      ?.label ?? "Tổng tuyển của NVTD";
+    (selectedProvider === "hrp_direct"
+      ? `${shortName} trực tiếp`
+      : DETAILED_MATRIX_PROVIDER_OPTIONS.find((opt) => opt.key === selectedProvider)
+          ?.label) ?? "Tổng tuyển của NVTD";
   const ctvToggleAvailable = canShowDetailedMatrixCtvBreakdown(selectedProvider);
   const showCtvInCells = ctvToggleAvailable && showCtvCounts;
   const teamOptions = useMemo(
@@ -718,7 +723,7 @@ export function DetailedRecruitmentMatrixPanel({
                 >
                   {DETAILED_MATRIX_PROVIDER_OPTIONS.map((opt) => (
                     <option key={opt.key} value={opt.key}>
-                      {opt.label}
+                      {opt.key === "hrp_direct" ? `${shortName} trực tiếp` : opt.label}
                     </option>
                   ))}
                 </select>

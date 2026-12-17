@@ -5,9 +5,11 @@ import Link from "next/link";
 import { Pin, PinOff, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { Popover } from "radix-ui";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   QUICK_LAUNCH_CATALOG_META,
   recordQuickLaunchVisit,
+  resolveQuickLaunchShortLabel,
   resolveQuickLaunchSlots,
   type HomeCapabilitiesSummary,
   type HomeCardId,
@@ -339,6 +341,7 @@ export function SmartQuickLaunch({
   allowedEntries?: readonly NavMenuEntry[];
   referenceNowMs?: number;
 }) {
+  const branding = useOrgBranding();
   const storageKey = useMemo(
     () => buildQuickLaunchStorageKey(appUserId, storageScopeKey),
     [appUserId, storageScopeKey],
@@ -373,8 +376,9 @@ export function SmartQuickLaunch({
         usageMap: stored.usageMap,
         nowMs: referenceNowMs,
         maxSlots: HOME_QUICK_LAUNCH_MAX_SLOTS,
+        branding,
       }),
-    [safeEntries, activeCardIds, effectivePinnedIds, stored.usageMap, referenceNowMs],
+    [safeEntries, activeCardIds, effectivePinnedIds, stored.usageMap, referenceNowMs, branding],
   );
 
   if (slots.length === 0) {
@@ -453,8 +457,11 @@ export function SmartQuickLaunch({
               <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
                 {safeEntries.map((entry) => {
                   const isPinned = effectivePinnedIds.includes(entry.id);
-                  const shortLabel =
-                    QUICK_LAUNCH_CATALOG_META[entry.id]?.shortLabel ?? entry.label;
+                  const shortLabel = resolveQuickLaunchShortLabel(
+                    entry.id,
+                    entry.label,
+                    branding,
+                  );
                   const disabled = !isPinned && pinsFull;
                   return (
                     <button

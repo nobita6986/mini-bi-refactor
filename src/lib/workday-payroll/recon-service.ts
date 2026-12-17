@@ -1,3 +1,4 @@
+import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import type {
   WorkdayMatchTier,
   WorkdayParseIssue,
@@ -300,7 +301,10 @@ export type PartnerExportInput = {
   }>;
 };
 
-export async function buildPartnerExportWorkbook(exportData: PartnerExportInput): Promise<{
+export async function buildPartnerExportWorkbook(
+  exportData: PartnerExportInput,
+  branding: Partial<OrgBrandingIdentity> | null = null,
+): Promise<{
   bytes: Uint8Array;
   filename: string;
   headers: Record<string, string>;
@@ -328,7 +332,7 @@ export async function buildPartnerExportWorkbook(exportData: PartnerExportInput)
     note: r.note ?? null,
   }));
 
-  const bytes = await buildPartnerReconciliationExportXlsx(normalizedRows);
+  const bytes = await buildPartnerReconciliationExportXlsx(normalizedRows, branding);
   const filename = partnerExportFilename(periodCode, requestCode);
   const headers = buildPartnerExportDownloadHeaders(filename, bytes.byteLength);
   return { bytes, filename, headers };

@@ -38,9 +38,11 @@ import {
   DEFAULT_PORTAL_BRAND_NAME,
   DEFAULT_PORTAL_LOGO_SRC,
   DEFAULT_PORTAL_SLOGAN,
+  DEFAULT_PORTAL_SUPPORT_HOTLINE,
   PORTAL_APP_TITLE_MAX_LENGTH,
   PORTAL_BRAND_NAME_MAX_LENGTH,
   PORTAL_SLOGAN_MAX_LENGTH,
+  PORTAL_SUPPORT_HOTLINE_MAX_LENGTH,
   resolvePortalLoginDocumentTitle,
   type AdminPortalBrandingSettingsPayload,
   type PortalBrandingMutationBody,
@@ -649,6 +651,7 @@ export function PortalBrandingManager() {
   const brandNameId = useId();
   const appTitleId = useId();
   const sloganId = useId();
+  const supportHotlineId = useId();
   const logoInputId = useId();
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
@@ -664,6 +667,9 @@ export function PortalBrandingManager() {
   const [draftBrandName, setDraftBrandName] = useState(DEFAULT_PORTAL_BRAND_NAME);
   const [draftAppTitle, setDraftAppTitle] = useState(DEFAULT_PORTAL_APP_TITLE);
   const [draftSlogan, setDraftSlogan] = useState(DEFAULT_PORTAL_SLOGAN);
+  const [draftSupportHotline, setDraftSupportHotline] = useState(
+    DEFAULT_PORTAL_SUPPORT_HOTLINE,
+  );
   const [draftLogoAssetId, setDraftLogoAssetId] = useState<string | null>(null);
   const [draftLogoUrl, setDraftLogoUrl] = useState(DEFAULT_PORTAL_LOGO_SRC);
   const [logoMeta, setLogoMeta] = useState<UploadedLogoMeta | null>(null);
@@ -681,6 +687,9 @@ export function PortalBrandingManager() {
     setDraftBrandName(payload.active.brandName);
     setDraftAppTitle(payload.active.appTitle);
     setDraftSlogan(payload.active.slogan);
+    setDraftSupportHotline(
+      payload.active.supportHotline ?? DEFAULT_PORTAL_SUPPORT_HOTLINE,
+    );
     setDraftLogoAssetId(payload.active.logoAssetId);
     setDraftLogoUrl(payload.active.logoUrl || DEFAULT_PORTAL_LOGO_SRC);
     setLogoMeta(null);
@@ -891,6 +900,7 @@ export function PortalBrandingManager() {
     const brandName = draftBrandName.trim();
     const appTitle = draftAppTitle.trim();
     const slogan = draftSlogan.trim();
+    const supportHotline = draftSupportHotline.trim();
 
     if (!brandName || brandName.length > PORTAL_BRAND_NAME_MAX_LENGTH) {
       setFormError(`Tên hiển thị phải từ 1 đến ${PORTAL_BRAND_NAME_MAX_LENGTH} ký tự.`);
@@ -902,6 +912,15 @@ export function PortalBrandingManager() {
     }
     if (!slogan || slogan.length > PORTAL_SLOGAN_MAX_LENGTH) {
       setFormError(`Slogan dưới logo phải từ 1 đến ${PORTAL_SLOGAN_MAX_LENGTH} ký tự.`);
+      return;
+    }
+    if (
+      supportHotline.length > PORTAL_SUPPORT_HOTLINE_MAX_LENGTH ||
+      /[\u0000-\u001f\u007f]/.test(supportHotline)
+    ) {
+      setFormError(
+        `Hotline hỗ trợ tối đa ${PORTAL_SUPPORT_HOTLINE_MAX_LENGTH} ký tự và không chứa ký tự điều khiển.`,
+      );
       return;
     }
 
@@ -916,6 +935,7 @@ export function PortalBrandingManager() {
           brand_name: brandName,
           app_title: appTitle,
           slogan,
+          support_hotline: supportHotline,
           logo_asset_id: draftLogoAssetId,
         },
         "Đã áp dụng thương hiệu mới cho cổng Việc làm",
@@ -930,6 +950,7 @@ export function PortalBrandingManager() {
     draftBrandName,
     draftLogoAssetId,
     draftSlogan,
+    draftSupportHotline,
     loadState,
     submitMutation,
   ]);
@@ -950,6 +971,7 @@ export function PortalBrandingManager() {
                 brand_name: DEFAULT_PORTAL_BRAND_NAME,
                 app_title: DEFAULT_PORTAL_APP_TITLE,
                 slogan: DEFAULT_PORTAL_SLOGAN,
+                support_hotline: DEFAULT_PORTAL_SUPPORT_HOTLINE,
                 logo_asset_id: null,
               }
             : { action: "restore", expected_version, target_revision_id: revisionId },
@@ -995,18 +1017,28 @@ export function PortalBrandingManager() {
       draftBrandName !== active.brandName ||
       draftAppTitle !== active.appTitle ||
       draftSlogan !== active.slogan ||
+      draftSupportHotline !== (active.supportHotline ?? DEFAULT_PORTAL_SUPPORT_HOTLINE) ||
       draftLogoAssetId !== active.logoAssetId
     );
-  }, [draftAppTitle, draftBrandName, draftLogoAssetId, draftSlogan, loadState]);
+  }, [
+    draftAppTitle,
+    draftBrandName,
+    draftLogoAssetId,
+    draftSlogan,
+    draftSupportHotline,
+    loadState,
+  ]);
 
   const previewBrandName = draftBrandName.trim() || DEFAULT_PORTAL_BRAND_NAME;
   const previewAppTitle = draftAppTitle.trim() || DEFAULT_PORTAL_APP_TITLE;
   const previewSlogan = draftSlogan.trim() || DEFAULT_PORTAL_SLOGAN;
+  const previewSupportHotline = draftSupportHotline.trim();
   const isDefaultPreview =
     draftLogoAssetId === null &&
     previewBrandName === DEFAULT_PORTAL_BRAND_NAME &&
     previewAppTitle === DEFAULT_PORTAL_APP_TITLE &&
-    previewSlogan === DEFAULT_PORTAL_SLOGAN;
+    previewSlogan === DEFAULT_PORTAL_SLOGAN &&
+    previewSupportHotline === DEFAULT_PORTAL_SUPPORT_HOTLINE;
 
   if (loadState.kind === "loading") {
     return (
@@ -1149,7 +1181,7 @@ export function PortalBrandingManager() {
                 </Badge>
               ) : (
                 <Badge tone={draftLogoAssetId ? "success" : "neutral"}>
-                  {draftLogoAssetId ? "Logo tùy chỉnh" : "Logo mặc định HRPartner"}
+                  {draftLogoAssetId ? "Logo tùy chỉnh" : "Logo mặc định hệ thống"}
                 </Badge>
               )}
             </div>
@@ -1292,6 +1324,38 @@ export function PortalBrandingManager() {
             <p className="text-xs text-muted">
               Dòng mô tả dưới logo tại header trang chủ 3D/2D. Slogan công ty ở chân trang được giữ
               riêng.
+            </p>
+          </div>
+
+          {/* 5. Hotline hỗ trợ cổng Việc làm */}
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor={supportHotlineId}
+                className="text-sm font-medium text-[var(--navy)]"
+              >
+                Hotline hỗ trợ cổng Việc làm
+              </label>
+              <span className="font-mono text-xs tabular-nums text-muted">
+                {draftSupportHotline.length}/{PORTAL_SUPPORT_HOTLINE_MAX_LENGTH}
+              </span>
+            </div>
+            <input
+              id={supportHotlineId}
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              maxLength={PORTAL_SUPPORT_HOTLINE_MAX_LENGTH}
+              value={draftSupportHotline}
+              onChange={(e) => {
+                setFormError(null);
+                setDraftSupportHotline(e.target.value);
+              }}
+              placeholder={DEFAULT_PORTAL_SUPPORT_HOTLINE}
+              className="min-h-11 w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            />
+            <p className="text-xs text-muted">
+              Số hotline hiển thị trên cổng Việc làm và trang liên hệ hỗ trợ (để trống nếu muốn ẩn).
             </p>
           </div>
 

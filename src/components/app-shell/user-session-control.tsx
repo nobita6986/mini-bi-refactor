@@ -19,6 +19,7 @@ import { DropdownMenu } from "radix-ui";
 import { clearBiAppearancePreviewStorage } from "@/components/appearance/bi-appearance-preview";
 import { useNotify, type NotifyApi } from "@/components/ui/notify-provider";
 import { getDefaultFormSaveUploadJobManager } from "@/lib/direct-entry/form-save-upload-job-manager";
+import { clearPersonalAppearanceBrowserStorage } from "@/lib/theme/theme-registry";
 import { cn } from "@/lib/utils";
 
 import { useAppShellChromePlacement } from "@/components/app-shell/chrome-placement-context";
@@ -50,6 +51,7 @@ export async function executeSessionLogout({
   if (res.status === 204) {
     getDefaultFormSaveUploadJobManager().resetForSessionChange();
     clearBiAppearancePreviewStorage();
+    clearPersonalAppearanceBrowserStorage();
     notify.clear();
     router.replace("/login");
     router.refresh();

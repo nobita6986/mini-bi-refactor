@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useOptionalOrgBranding } from "@/lib/appearance/branding-context";
+import { DEFAULT_BI_BRAND_NAME } from "@/lib/appearance/contract";
 import {
   normalizeApplicantName,
   normalizeVietnamPhone,
@@ -116,6 +118,8 @@ export function QuickApplySuccessPanel({
   zaloOaId?: string;
 }) {
   const zaloCtaUrl = resolveQuickApplyZaloCtaUrl(zaloOaId);
+  const branding = useOptionalOrgBranding();
+  const zaloBrandName = branding?.brandName?.trim() || DEFAULT_BI_BRAND_NAME;
 
   return (
     <div
@@ -140,7 +144,7 @@ export function QuickApplySuccessPanel({
           data-testid="quick-apply-zalo-cta"
           className="cta-zalo inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-sm font-bold no-underline shadow-sm transition-opacity hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
         >
-          Nhận lịch phỏng vấn qua Zalo HRPartner
+          Nhận lịch phỏng vấn qua Zalo {zaloBrandName}
         </a>
       )}
       <button

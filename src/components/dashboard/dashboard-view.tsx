@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { DEFAULT_BI_SHORT_NAME } from "@/lib/appearance/contract";
 import { buildDailyTrend } from "@/lib/reporting/p1-dashboard";
 import {
   computeDashboardSummary,
@@ -55,6 +56,7 @@ export function DashboardView({
   optionsResult,
   audience,
   canViewCccdReview,
+  shortName = DEFAULT_BI_SHORT_NAME,
 }: {
   report: ReportingFetchResult;
   optionsResult: ReportingOptionsResult;
@@ -62,6 +64,7 @@ export function DashboardView({
   audience: ReportingAudience | null;
   /** PRE-WAVE-2: server-derived visibility for the "Review thông tin NLĐ" tab. */
   canViewCccdReview: boolean;
+  shortName?: string;
 }) {
   // P3-W06C: the audience is DB-authoritative (W05A scoped payload); it is never
   // inferred from a UI role. A failed read, or a successful read without a usable
@@ -132,6 +135,7 @@ export function DashboardView({
             comparison={report.comparison}
             optionsResult={optionsResult}
             view={mode.view}
+            shortName={shortName}
           />
         }
         primaryTabLabel="Tổng quan cá nhân"
@@ -164,7 +168,7 @@ export function DashboardView({
               <div className="min-w-0 flex-1">
                 <p className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-xs font-medium uppercase tracking-wider text-primary">BoD · Báo cáo điều hành</p>
                 <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-[var(--navy)] sm:text-2xl">Tổng quan tuyển dụng</h1>
-                <p className="mt-1 max-w-2xl text-sm text-muted">Lượt tuyển ghi nhận theo ngày, dự án, người tuyển, HRP/Vendor và loại hình.</p>
+                <p className="mt-1 max-w-2xl text-sm text-muted">Lượt tuyển ghi nhận theo ngày, dự án, người tuyển, {shortName}/Vendor và loại hình.</p>
                 {generatedAt ? (
                   <p className="mt-1.5 text-xs text-muted">Báo cáo tạo lúc: <time className="font-mono text-[var(--navy)]">{formatTimestamp(generatedAt)}</time></p>
                 ) : null}
@@ -187,6 +191,7 @@ export function DashboardView({
               optionsResult={optionsResult}
               trend={trend}
               dataDays={dataDays}
+              shortName={shortName}
             />
           </div>
         </main>
@@ -233,6 +238,7 @@ function DashboardBody({
   optionsResult,
   trend,
   dataDays,
+  shortName,
 }: {
   data: ReportingData;
   summary: DashboardSummaryMetrics;
@@ -241,6 +247,7 @@ function DashboardBody({
   optionsResult: ReportingOptionsResult;
   trend: ReturnType<typeof buildDailyTrend>;
   dataDays: ReturnType<typeof buildDailyTrend>;
+  shortName: string;
 }) {
 
   if (data.empty.noSources || data.empty.noFacts) {
@@ -360,16 +367,16 @@ function DashboardBody({
               </BiHighlightScope>
             </Card>
             <Card className="p-4 lg:col-span-5">
-              <CardHeader title="Theo HRP/Vendor" description="Tỷ trọng trên tập kết quả đang lọc." />
+              <CardHeader title={`Theo ${shortName}/Vendor`} description="Tỷ trọng trên tập kết quả đang lọc." />
               <div className="mb-3 space-y-1 rounded-lg border border-border bg-muted/10 px-3 py-2 text-xs">
                 <p className="text-foreground">
-                  HRP: <span className="font-mono font-medium">{insights.provider.hrpCount}</span> ({formatSharePct(insights.provider.hrpShareOfTotalPct)})
+                  {shortName}: <span className="font-mono font-medium">{insights.provider.hrpCount}</span> ({formatSharePct(insights.provider.hrpShareOfTotalPct)})
                   {" · "}
                   Vendor: <span className="font-mono font-medium">{insights.provider.vendorCount}</span> ({formatSharePct(insights.provider.vendorShareOfTotalPct)})
                 </p>
                 {data.adsSummary ? (
                   <p className="text-muted">
-                    HRP trực tiếp:{" "}
+                    {shortName} trực tiếp:{" "}
                     <span className="font-mono font-medium text-foreground">
                       Tự tuyển {data.adsSummary.hrpDirectSelfCount}
                     </span>
@@ -393,16 +400,16 @@ function DashboardBody({
                 ) : null}
                 {insights.provider.providerFilterActive ? (
                   <p className="text-muted">
-                    Đang lọc theo HRP/Vendor (chỉ phản ánh tập đang lọc, không phải cơ cấu toàn công ty).
+                    Đang lọc theo {shortName}/Vendor (chỉ phản ánh tập đang lọc, không phải cơ cấu toàn công ty).
                   </p>
                 ) : null}
               </div>
-              <ProviderDonut segments={buildCategorySegments(data.byProvider)} title="Biểu đồ HRP/Vendor" />
+              <ProviderDonut segments={buildCategorySegments(data.byProvider)} title={`Biểu đồ ${shortName}/Vendor`} />
             </Card>
             <Card className="p-4 lg:col-span-12">
               <CardHeader
-                title="Tỷ lệ HRP/Vendor theo dự án"
-                description="Tỷ trọng Vendor/HRP trong phần đã phân loại của từng dự án; “Không xác định” và “Không hợp lệ” không nằm trong mẫu số."
+                title={`Tỷ lệ ${shortName}/Vendor theo dự án`}
+                description={`Tỷ trọng Vendor/${shortName} trong phần đã phân loại của từng dự án; “Không xác định” và “Không hợp lệ” không nằm trong mẫu số.`}
               />
               <ProjectProviderMixCard mix={data.projectProviderMix} providerFilterActive={Boolean(data.applied.provider)} />
             </Card>

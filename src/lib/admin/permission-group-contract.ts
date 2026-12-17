@@ -115,7 +115,7 @@ export const CAPABILITY_BUSINESS_DESCRIPTORS: readonly CapabilityBusinessDescrip
   { capability: "entry_restore", category: "Quản trị hệ thống", label: "Khôi phục hồ sơ đã ẩn", description: "Khôi phục bản ghi tuyển dụng đã ẩn (chỉ nhóm BoD/Admin)." },
   { capability: "employment_status.review", category: "Quản trị hệ thống", label: "Xem xét trạng thái làm việc NLĐ", description: "Rà soát đề xuất thay đổi trạng thái làm việc (chỉ nhóm BoD/Admin)." },
   { capability: "employment_status.apply", category: "Quản trị hệ thống", label: "Áp dụng trạng thái làm việc NLĐ", description: "Cập nhật trực tiếp trạng thái làm việc NLĐ (chỉ nhóm BoD/Admin)." },
-  { capability: "bulletin_manage", category: "Bản tin nội bộ", label: "Quản trị Bản tin HRPartner", description: "Tạo, chỉnh sửa, ghim, xuất bản và lưu trữ bản tin nội bộ trên hệ thống." },
+  { capability: "bulletin_manage", category: "Bản tin nội bộ", label: "Quản trị Bản tin nội bộ", description: "Tạo, chỉnh sửa, ghim, xuất bản và lưu trữ bản tin nội bộ trên hệ thống." },
   { capability: "worker_account_provision", category: "Tài khoản cổng bên ngoài", label: "Tạo tài khoản NLĐ", description: "Cấp tài khoản đăng nhập cổng Người lao động từ hồ sơ tuyển dụng." },
   { capability: "vendor_account_provision", category: "Tài khoản cổng bên ngoài", label: "Tạo tài khoản Vendor", description: "Cấp tài khoản đăng nhập cổng Nhà cung cấp (Vendor)." },
 ];

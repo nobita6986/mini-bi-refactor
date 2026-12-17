@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import type {
   HomeCardAdmin,
   HomeCardBod0Pii,
@@ -53,7 +54,6 @@ const SLOT_STATUS_LABELS: Readonly<Record<string, string>> = {
 };
 
 const CHANNEL_KEY_LABELS: Readonly<Record<string, string>> = {
-  hrp_direct: "HRP trực tiếp",
   hrp_ctv: "CTV tuyển dụng",
   vendor: "Đối tác Vendor",
 };
@@ -402,6 +402,7 @@ export function ManagerPeopleCard({
   quiet?: boolean;
   onRefresh: () => void;
 }) {
+  const { shortName } = useOrgBranding();
   const [selectedTab, setSelectedTab] = useState<ManagerTabKey>("leave");
 
   if (status === "degraded") {
@@ -438,7 +439,7 @@ export function ManagerPeopleCard({
                 data-home-touch="true"
                 className={buttonClasses({ variant: "ghost", size: "sm" })}
               >
-                <span>Chấm công HRP</span>
+                <span>Chấm công {shortName}</span>
               </Link>
             ) : null}
           </>
@@ -472,7 +473,7 @@ export function ManagerPeopleCard({
   if (data.can_view_attendance_report && data.today_attendance) {
     availableTabs.push({
       key: "attendance",
-      label: "Chấm công HRP",
+      label: `Chấm công ${shortName}`,
       count: data.today_attendance.checked_in_employees_count,
     });
   }
@@ -517,7 +518,7 @@ export function ManagerPeopleCard({
               data-home-touch="true"
               className={buttonClasses({ variant: "outline", size: "sm" })}
             >
-              <span>Chấm công HRP</span>
+              <span>Chấm công {shortName}</span>
             </Link>
           ) : null}
         </div>
@@ -711,7 +712,7 @@ export function ManagerPeopleCard({
               data-home-touch="true"
               className="font-medium text-primary hover:underline"
             >
-              Mở chấm công HRP
+              Mở chấm công {shortName}
             </Link>
           </div>
           {data.today_attendance.preview_items.length === 0 ? (
@@ -916,6 +917,7 @@ export function Bod0PiiCard({
   status: HomeCardStatus;
   onRefresh: () => void;
 }) {
+  const { shortName } = useOrgBranding();
   if (status === "degraded") {
     return (
       <HomeDegradedCard
@@ -1004,7 +1006,9 @@ export function Bod0PiiCard({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-muted">
-                    {CHANNEL_KEY_LABELS[ch.channel_key] ?? "Kênh khác"}
+                    {ch.channel_key === "hrp_direct"
+                      ? `${shortName} trực tiếp`
+                      : (CHANNEL_KEY_LABELS[ch.channel_key] ?? "Kênh khác")}
                   </span>
                   <span className="font-semibold text-[var(--navy)] tabular-nums">
                     {ch.hired_30d} tuyển · {ch.working_on} làm

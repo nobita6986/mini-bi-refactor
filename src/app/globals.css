@@ -1,9 +1,20 @@
 @import "tailwindcss";
 
+@custom-variant dark {
+  &:where(html[data-color-mode="dark"], html[data-color-mode="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(html:not([data-color-mode="light"]), html:not([data-color-mode="light"]) *) {
+      @slot;
+    }
+  }
+}
+
 /* Fallback = theme mặc định (hr-partner) light — trước khi inline script áp theme thật.
    Script trong <head> ghi đè các biến này trước paint (không flash, không hydration mismatch). */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --background: #fff5ec;
   --foreground: #0f172a;
   --surface: #ffffff;
@@ -68,8 +79,31 @@
   --ui-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+:root[data-color-mode="light"] {
+  color-scheme: light;
+}
+
+:root[data-color-mode="dark"] {
+  color-scheme: dark;
+  --surface-muted: color-mix(in srgb, var(--surface) 78%, var(--border) 22%);
+  --surface-elevated: color-mix(in srgb, var(--surface) 84%, var(--border) 16%);
+  --surface-hover: color-mix(in srgb, var(--primary) 8%, var(--surface) 92%);
+  --primary-soft: color-mix(in srgb, var(--primary) 15%, transparent);
+  --primary-soft-border: color-mix(in srgb, var(--primary) 32%, transparent);
+  --navy: var(--foreground);
+  --heading-ink: var(--foreground);
+  --primary-hover: color-mix(in srgb, var(--primary) 88%, #ffffff 12%);
+  --selected-bg: color-mix(in srgb, var(--primary) 16%, var(--surface) 84%);
+  --status-success-bg: rgba(16, 185, 129, 0.16);
+  --status-success-border: rgba(52, 211, 153, 0.38);
+  --status-success-text: #a7f3d0;
+  --status-warning-bg: rgba(245, 158, 11, 0.16);
+  --status-warning-border: rgba(251, 191, 36, 0.38);
+  --status-warning-text: #fde68a;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-color-mode="light"]) {
     color-scheme: dark;
     --surface-muted: color-mix(in srgb, var(--surface) 78%, var(--border) 22%);
     --surface-elevated: color-mix(in srgb, var(--surface) 84%, var(--border) 16%);

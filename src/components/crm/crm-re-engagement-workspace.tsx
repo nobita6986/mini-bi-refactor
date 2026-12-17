@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { StatusBadge } from "@/components/ui/badge";
@@ -132,6 +133,7 @@ export function CrmReEngagementWorkspace({
   initialAppliedPolicy?: CrmOffboardingAppliedPolicy | null;
 }) {
   const notify = useNotify();
+  const branding = useOrgBranding();
   const hasInitialBoot =
     initialPolicyData !== undefined && initialCatalogs !== undefined;
   const skipInitialBootRef = useRef(hasInitialBoot);
@@ -858,7 +860,7 @@ export function CrmReEngagementWorkspace({
                     }}
                   >
                     <option value="">Tất cả</option>
-                    <option value="HRP_DIRECT">HRP trực tiếp</option>
+                    <option value="HRP_DIRECT">{branding.shortName} trực tiếp</option>
                     <option value="HRP_CTV">CTV</option>
                     <option value="VENDOR">Vendor</option>
                   </select>
@@ -1087,7 +1089,7 @@ export function CrmReEngagementWorkspace({
                             const badge = getOffboardingOriginBadge(
                               row.offboarding_origin_kind,
                               partnerName,
-                              { includeDirect: true },
+                              { includeDirect: true, branding },
                             );
                             return badge ? (
                               <StatusBadge tone={badge.tone}>

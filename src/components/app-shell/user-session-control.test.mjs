@@ -122,6 +122,7 @@ test("HF-R5: logout keeps the busy lock, delegates to executeSessionLogout, navi
   assert.match(source, /if \(busy\) return;/);
   assert.match(source, /method: "POST", credentials: "same-origin"/);
   assert.match(source, /res\.status === 204/);
+  assert.match(source, /clearPersonalAppearanceBrowserStorage\(\)/);
   const clearIdx = source.indexOf("notify.clear()");
   const replaceIdx = source.indexOf('router.replace("/login")');
   assert.ok(clearIdx > -1 && clearIdx < replaceIdx, "notify.clear() must run before router.replace('/login') on 204");

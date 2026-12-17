@@ -969,7 +969,7 @@ test("Detailed Matrix (6): Single-pass CTV subset counts, channel/collaborator f
     "utf8",
   );
   assert.ok(panelSrc.includes("Tổng tuyển của NVTD"));
-  assert.ok(panelSrc.includes("HRP trực tiếp"));
+  assert.ok(panelSrc.includes("${shortName} trực tiếp"));
   assert.ok(panelSrc.includes("Qua CTV"));
   assert.ok(panelSrc.includes("Hiện số tuyển qua CTV"));
   assert.ok(panelSrc.includes("Số trong ngoặc là số lượt qua CTV, đã tính trong tổng."));

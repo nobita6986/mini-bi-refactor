@@ -79,6 +79,7 @@ export function LoginGate({
             return;
           }
           router.replace(destination);
+          router.refresh?.();
           return;
         }
         if (cancelled) return;

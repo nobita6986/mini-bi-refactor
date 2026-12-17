@@ -18,6 +18,7 @@ import {
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   projectHrpProfilePatchResponse,
   projectHrpProfileResponse,
@@ -372,7 +373,7 @@ export function classifyHrpProfileApiError(
   if (code === "EXTERNAL_ACCOUNT_FORBIDDEN") {
     return {
       code,
-      message: "Hồ sơ nhân sự nội bộ HRP không khả dụng cho tài khoản đối tác hoặc người lao động.",
+      message: "Hồ sơ nhân sự nội bộ không khả dụng cho tài khoản đối tác hoặc người lao động.",
       unauthenticated: false,
     };
   }
@@ -444,6 +445,7 @@ export function HrpProfileUnifiedView({
   reloadToken?: number;
   onFieldsUpdated?: (result: HrpProfilePatchResult) => void;
 }) {
+  const { shortName } = useOrgBranding();
   const notify = useNotify();
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
@@ -808,7 +810,7 @@ export function HrpProfileUnifiedView({
         <div className={styles.heroInfo}>
           <p className={styles.eyebrow}>
             {mode === "self"
-              ? "Hồ sơ nhân sự nội bộ HRP"
+              ? `Hồ sơ nhân sự nội bộ ${shortName}`
               : "Hồ sơ tổng hợp 360° (Tổ chức · KPI · Công & Phép · Lịch sử)"}
           </p>
           <div className={styles.titleRow}>
@@ -876,7 +878,7 @@ export function HrpProfileUnifiedView({
         >
           <p>
             {data.guidance ??
-              "Tài khoản HRP này chưa được liên kết với hồ sơ nhân sự trong hệ thống tổ chức. Vui lòng liên hệ Quản trị viên để thực hiện liên kết hồ sơ."}
+              `Tài khoản ${shortName} này chưa được liên kết với hồ sơ nhân sự trong hệ thống tổ chức. Vui lòng liên hệ Quản trị viên để thực hiện liên kết hồ sơ.`}
           </p>
           <p className="mt-1 text-xs">
             Thông tin chấm công, nghỉ phép, báo cáo công việc và thành tích gắn với tài khoản (nếu
@@ -1923,11 +1925,11 @@ export function HrpProfileUnifiedView({
                   </div>
 
                   <div className={styles.kpiCard}>
-                    <p className={styles.kpiLabel}>Tuyển trực tiếp (HRP)</p>
+                    <p className={styles.kpiLabel}>Tuyển trực tiếp ({shortName})</p>
                     <p className={styles.kpiValue} data-testid="hrp-kpi-hired-direct">
                       {kpi.hired_direct_count}
                     </p>
-                    <p className={styles.kpiNote}>Nguồn HRP trực tiếp</p>
+                    <p className={styles.kpiNote}>Nguồn {shortName} trực tiếp</p>
                   </div>
 
                   <div className={styles.kpiCard}>
@@ -1935,7 +1937,7 @@ export function HrpProfileUnifiedView({
                     <p className={styles.kpiValue} data-testid="hrp-kpi-hired-ctv">
                       {kpi.hired_ctv_count}
                     </p>
-                    <p className={styles.kpiNote}>Nguồn HRP qua Cộng tác viên</p>
+                    <p className={styles.kpiNote}>Nguồn {shortName} qua Cộng tác viên</p>
                   </div>
 
                   <div className={`${styles.kpiCard} ${kpi.pending_transfer_count > 0 ? styles.kpiCardWarning : ""}`}>

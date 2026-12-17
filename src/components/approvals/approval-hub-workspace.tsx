@@ -27,6 +27,7 @@ import {
   type ApprovalTemplate,
 } from "@/lib/approvals/contract";
 import { APPROVAL_NOTIFICATIONS_CHANGED_EVENT } from "@/components/app-shell/transfer-notifications-control";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -116,6 +117,7 @@ export function ApprovalHubWorkspace({
   const router = useRouter();
   const searchParams = useSearchParams();
   const notify = useNotify();
+  const branding = useOrgBranding();
 
   const [tabState, setTabState] = useState<ApprovalInboxTab>(initialTab);
   const urlTabParam = searchParams.get("tab");
@@ -596,7 +598,7 @@ export function ApprovalHubWorkspace({
             >
               {APPROVAL_SOURCE_FILTER_OPTIONS.map((option) => (
                 <option key={option.value || "ALL"} value={option.value}>
-                  {option.label}
+                  {option.value ? resolveApprovalSourceLabel(option.value, branding) : option.label}
                 </option>
               ))}
               {templates
@@ -741,7 +743,7 @@ export function ApprovalHubWorkspace({
                     </td>
                     <td data-label="Loại" className={DATA_TABLE_TD_CLASS}>
                       <StatusBadge tone="neutral">
-                        {resolveApprovalSourceLabel(item.source_kind)}
+                        {resolveApprovalSourceLabel(item.source_kind, branding)}
                       </StatusBadge>
                     </td>
                     <td data-label="Người gửi" className={DATA_TABLE_TD_CLASS}>
@@ -802,7 +804,7 @@ export function ApprovalHubWorkspace({
         title={selectedItem ? selectedItem.title : "Chi tiết phiếu phê duyệt"}
         description={
           selectedItem
-            ? `${resolveApprovalSourceLabel(selectedItem.source_kind)} · ${selectedItem.status_label}`
+            ? `${resolveApprovalSourceLabel(selectedItem.source_kind, branding)} · ${selectedItem.status_label}`
             : undefined
         }
       >
@@ -810,7 +812,7 @@ export function ApprovalHubWorkspace({
           <div className={styles.drawerBody}>
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge tone="neutral">
-                {resolveApprovalSourceLabel(selectedItem.source_kind)}
+                {resolveApprovalSourceLabel(selectedItem.source_kind, branding)}
               </StatusBadge>
               <StatusBadge
                 tone={resolveApprovalStatusTone(selectedItem.status_code)}

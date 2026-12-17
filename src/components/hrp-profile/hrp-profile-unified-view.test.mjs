@@ -142,6 +142,17 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "next/link") return { __esModule: true, default: stubComponent("Link") };
   if (request.endsWith(".css")) return cssProxy;
   if (request.startsWith("@/components/ui/")) return uiProxy;
+  if (request === "@/lib/appearance/branding-context") {
+    return {
+      __esModule: true,
+      useOrgBranding: () => ({
+        brandName: "HRPartner",
+        shortName: "HRP",
+        companyLegalName: "HRPartner",
+        supportHotline: "0366 060 116",
+      }),
+    };
+  }
   if (request.startsWith("@/")) {
     const resolved = path.join(repoRoot, "src", request.slice(2));
     return originalModuleLoad.call(this, resolved, parent, isMain);

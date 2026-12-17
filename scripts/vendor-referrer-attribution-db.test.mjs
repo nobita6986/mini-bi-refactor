@@ -102,6 +102,7 @@ import {
   WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES,
   JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES,
   JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES,
+  USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1832,6 +1833,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       (postAppliedFlags.jobsContactPhoneAndFinanceFixesApplied
         ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES.length -
           JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.userPersonalAppearancePreferencesApplied
+        ? USER_PERSONAL_APPEARANCE_PREFERENCES_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

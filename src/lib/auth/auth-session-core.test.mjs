@@ -331,6 +331,20 @@ test("logout is same-origin guarded, local, idempotent and no-store", async () =
   assert.equal(response.status, 204);
   assert.equal(calls, 1);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const logoutCookies = response.headers.getSetCookie();
+  for (const cookieName of [
+    "bi_pref_layout",
+    "bi_pref_color_mode",
+    "bi_pref_theme",
+    "bi_pref_scope",
+  ]) {
+    assert.ok(
+      logoutCookies.some(
+        (c) => c.startsWith(`${cookieName}=;`) && c.includes("Path=/") && c.includes("Max-Age=0"),
+      ),
+      `logout response must expire ${cookieName}`,
+    );
+  }
   const noSession = await createAuthLogoutResponse(request("/api/auth/logout"), {
     createClient: async () => successClient({
       signOut: async () => ({ error: null }),

@@ -443,6 +443,14 @@ test("AdminBreadcrumb renders semantic <nav aria-label='Đường dẫn ngữ c�
       default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children),
     },
     "@/lib/admin/admin-navigation": { resolveAdminBreadcrumbs },
+    "@/lib/appearance/branding-context": {
+      useOrgBranding: () => ({
+        brandName: "HRPartner",
+        shortName: "HRP",
+        companyLegalName: "HRPartner",
+        supportHotline: "0366 060 116",
+      }),
+    },
   };
   const customRequire = (specifier) =>
     Object.prototype.hasOwnProperty.call(overrides, specifier)

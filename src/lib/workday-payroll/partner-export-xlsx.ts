@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   buildStandardXlsxDownloadHeaders,
   neutralizeSpreadsheetCell,
 } from "../export/spreadsheet-security.ts";
@@ -50,10 +54,12 @@ async function loadExcelJs(): Promise<typeof import("exceljs")> {
  */
 export async function buildPartnerReconciliationExportXlsx(
   rows: readonly PartnerExportRow[],
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): Promise<Uint8Array> {
+  const { brandName } = resolveBrandingIdentity(branding);
   const excel = await loadExcelJs();
   const workbook = new excel.Workbook();
-  workbook.creator = "HR Partner BI";
+  workbook.creator = `${brandName} BI`;
 
   const sheet = workbook.addWorksheet(PARTNER_EXPORT_SHEET_NAME);
   const headerRow = sheet.addRow(

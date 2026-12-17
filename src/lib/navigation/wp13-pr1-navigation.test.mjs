@@ -1647,6 +1647,8 @@ test("CRM Pillar 1.3: removes standalone crm-re-engagement nav, renames Quản l
       },
       "@/components/auth/temporary-unavailable": { TemporaryUnavailable: () => null },
       "@/components/dashboard/dashboard-view": { DashboardView: () => null },
+      "@/lib/appearance/contract": { resolveBrandingIdentity: () => ({ shortName: "HRP" }) },
+      "@/lib/appearance/server-appearance": { getPublicOrgAppearance: async () => null },
       "@/lib/auth/direct-entry-page-access": {
         canViewCccdReviewReport: () => false,
         canViewDeepWorkforceReport: () => false,

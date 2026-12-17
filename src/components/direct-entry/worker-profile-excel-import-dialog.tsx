@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { normalizePasteDate } from "@/lib/direct-entry/paste-primitives";
 import { formatVnDate } from "@/lib/vn-date-format";
 import {
@@ -134,6 +135,7 @@ function InlineRowEditor({
   onPatch: (rowIndex: number, patch: Partial<WorkerBatchDraftRow>) => void;
   onClose: () => void;
 }) {
+  const { shortName } = useOrgBranding();
   const { draft, resolved } = item;
   const projects = catalog?.projects ?? [];
   const recruiters = catalog?.recruiters ?? [];
@@ -289,7 +291,7 @@ function InlineRowEditor({
             }
           >
             <option value="">Tự động theo người tuyển</option>
-            <option value="hrp">HRP</option>
+            <option value="hrp">{shortName}</option>
             <option value="vendor">Vendor</option>
             <option value="ctv">CTV</option>
           </select>

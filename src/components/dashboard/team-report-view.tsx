@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { buildCategorySegments, buildProjectDonutData } from "@/lib/reporting/p1-chart-data";
 import { buildDailyTrend, sortBuckets } from "@/lib/reporting/p1-dashboard";
 import {
@@ -336,6 +337,7 @@ function TeamPicker({
 }
 
 function TeamReportBody({ data, view }: { data: ReportingData; view: TeamReportViewConfig }) {
+  const { shortName } = useOrgBranding();
   const summary = computeDashboardSummary(data);
   const insights = computeCompositionInsights(data);
   const projectSlices = buildProjectDonutData(data.byProject);
@@ -479,8 +481,8 @@ function TeamReportBody({ data, view }: { data: ReportingData; view: TeamReportV
         {view.showProjectProviderMix ? (
           <Card className="lg:col-span-12">
             <CardHeader
-              title="Tỷ lệ HRP/Vendor theo dự án của nhóm"
-              description="Tỷ trọng Vendor/HRP trong phần đã phân loại của từng dự án trong nhóm; “Không xác định” và “Không hợp lệ” không nằm trong mẫu số."
+              title={`Tỷ lệ ${shortName}/Vendor theo dự án của nhóm`}
+              description={`Tỷ trọng Vendor/${shortName} trong phần đã phân loại của từng dự án trong nhóm; “Không xác định” và “Không hợp lệ” không nằm trong mẫu số.`}
             />
             <ProjectProviderMixCard mix={data.projectProviderMix} providerFilterActive={Boolean(data.applied.provider)} />
           </Card>
