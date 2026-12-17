@@ -288,6 +288,13 @@ import {
   BRANCH_360_PHASE1_MIGRATION_NAME,
   BRANCH_360_PHASE1_RPC_SIGNATURES,
   BRANCH_360_PHASE1_INTERNAL_SIGNATURES,
+  BRANCH_360_PHASE2_AND_3_MIGRATION_NAME,
+  BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES,
+  BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES,
+  BRANCH_360_PHASE2_AND_3_INTERNAL_SIGNATURES,
+  BRANCH_360_PHASE4_AND_5_MIGRATION_NAME,
+  BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES,
+  BRANCH_360_PHASE4_AND_5_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -302,7 +309,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1461,6 +1468,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(BRANCH_360_PHASE1_MIGRATION_NAME)
           ? BRANCH_360_PHASE1_RPC_SIGNATURES
           : []),
+        ...(names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME)
+          ? BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES
+          : []),
+        ...(names.includes(BRANCH_360_PHASE4_AND_5_MIGRATION_NAME)
+          ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1473,6 +1486,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       );
       const jobsContactPhoneAndFinanceFixesApplied = names.includes(
         JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME,
+      );
+      const branch360Phase2And3Applied = names.includes(
+        BRANCH_360_PHASE2_AND_3_MIGRATION_NAME,
       );
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
@@ -1494,7 +1510,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (vendorFinanceListPeriodMetricsApplied &&
             VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (jobsContactPhoneAndFinanceFixesApplied &&
-            JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (branch360Phase2And3Applied &&
+            BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1707,6 +1725,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(BRANCH_360_PHASE1_MIGRATION_NAME)
             ? BRANCH_360_PHASE1_RPC_SIGNATURES
             : []),
+          ...(names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME)
+            ? BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES
+            : []),
+          ...(names.includes(BRANCH_360_PHASE4_AND_5_MIGRATION_NAME)
+            ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES
+            : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1750,6 +1774,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !jobsContactPhoneAndFinanceFixesApplied ||
               !JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !branch360Phase2And3Applied ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -4468,7 +4497,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -4625,7 +4658,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -4782,7 +4819,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -4924,7 +4965,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -5169,7 +5214,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE1_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE1_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE1_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -5220,7 +5269,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -5464,7 +5517,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         }
 
         if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+          for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+            (s) =>
+              !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+              !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+          )) {
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -5898,6 +5955,125 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             }, `${sig} ACL/definer invalid`);
           }
           for (const internalSig of BRANCH_360_PHASE1_INTERNAL_SIGNATURES) {
+            const { rows: [ir] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.deepEqual(ir, { pub_exec: false, anon_exec: false, auth_exec: false, svc_exec: false }, `${internalSig} must have 0 grants`);
+          }
+        }
+
+        if (names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME)) {
+          const m367Normalized = (
+            await readFile(path.join(MIGRATION_DIR, BRANCH_360_PHASE2_AND_3_MIGRATION_NAME), "utf8")
+          )
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES) {
+            assert.ok(
+              m367Normalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Migration 367 RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              m367Normalized.includes(`grant execute on function ${sig.toLowerCase()} to service_role;`),
+              `Migration 367 RPC ${sig} grants EXECUTE only to service_role`,
+            );
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(row, {
+              secdef: true,
+              search_path_ok: true,
+              owner_bypassrls: true,
+              pub_exec: false,
+              anon_exec: false,
+              auth_exec: false,
+              svc_exec: true,
+            }, `${sig} ACL/definer invalid`);
+          }
+          for (const retiredSig of BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES) {
+            const { rows: [r] } = await client.query(
+              "select pg_catalog.to_regprocedure($1) as oid",
+              [retiredSig],
+            );
+            assert.equal(r.oid, null, `Retired RPC must be dropped: ${retiredSig}`);
+          }
+          for (const internalSig of BRANCH_360_PHASE2_AND_3_INTERNAL_SIGNATURES) {
+            const { rows: [ir] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.deepEqual(ir, { pub_exec: false, anon_exec: false, auth_exec: false, svc_exec: false }, `${internalSig} must have 0 grants`);
+          }
+        }
+
+        if (names.includes(BRANCH_360_PHASE4_AND_5_MIGRATION_NAME)) {
+          const m368Normalized = (
+            await readFile(path.join(MIGRATION_DIR, BRANCH_360_PHASE4_AND_5_MIGRATION_NAME), "utf8")
+          )
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES) {
+            assert.ok(
+              m368Normalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Migration 368 RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              m368Normalized.includes(`grant execute on function ${sig.toLowerCase()} to service_role;`),
+              `Migration 368 RPC ${sig} grants EXECUTE only to service_role`,
+            );
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(row, {
+              secdef: true,
+              search_path_ok: true,
+              owner_bypassrls: true,
+              pub_exec: false,
+              anon_exec: false,
+              auth_exec: false,
+              svc_exec: true,
+            }, `${sig} ACL/definer invalid`);
+          }
+          for (const internalSig of BRANCH_360_PHASE4_AND_5_INTERNAL_SIGNATURES) {
             const { rows: [ir] } = await client.query(
               `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
                       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
@@ -6934,7 +7110,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 }
               }
               if (names.includes(APPROVAL_HUB_PHASE1_MIGRATION_NAME)) {
-                for (const sig of APPROVAL_HUB_PHASE1_RPC_SIGNATURES) {
+                for (const sig of APPROVAL_HUB_PHASE1_RPC_SIGNATURES.filter(
+                  (s) =>
+                    !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+                    !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+                )) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse approval hub phase 1 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
@@ -6947,7 +7127,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 }
               }
               if (names.includes(APPROVAL_HUB_PHASE2_MIGRATION_NAME)) {
-                for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+                for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+                  (s) =>
+                    !names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME) ||
+                    !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+                )) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse approval hub phase 2 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
@@ -7054,6 +7238,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of BRANCH_360_PHASE1_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 366 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(BRANCH_360_PHASE2_AND_3_MIGRATION_NAME)) {
+                for (const sig of BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 367 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(BRANCH_360_PHASE4_AND_5_MIGRATION_NAME)) {
+                for (const sig of BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 368 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

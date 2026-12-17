@@ -24,6 +24,7 @@ import {
   APPROVAL_HUB_PHASE2_INTERNAL_SIGNATURES,
   APPROVAL_HUB_PHASE2_MIGRATION_NAME,
   APPROVAL_HUB_PHASE2_RPC_SIGNATURES,
+  BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES,
   runMigrationApply,
 } from "./lib/migration-validation.mjs";
 
@@ -303,6 +304,18 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
     salaryAdvTplId = tplList.templates.find((t) => t.code === "STAFF_SALARY_ADVANCE")?.template_id;
     assert.ok(procurementTplId, "PROCUREMENT_EXPENSE seeded");
     assert.ok(salaryAdvTplId, "STAFF_SALARY_ADVANCE seeded");
+
+    await client.query(
+      `insert into public.attendance_branches (branch_id, branch_code, display_name, branch_kind, active, updated_by_user_id)
+       values ('b2000000-0000-4000-8000-000000009999'::uuid, 'CN-P2-TEST', 'Chi nhanh P2 Test', 'BRANCH', true, $1::uuid)`,
+      [ADMIN.uid],
+    );
+    await svcRpc(
+      client,
+      "branch_assign_leader_v1",
+      "$1::uuid, $2::uuid, 'b2000000-0000-4000-8000-000000009999'::uuid, $3::uuid, 'MANAGER', '2026-01-01'::date, 'Seed', $4::uuid, $5",
+      [ADMIN.sub, ADMIN.uid, TL_A.uid, nextUuid(), "a".repeat(64)],
+    );
   });
 
   after(async () => {
@@ -340,7 +353,13 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
       assert.equal(r.pol_cnt, 0, `${r.relname} has 0 client policies`);
     }
 
-    for (const sig of APPROVAL_HUB_PHASE2_RPC_SIGNATURES) {
+    const activePhase2Rpcs = [
+      ...APPROVAL_HUB_PHASE2_RPC_SIGNATURES.filter(
+        (s) => !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(s),
+      ),
+      "public.approval_create_or_update_request_v1(text, uuid, uuid, integer, text, text, text, uuid, numeric, text, jsonb, text, uuid)",
+    ];
+    for (const sig of activePhase2Rpcs) {
       const { rows: [p] } = await client.query(
         `select pg_catalog.has_function_privilege('public', $1::regprocedure, 'EXECUTE') as pub_e,
                 pg_catalog.has_function_privilege('anon', $1::regprocedure, 'EXECUTE') as anon_e,
@@ -363,7 +382,7 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
     const tpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid, false", [STAFF_A.sub, STAFF_A.uid]);
     const pe = tpls.templates.find((t) => t.code === "PROCUREMENT_EXPENSE");
     const ssa = tpls.templates.find((t) => t.code === "STAFF_SALARY_ADVANCE");
-    assert.equal(pe.published_version.nodes_json.length, 6);
+    assert.equal(pe.published_version.nodes_json.length, 5);
     assert.equal(ssa.published_version.nodes_json.length, 4);
 
     await assert.rejects(
@@ -454,7 +473,7 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
       CONFIG_ADMIN.uid,
       procurementTplId,
     ]);
-    const pubV1 = versions.versions.find((v) => v.status === "PUBLISHED");
+    const pubV1 = versions.versions.find((v) => v.version_number === 1);
     const dry = await svcRpc(client, "approval_admin_dry_run_version_v1", "$1, $2::uuid, $3::uuid, $4::jsonb", [
       CONFIG_ADMIN.sub,
       CONFIG_ADMIN.uid,
@@ -470,10 +489,21 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
   });
 
   it("3. runs PROCUREMENT_EXPENSE e2e with AI_PRECHECK non-blocking, frozen snapshot across v2 publish, and early close", async () => {
+    await client.query(
+      `update public.approval_workflow_versions set status = 'ARCHIVED'
+        where template_id = $1::uuid and status = 'PUBLISHED'`,
+      [procurementTplId],
+    );
+    await client.query(
+      `update public.approval_workflow_versions set status = 'PUBLISHED'
+        where template_id = $1::uuid and version_number = 1`,
+      [procurementTplId],
+    );
+
     const created = await svcRpc(
       client,
       "approval_create_or_update_request_v1",
-      "$1, $2::uuid, null::uuid, null::integer, $3, $4, $5, $6::uuid, $7, null, $8::jsonb, $9",
+      "$1, $2::uuid, null::uuid, null::integer, $3, $4, $5, $6::uuid, $7, null, $8::jsonb, $9, 'b2000000-0000-4000-8000-000000009999'::uuid",
       [
         STAFF_A.sub,
         STAFF_A.uid,
@@ -765,7 +795,7 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
     const cr = await svcRpc(
       client,
       "approval_create_or_update_request_v1",
-      "$1, $2::uuid, null::uuid, null::integer, $3, $4, null, $5::uuid, $6, null, '{}'::jsonb, null",
+      "$1, $2::uuid, null::uuid, null::integer, $3, $4, null, $5::uuid, $6, null, '{}'::jsonb, null, 'b2000000-0000-4000-8000-000000009999'::uuid",
       [STAFF_A.sub, STAFF_A.uid, "PROCUREMENT_EXPENSE", "Su kien tuyen dung", deptRecId, 1000000],
     );
     let cur = (await svcRpc(client, "approval_submit_request_v1", "$1, $2::uuid, $3::uuid, $4, null", [

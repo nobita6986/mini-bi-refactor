@@ -1,4 +1,5 @@
 import { checkSameOriginRequest } from "../ai/gateway/http-guards.mjs";
+import type { OffboardingAssetGuardFn } from "../assets/offboarding-guard.ts";
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { readBoundedJson } from "./write-api.ts";
@@ -12,6 +13,7 @@ import type { AccountAccessRepository } from "./app-user-access-repository.ts";
 export type AccountAccessDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: AccountAccessRepository;
+  enforceOffboardingAssetGuard?: OffboardingAssetGuardFn;
 };
 export type Parsed<T> = { ok: true; value: T } | { ok: false; response: Response };
 
@@ -131,7 +133,10 @@ export async function mutateAccount(
   const authorityFields = validateClientBusinessPayload(body.value);
   if (!authorityFields.ok) return fail("ACCOUNT_INVALID", 400);
   const value = record(body.value);
-  if (!value || Object.keys(value).some((key) => !["expected_version", "reason", "idempotency_key"].includes(key)) ||
+  const allowedKeys = action === "disable"
+    ? ["expected_version", "reason", "idempotency_key", "offboarding_asset_override_reason"]
+    : ["expected_version", "reason", "idempotency_key"];
+  if (!value || Object.keys(value).some((key) => !allowedKeys.includes(key)) ||
       !("expected_version" in value) || !("idempotency_key" in value)) {
     return fail("ACCOUNT_INVALID", 400);
   }
@@ -142,7 +147,46 @@ export async function mutateAccount(
   const actor = await resolveTrustedActor(dependencies);
   if (!actor.ok) return actor.response;
   try {
-    const input = { ...actor.value, target_app_user_id: target, ...parsed.value };
+    if (action === "disable" && dependencies.enforceOffboardingAssetGuard) {
+      const guard = await dependencies.enforceOffboardingAssetGuard({
+        auth_subject: actor.value.auth_subject,
+        app_user_id: actor.value.app_user_id,
+        target_app_user_id: target,
+        expected_version: parsed.value.expected_version,
+        override_reason: parsed.value.offboarding_asset_override_reason ?? null,
+        idempotency_key: parsed.value.idempotency_key,
+      });
+      if (!guard.ok) {
+        if (guard.code === "ASSET_SECRET_FORBIDDEN") return fail("ACCOUNT_INVALID", 400);
+        if (guard.code === "ASSET_FORBIDDEN") return fail("ACCOUNT_DENIED", 403);
+        return fail("ACCOUNT_UNAVAILABLE", 500);
+      }
+      if (!guard.allowed) {
+        const message = `Nhân sự còn ${guard.unreturned_count} tài sản / CCDC chưa thu hồi về kho.`;
+        return respond(
+          {
+            ok: false,
+            code: "PERSON_HAS_UNRETURNED_ASSETS",
+            message,
+            unreturned_count: guard.unreturned_count,
+            holdings: guard.holdings,
+            error: {
+              code: "PERSON_HAS_UNRETURNED_ASSETS",
+              message,
+              unreturned_count: guard.unreturned_count,
+            },
+          },
+          409,
+        );
+      }
+    }
+    const input = {
+      ...actor.value,
+      target_app_user_id: target,
+      expected_version: parsed.value.expected_version,
+      reason: parsed.value.reason,
+      idempotency_key: parsed.value.idempotency_key,
+    };
     const result = action === "enable"
       ? await dependencies.repository.enableAccount(input)
       : await dependencies.repository.disableAccount(input);

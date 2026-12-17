@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createOffboardingAssetGuard } from "@/lib/assets/offboarding-guard";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { failJson } from "@/lib/http/direct-entry-api-guard";
@@ -12,6 +13,7 @@ export const dynamic = "force-dynamic";
 const dependencies = {
   resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
   repository: createServiceOrganizationRepository(),
+  enforceOffboardingAssetGuard: createOffboardingAssetGuard(),
 };
 
 export async function GET(

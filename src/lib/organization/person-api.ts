@@ -24,6 +24,7 @@ import {
   parseUuidPathWithEmptyQuery,
   type OrganizationErrorCode,
 } from "./person-contract.ts";
+import type { OffboardingAssetGuardFn } from "../assets/offboarding-guard.ts";
 import type { OrganizationRepository } from "./person-repository.ts";
 
 const MAX_ORGANIZATION_MUTATION_JSON_BYTES = 8_192;
@@ -40,6 +41,7 @@ const DISALLOWED_AUTHORITY_HEADERS = [
 export type OrganizationAdminApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: OrganizationRepository;
+  enforceOffboardingAssetGuard?: OffboardingAssetGuardFn;
 };
 
 function orgError(code: OrganizationErrorCode): Response {
@@ -387,6 +389,44 @@ export async function updatePersonAdmin(
 
   const parsedBody = parseUpdatePersonBody(prep.body, request.headers.get("idempotency-key"));
   if (!parsedBody.ok) return orgError(parsedBody.code);
+
+  if (parsedBody.value.status === "INACTIVE" && dependencies.enforceOffboardingAssetGuard) {
+    try {
+      const guard = await dependencies.enforceOffboardingAssetGuard({
+        auth_subject: prep.actor.auth_subject,
+        app_user_id: prep.actor.app_user_id,
+        person_id: parsedId.value,
+        expected_version: parsedBody.value.expected_person_version,
+        override_reason: parsedBody.value.offboarding_asset_override_reason ?? null,
+        idempotency_key: parsedBody.value.idempotency_key,
+      });
+      if (!guard.ok) {
+        if (guard.code === "ASSET_SECRET_FORBIDDEN") return orgError("ORG_VALIDATION_ERROR");
+        if (guard.code === "ASSET_FORBIDDEN") return orgError("FORBIDDEN");
+        return orgError("ORG_UNAVAILABLE");
+      }
+      if (!guard.allowed) {
+        const message = `Nhân sự còn ${guard.unreturned_count} tài sản / CCDC chưa thu hồi về kho.`;
+        return noStoreJson(
+          {
+            ok: false,
+            code: "PERSON_HAS_UNRETURNED_ASSETS",
+            message,
+            unreturned_count: guard.unreturned_count,
+            holdings: guard.holdings,
+            error: {
+              code: "PERSON_HAS_UNRETURNED_ASSETS",
+              message,
+              unreturned_count: guard.unreturned_count,
+            },
+          },
+          409,
+        );
+      }
+    } catch {
+      return orgError("ORG_UNAVAILABLE");
+    }
+  }
 
   const fingerprint = computeUpdatePersonFingerprint(
     prep.actor.app_user_id,

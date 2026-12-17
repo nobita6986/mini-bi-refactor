@@ -1310,6 +1310,65 @@ export const BRANCH_360_PHASE1_INTERNAL_SIGNATURES = Object.freeze([
   "public.branch__internal_ensure_default_warehouses(uuid, uuid)",
   "public.branch__internal_actor_access(uuid, uuid)",
 ]);
+export const BRANCH_360_PHASE2_AND_3_MIGRATION_NAME =
+  "20261217231500_branch_360_phase2_approvals_and_phase3_assets.sql";
+export const BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.approval_hub_list_inbox_v1(text, uuid, text, text, text, text, integer, integer)",
+  "public.approval_create_or_update_request_v1(text, uuid, uuid, integer, text, text, text, uuid, numeric, text, jsonb, text)",
+]);
+export const BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.approval_hub_list_inbox_v1(text, uuid, text, text, text, text, integer, integer, uuid)",
+  "public.approval_create_or_update_request_v1(text, uuid, uuid, integer, text, text, text, uuid, numeric, text, jsonb, text, uuid)",
+  "public.asset_get_access_v1(uuid, uuid)",
+  "public.asset_list_v1(uuid, uuid, jsonb)",
+  "public.asset_get_detail_v1(uuid, uuid, text)",
+  "public.asset_upsert_v1(uuid, uuid, jsonb, uuid)",
+  "public.asset_list_pending_intakes_v1(uuid, uuid, uuid)",
+  "public.asset_intake_from_approval_v1(uuid, uuid, jsonb, uuid)",
+  "public.asset_assign_to_person_v1(uuid, uuid, jsonb, uuid)",
+  "public.asset_acknowledge_holding_v1(uuid, uuid, uuid, integer, uuid)",
+  "public.asset_return_holding_v1(uuid, uuid, jsonb, uuid)",
+  "public.asset_mutate_lifecycle_v1(uuid, uuid, jsonb, uuid)",
+  "public.asset_verify_stocktake_v1(uuid, uuid, uuid, text, uuid)",
+  "public.asset_list_person_holdings_v1(uuid, uuid, uuid)",
+  "public.asset_list_attachments_v1(uuid, uuid, text)",
+  "public.asset_create_attachment_v1(uuid, uuid, uuid, uuid, text, text, text, text, text, integer, text, uuid, text)",
+  "public.asset_get_attachment_access_v1(uuid, uuid, text, uuid)",
+  "public.asset_delete_attachment_v1(uuid, uuid, text, uuid, uuid, text)",
+]);
+export const BRANCH_360_PHASE2_AND_3_INTERNAL_SIGNATURES = Object.freeze([
+  "public.asset__internal_contains_secret(text)",
+  "public.asset__internal_assert_no_secret(text)",
+  "public.asset__internal_fingerprint(jsonb)",
+  "public.asset__internal_guard_secrets_trg()",
+  "public.asset__internal_actor_access(uuid, uuid)",
+  "public.asset__internal_next_code(text, timestamp with time zone)",
+  "public.asset__internal_resolve_asset_id(text)",
+  "public.asset__internal_asset_summary_json(uuid)",
+  "public.approval__internal_resolve_node_assignees_v2(jsonb, text, uuid, text, uuid)",
+  "public.approval__internal_apply_completed_asset_action(uuid, uuid)",
+  "public.approval__internal_dynamic_inbox_rows_v2(uuid, uuid, text, text, text, uuid)",
+]);
+export const BRANCH_360_PHASE4_AND_5_MIGRATION_NAME =
+  "20261217233000_branch_360_phase4_finance_and_phase5_governance.sql";
+export const BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES = Object.freeze([
+  "public.branch_finance_list_overview_v1(uuid, uuid, text)",
+  "public.branch_finance_get_period_pnl_v1(uuid, uuid, uuid, text)",
+  "public.branch_finance_save_period_plan_v1(uuid, uuid, jsonb, uuid)",
+  "public.branch_finance_create_entry_v1(uuid, uuid, jsonb, uuid)",
+  "public.branch_finance_void_entry_v1(uuid, uuid, jsonb, uuid)",
+  "public.branch_finance_copy_recurring_from_prev_v1(uuid, uuid, jsonb, uuid)",
+  "public.approval_get_branch_spend_context_v1(uuid, uuid, uuid, text)",
+  "public.asset_enforce_offboarding_guard_v1(uuid, uuid, uuid, uuid, integer, text, text)",
+  "public.branch_and_asset_scan_expirations_v1(integer[], integer)",
+]);
+export const BRANCH_360_PHASE4_AND_5_INTERNAL_SIGNATURES = Object.freeze([
+  "public.branch_finance__internal_vn_fold_tokens(text)",
+  "public.branch_finance__internal_word_overlap_ratio(text, text)",
+  "public.branch_finance__internal_request_period_month(public.approval_requests)",
+  "public.branch_finance__internal_split_approval_opex_capex(jsonb, bigint)",
+  "public.asset__internal_person_offboarding_guard_trg()",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1395,7 +1454,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1810,6 +1869,12 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     branch360Phase1Applied: has(
       BRANCH_360_PHASE1_MIGRATION_NAME,
     ),
+    branch360Phase2And3Applied: has(
+      BRANCH_360_PHASE2_AND_3_MIGRATION_NAME,
+    ),
+    branch360Phase4And5Applied: has(
+      BRANCH_360_PHASE4_AND_5_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1940,6 +2005,8 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     jobsContactPhoneAndFinanceFixesApplied = false,
     userPersonalAppearancePreferencesApplied = false,
     branch360Phase1Applied = false,
+    branch360Phase2And3Applied = false,
+    branch360Phase4And5Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2193,6 +2260,12 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(branch360Phase1Applied
       ? BRANCH_360_PHASE1_RPC_SIGNATURES
       : []),
+    ...(branch360Phase2And3Applied
+      ? BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES
+      : []),
+    ...(branch360Phase4And5Applied
+      ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2244,6 +2317,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !jobsContactPhoneAndFinanceFixesApplied ||
         !JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !branch360Phase2And3Applied ||
+        !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 
@@ -2324,7 +2402,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

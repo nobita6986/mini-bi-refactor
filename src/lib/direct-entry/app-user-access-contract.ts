@@ -153,21 +153,36 @@ export type AccountMutationRequest = {
   expected_version: number;
   reason: string | null;
   idempotency_key: string;
+  offboarding_asset_override_reason?: string | null;
 };
 
 export function parseAccountMutation(body: unknown): AccountAccessParsed<AccountMutationRequest> {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return { ok: false, code: "ACCOUNT_INVALID" };
   const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !["expected_version", "reason", "idempotency_key"].includes(key)) ||
+  if (Object.keys(record).some((key) => !["expected_version", "reason", "idempotency_key", "offboarding_asset_override_reason"].includes(key)) ||
       !("expected_version" in record) || !("idempotency_key" in record)) {
     return { ok: false, code: "ACCOUNT_INVALID" };
   }
   const expected_version = integer(record.expected_version, 1);
   const reason = projectOptionalActionReason(record.reason, REASON_MAX);
+  const overrideReason =
+    record.offboarding_asset_override_reason === undefined
+      ? null
+      : projectOptionalActionReason(record.offboarding_asset_override_reason, REASON_MAX);
   const idempotency_key = typeof record.idempotency_key === "string" && UUID.test(record.idempotency_key)
     ? record.idempotency_key : null;
-  if (expected_version === null || !reason.ok || idempotency_key === null) return { ok: false, code: "ACCOUNT_INVALID" };
-  return { ok: true, value: { expected_version, reason: reason.value, idempotency_key } };
+  if (expected_version === null || !reason.ok || (overrideReason !== null && !overrideReason.ok) || idempotency_key === null) {
+    return { ok: false, code: "ACCOUNT_INVALID" };
+  }
+  return {
+    ok: true,
+    value: {
+      expected_version,
+      reason: reason.value,
+      idempotency_key,
+      ...(overrideReason !== null ? { offboarding_asset_override_reason: overrideReason.value } : {}),
+    },
+  };
 }
 
 export function parseAccountRef(value: string): string | null {

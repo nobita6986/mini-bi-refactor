@@ -233,6 +233,13 @@ export type ApprovalRepository = {
     } & WorkdayAiMatchCallbackBody,
   ): Promise<ApprovalOutcome<WorkdayAiMatchRecordResult>>;
   scanSlaEscalations(limit?: number): Promise<ApprovalOutcome<ApprovalSlaEscalationScanResult>>;
+  getBranchSpendContext?(
+    input: ApprovalActorRef & { request_id: string; period_month: string | null },
+  ): Promise<ApprovalOutcome<Record<string, unknown>>>;
+  scanBranchAndAssetExpirations?(input?: {
+    days_ahead?: number[];
+    limit?: number;
+  }): Promise<ApprovalOutcome<Record<string, unknown>>>;
   computeWorkdayKpiSnapshots(
     input: ApprovalActorRef & { period_id: string; project_id: string | null },
   ): Promise<ApprovalOutcome<WorkdayPayrollKpiComputeResult>>;
@@ -279,6 +286,8 @@ export type WorkerDisputesRepository = {
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["APPROVAL_FORBIDDEN", "APPROVAL_FORBIDDEN"],
+  ["ASSET_SECRET_FORBIDDEN", "ASSET_SECRET_FORBIDDEN"],
+  ["APPROVAL_BRANCH_REQUIRED", "APPROVAL_BRANCH_REQUIRED"],
   ["WORKDAY_FORBIDDEN", "APPROVAL_FORBIDDEN"],
   ["WORKER_PORTAL_FORBIDDEN", "APPROVAL_FORBIDDEN"],
   ["Direct entry actor mapping", "ACTOR_NOT_AVAILABLE"],
@@ -456,6 +465,7 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_search: input.search,
           p_limit: input.limit,
           p_offset: input.offset,
+          ...(input.branch_id !== undefined ? { p_branch_id: input.branch_id } : {}),
         },
         projectApprovalInboxResult,
       );
@@ -574,6 +584,7 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_project_id: input.project_id,
           p_form_data: input.form_data,
           p_idempotency_key: input.idempotency_key,
+          ...(input.branch_id !== undefined ? { p_branch_id: input.branch_id } : {}),
         },
         projectApprovalRequestEnvelope,
       );
@@ -894,6 +905,44 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
         "approval_scan_sla_escalations_v1",
         { p_limit: limit },
         projectApprovalSlaEscalationScanResult,
+      );
+    },
+
+    getBranchSpendContext(input) {
+      return call(
+        "approval_get_branch_spend_context_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+          p_period_month: input.period_month,
+        },
+        (data) =>
+          typeof data === "object" && data !== null && !Array.isArray(data)
+            ? (data as Record<string, unknown>)
+            : null,
+      );
+    },
+
+    scanBranchAndAssetExpirations(input) {
+      const daysAhead =
+        Array.isArray(input?.days_ahead) && input.days_ahead.length > 0
+          ? input.days_ahead
+          : [30, 14, 7, 1];
+      const limit =
+        typeof input?.limit === "number" && Number.isInteger(input.limit) && input.limit >= 1
+          ? Math.min(500, input.limit)
+          : 200;
+      return call(
+        "branch_and_asset_scan_expirations_v1",
+        {
+          p_days_ahead: daysAhead,
+          p_limit: limit,
+        },
+        (data) =>
+          typeof data === "object" && data !== null && !Array.isArray(data)
+            ? (data as Record<string, unknown>)
+            : null,
       );
     },
 

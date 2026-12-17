@@ -1,8 +1,9 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
+import { verifyCronSecret } from "../auth/cron-auth.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
@@ -43,7 +44,10 @@ import {
   dispatchApprovalTaskPush,
   type DispatchApprovalTaskPushInput,
 } from "./push-bridge.ts";
-import { triggerApprovalPrecheckOutbox } from "./n8n-outbox.ts";
+import {
+  sanitizeOutboxPayloadZeroPii,
+  triggerApprovalPrecheckOutbox,
+} from "./n8n-outbox.ts";
 import type { ApprovalActorRef, ApprovalRepository } from "./repository.ts";
 import type { WorkdayParseIssue, WorkdayReconPolicy } from "../workday-payroll/contract.ts";
 import {
@@ -1497,6 +1501,195 @@ export async function handleExportWorkdayPartnerXlsx(
         "Cache-Control": "private, no-store",
       },
     });
+  } catch {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+}
+
+export async function handleGetApprovalBranchSpendContext(
+  request: Request,
+  requestId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(requestId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return approvalError("APPROVAL_INVALID_QUERY");
+  }
+
+  let periodMonth: string | null = null;
+  for (const key of url.searchParams.keys()) {
+    if (key !== "period_month") {
+      return approvalError("APPROVAL_INVALID_QUERY");
+    }
+  }
+  const rawPeriod = url.searchParams.get("period_month")?.trim() ?? "";
+  if (rawPeriod) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(rawPeriod)) {
+      return approvalError("APPROVAL_INVALID_QUERY");
+    }
+    periodMonth = rawPeriod;
+  }
+
+  if (!dependencies.repository.getBranchSpendContext) {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.getBranchSpendContext!({
+      ...actor,
+      request_id: requestId.toLowerCase(),
+      period_month: periodMonth,
+    }),
+  );
+}
+
+export async function handlePostApprovalsExpirationsScan(
+  request: Request,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (!dependencies.repository.scanBranchAndAssetExpirations) {
+    return approvalError("APPROVAL_UNAVAILABLE");
+  }
+
+  const env = dependencies.env ?? process.env;
+  const authHeader = request.headers.get("authorization");
+  const cronHeader = request.headers.get("x-cron-secret");
+
+  if (cronHeader !== null) {
+    const cronAuth = verifyCronSecret(request, env);
+    if (!cronAuth.ok) {
+      return noStoreJson(
+        {
+          ok: false,
+          code: cronAuth.code,
+          message:
+            cronAuth.code === "CRON_NOT_CONFIGURED"
+              ? "Cron secret chưa được cấu hình."
+              : "Xác thực cron thất bại.",
+        },
+        cronAuth.status,
+      );
+    }
+  } else if (authHeader !== null) {
+    const expectedTokens = [
+      env.HRP_N8N_CALLBACK_BEARER_TOKEN?.trim() ?? "",
+      env.CRON_SECRET?.trim() ?? "",
+    ].filter((v) => v.length > 0);
+    if (expectedTokens.length === 0) {
+      return noStoreJson(
+        {
+          ok: false,
+          code: "CRON_NOT_CONFIGURED",
+          message: "Bearer secret cho n8n/cron chưa được cấu hình.",
+        },
+        503,
+      );
+    }
+    const bearerMatch = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+    const provided = bearerMatch?.[1] ?? "";
+    const matched =
+      provided.length > 0 &&
+      expectedTokens.some((expected) => {
+        const da = createHash("sha256").update(provided, "utf8").digest();
+        const db = createHash("sha256").update(expected, "utf8").digest();
+        return timingSafeEqual(da, db);
+      });
+    if (!matched) {
+      return noStoreJson(
+        {
+          ok: false,
+          code: "UNAUTHORIZED",
+          message: "Bearer token không hợp lệ.",
+        },
+        401,
+      );
+    }
+  } else {
+    if (hasDisallowedAuthorityHeaders(request)) {
+      return approvalError("DISALLOWED_AUTHORITY_HEADER");
+    }
+    if (!isSameOriginAuthRequest(request)) {
+      return approvalError("CSRF_REJECTED");
+    }
+    const actor = await resolveApprovalActor(dependencies);
+    if (!actor.ok) return actor.response;
+
+    const access = await dependencies.repository.getActorAccess(actor.actor);
+    if (!access.ok) return approvalError(access.code);
+    if (
+      !access.data.is_full_admin &&
+      !access.data.is_bod_approver &&
+      !access.data.is_finance_reviewer
+    ) {
+      return approvalError("APPROVAL_FORBIDDEN");
+    }
+  }
+
+  let daysAhead: number[] | undefined;
+  let limit: number | undefined;
+  const contentType =
+    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (contentType === "application/json") {
+    const rawBytes = await readBoundedMultipartBody(request, APPROVAL_MAX_JSON_BYTES);
+    if (!rawBytes.ok) return approvalError("BODY_INVALID");
+    const rawText = new TextDecoder().decode(rawBytes.bytes).trim();
+    if (rawText !== "") {
+      let body: unknown;
+      try {
+        body = JSON.parse(rawText) as unknown;
+      } catch {
+        return approvalError("BODY_INVALID");
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        return approvalError("APPROVAL_INPUT_INVALID");
+      }
+      const rec = body as Record<string, unknown>;
+      for (const k of Object.keys(rec)) {
+        if (k !== "days_ahead" && k !== "limit") {
+          return approvalError("APPROVAL_INPUT_INVALID");
+        }
+      }
+      if (rec.days_ahead !== undefined) {
+        if (
+          !Array.isArray(rec.days_ahead) ||
+          rec.days_ahead.length === 0 ||
+          rec.days_ahead.length > 20 ||
+          rec.days_ahead.some(
+            (d) => typeof d !== "number" || !Number.isInteger(d) || d < -30 || d > 365,
+          )
+        ) {
+          return approvalError("APPROVAL_INPUT_INVALID");
+        }
+        daysAhead = rec.days_ahead as number[];
+      }
+      if (rec.limit !== undefined) {
+        if (
+          typeof rec.limit !== "number" ||
+          !Number.isInteger(rec.limit) ||
+          rec.limit < 1 ||
+          rec.limit > 500
+        ) {
+          return approvalError("APPROVAL_INPUT_INVALID");
+        }
+        limit = rec.limit;
+      }
+    }
+  }
+
+  try {
+    const scanRes = await dependencies.repository.scanBranchAndAssetExpirations({
+      days_ahead: daysAhead,
+      limit,
+    });
+    if (!scanRes.ok) return approvalError(scanRes.code);
+    const sanitized = sanitizeOutboxPayloadZeroPii(scanRes.data);
+    return approvalOk(sanitized, 200);
   } catch {
     return approvalError("APPROVAL_UNAVAILABLE");
   }
