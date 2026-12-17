@@ -3191,4 +3191,24 @@ test("SEC-07 & SEC-08: partner provisioning generates distinct cryptographic ran
   assert.equal(resumedMissingOut.provision.resumed, true);
   assert.equal(resumedMissingOut.provision.initial_password, undefined);
   assert.equal("initial_password" in resumedMissingOut.provision, false);
+
+  // Regression: PartnerAccountCatalogCell must defer onMutated() until dialog closes
+  // so VendorCatalogManager/CollaboratorCatalogManager reloadList() does not unmount
+  // the row and destroy the one-time initial password or activation code dialog.
+  const provisionBranch = partnerControlsSrc.match(
+    /mode === "provision" &&[\s\S]*?return;/,
+  );
+  assert.ok(provisionBranch, "provision success branch must exist");
+  assert.doesNotMatch(provisionBranch[0], /\bonMutated\s*\(/);
+  assert.match(provisionBranch[0], /pendingRefreshRef\.current\s*=\s*true/);
+  const rotateBranch = partnerControlsSrc.match(
+    /mode === "rotate" &&[\s\S]*?return;/,
+  );
+  assert.ok(rotateBranch, "rotate success branch must exist");
+  assert.doesNotMatch(rotateBranch[0], /\bonMutated\s*\(/);
+  assert.match(rotateBranch[0], /pendingRefreshRef\.current\s*=\s*true/);
+  assert.match(
+    partnerControlsSrc,
+    /function closeDialog\(\)[\s\S]*?pendingRefreshRef\.current[\s\S]*?onMutated\(\)/,
+  );
 });

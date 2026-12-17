@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Eye, EyeOff, KeyRound, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
 
 import {
@@ -251,6 +251,7 @@ export function PartnerAccountCatalogCell({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const pendingRefreshRef = useRef(false);
 
   const accountState = partnerAccount?.account_state ?? "UNPROVISIONED";
   const isUnprovisioned = !partnerAccount || accountState === "UNPROVISIONED";
@@ -261,6 +262,8 @@ export function PartnerAccountCatalogCell({
 
   function closeDialog() {
     if (busy) return;
+    const shouldRefresh = pendingRefreshRef.current;
+    pendingRefreshRef.current = false;
     setDialog(null);
     setReason("");
     setNewPassword("");
@@ -269,6 +272,9 @@ export function PartnerAccountCatalogCell({
     setShowConfirm(false);
     setError(null);
     setCopiedKey(null);
+    if (shouldRefresh) {
+      onMutated();
+    }
   }
 
   async function submitProvisionOrRotate(mode: "provision" | "rotate", event: FormEvent) {
@@ -345,7 +351,9 @@ export function PartnerAccountCatalogCell({
           },
         });
         notify.success({ title: "Đã cấp tài khoản đối tác" });
-        onMutated();
+        // Defer parent reload until dialog closes so reloadList() does not unmount
+        // this row and destroy the one-time initial password dialog before render.
+        pendingRefreshRef.current = true;
         return;
       }
 
@@ -363,6 +371,7 @@ export function PartnerAccountCatalogCell({
           resumed?: boolean;
         };
         setReason("");
+        setCopiedKey(null);
         setDialog({
           kind: "issued",
           result: {
@@ -374,7 +383,8 @@ export function PartnerAccountCatalogCell({
           },
         });
         notify.success({ title: "Đã cấp lại mã kích hoạt" });
-        onMutated();
+        // Defer parent reload until dialog closes so the one-time activation code stays visible.
+        pendingRefreshRef.current = true;
         return;
       }
 
@@ -446,6 +456,7 @@ export function PartnerAccountCatalogCell({
         "ok" in payload &&
         (payload as { ok: unknown }).ok === true
       ) {
+        pendingRefreshRef.current = false;
         setReason("");
         setDialog(null);
         notify.success({ title: "Đã đặt lại mật khẩu cho đối tác." });
