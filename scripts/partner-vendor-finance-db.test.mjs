@@ -1355,6 +1355,22 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     );
     assert.equal(vaMonthOv.period_window.mode, "month");
     assert.equal(vaMonthOv.period_window.month, REPORT_MONTH);
+    assert.equal(vaOverview.summary.shared_advance_movement_count, 5);
+    assert.equal(vaMonthOv.summary.shared_advance_movement_count, 5);
+    const vaMidNovOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", "custom", null, null, "2026-11-01", "2026-11-11"],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
+    );
+    assert.equal(vaMidNovOv.summary.shared_advance_balance_minor, "10000000");
+    assert.equal(vaMidNovOv.summary.shared_advance_movement_count, 3);
+    const vaOctOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", "month", null, "2026-10", null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
+    );
+    assert.equal(vaOctOv.summary.shared_advance_balance_minor, "0");
+    assert.equal(vaOctOv.summary.shared_advance_movement_count, 0);
     for (const sl of vaMonthOv.sub_ledgers) {
       assert.equal(
         BigInt(sl.opening_balance_minor) + BigInt(sl.period_payable_minor) - BigInt(sl.period_paid_minor),

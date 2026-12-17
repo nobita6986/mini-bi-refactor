@@ -4,6 +4,10 @@ import Link from "next/link";
 import { useRouter as readNextAppRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ProjectMediaGalleryViewer } from "@/components/project-hub/project-media-gallery-viewer";
+import {
+  formatPublicJobContactLabel,
+  toSafeTelHref,
+} from "@/lib/portal/contact-phone";
 import type { PublicJob, SafeWorkerApplicant } from "@/lib/portal/jobs-contract";
 import {
   captureReferralCodeFromSearch,
@@ -50,17 +54,6 @@ function formatFdiOrigin(origin: string | null | undefined): string {
 
 function renderVndOrFallback(value: string | null | undefined, fallback = "Chưa cung cấp"): string {
   return formatRecruitmentPostVnd(value) || fallback;
-}
-
-function formatContactLabel(job: PublicJob): string {
-  const name = job.contact_name?.trim() || "";
-  if (job.contact_role === "PROJECT_MANAGER") {
-    return name ? `QLDA · ${name}` : "QLDA";
-  }
-  if (job.contact_role === "POSTER") {
-    return name || "Người đăng tin";
-  }
-  return name || "Liên hệ";
 }
 
 export async function loadPublicJobProjectMedia(input: {
@@ -257,6 +250,12 @@ export function JobDetailModal({
     pay.average_income_min_vnd,
     pay.average_income_max_vnd,
   );
+  const contactPhone = job.contact_phone?.trim() ?? "";
+  const contactTelHref = toSafeTelHref(contactPhone);
+  const contactLabel = formatPublicJobContactLabel(
+    job.contact_name,
+    job.contact_role,
+  );
 
   const shiftRateEntries = SHIFT_RATE_FIELDS.map((field) => {
     const raw = pay[field.key as keyof typeof pay] as string | null | undefined;
@@ -374,18 +373,19 @@ export function JobDetailModal({
                       {c.gender_label} ({ageLabel}) · {eduLabel}
                     </div>
                   </div>
-                  {job.contact_phone && (
+                  {contactPhone && (
                     <div className="bi-info-item" data-testid="modal-job-contact">
                       <div className="bi-info-label">Liên hệ tuyển dụng</div>
                       <div className="bi-info-value is-mono">
-                        <a
-                          href={`tel:${job.contact_phone.replace(/[^0-9+]/g, "")}`}
-                          className="modal-contact-link"
-                        >
-                          📞 {job.contact_phone}
-                        </a>
+                        {contactTelHref ? (
+                          <a href={contactTelHref} className="modal-contact-link">
+                            📞 {contactPhone}
+                          </a>
+                        ) : (
+                          <span className="modal-contact-link">📞 {contactPhone}</span>
+                        )}
                       </div>
-                      <div className="bi-info-cond">{formatContactLabel(job)}</div>
+                      <div className="bi-info-cond">{contactLabel}</div>
                     </div>
                   )}
                 </div>
@@ -478,18 +478,19 @@ export function JobDetailModal({
                       <div className="bi-info-value">{g.supply_schedule_text}</div>
                     </div>
                   )}
-                  {job.contact_phone && (
+                  {contactPhone && (
                     <div className="bi-info-item" data-testid="modal-job-contact">
                       <div className="bi-info-label">Liên hệ tuyển dụng</div>
                       <div className="bi-info-value is-mono">
-                        <a
-                          href={`tel:${job.contact_phone.replace(/[^0-9+]/g, "")}`}
-                          className="modal-contact-link"
-                        >
-                          📞 {job.contact_phone}
-                        </a>
+                        {contactTelHref ? (
+                          <a href={contactTelHref} className="modal-contact-link">
+                            📞 {contactPhone}
+                          </a>
+                        ) : (
+                          <span className="modal-contact-link">📞 {contactPhone}</span>
+                        )}
                       </div>
-                      <div className="bi-info-cond">{formatContactLabel(job)}</div>
+                      <div className="bi-info-cond">{contactLabel}</div>
                     </div>
                   )}
                 </div>
@@ -761,13 +762,13 @@ export function JobDetailModal({
             >
               Ứng tuyển
             </button>
-            {job.contact_phone && (
+            {contactPhone && contactTelHref && (
               <a
-                href={`tel:${job.contact_phone.replace(/[^0-9+]/g, "")}`}
+                href={contactTelHref}
                 data-testid="modal-call-contact-btn"
                 className="cta-btn cta-detail"
               >
-                📞 Gọi {job.contact_phone}
+                📞 Gọi {contactPhone}
               </a>
             )}
             {workerReferralContext ? (

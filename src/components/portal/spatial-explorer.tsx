@@ -14,6 +14,10 @@ import {
   DEFAULT_PORTAL_LOGO_SRC,
   type PublicPortalBranding,
 } from "@/lib/portal/portal-branding-contract";
+import {
+  formatPublicJobContactLabel,
+  toSafeTelHref,
+} from "@/lib/portal/contact-phone";
 import type {
   JobsQuery,
   PublicJob,
@@ -175,17 +179,6 @@ function formatPlotBadge(plotIndex: number): string {
   return `Lô #${String(idx).padStart(2, "0")}`;
 }
 
-function formatContactLabel(job: PublicJob): string {
-  const name = job.contact_name?.trim() || "";
-  if (job.contact_role === "PROJECT_MANAGER") {
-    return name ? `QLDA · ${name}` : "QLDA";
-  }
-  if (job.contact_role === "POSTER") {
-    return name || "Người đăng tin";
-  }
-  return name || "Liên hệ";
-}
-
 function JobListCard({
   job,
   showLocationTags,
@@ -226,6 +219,8 @@ function JobListCard({
     cand.age_min || cand.age_max
       ? `${cand.age_min ?? 18}–${cand.age_max ?? 45} tuổi`
       : "18–45 tuổi";
+  const contactPhone = job.contact_phone?.trim() ?? "";
+  const contactTelHref = toSafeTelHref(contactPhone);
 
   return (
     <article
@@ -298,17 +293,21 @@ function JobListCard({
         )}
       </div>
 
-      {job.contact_phone && (
+      {contactPhone && (
         <div className="job-card-contact-row" data-testid="job-card-contact">
-          <a
-            href={`tel:${job.contact_phone.replace(/[^0-9+]/g, "")}`}
-            className="job-card-contact-phone"
-            onClick={(e) => e.stopPropagation()}
-          >
-            📞 {job.contact_phone}
-          </a>
+          {contactTelHref ? (
+            <a
+              href={contactTelHref}
+              className="job-card-contact-phone"
+              onClick={(e) => e.stopPropagation()}
+            >
+              📞 {contactPhone}
+            </a>
+          ) : (
+            <span className="job-card-contact-phone">📞 {contactPhone}</span>
+          )}
           <span className="job-card-contact-label">
-            {formatContactLabel(job)}
+            {formatPublicJobContactLabel(job.contact_name, job.contact_role)}
           </span>
         </div>
       )}

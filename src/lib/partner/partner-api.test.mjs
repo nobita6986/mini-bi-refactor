@@ -3103,4 +3103,92 @@ test("SEC-07 & SEC-08: partner provisioning generates distinct cryptographic ran
   assert.equal(reconciledOut.ok, true);
   assert.equal(reconciledOut.provision.initial_password, undefined);
   assert.equal("initial_password" in reconciledOut.provision, false);
+
+  const makeBeginOk = (resumed) => ({
+    ok: true,
+    data: {
+      intent_id: UUID_INTENT,
+      intent_token: UUID_TOKEN,
+      state: "IN_FLIGHT",
+      resumed,
+      partner_account_id: UUID_VENDOR_PA,
+      partner_kind: "VENDOR",
+      partner_id: "V1",
+      canonical_code: "v1",
+      username: "v1",
+      auth_email: "v1@hrpartner.vn",
+      display_name: "Vendor One",
+    },
+  });
+  const finalizeOk = {
+    ok: true,
+    data: {
+      partner_account_id: UUID_VENDOR_PA,
+      partner_kind: "VENDOR",
+      partner_id: "V1",
+      canonical_code: "v1",
+      username: "v1",
+      app_user_id: UUID_VENDOR_APP,
+      auth_subject: UUID_VENDOR_AUTH,
+      account_state: "ACTIVE",
+      activated_at: "2026-12-14T00:00:00.000Z",
+      activation_expires_at: null,
+      must_change_password: false,
+      version: 1,
+      revision_id: UUID_REV,
+      intent_id: UUID_INTENT,
+    },
+  };
+  const baseInput = {
+    auth_subject: UUID_ADMIN_AUTH,
+    actor_app_user_id: UUID_ADMIN_APP,
+    partner_kind: "VENDOR",
+    partner_id: "V1",
+    reason: "Edge case check",
+    idempotency_key: "k-edge-no-pw",
+  };
+
+  // provenance.kind !== "match" omits initial_password
+  const mismatchOut = await provisionPartnerAccount(baseInput, {
+    repository: makeStubRepo({ provisionBegin: async () => makeBeginOk(false) }),
+    auth: {
+      createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+      findAuthUserByLoginId: async () => ({ kind: "missing" }),
+      readAuthUserProvenance: async () => ({ kind: "mismatch" }),
+    },
+  });
+  assert.equal(mismatchOut.ok, false);
+  assert.equal(JSON.stringify(mismatchOut).includes("initial_password"), false);
+
+  // provisionFinalize returning !ok omits initial_password
+  const finalizeFailOut = await provisionPartnerAccount(baseInput, {
+    repository: makeStubRepo({
+      provisionBegin: async () => makeBeginOk(false),
+      provisionFinalize: async () => ({ ok: false, code: "PARTNER_CONFLICT" }),
+    }),
+    auth: {
+      createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+      findAuthUserByLoginId: async () => ({ kind: "missing" }),
+      readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_VENDOR_AUTH }),
+    },
+  });
+  assert.equal(finalizeFailOut.ok, false);
+  assert.equal(JSON.stringify(finalizeFailOut).includes("initial_password"), false);
+
+  // resumed: true + findAuthUserByLoginId returning missing omits initial_password even when createAuthAccount creates a user
+  const resumedMissingOut = await provisionPartnerAccount(baseInput, {
+    repository: makeStubRepo({
+      provisionBegin: async () => makeBeginOk(true),
+      provisionFinalize: async () => finalizeOk,
+    }),
+    auth: {
+      createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+      findAuthUserByLoginId: async () => ({ kind: "missing" }),
+      readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_VENDOR_AUTH }),
+    },
+  });
+  assert.equal(resumedMissingOut.ok, true);
+  assert.equal(resumedMissingOut.provision.resumed, true);
+  assert.equal(resumedMissingOut.provision.initial_password, undefined);
+  assert.equal("initial_password" in resumedMissingOut.provision, false);
 });

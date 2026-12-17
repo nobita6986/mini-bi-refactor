@@ -55,8 +55,12 @@ export const PUBLIC_JOB_CONTACT_ROLES = ["POSTER", "PROJECT_MANAGER", "CONTACT"]
 export type PublicJobContactRole = (typeof PUBLIC_JOB_CONTACT_ROLES)[number];
 const contactPhoneSchema = z
   .string()
-  .regex(/^[0-9+(). -]{6,32}$/)
-  .refine((v) => v.replace(/[^0-9]/g, "").length >= 6)
+  .max(32)
+  .regex(/^\+?[0-9(). -]{6,32}$/)
+  .refine((v) => {
+    const digits = v.replace(/[^0-9]/g, "").length;
+    return digits >= 6 && digits <= 15;
+  })
   .nullable();
 const contactNameSchema = z
   .string()

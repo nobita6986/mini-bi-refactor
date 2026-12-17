@@ -2,8 +2,9 @@
 -- Migration #362: 20261217090000_jobs_contact_phone_and_finance_fixes.sql
 -- Purpose:
 --   1. Recruitment post contact phone resolution (active poster -> active QLDA
---      -> stored manager_phone unless matching inactive poster -> hotline) for
---      internal projection (zero new keys) and opt-in public portal endpoints.
+--      -> stored manager_phone for active/null poster, or fail-closed hotline
+--      for inactive poster / invalid phone) for internal projection (zero new
+--      keys) and opt-in public portal endpoints.
 --   2. Partner vendor finance overview (9-arg, retiring 4-arg): accounting
 --      period window metrics (opening, period_payable, period_paid, closing),
 --      as-of shared advance, and nonzero-balance-first default ordering.
@@ -30,30 +31,27 @@ as $function$
 declare
   v_today date := public.direct_entry_authorization_date();
   v_poster record;
-  v_poster_found boolean := false;
   v_poster_active boolean := false;
   v_poster_name text := null;
-  v_poster_raw_phone text := null;
   v_poster_phone text := null;
   v_qlda record;
   v_first_qlda_name text := null;
   v_brief_phone text := null;
-  v_brief_phone_digits text := '';
-  v_poster_phone_digits text := '';
+  v_brief_name text := null;
+  v_qlda_name text := null;
 begin
   if p_brief.created_by_app_user_id is not null then
     select u.app_user_id,
            u.enabled,
-           nullif(pg_catalog.btrim(coalesce(u.display_name, '')), '') as user_display_name,
+           nullif(pg_catalog.btrim(pg_catalog.regexp_replace(coalesce(u.display_name, ''), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')), '') as user_display_name,
            opl_p.person_id,
            opl_p.status as person_status,
            opl_p.deactivated_at as person_deactivated_at,
-           nullif(pg_catalog.btrim(coalesce(opl_p.full_name, '')), '') as person_full_name,
-           nullif(pg_catalog.btrim(coalesce(opl_p.phone, '')), '') as person_phone
+           nullif(pg_catalog.btrim(pg_catalog.regexp_replace(coalesce(opl_p.full_name, ''), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')), '') as person_full_name
       into v_poster
       from public.direct_entry_app_users u
       left join lateral (
-        select op.person_id, op.status, op.deactivated_at, op.full_name, op.phone
+        select op.person_id, op.status, op.deactivated_at, op.full_name
           from public.organization_account_person_links opl
           join public.organization_persons op
             on op.person_id = opl.person_id
@@ -65,7 +63,6 @@ begin
      where u.app_user_id = p_brief.created_by_app_user_id;
 
     if found then
-      v_poster_found := true;
       v_poster_active := (
         v_poster.app_user_id is not null
         and v_poster.enabled = true
@@ -74,13 +71,19 @@ begin
           or (v_poster.person_status = 'ACTIVE' and v_poster.person_deactivated_at is null)
         )
       );
-      v_poster_name := coalesce(v_poster.person_full_name, v_poster.user_display_name);
-      v_poster_raw_phone := v_poster.person_phone;
+      v_poster_name := nullif(
+        pg_catalog.btrim(pg_catalog.left(coalesce(v_poster.person_full_name, v_poster.user_display_name, ''), 160)),
+        ''
+      );
     end if;
 
     if v_poster_active then
-      v_poster_phone := public.recruitment_post__internal_actor_phone(p_brief.created_by_app_user_id);
-      if v_poster_phone is not null then
+      v_poster_phone := nullif(pg_catalog.btrim(coalesce(public.recruitment_post__internal_actor_phone(p_brief.created_by_app_user_id), '')), '');
+      if v_poster_phone is not null
+         and pg_catalog.char_length(v_poster_phone) between 6 and 32
+         and v_poster_phone !~ '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'
+         and v_poster_phone ~ '^\+?[0-9(). -]{6,32}$'
+         and pg_catalog.char_length(pg_catalog.regexp_replace(v_poster_phone, '[^0-9]', '', 'g')) between 6 and 15 then
         return pg_catalog.jsonb_build_object(
           'contact_phone', v_poster_phone,
           'contact_name', v_poster_name,
@@ -93,17 +96,20 @@ begin
   -- Priority 2: Active current QLDA assigned to the project (deterministic order)
   for v_qlda in
     select coalesce(
-             nullif(pg_catalog.btrim(coalesce(
+             nullif(pg_catalog.btrim(pg_catalog.regexp_replace(coalesce(
                case when op_u.person_id is not null then op_u.full_name else op_r.full_name end,
                ''
-             )), ''),
-             nullif(pg_catalog.btrim(coalesce(u.display_name, '')), '')
+             ), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')), ''),
+             nullif(pg_catalog.btrim(pg_catalog.regexp_replace(coalesce(u.display_name, ''), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')), '')
            ) as qlda_name,
            nullif(pg_catalog.btrim(coalesce(
              case when op_u.person_id is not null then op_u.phone else op_r.phone end,
              ''
            )), '') as qlda_phone
       from public.direct_entry_project_manager_assignments a
+      join public.recruiters r
+        on r.recruiter_id = a.manager_recruiter_id
+       and r.active = true
       left join public.direct_entry_app_user_recruiter_links l
         on l.recruiter_id = a.manager_recruiter_id
        and l.verified = true
@@ -129,7 +135,23 @@ begin
        and (a.valid_to is null or (a.valid_to > a.valid_from and v_today < a.valid_to))
        and (
          (u.app_user_id is not null and u.enabled = true)
-         or (u.app_user_id is null and op_r.person_id is not null)
+         or (
+           u.app_user_id is null
+           and op_r.person_id is not null
+           and not exists (
+             select 1
+               from public.direct_entry_app_users u2
+              where u2.enabled = false
+                and u2.app_user_id = (
+                  select l2.app_user_id
+                    from public.direct_entry_app_user_recruiter_links l2
+                   where l2.recruiter_id = a.manager_recruiter_id
+                     and l2.verified = true
+                   order by l2.valid_from desc, l2.created_at desc, l2.link_id desc
+                   limit 1
+                )
+           )
+         )
        )
        and (
          (op_u.person_id is not null and op_u.status = 'ACTIVE' and op_u.deactivated_at is null)
@@ -141,32 +163,26 @@ begin
               l.valid_from desc nulls last,
               l.link_id asc nulls last
   loop
-    if v_first_qlda_name is null and v_qlda.qlda_name is not null then
-      v_first_qlda_name := v_qlda.qlda_name;
+    v_qlda_name := nullif(pg_catalog.btrim(pg_catalog.left(coalesce(v_qlda.qlda_name, ''), 160)), '');
+    if v_first_qlda_name is null and v_qlda_name is not null then
+      v_first_qlda_name := v_qlda_name;
     end if;
 
     if v_qlda.qlda_phone is not null
+       and pg_catalog.char_length(v_qlda.qlda_phone) between 6 and 32
        and v_qlda.qlda_phone !~ '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'
-       and v_qlda.qlda_phone ~ '^[0-9+(). -]{6,32}$'
-       and pg_catalog.char_length(pg_catalog.regexp_replace(v_qlda.qlda_phone, '[^0-9]', '', 'g')) >= 6 then
+       and v_qlda.qlda_phone ~ '^\+?[0-9(). -]{6,32}$'
+       and pg_catalog.char_length(pg_catalog.regexp_replace(v_qlda.qlda_phone, '[^0-9]', '', 'g')) between 6 and 15 then
       return pg_catalog.jsonb_build_object(
         'contact_phone', v_qlda.qlda_phone,
-        'contact_name', v_qlda.qlda_name,
+        'contact_name', v_qlda_name,
         'contact_role', 'PROJECT_MANAGER'
       );
     end if;
   end loop;
 
-  -- Priority 3: Stored manager_phone unless it matches a confirmed-inactive poster phone
-  v_brief_phone := nullif(pg_catalog.btrim(coalesce(p_brief.manager_phone, '')), '');
-  if v_brief_phone is not null then
-    v_brief_phone_digits := pg_catalog.regexp_replace(v_brief_phone, '[^0-9]', '', 'g');
-  end if;
-
-  if v_brief_phone is null
-     or v_brief_phone ~ '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'
-     or v_brief_phone !~ '^[0-9+(). -]{6,32}$'
-     or pg_catalog.char_length(v_brief_phone_digits) < 6 then
+  -- Priority 3: Fail closed to hotline whenever a non-null poster is missing/inactive/disabled
+  if p_brief.created_by_app_user_id is not null and not v_poster_active then
     return pg_catalog.jsonb_build_object(
       'contact_phone', '0366 060 116',
       'contact_name', 'Hotline HRPartner',
@@ -174,23 +190,32 @@ begin
     );
   end if;
 
-  if v_poster_found and not v_poster_active and v_poster_raw_phone is not null then
-    v_poster_phone_digits := pg_catalog.regexp_replace(v_poster_raw_phone, '[^0-9]', '', 'g');
-    if v_poster_phone_digits <> '' and v_poster_phone_digits = v_brief_phone_digits then
-      return pg_catalog.jsonb_build_object(
-        'contact_phone', '0366 060 116',
-        'contact_name', 'Hotline HRPartner',
-        'contact_role', 'CONTACT'
-      );
-    end if;
+  v_brief_phone := nullif(pg_catalog.btrim(coalesce(p_brief.manager_phone, '')), '');
+  if v_brief_phone is null
+     or pg_catalog.char_length(v_brief_phone) not between 6 and 32
+     or v_brief_phone ~ '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'
+     or v_brief_phone !~ '^\+?[0-9(). -]{6,32}$'
+     or pg_catalog.char_length(pg_catalog.regexp_replace(v_brief_phone, '[^0-9]', '', 'g')) not between 6 and 15 then
+    return pg_catalog.jsonb_build_object(
+      'contact_phone', '0366 060 116',
+      'contact_name', 'Hotline HRPartner',
+      'contact_role', 'CONTACT'
+    );
   end if;
+
+  v_brief_name := nullif(
+    pg_catalog.btrim(pg_catalog.left(
+      pg_catalog.btrim(pg_catalog.regexp_replace(coalesce(p_brief.manager_name, ''), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')),
+      160
+    )),
+    ''
+  );
 
   return pg_catalog.jsonb_build_object(
     'contact_phone', v_brief_phone,
     'contact_name', case
-      when v_poster_active
-        then coalesce(nullif(pg_catalog.btrim(coalesce(p_brief.manager_name, '')), ''), v_poster_name)
-      else coalesce(v_first_qlda_name, nullif(pg_catalog.btrim(coalesce(p_brief.manager_name, '')), ''))
+      when v_poster_active then coalesce(v_brief_name, v_poster_name)
+      else coalesce(v_first_qlda_name, v_brief_name)
     end,
     'contact_role', 'CONTACT'
   );
@@ -303,8 +328,14 @@ begin
       'shift_pattern', p_brief.shift_pattern,
       'shift_details', p_brief.shift_details,
       'manager_name', case
-        when v_contact->>'contact_role' = 'PROJECT_MANAGER'
-             and nullif(v_contact->>'contact_name', '') is not null
+        when (
+          v_contact->>'contact_role' = 'PROJECT_MANAGER'
+          or (
+            v_contact->>'contact_phone' = '0366 060 116'
+            and v_contact->>'contact_name' = 'Hotline HRPartner'
+          )
+        )
+        and nullif(v_contact->>'contact_name', '') is not null
           then v_contact->>'contact_name'
         else p_brief.manager_name
       end,
@@ -839,6 +870,7 @@ begin
         from public.vendor_finance_shared_advance_movements m
        where m.partner_kind = v_partner_kind
          and coalesce(m.vendor_id, m.collaborator_id) = v_partner_id
+         and (v_resolved_period_mode = 'all' or m.effective_date <= v_end)
     ) cnt on true;
 
   with project_ids as (
@@ -2073,6 +2105,24 @@ begin
        or pr.display_name ilike '%' || v_search || '%'
      )
   ),
+  eligible_project_subledgers as (
+    select sr.*
+      from subledger_rollups sr
+     where sr.ledger_scope = 'PROJECT_ACCOUNTANT'
+       and sr.project_id is not null
+       and (
+         p_active_filter = 'all'
+         or (p_active_filter = 'active' and sr.partner_active = true)
+         or (p_active_filter = 'inactive' and sr.partner_active = false)
+       )
+       and (
+         v_search is null
+         or sr.project_id ilike '%' || v_search || '%'
+         or sr.project_display_name ilike '%' || v_search || '%'
+         or sr.partner_id ilike '%' || v_search || '%'
+         or sr.partner_display_name ilike '%' || v_search || '%'
+       )
+  ),
   project_rollups as (
     select sr.project_id,
            max(sr.project_display_name) as project_display_name,
@@ -2131,21 +2181,7 @@ begin
                  else 3
                end asc
            ) as sub_ledgers_json
-      from subledger_rollups sr
-     where sr.ledger_scope = 'PROJECT_ACCOUNTANT'
-       and sr.project_id is not null
-       and (
-         p_active_filter = 'all'
-         or (p_active_filter = 'active' and sr.partner_active = true)
-         or (p_active_filter = 'inactive' and sr.partner_active = false)
-       )
-       and (
-         v_search is null
-         or sr.project_id ilike '%' || v_search || '%'
-         or sr.project_display_name ilike '%' || v_search || '%'
-         or sr.partner_id ilike '%' || v_search || '%'
-         or sr.partner_display_name ilike '%' || v_search || '%'
-       )
+      from eligible_project_subledgers sr
      group by sr.project_id
   ),
   filtered_projects as (
@@ -2164,22 +2200,21 @@ begin
   ),
   project_mode_subledgers as (
     select sr.*
+      from eligible_project_subledgers sr
+     where v_group_by = 'project'
+       and sr.project_id in (select fp.project_id from filtered_projects fp)
+  ),
+  project_mode_legacy_subledgers as (
+    select sr.*
       from subledger_rollups sr
      where v_group_by = 'project'
-       and sr.ledger_scope = 'PROJECT_ACCOUNTANT'
-       and sr.project_id is not null
-       and sr.project_id in (select fp.project_id from filtered_projects fp)
-       and (
-         p_active_filter = 'all'
-         or (p_active_filter = 'active' and sr.partner_active = true)
-         or (p_active_filter = 'inactive' and sr.partner_active = false)
-       )
-       and (
-         v_search is null
-         or sr.project_id ilike '%' || v_search || '%'
-         or sr.project_display_name ilike '%' || v_search || '%'
-         or sr.partner_id ilike '%' || v_search || '%'
-         or sr.partner_display_name ilike '%' || v_search || '%'
+       and sr.ledger_scope = 'LEGACY_UNALLOCATED'
+       and p_project_id is null
+       and exists (
+         select 1
+           from filtered_partners fp
+          where fp.partner_kind = sr.partner_kind
+            and fp.partner_id = sr.partner_id
        )
   ),
   summary_subledgers as (
@@ -2195,6 +2230,34 @@ begin
     union all
     select pms.*
       from project_mode_subledgers pms
+    union all
+    select pml.*
+      from project_mode_legacy_subledgers pml
+  ),
+  summary_partners as (
+    select pr.partner_kind,
+           pr.partner_id,
+           pr.shared_advance_balance_minor,
+           pr.shared_advance_movement_count
+      from partner_rollups pr
+     where v_group_by = 'project'
+       and (
+         exists (
+           select 1
+             from project_mode_subledgers pms
+            where pms.partner_kind = pr.partner_kind
+              and pms.partner_id = pr.partner_id
+         )
+         or (
+           p_project_id is null
+           and exists (
+             select 1
+               from filtered_partners fp
+              where fp.partner_kind = pr.partner_kind
+                and fp.partner_id = pr.partner_id
+           )
+         )
+       )
   ),
   summary_partner_stats as (
     select fp.partner_kind,
@@ -2208,19 +2271,19 @@ begin
       from filtered_partners fp
      where v_group_by = 'partner'
     union all
-    select pms.partner_kind,
-           pms.partner_id,
-           coalesce(sum(pms.current_balance_num) filter (where pms.current_balance_num > 0), 0::numeric) as payable_total_num,
-           coalesce(sum((-pms.current_balance_num)) filter (where pms.current_balance_num < 0), 0::numeric) as advance_total_num,
-           coalesce(max(pr.shared_advance_balance_minor), 0::bigint) as shared_advance_balance_minor,
-           coalesce(max(pr.shared_advance_movement_count), 0)::integer as shared_advance_movement_count,
-           coalesce(sum(pms.overdue_payable_num), 0::numeric) as overdue_payable_num,
-           coalesce(sum(pms.entry_count), 0)::integer as entry_count
-      from project_mode_subledgers pms
-      left join partner_rollups pr
-        on pr.partner_kind = pms.partner_kind
-       and pr.partner_id = pms.partner_id
-     group by pms.partner_kind, pms.partner_id
+    select sp.partner_kind,
+           sp.partner_id,
+           coalesce(sum(ss.current_balance_num) filter (where ss.current_balance_num > 0), 0::numeric) as payable_total_num,
+           coalesce(sum((-ss.current_balance_num)) filter (where ss.current_balance_num < 0), 0::numeric) as advance_total_num,
+           coalesce(max(sp.shared_advance_balance_minor), 0::bigint) as shared_advance_balance_minor,
+           coalesce(max(sp.shared_advance_movement_count), 0)::integer as shared_advance_movement_count,
+           coalesce(sum(ss.overdue_payable_num), 0::numeric) as overdue_payable_num,
+           coalesce(sum(ss.entry_count), 0)::integer as entry_count
+      from summary_partners sp
+      left join summary_subledgers ss
+        on ss.partner_kind = sp.partner_kind
+       and ss.partner_id = sp.partner_id
+     group by sp.partner_kind, sp.partner_id
   ),
   company_summary as (
     select coalesce((

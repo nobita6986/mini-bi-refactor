@@ -441,6 +441,10 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
     { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_mode: "current" } },
   );
   assert.deepEqual(
+    parsePartnerFinanceOverviewQuery(new URL(`https://app.example/api/partner/finance?period_id=${UUID_TXN_1}`)),
+    { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_id: UUID_TXN_1 } },
+  );
+  assert.deepEqual(
     parsePartnerFinanceOverviewQuery(new URL(`https://app.example/api/partner/finance?period_mode=period&period_id=${UUID_TXN_1}`)),
     { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_mode: "period", period_id: UUID_TXN_1 } },
   );
@@ -460,6 +464,7 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
     "https://app.example/api/partner/finance?period_mode=bogus",
     "https://app.example/api/partner/finance?period_mode=all&month=2026-11",
     "https://app.example/api/partner/finance?period_mode=current&month=2026-11",
+    `https://app.example/api/partner/finance?period_mode=current&period_id=${UUID_TXN_1}`,
     "https://app.example/api/partner/finance?period_mode=period",
     "https://app.example/api/partner/finance?period_mode=month",
     "https://app.example/api/partner/finance?period_mode=custom&from_date=2026-11-01",

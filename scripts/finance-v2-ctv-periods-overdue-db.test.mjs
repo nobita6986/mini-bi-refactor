@@ -2149,5 +2149,105 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
     assert.equal(projZero.summary.total_partner_count, 0);
     assert.equal(projZero.summary.total_payable_minor, "0");
     assert.equal(projZero.summary.sub_ledger_count, 0);
+
+    // 7) group_by='project' parity with group_by='partner': LEGACY_UNALLOCATED, shared-advance-only partner,
+    //    and 1 partner with shared advance spanning 2 projects (zero double-counting)
+    const vLegacy = await provisionPartner("VENDOR", "VND_LEGACY_PARITY", "Vendor Legacy Parity", "VAT");
+    await setup.query("begin; set local vendor_finance.entry_write_marker = 'on'");
+    try {
+      const legKey = nextUuid();
+      await setup.query(
+        `insert into public.vendor_finance_entries (
+           partner_kind, vendor_id, collaborator_id, vendor_sequence,
+           ledger_scope, project_id, project_display_name_snapshot,
+           responsible_accountant_user_id, responsible_accountant_display_name_snapshot,
+           contract_type, entry_type, amount_minor, balance_delta_minor,
+           balance_before_minor, balance_after_minor, effective_date, reason,
+           document_no, vendor_display_name_snapshot,
+           created_by_user_id, created_by_display_name_snapshot, idempotency_key, request_fingerprint
+         ) values (
+           'VENDOR', $1, null, 1,
+           'LEGACY_UNALLOCATED', null, null,
+           null, null,
+           'UNCLASSIFIED', 'DEBT_RECORDED', 1230000, 1230000,
+           0, 1230000, '2026-10-01', 'Legacy parity seed',
+           'VFIN-2026-998801', $2,
+           $3::uuid, $4, $5::uuid, $6
+         )`,
+        [vLegacy.partner_id, "Vendor Legacy Parity", OWNER.app, OWNER.name, legKey, sha256(legKey)],
+      );
+      await setup.query("commit");
+    } catch (err) {
+      await setup.query("rollback").catch(() => {});
+      throw err;
+    }
+
+    const vMulti = await provisionPartner("VENDOR", "VND_MULTI_PRJ", "Vendor Multi Project", "VAT");
+    await recordEntry({ actor: ACCT_SCOPED, partnerId: vMulti.partner_id, projectId: PRJ_ALPHA, contractType: "SEASONAL", entryType: "DEBT_RECORDED", amountMinor: "400000", effectiveDate: "2026-11-05", reason: "Multi Alpha" });
+    await recordEntry({ actor: ACCT_SCOPED, partnerId: vMulti.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "600000", effectiveDate: "2026-11-06", reason: "Multi Beta" });
+    const kMultiSa = nextUuid();
+    await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "900000", "2026-11-07", "Multi SA", kMultiSa, sha256(kMultiSa), "VENDOR", vMulti.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+
+    const allPartner = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 100, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    const allProject = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 100, "ALL", "all", "project", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.deepEqual(allProject.summary, allPartner.summary, "Unfiltered project vs partner summary must match identically");
+    assert.deepEqual(allProject.non_project_summary, allPartner.non_project_summary, "Unfiltered project vs partner non_project_summary must match identically");
+    assert.equal(allProject.non_project_summary.legacy_payable_minor, "1230000");
+    assert.equal(allProject.non_project_summary.legacy_entry_count, 1);
+
+    // Search shared-advance-only partner (0 project books) in project mode
+    const saOnlyPartner = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_SA_BACKDATE", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    const saOnlyProject = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_SA_BACKDATE", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "project", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(saOnlyProject.total, 0);
+    assert.deepEqual(saOnlyProject.summary, saOnlyPartner.summary);
+    assert.equal(saOnlyProject.summary.total_shared_advance_minor, "13000000");
+
+    // Search multi-project partner in project mode -> shared advance NOT double-counted across 2 projects
+    const multiPartner = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_MULTI_PRJ", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    const multiProject = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_MULTI_PRJ", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "project", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(multiProject.total, 2);
+    assert.deepEqual(multiProject.summary, multiPartner.summary);
+    assert.equal(multiProject.summary.total_shared_advance_minor, "900000");
+    assert.equal(multiProject.summary.total_payable_minor, "1000000");
+    assert.equal(multiProject.summary.total_partner_count, 1);
+
+    // Search by project_id only -> legacy is 0 and only that project's sub-ledgers count
+    const multiAlphaOnly = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_MULTI_PRJ", "all", "all", PRJ_ALPHA, null, "all", "all", 1, 25, "ALL", "all", "project", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(multiAlphaOnly.non_project_summary.legacy_entry_count, 0);
+    assert.equal(multiAlphaOnly.non_project_summary.legacy_payable_minor, "0");
+    assert.equal(multiAlphaOnly.summary.total_payable_minor, "400000");
+    assert.equal(multiAlphaOnly.summary.total_shared_advance_minor, "900000");
   });
 });

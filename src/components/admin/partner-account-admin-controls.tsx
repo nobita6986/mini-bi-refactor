@@ -474,6 +474,7 @@ export function PartnerAccountCatalogCell({
       notify.success({ title: successMessage });
     } catch {
       setCopiedKey(null);
+      notify.error({ title: "Không thể sao chép. Vui lòng bôi đen và copy thủ công." });
     }
   }
 

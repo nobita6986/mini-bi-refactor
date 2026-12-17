@@ -75,6 +75,10 @@ import {
 import { handlePublicJobApply } from "./apply-handler.ts";
 import { createQuickApplyRateLimiter } from "./apply-rate-limit.ts";
 import {
+  formatPublicJobContactLabel,
+  toSafeTelHref,
+} from "./contact-phone.ts";
+import {
   jobDetail,
   jobDetailWithContact,
   jobList,
@@ -1105,9 +1109,45 @@ test("parseJobsQuery strictly validates include_map_summary", () => {
     jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_phone: "123" }] }),
   );
   assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_phone: "+84+123456" }] }),
+  );
+  assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_phone: "+8412345678901234" }] }),
+  );
+  assert.throws(() =>
     jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_role: "ADMIN" }] }),
   );
   assert.throws(() => jobListWithContact.parse(baseListPayload));
+
+  // Shared client-safe tel: helper
+  assert.equal(toSafeTelHref("0912 345 678"), "tel:0912345678");
+  assert.equal(toSafeTelHref(" +84 (912) 345-678\u00A0"), "tel:+84912345678");
+  assert.equal(toSafeTelHref("123456"), "tel:123456");
+  assert.equal(toSafeTelHref("+123456789012345"), "tel:+123456789012345");
+  for (const unsafe of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "12345",
+    "1234567890123456",
+    "0912***678",
+    "0912•••678",
+    "0912345678x12",
+    "0912345678X12",
+    "0912345abc",
+    "++849123456",
+    "+84+123456",
+    "0912/345678",
+    "0912345678#1",
+    "0912345678\n0900",
+    "０９１２３４５６７８",
+  ]) {
+    assert.equal(toSafeTelHref(unsafe), null, `expected null for ${JSON.stringify(unsafe)}`);
+  }
+  assert.equal(formatPublicJobContactLabel("Trần A", "PROJECT_MANAGER"), "QLDA · Trần A");
+  assert.equal(formatPublicJobContactLabel(null, "POSTER"), "Người đăng tin");
+  assert.equal(formatPublicJobContactLabel("  ", "CONTACT"), "Liên hệ");
 });
 
 test("Unverified out-of-catalog KCNs never receive synthetic GPS or 3D coordinates", () => {
@@ -2745,4 +2785,15 @@ test("Public jobs [slug] route and JobDetailModal support opt-in contact phone d
     assert.match(html, /QLDA · Trần QLDA/);
     assert.match(html, /Gọi 0912 345 678/);
   }
+  const maskedHtml = renderToStaticMarkup(
+    createElement(JobDetailModal, {
+      job: { ...makePublicJobRecord(), contact_phone: "0912***678", contact_name: "Ẩn", contact_role: "CONTACT" },
+      mode: "quick",
+      onApply: () => {},
+      initialMedia: null,
+    }),
+  );
+  assert.match(maskedHtml, /0912\*\*\*678/);
+  assert.doesNotMatch(maskedHtml, /href="tel:/);
+  assert.doesNotMatch(maskedHtml, /modal-call-contact-btn/);
 });

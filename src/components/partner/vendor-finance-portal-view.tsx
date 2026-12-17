@@ -68,6 +68,29 @@ type PortalTab = "overview" | "transactions" | "monthly";
 
 type OverviewPeriodRequest = { mode: "current" } | FinancePeriodFilterSelection;
 
+function periodSelectionFromOverviewWindow(
+  window: PartnerFinanceOverview["period_window"] | null | undefined,
+): FinancePeriodFilterSelection | null {
+  if (!window) return null;
+  if (window.mode === "period" && window.period_id) {
+    return { mode: "period", period_id: window.period_id };
+  }
+  if (window.mode === "month" && window.month) {
+    return { mode: "month", month: window.month };
+  }
+  if (window.mode === "custom" && window.start_date && window.end_date) {
+    return {
+      mode: "custom",
+      from_date: window.start_date,
+      to_date: window.end_date,
+    };
+  }
+  if (window.mode === "all") {
+    return { mode: "all" };
+  }
+  return null;
+}
+
 const ZERO_BIGINT = BigInt(0);
 
 const OVERVIEW_BALANCE_FILTER_OPTIONS: ReadonlyArray<{
@@ -703,27 +726,9 @@ export function VendorFinancePortalView({
       if (overviewPeriodRequest.mode !== "current") {
         return overviewPeriodRequest;
       }
-      if (overviewPeriodWindow) {
-        if (overviewPeriodWindow.mode === "period" && overviewPeriodWindow.period_id) {
-          return { mode: "period", period_id: overviewPeriodWindow.period_id };
-        }
-        if (overviewPeriodWindow.mode === "month" && overviewPeriodWindow.month) {
-          return { mode: "month", month: overviewPeriodWindow.month };
-        }
-        if (
-          overviewPeriodWindow.mode === "custom" &&
-          overviewPeriodWindow.start_date &&
-          overviewPeriodWindow.end_date
-        ) {
-          return {
-            mode: "custom",
-            from_date: overviewPeriodWindow.start_date,
-            to_date: overviewPeriodWindow.end_date,
-          };
-        }
-        if (overviewPeriodWindow.mode === "all") {
-          return { mode: "all" };
-        }
+      const fromWindow = periodSelectionFromOverviewWindow(overviewPeriodWindow);
+      if (fromWindow) {
+        return fromWindow;
       }
       const todayIso =
         authoritativeToday ||
@@ -790,25 +795,10 @@ export function VendorFinancePortalView({
     setTxFilterError(null);
     setTxProjectId(projectId ?? "");
     setTxContractType(contractType);
-    if (overviewPeriodWindow?.mode === "period" && overviewPeriodWindow.period_id) {
-      setTxPeriodFilter({ mode: "period", period_id: overviewPeriodWindow.period_id });
-    } else if (overviewPeriodWindow?.mode === "month" && overviewPeriodWindow.month) {
-      setTxPeriodFilter({ mode: "month", month: overviewPeriodWindow.month });
-    } else if (
-      overviewPeriodWindow?.mode === "custom" &&
-      overviewPeriodWindow.start_date &&
-      overviewPeriodWindow.end_date
-    ) {
-      setTxPeriodFilter({
-        mode: "custom",
-        from_date: overviewPeriodWindow.start_date,
-        to_date: overviewPeriodWindow.end_date,
-      });
-    } else if (overviewPeriodWindow?.mode === "all") {
-      setTxPeriodFilter({ mode: "all" });
-    } else {
-      setTxPeriodFilter(effectiveOverviewPeriodSelection);
-    }
+    setTxPeriodFilter(
+      periodSelectionFromOverviewWindow(overviewPeriodWindow) ??
+        effectiveOverviewPeriodSelection,
+    );
     setTxDueStatus("all");
     setTxCategory("all");
     setTxPage(1);
@@ -1190,7 +1180,15 @@ export function VendorFinancePortalView({
                     <button
                       type="button"
                       onClick={() => {
+                        setTxFilterError(null);
+                        setTxProjectId(overviewProjectId);
+                        setTxContractType(overviewContractType);
+                        setTxPeriodFilter(
+                          periodSelectionFromOverviewWindow(overviewPeriodWindow) ??
+                            effectiveOverviewPeriodSelection,
+                        );
                         setTxDueStatus("OVERDUE");
+                        setTxCategory("all");
                         setTxPage(1);
                         setActiveTab("transactions");
                       }}
@@ -1209,7 +1207,7 @@ export function VendorFinancePortalView({
                   hint={`Trên ${visibleSummary.sub_ledger_count} sổ${
                     overviewState.data.summary.total_period_payable_minor !==
                     undefined
-                      ? ` · ${isAllTimeOverview ? "Tổng nợ PS" : "Nợ trong kỳ"}: ${formatVndMinor(visibleSummary.total_period_payable_minor)}`
+                      ? ` · ${isAllTimeOverview ? "Tổng nợ PS" : "Nợ trong kỳ"}: ${formatAggregatedVndMinor(visibleSummary.total_period_payable_minor)}`
                       : ""
                   }`}
                 />
@@ -1228,7 +1226,7 @@ export function VendorFinancePortalView({
                   hint={
                     overviewState.data.summary.total_period_paid_minor !==
                     undefined
-                      ? `Đã TT: ${formatVndMinor(visibleSummary.total_period_paid_minor)}`
+                      ? `Đã TT: ${formatAggregatedVndMinor(visibleSummary.total_period_paid_minor)}`
                       : "Tổng dư ứng riêng tại các sổ dự án (tách biệt với công nợ)"
                   }
                 />
