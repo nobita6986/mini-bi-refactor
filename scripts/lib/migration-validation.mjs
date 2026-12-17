@@ -1278,6 +1278,32 @@ export const JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_INTERNAL_SIGNATURES = Object.f
   "public.recruitment_post__internal_resolve_contact(public.recruitment_project_briefs)",
   "public.recruitment_post__internal_portal_item(uuid, boolean)",
 ]);
+export const BRANCH_360_PHASE1_MIGRATION_NAME =
+  "20261217190000_branch_360_phase1_foundation.sql";
+export const BRANCH_360_PHASE1_RPC_SIGNATURES = Object.freeze([
+  "public.branch_check_nav_access_v1(uuid, uuid)",
+  "public.branch_list_v1(uuid, uuid, text, text, text)",
+  "public.branch_get_detail_v1(uuid, uuid, uuid)",
+  "public.branch_upsert_v1(uuid, uuid, uuid, text, text, text, text, text, uuid, text, text, double precision, double precision, integer, date, date, text, integer, uuid, text)",
+  "public.branch_update_notes_v1(uuid, uuid, uuid, text, integer, uuid, text)",
+  "public.branch_update_lease_v1(uuid, uuid, uuid, text, text, numeric, bigint, bigint, date, date, smallint, integer, uuid, text)",
+  "public.branch_assign_leader_v1(uuid, uuid, uuid, uuid, text, date, text, uuid, text)",
+  "public.branch_revoke_leader_v1(uuid, uuid, uuid, uuid, date, text, integer, uuid, text)",
+  "public.branch_assign_staff_v1(uuid, uuid, uuid, uuid, date, uuid, text)",
+  "public.branch_unassign_staff_v1(uuid, uuid, uuid, uuid, date, integer, uuid, text)",
+  "public.branch_upsert_warehouse_v1(uuid, uuid, uuid, uuid, text, text, text, uuid, text, text, boolean, integer, uuid, text)",
+  "public.branch_set_project_assignment_v1(uuid, uuid, uuid, text, boolean, uuid, text)",
+  "public.branch_create_attachment_v1(uuid, uuid, uuid, uuid, text, text, text, text, text, integer, text, uuid, text)",
+  "public.branch_get_attachment_access_v1(uuid, uuid, uuid, uuid)",
+  "public.branch_delete_attachment_v1(uuid, uuid, uuid, uuid, uuid, text)",
+]);
+export const BRANCH_360_PHASE1_INTERNAL_SIGNATURES = Object.freeze([
+  "public.branch__internal_manager_assignment_no_overlap()",
+  "public.branch__internal_iso_utc(timestamp with time zone)",
+  "public.branch__internal_person_summary(uuid)",
+  "public.branch__internal_ensure_default_warehouses(uuid, uuid)",
+  "public.branch__internal_actor_access(uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1363,7 +1389,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1772,6 +1798,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     jobsContactPhoneAndFinanceFixesApplied: has(
       JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME,
     ),
+    branch360Phase1Applied: has(
+      BRANCH_360_PHASE1_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1900,6 +1929,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerComplaintsAndReferralsApplied = false,
     workerComplaintsGovernanceV2Applied = false,
     jobsContactPhoneAndFinanceFixesApplied = false,
+    branch360Phase1Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2147,6 +2177,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(jobsContactPhoneAndFinanceFixesApplied
       ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
       : []),
+    ...(branch360Phase1Applied
+      ? BRANCH_360_PHASE1_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2278,7 +2311,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)
