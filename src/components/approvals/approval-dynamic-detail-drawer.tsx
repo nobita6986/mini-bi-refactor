@@ -30,6 +30,8 @@ import {
 } from "@/lib/approvals/contract";
 import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
+import { ApprovalAssetIntakeDialog } from "@/components/assets/approval-asset-intake-dialog";
+import { normalizePendingIntakesResponse } from "@/components/assets/assets-ui-model";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
@@ -97,6 +99,7 @@ export function ApprovalDynamicDetailDrawer({
   onOpenRelatedRequest,
   onOpenAssetIntake,
   renderAssetIntakeSlot,
+  initialAssetIntakeOpenForTest = false,
 }: {
   requestId: string | null;
   open: boolean;
@@ -114,6 +117,7 @@ export function ApprovalDynamicDetailDrawer({
     lines: ApprovalPendingAssetIntakeLine[];
     onCompleted: () => void;
   }) => ReactNode;
+  initialAssetIntakeOpenForTest?: boolean;
 }) {
   const branding = useOrgBranding();
   const notify = useNotify();
@@ -152,6 +156,12 @@ export function ApprovalDynamicDetailDrawer({
   } | null>(null);
   const [copiedPartnerDraft, setCopiedPartnerDraft] = useState<boolean>(false);
   const [intakeReloadTick, setIntakeReloadTick] = useState<number>(0);
+  const [intakeModalState, setIntakeModalState] = useState<{
+    open: boolean;
+    selectedLine: ApprovalPendingAssetIntakeLine | null;
+  }>(() => ({ open: initialAssetIntakeOpenForTest, selectedLine: null }));
+  const [serverPendingLineIndexes, setServerPendingLineIndexes] =
+    useState<ReadonlySet<number> | null>(null);
   const seqRef = useRef(0);
 
   const syncFormDefaults = useCallback((next: ApprovalRequestDetailResult) => {
@@ -245,6 +255,37 @@ export function ApprovalDynamicDetailDrawer({
     return null;
   };
 
+  const loadPendingIntakeStatus = useCallback(
+    async (targetRequestId: string, branchId: string | null) => {
+      try {
+        const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : "";
+        const res = await fetch(`/api/assets/pending-intakes${qs}`, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (res.status === 403 || res.status === 401) {
+          setServerPendingLineIndexes(new Set());
+          return;
+        }
+        if (!res.ok) return;
+        const payload: unknown = await res.json().catch(() => null);
+        const parsed = normalizePendingIntakesResponse(payload);
+        if (!parsed) return;
+        const remaining = new Set<number>();
+        for (const entry of parsed) {
+          if (entry.request_id === targetRequestId) {
+            remaining.add(entry.line_index);
+          }
+        }
+        setServerPendingLineIndexes(remaining);
+      } catch {
+        // Fail open to extracted lines when helper endpoint is temporarily unreachable
+      }
+    },
+    [],
+  );
+
   const loadDetail = useCallback(
     async (targetId: string) => {
       const seq = ++seqRef.current;
@@ -299,10 +340,17 @@ export function ApprovalDynamicDetailDrawer({
           setReconData(null);
         }
 
-        if (resolveRequestBranchId(enrichedReq)) {
+        const resolvedBranch = resolveRequestBranchId(enrichedReq);
+        if (resolvedBranch) {
           void loadSpendContext(targetId);
         } else {
           setSpendContext(null);
+        }
+
+        if (extractPendingAssetIntakeLines(enrichedReq).length > 0) {
+          void loadPendingIntakeStatus(targetId, resolvedBranch);
+        } else {
+          setServerPendingLineIndexes(null);
         }
       } catch {
         if (seq === seqRef.current) {
@@ -312,7 +360,7 @@ export function ApprovalDynamicDetailDrawer({
         if (seq === seqRef.current) setLoading(false);
       }
     },
-    [syncFormDefaults, loadReconItems, loadSpendContext],
+    [syncFormDefaults, loadReconItems, loadSpendContext, loadPendingIntakeStatus],
   );
 
   useEffect(() => {
@@ -322,6 +370,7 @@ export function ApprovalDynamicDetailDrawer({
       if (cancelled) return;
       if (initialDetail && initialDetail.request.request_id === requestId) {
         setDetail(initialDetail);
+        setServerPendingLineIndexes(null);
         syncFormDefaults(initialDetail);
         if (initialSpendContext) {
           setSpendContext(initialSpendContext);
@@ -641,10 +690,12 @@ export function ApprovalDynamicDetailDrawer({
     () => (detail ? extractAiPrecheckCardData(detail, reconData, branding) : null),
     [detail, reconData, branding],
   );
-  const pendingIntakeLines = useMemo(
-    () => (req ? extractPendingAssetIntakeLines(req) : []),
-    [req],
-  );
+  const pendingIntakeLines = useMemo(() => {
+    if (!req) return [];
+    const extracted = extractPendingAssetIntakeLines(req);
+    if (serverPendingLineIndexes === null) return extracted;
+    return extracted.filter((line) => serverPendingLineIndexes.has(line.line_index));
+  }, [req, serverPendingLineIndexes]);
 
   const pendingTask = detail?.my_pending_task ?? null;
   const allowed = new Set(detail?.allowed_actions ?? []);
@@ -818,14 +869,32 @@ export function ApprovalDynamicDetailDrawer({
                     </p>
                   </div>
                 </div>
-                <Link
-                  href={`/assets?tab=pending-intakes${reqBranchId ? `&branch_id=${encodeURIComponent(reqBranchId)}` : ""}`}
-                  className={buttonClasses({ variant: "primary", size: "sm" })}
-                  data-testid="approval-asset-intake-link"
-                >
-                  <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Ghi nhận vào Kho Chi nhánh / Giao cá nhân</span>
-                </Link>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    data-testid="approval-open-intake-modal-btn"
+                    onClick={() => {
+                      const firstLine = pendingIntakeLines[0] ?? null;
+                      setIntakeModalState({ open: true, selectedLine: firstLine });
+                      if (firstLine && onOpenAssetIntake) {
+                        onOpenAssetIntake(firstLine);
+                      }
+                    }}
+                  >
+                    <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ghi nhận vào Kho Chi nhánh / Giao cá nhân</span>
+                  </Button>
+                  <Link
+                    href={`/assets?tab=pending-intakes${reqBranchId ? `&branch_id=${encodeURIComponent(reqBranchId)}` : ""}`}
+                    className={buttonClasses({ variant: "soft", size: "sm" })}
+                    data-testid="approval-asset-intake-link"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Mở Kho &amp; Tài sản</span>
+                  </Link>
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -846,21 +915,51 @@ export function ApprovalDynamicDetailDrawer({
                           : ""}
                       </div>
                     </div>
-                    {onOpenAssetIntake ? (
-                      <Button
-                        type="button"
-                        variant="soft"
-                        size="sm"
-                        data-testid={`approval-open-intake-modal-btn-${line.line_index}`}
-                        onClick={() => onOpenAssetIntake(line)}
-                      >
-                        <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Ghi nhận vào Kho Chi nhánh / Giao cá nhân</span>
-                      </Button>
-                    ) : null}
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="sm"
+                      data-testid={`approval-open-intake-modal-btn-${line.line_index}`}
+                      onClick={() => {
+                        setIntakeModalState({ open: true, selectedLine: line });
+                        onOpenAssetIntake?.(line);
+                      }}
+                    >
+                      <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Ghi nhận vào Kho Chi nhánh / Giao cá nhân</span>
+                    </Button>
                   </div>
                 ))}
               </div>
+
+              <ApprovalAssetIntakeDialog
+                open={intakeModalState.open}
+                onClose={() => setIntakeModalState({ open: false, selectedLine: null })}
+                item={
+                  intakeModalState.selectedLine ??
+                  pendingIntakeLines[0] ??
+                  null
+                }
+                items={pendingIntakeLines}
+                requestId={req.request_id}
+                branchId={reqBranchId}
+                onCompleted={() => {
+                  const completedLine =
+                    intakeModalState.selectedLine ?? pendingIntakeLines[0] ?? null;
+                  if (completedLine) {
+                    setServerPendingLineIndexes((prev) => {
+                      const base =
+                        prev ??
+                        new Set(pendingIntakeLines.map((entry) => entry.line_index));
+                      const next = new Set(base);
+                      next.delete(completedLine.line_index);
+                      return next;
+                    });
+                  }
+                  setIntakeReloadTick((n) => n + 1);
+                  onMutated();
+                }}
+              />
 
               {renderAssetIntakeSlot
                 ? renderAssetIntakeSlot({

@@ -3,7 +3,6 @@
 import {
   AlertTriangle,
   ArrowRight,
-  Boxes,
   Briefcase,
   CalendarCheck2,
   ClipboardCheck,
@@ -47,6 +46,7 @@ import {
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
 } from "@/components/approvals/approval-hub-ui-model";
+import { BranchAssetsTabPanel } from "@/components/assets/branch-assets-tab-panel";
 import { BranchFinanceTabPanel } from "@/components/branch-finance/branch-finance-tab-panel";
 import type { BranchFinanceDetailView } from "@/components/branch-finance/branch-finance-ui-model";
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -2181,7 +2181,7 @@ export function BranchWarehousesTab({
         )}
       </section>
 
-      {/* Phase 3 Asset Cards & Software Licenses Slot (or fallback bridge card) */}
+      {/* Phase 3 Asset Cards & Software Licenses Panel */}
       {renderAssetsSlot ? (
         renderAssetsSlot({
           branchId,
@@ -2190,33 +2190,14 @@ export function BranchWarehousesTab({
           canManage: permissions.can_edit_warehouse,
         })
       ) : (
-        <section
-          className={cn(
-            styles.mutedPanel,
-            "p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3",
-          )}
-          data-testid="branch-phase3-assets-callout"
-        >
-          <div className="flex items-start gap-3">
-            <Boxes className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-            <div className="space-y-1 text-sm">
-              <h3 className="font-semibold text-[var(--navy)]">
-                Thẻ Tài sản vật lý, CCDC &amp; Bản quyền phần mềm tại Đơn vị
-              </h3>
-              <p className="text-xs text-muted">
-                Tra cứu thẻ tài sản theo kho trực thuộc, biên bản cấp phát cho nhân sự, kiểm kê QR và điều chuyển giữa các chi nhánh.
-              </p>
-            </div>
-          </div>
-          <Link
-            href={`/assets?branch_id=${encodeURIComponent(branchId)}`}
-            className={buttonClasses({ variant: "soft", size: "sm" })}
-            data-testid="branch-open-assets-hub-link"
-          >
-            <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
-            Mở Kho &amp; Tài sản
-          </Link>
-        </section>
+        <div data-testid="branch-phase3-assets-callout">
+          <BranchAssetsTabPanel
+            branchId={branchId}
+            branchName={detail.profile.display_name}
+            warehouses={warehouses}
+            canManage={permissions.can_edit_warehouse}
+          />
+        </div>
       )}
 
       {/* Create / Edit Warehouse Dialog */}

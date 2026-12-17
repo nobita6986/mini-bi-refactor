@@ -625,6 +625,7 @@ describe("Branch 360° Hub UI & Model (Phase 1)", () => {
     assert.match(bmWarehousesHtml, /Sửa kho/);
     assert.doesNotMatch(bmWarehousesHtml, /data-testid="branch-create-warehouse-btn"/);
     assert.match(bmWarehousesHtml, /data-testid="branch-phase3-assets-callout"/);
+    assert.match(bmWarehousesHtml, /data-testid="branch-assets-tab-panel"/);
 
     // Docs tab: can upload general photos/docs, but NEVER renders option LEASE_CONTRACT or lease attachment rows
     const bmDocsHtml = renderToStaticMarkup(

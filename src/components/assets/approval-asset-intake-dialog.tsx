@@ -127,7 +127,9 @@ function ApprovalAssetIntakeDialogOpen({
   const [autoLoadingLines, setAutoLoadingLines] = useState(
     Boolean(!item && (!items || items.length === 0) && requestId),
   );
-  const [selectedLineKey, setSelectedLineKey] = useState<string>("");
+  const [selectedLineKey, setSelectedLineKey] = useState<string>(() =>
+    item ? `${item.request_id}:${item.line_index}` : "",
+  );
 
   const candidateItems = useMemo<ReadonlyArray<ApprovalAssetIntakeItemInput>>(() => {
     if (items && items.length > 0) return items;

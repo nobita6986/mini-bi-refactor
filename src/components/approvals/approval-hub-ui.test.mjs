@@ -158,6 +158,9 @@ export const Check = makeIcon("Check");
 export const CheckCheck = makeIcon("CheckCheck");
 export const CheckCircle2 = makeIcon("CheckCircle2");
 export const ChevronDown = makeIcon("ChevronDown");
+export const ChevronLeft = makeIcon("ChevronLeft");
+export const ChevronRight = makeIcon("ChevronRight");
+export const ChevronsUpDown = makeIcon("ChevronsUpDown");
 export const ClipboardCheck = makeIcon("ClipboardCheck");
 export const ClipboardList = makeIcon("ClipboardList");
 export const Clock = makeIcon("Clock");
@@ -2426,9 +2429,16 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
         onMutated: () => {},
         initialDetail: completedProcDetail,
         initialSpendContext: fullFinanceSpendCtx,
+        initialAssetIntakeOpenForTest: true,
       }),
     );
     assert.ok(fullFinanceDrawerHtml.includes('data-testid="approval-asset-intake-cta"'));
+    assert.ok(
+      fullFinanceDrawerHtml.includes('data-testid="approval-open-intake-modal-btn"'),
+    );
+    assert.ok(
+      fullFinanceDrawerHtml.includes('data-testid="approval-asset-intake-dialog"'),
+    );
     assert.ok(
       fullFinanceDrawerHtml.includes("Ghi nhận vào Kho Chi nhánh / Giao cá nhân"),
     );
