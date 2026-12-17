@@ -681,8 +681,8 @@ describe("Branch 360° Hub UI & Model (Phase 1)", () => {
       ["organization", /Quyết định bổ nhiệm số 12\/QĐ-HRP/],
       ["staff", /\/admin\/attendance/],
       ["projects", /\/projects\/PRJ_SAMSUNG_BN/],
-      ["finance", /Phase 4 Roadmap/],
-      ["approvals", /\/approvals/],
+      ["finance", /Tài chính &amp; P&amp;L theo Kỳ/],
+      ["approvals", /Tạo đề xuất cho chi nhánh này/],
     ]) {
       const html = renderToStaticMarkup(
         createElement(BranchDetailWorkspace, {

@@ -1,0 +1,158 @@
+.surfacePanel {
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.mutedPanel {
+  background: var(--surface-muted);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 1rem;
+  min-width: 0;
+}
+
+:global(html[data-theme="hrpartner-glass"]) .surfacePanel,
+:global(html[data-theme="hrpartner-glass"]) .kpiCard,
+:global(html[data-theme="hrpartner-glass"]) .hoCostCenterBanner {
+  background-color: var(--glass-pane, color-mix(in srgb, var(--surface) 84%, transparent));
+  background-image: var(--glass-sheen, none);
+  border-color: var(--glass-line, color-mix(in srgb, var(--border) 82%, transparent));
+  box-shadow: var(--glass-highlight, none), var(--glass-shadow, var(--shadow-card));
+}
+
+:global(html[data-theme="hrpartner-glass"]) .mutedPanel {
+  background-color: var(--glass-tile, var(--surface-muted));
+  border-color: var(--glass-line, var(--border));
+}
+
+.kpiCard {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.9rem 1rem;
+  border-radius: 1.125rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.kpiLabel {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.kpiValue {
+  font-size: clamp(1.15rem, 1rem + 0.55vw, 1.5rem);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpiSubtext {
+  font-size: 0.73rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hoCostCenterBanner {
+  border-radius: 1rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border) 70%);
+  border-left: 4px solid var(--primary);
+  background: var(--selected-bg);
+  padding: 0.9rem 1.05rem;
+  min-width: 0;
+}
+
+.progressTrack {
+  width: 100%;
+  height: 0.55rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--border) 65%, var(--surface-muted) 35%);
+  overflow: hidden;
+}
+
+.progressFillGreen {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--semantic-success, #16a34a);
+}
+
+.progressFillAmber {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--semantic-warning, #d97706);
+}
+
+.progressFillRed {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--semantic-danger, #dc2626);
+}
+
+.trendGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr));
+  gap: 0.65rem;
+  align-items: end;
+  min-height: 8.5rem;
+  padding-top: 0.5rem;
+}
+
+.trendCol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.trendBarsWrap {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0.25rem;
+  width: 100%;
+  height: 5.5rem;
+  padding: 0 0.25rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.barRevenue {
+  width: 0.75rem;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: color-mix(in srgb, var(--semantic-success, #16a34a) 82%, transparent);
+}
+
+.barOpex {
+  width: 0.75rem;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: color-mix(in srgb, var(--primary) 82%, transparent);
+}
+
+.barCapex {
+  width: 0.75rem;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: color-mix(in srgb, var(--semantic-warning, #d97706) 85%, transparent);
+}
+
+.pnlGroupHeader {
+  background: color-mix(in srgb, var(--surface-muted) 80%, var(--surface) 20%);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--navy);
+}
+
+.pnlResultRow {
+  background: color-mix(in srgb, var(--selected-bg) 55%, var(--surface) 45%);
+  font-weight: 600;
+}

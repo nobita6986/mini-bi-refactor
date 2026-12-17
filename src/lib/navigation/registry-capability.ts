@@ -68,6 +68,7 @@ export type NavActorProjection = {
   hasWorkerComplaintsAccess?: boolean;
   hasWorkerReferralsAccess?: boolean;
   hasBranchHubAccess?: boolean;
+  hasBranchFinanceAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -359,6 +360,10 @@ export const projectHubNavPredicate: NavCapabilityPredicate = (actor) =>
 
 /** Approval Hub (`/approvals`): visible to all authenticated internal BI actors (never partner/worker accounts). */
 export const approvalsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
+/** Assets & Warehouses (`/assets`): visible to all authenticated internal BI actors so every employee can view/acknowledge their own CCDC (never partner/worker accounts). */
+export const assetsNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor);
 
 /**
@@ -709,6 +714,12 @@ export const branchesNavPredicate: NavCapabilityPredicate = (actor) =>
     attendanceFullAdminOrBodNavPredicate(actor) ||
     actor.hasBranchHubAccess === true);
 
+export const branchFinanceNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    attendanceFullAdminOrBodNavPredicate(actor) ||
+    actor.hasBranchFinanceAccess === true);
+
 export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasWorkdayPayrollAccess === true);
@@ -801,6 +812,8 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   approvals: approvalsNavPredicate,
   admin_approvals: adminApprovalConfigNavPredicate,
   branches: branchesNavPredicate,
+  assets: assetsNavPredicate,
+  branch_finance: branchFinanceNavPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   crm_operate: crmOperateNavPredicate,
   crm_manage: crmManageNavPredicate,
