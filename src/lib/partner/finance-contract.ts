@@ -80,6 +80,27 @@ export type PartnerFinanceResolvedPeriodWindow = {
   month: string | null;
 };
 
+export const PARTNER_FINANCE_OVERVIEW_PERIOD_MODES = [
+  "all",
+  "current",
+  "period",
+  "month",
+  "custom",
+] as const;
+export type PartnerFinanceOverviewPeriodMode =
+  (typeof PARTNER_FINANCE_OVERVIEW_PERIOD_MODES)[number];
+
+export type PartnerFinanceOverviewPeriodWindow = {
+  mode: "all" | "period" | "month" | "custom";
+  period_id: string | null;
+  period_code: string | null;
+  label: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  status: PartnerFinancePeriodStatus | null;
+  month: string | null;
+};
+
 export type PartnerFinanceBalanceDirection = "PAYABLE" | "ADVANCE" | "BALANCED";
 
 export type PartnerFinanceLedgerScope =
@@ -306,9 +327,35 @@ export function getCurrentHcmYearMonth(now: Date = new Date()): string {
 export type PartnerFinanceOverviewQuery = {
   project_id: string | null;
   contract_type: PartnerFinanceContractTypeFilter;
+  period_mode: PartnerFinanceOverviewPeriodMode | null;
+  period_id: string | null;
+  month: string | null;
+  from_date: string | null;
+  to_date: string | null;
 };
 
-const OVERVIEW_QUERY_KEYS = new Set(["project_id", "contract_type"]);
+const OVERVIEW_QUERY_KEYS = new Set([
+  "project_id",
+  "contract_type",
+  "period_mode",
+  "period_id",
+  "month",
+  "from_date",
+  "to_date",
+]);
+
+function parseOptionalOverviewPeriodMode(
+  raw: string | null,
+): { ok: true; value: PartnerFinanceOverviewPeriodMode | null } | { ok: false } {
+  if (raw === null) return { ok: true, value: null };
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === "") return { ok: true, value: null };
+  return (PARTNER_FINANCE_OVERVIEW_PERIOD_MODES as readonly string[]).includes(
+    trimmed,
+  )
+    ? { ok: true, value: trimmed as PartnerFinanceOverviewPeriodMode }
+    : { ok: false };
+}
 
 export function parsePartnerFinanceOverviewQuery(
   url: URL,
@@ -320,7 +367,42 @@ export function parsePartnerFinanceOverviewQuery(
   const contractType = parseContractTypeFilter(
     url.searchParams.get("contract_type"),
   );
-  if (!projectId.ok || !contractType) {
+  const periodMode = parseOptionalOverviewPeriodMode(
+    url.searchParams.get("period_mode"),
+  );
+  const periodId = parseOptionalUuidParam(url.searchParams.get("period_id"));
+  const month = parseOptionalCalendarMonth(url.searchParams.get("month"));
+  const fromDate = parseOptionalCalendarDate(url.searchParams.get("from_date"));
+  const toDate = parseOptionalCalendarDate(url.searchParams.get("to_date"));
+  if (
+    !projectId.ok ||
+    !contractType ||
+    !periodMode.ok ||
+    !periodId.ok ||
+    !month.ok ||
+    !fromDate.ok ||
+    !toDate.ok ||
+    !validatePeriodFilterTuple({
+      month: month.value,
+      period_id: periodId.value,
+      from_date: fromDate.value,
+      to_date: toDate.value,
+    })
+  ) {
+    return { ok: false, code: "PARTNER_INVALID", status: 400 };
+  }
+
+  const mode = periodMode.value;
+  if (
+    ((mode === "all" || mode === "current") &&
+      (periodId.value !== null ||
+        month.value !== null ||
+        fromDate.value !== null ||
+        toDate.value !== null)) ||
+    (mode === "period" && periodId.value === null) ||
+    (mode === "month" && month.value === null) ||
+    (mode === "custom" && (fromDate.value === null || toDate.value === null))
+  ) {
     return { ok: false, code: "PARTNER_INVALID", status: 400 };
   }
 
@@ -329,6 +411,11 @@ export function parsePartnerFinanceOverviewQuery(
     value: {
       project_id: projectId.value,
       contract_type: contractType,
+      period_mode: mode,
+      period_id: periodId.value,
+      month: month.value,
+      from_date: fromDate.value,
+      to_date: toDate.value,
     },
   };
 }
@@ -514,6 +601,12 @@ export type PartnerFinanceSubLedger = {
   project_display_name: string | null;
   project_active: boolean;
   contract_type: PartnerFinanceContractType;
+  opening_balance_minor?: string;
+  period_payable_minor?: string;
+  period_paid_minor?: string;
+  period_payment_minor?: string;
+  period_advance_offset_minor?: string;
+  period_entry_count?: number;
   current_balance_minor: string;
   balance_direction: PartnerFinanceBalanceDirection;
   payable_minor: string;
@@ -527,6 +620,7 @@ export type PartnerFinanceSubLedger = {
 
 export type PartnerFinanceOverview = {
   authorization_date: string;
+  period_window?: PartnerFinanceOverviewPeriodWindow;
   vendor: {
     vendor_id: string;
     display_name: string;
@@ -543,6 +637,9 @@ export type PartnerFinanceOverview = {
     shared_advance_movement_count: number;
     overdue_payable_minor?: string;
     overdue_entry_count?: number;
+    total_opening_balance_minor?: string;
+    total_period_payable_minor?: string;
+    total_period_paid_minor?: string;
     sub_ledger_count: number;
     has_any_ledger: boolean;
   };
@@ -971,6 +1068,56 @@ function projectAvailableProjects(
   return out;
 }
 
+function projectOverviewPeriodWindow(
+  raw: unknown,
+): PartnerFinanceOverviewPeriodWindow | null {
+  if (
+    !isRecord(raw) ||
+    !hasExactKeys(raw, [
+      "mode",
+      "period_id",
+      "period_code",
+      "label",
+      "start_date",
+      "end_date",
+      "status",
+      "month",
+    ])
+  ) {
+    return null;
+  }
+  const mode =
+    raw.mode === "all" ||
+    raw.mode === "period" ||
+    raw.mode === "month" ||
+    raw.mode === "custom"
+      ? raw.mode
+      : null;
+  const period_id =
+    raw.period_id === null ? null : isUuid(raw.period_id) ? raw.period_id : undefined;
+  const period_code = nullableNonEmptyStr(raw.period_code);
+  const label = nullableNonEmptyStr(raw.label);
+  const start_date = nullableCalendarDateStr(raw.start_date);
+  const end_date = nullableCalendarDateStr(raw.end_date);
+  const status =
+    raw.status === null ? null : (periodStatusVal(raw.status) ?? undefined);
+  const month =
+    raw.month === null ? null : (calendarMonthStr(raw.month) ?? undefined);
+  if (
+    !mode ||
+    period_id === undefined ||
+    period_code === undefined ||
+    label === undefined ||
+    start_date === undefined ||
+    end_date === undefined ||
+    status === undefined ||
+    month === undefined
+  ) {
+    return null;
+  }
+  return { mode, period_id, period_code, label, start_date, end_date, status, month };
+}
+
 export function projectPartnerFinanceOverview(
   raw: unknown,
 ): PartnerFinanceOverview | null {
@@ -987,7 +1134,7 @@ export function projectPartnerFinanceOverview(
         "sub_ledgers",
         "available_projects",
       ],
-      ["partner", "periods"],
+      ["partner", "periods", "period_window"],
     )
   ) {
     return null;
@@ -996,6 +1143,13 @@ export function projectPartnerFinanceOverview(
   const authorization_date = calendarDateStr(raw.authorization_date);
   const vendor = projectVendorSummary(raw.vendor);
   if (!authorization_date || !vendor) return null;
+
+  let period_window: PartnerFinanceOverviewPeriodWindow | undefined;
+  if (Object.hasOwn(raw, "period_window")) {
+    const parsedWindow = projectOverviewPeriodWindow(raw.period_window);
+    if (!parsedWindow) return null;
+    period_window = parsedWindow;
+  }
 
   let partner: PartnerFinancePartnerSummary | undefined;
   if (Object.hasOwn(raw, "partner")) {
@@ -1033,7 +1187,13 @@ export function projectPartnerFinanceOverview(
         "sub_ledger_count",
         "has_any_ledger",
       ],
-      ["overdue_payable_minor", "overdue_entry_count"],
+      [
+        "overdue_payable_minor",
+        "overdue_entry_count",
+        "total_opening_balance_minor",
+        "total_period_payable_minor",
+        "total_period_paid_minor",
+      ],
     )
   ) {
     return null;
@@ -1063,6 +1223,27 @@ export function projectPartnerFinanceOverview(
   const summaryOverdueCount = hasSummaryOverdueCount
     ? nonNegInt(raw.summary.overdue_entry_count)
     : null;
+  const hasSummaryOpening = Object.hasOwn(
+    raw.summary,
+    "total_opening_balance_minor",
+  );
+  const summaryOpening = hasSummaryOpening
+    ? canonicalSignedMoneyStr(raw.summary.total_opening_balance_minor)
+    : null;
+  const hasSummaryPeriodPayable = Object.hasOwn(
+    raw.summary,
+    "total_period_payable_minor",
+  );
+  const summaryPeriodPayable = hasSummaryPeriodPayable
+    ? canonicalSignedMoneyStr(raw.summary.total_period_payable_minor)
+    : null;
+  const hasSummaryPeriodPaid = Object.hasOwn(
+    raw.summary,
+    "total_period_paid_minor",
+  );
+  const summaryPeriodPaid = hasSummaryPeriodPaid
+    ? canonicalSignedMoneyStr(raw.summary.total_period_paid_minor)
+    : null;
   if (
     !payable_minor ||
     !sub_ledger_advance_minor ||
@@ -1071,7 +1252,10 @@ export function projectPartnerFinanceOverview(
     sub_ledger_count === null ||
     typeof raw.summary.has_any_ledger !== "boolean" ||
     (hasSummaryOverduePayable && !summaryOverduePayable) ||
-    (hasSummaryOverdueCount && summaryOverdueCount === null)
+    (hasSummaryOverdueCount && summaryOverdueCount === null) ||
+    (hasSummaryOpening && !summaryOpening) ||
+    (hasSummaryPeriodPayable && !summaryPeriodPayable) ||
+    (hasSummaryPeriodPaid && !summaryPeriodPaid)
   ) {
     return null;
   }
@@ -1098,7 +1282,16 @@ export function projectPartnerFinanceOverview(
           "has_opening_entry",
           "latest_effective_date",
         ],
-        ["overdue_payable_minor", "overdue_entry_count"],
+        [
+          "overdue_payable_minor",
+          "overdue_entry_count",
+          "opening_balance_minor",
+          "period_payable_minor",
+          "period_paid_minor",
+          "period_payment_minor",
+          "period_advance_offset_minor",
+          "period_entry_count",
+        ],
       )
     ) {
       return null;
@@ -1126,6 +1319,30 @@ export function projectPartnerFinanceOverview(
     const rowOverdueCount = hasRowOverdueCount
       ? nonNegInt(row.overdue_entry_count)
       : null;
+    const hasRowOpening = Object.hasOwn(row, "opening_balance_minor");
+    const rowOpening = hasRowOpening
+      ? canonicalSignedMoneyStr(row.opening_balance_minor)
+      : null;
+    const hasRowPeriodPayable = Object.hasOwn(row, "period_payable_minor");
+    const rowPeriodPayable = hasRowPeriodPayable
+      ? canonicalSignedMoneyStr(row.period_payable_minor)
+      : null;
+    const hasRowPeriodPaid = Object.hasOwn(row, "period_paid_minor");
+    const rowPeriodPaid = hasRowPeriodPaid
+      ? canonicalSignedMoneyStr(row.period_paid_minor)
+      : null;
+    const hasRowPeriodPayment = Object.hasOwn(row, "period_payment_minor");
+    const rowPeriodPayment = hasRowPeriodPayment
+      ? canonicalSignedMoneyStr(row.period_payment_minor)
+      : null;
+    const hasRowPeriodOffset = Object.hasOwn(row, "period_advance_offset_minor");
+    const rowPeriodOffset = hasRowPeriodOffset
+      ? canonicalSignedMoneyStr(row.period_advance_offset_minor)
+      : null;
+    const hasRowPeriodEntryCount = Object.hasOwn(row, "period_entry_count");
+    const rowPeriodEntryCount = hasRowPeriodEntryCount
+      ? nonNegInt(row.period_entry_count)
+      : null;
     if (
       !book_key ||
       !ledger_scope ||
@@ -1141,7 +1358,13 @@ export function projectPartnerFinanceOverview(
       typeof row.has_opening_entry !== "boolean" ||
       latest_effective_date === undefined ||
       (hasRowOverduePayable && !rowOverduePayable) ||
-      (hasRowOverdueCount && rowOverdueCount === null)
+      (hasRowOverdueCount && rowOverdueCount === null) ||
+      (hasRowOpening && !rowOpening) ||
+      (hasRowPeriodPayable && !rowPeriodPayable) ||
+      (hasRowPeriodPaid && !rowPeriodPaid) ||
+      (hasRowPeriodPayment && !rowPeriodPayment) ||
+      (hasRowPeriodOffset && !rowPeriodOffset) ||
+      (hasRowPeriodEntryCount && rowPeriodEntryCount === null)
     ) {
       return null;
     }
@@ -1152,6 +1375,20 @@ export function projectPartnerFinanceOverview(
       project_display_name,
       project_active: row.project_active,
       contract_type,
+      ...(hasRowOpening && rowOpening ? { opening_balance_minor: rowOpening } : {}),
+      ...(hasRowPeriodPayable && rowPeriodPayable
+        ? { period_payable_minor: rowPeriodPayable }
+        : {}),
+      ...(hasRowPeriodPaid && rowPeriodPaid ? { period_paid_minor: rowPeriodPaid } : {}),
+      ...(hasRowPeriodPayment && rowPeriodPayment
+        ? { period_payment_minor: rowPeriodPayment }
+        : {}),
+      ...(hasRowPeriodOffset && rowPeriodOffset
+        ? { period_advance_offset_minor: rowPeriodOffset }
+        : {}),
+      ...(hasRowPeriodEntryCount && rowPeriodEntryCount !== null
+        ? { period_entry_count: rowPeriodEntryCount }
+        : {}),
       current_balance_minor,
       balance_direction,
       payable_minor: rowPayable,
@@ -1173,6 +1410,7 @@ export function projectPartnerFinanceOverview(
 
   return {
     authorization_date,
+    ...(period_window ? { period_window } : {}),
     vendor,
     ...(partner ? { partner } : {}),
     filters: {
@@ -1189,6 +1427,15 @@ export function projectPartnerFinanceOverview(
         : {}),
       ...(hasSummaryOverdueCount && summaryOverdueCount !== null
         ? { overdue_entry_count: summaryOverdueCount }
+        : {}),
+      ...(hasSummaryOpening && summaryOpening
+        ? { total_opening_balance_minor: summaryOpening }
+        : {}),
+      ...(hasSummaryPeriodPayable && summaryPeriodPayable
+        ? { total_period_payable_minor: summaryPeriodPayable }
+        : {}),
+      ...(hasSummaryPeriodPaid && summaryPeriodPaid
+        ? { total_period_paid_minor: summaryPeriodPaid }
         : {}),
       sub_ledger_count,
       has_any_ledger: raw.summary.has_any_ledger,

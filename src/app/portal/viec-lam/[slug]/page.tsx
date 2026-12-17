@@ -10,7 +10,7 @@ import { normalizeReferralCodeParam } from "@/lib/worker-referrals/ui-model";
 import { JobDetailStandalonePopup } from "@/components/portal/job-detail-modal";
 
 export const dynamic = "force-dynamic";
-const get = cache(getPublicJob);
+const get = cache((slug: string) => getPublicJob(slug, { includeContact: true }));
 
 export async function generateMetadata({ params }: PageProps<"/portal/viec-lam/[slug]">) {
   const { slug } = await params;

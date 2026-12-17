@@ -175,6 +175,17 @@ function formatPlotBadge(plotIndex: number): string {
   return `Lô #${String(idx).padStart(2, "0")}`;
 }
 
+function formatContactLabel(job: PublicJob): string {
+  const name = job.contact_name?.trim() || "";
+  if (job.contact_role === "PROJECT_MANAGER") {
+    return name ? `QLDA · ${name}` : "QLDA";
+  }
+  if (job.contact_role === "POSTER") {
+    return name || "Người đăng tin";
+  }
+  return name || "Liên hệ";
+}
+
 function JobListCard({
   job,
   showLocationTags,
@@ -286,6 +297,21 @@ function JobListCard({
           <span>🎯 {gen.expected_headcount} người</span>
         )}
       </div>
+
+      {job.contact_phone && (
+        <div className="job-card-contact-row" data-testid="job-card-contact">
+          <a
+            href={`tel:${job.contact_phone.replace(/[^0-9+]/g, "")}`}
+            className="job-card-contact-phone"
+            onClick={(e) => e.stopPropagation()}
+          >
+            📞 {job.contact_phone}
+          </a>
+          <span className="job-card-contact-label">
+            {formatContactLabel(job)}
+          </span>
+        </div>
+      )}
 
       <div className="card-bottom-row job-card-footer">
         <div className="card-actions-primary">
@@ -487,6 +513,7 @@ export function SpatialExplorer({
 
       const shouldIncludeSummary = Boolean(wide && options.includeMapSummary);
       const apiParams = new URLSearchParams(params);
+      apiParams.set("include_contact", "true");
       if (shouldIncludeSummary) {
         apiParams.set("include_map_summary", "true");
       }
@@ -602,6 +629,7 @@ export function SpatialExplorer({
             page: pageNum,
             page_size: 50,
           });
+          p.set("include_contact", "true");
           return p.toString();
         };
         const firstRes = await fetch(`/api/public/jobs?${buildQs(1)}`, {

@@ -2076,5 +2076,78 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
         ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
       );
     }
+
+    // 6) Migration #362 (Item 4): vendor_finance_list_vendors summary reflects active search/active/balance/overdue/project filters
+    const unfilteredAll = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 100, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    const searchOne = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_SA_BACKDATE", "all", "all", null, null, "all", "all", 1, 100, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(searchOne.total, 1);
+    assert.equal(searchOne.summary.total_partner_count, 1);
+    assert.equal(searchOne.summary.total_shared_advance_minor, "13000000");
+    assert.equal(searchOne.summary.total_payable_minor, "0");
+    assert.ok(BigInt(unfilteredAll.summary.total_payable_minor) > 0n);
+
+    const zeroMatch = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "NO_SUCH_PARTNER_ZZZ_999", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(zeroMatch.total, 0);
+    assert.equal(zeroMatch.summary.total_partner_count, 0);
+    assert.equal(zeroMatch.summary.total_payable_minor, "0");
+    assert.equal(zeroMatch.summary.total_advance_minor, "0");
+    assert.equal(zeroMatch.summary.total_shared_advance_minor, "0");
+    assert.equal(zeroMatch.summary.total_overdue_payable_minor, "0");
+    assert.equal(zeroMatch.summary.sub_ledger_count, 0);
+
+    const payableOnly = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "payable", null, null, "all", "all", 1, 100, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(payableOnly.summary.total_partner_count, payableOnly.total);
+    assert.equal(payableOnly.summary.uninitialized_vendor_count, 0);
+    assert.equal(payableOnly.summary.vendors_with_payable_count, payableOnly.total);
+
+    const overdueOnly = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 100, "ALL", "all", "partner", true, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(overdueOnly.summary.total_partner_count, overdueOnly.total);
+    assert.equal(overdueOnly.summary.partners_with_overdue_count, overdueOnly.total);
+
+    const inactiveOnly = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "inactive", "all", null, null, "all", "all", 1, 100, "ALL", "all", "partner", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(inactiveOnly.summary.total_partner_count, inactiveOnly.total);
+
+    const projSearch = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "VND_FIFO", "all", "all", PRJ_BETA, null, "all", "all", 1, 100, "ALL", "all", "project", false, "period", pDec.period_id, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(projSearch.summary.total_partner_count, 1);
+    assert.equal(projSearch.summary.total_period_payable_minor, "5200000");
+    assert.equal(projSearch.summary.total_period_paid_minor, "1800000");
+    assert.equal(projSearch.summary.total_payable_minor, "3400000");
+    const projZero = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "NO_SUCH_PROJECT_ZZZ", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "project", false, "all", null, null, null, null],
+      LIST_TYPES,
+    );
+    assert.equal(projZero.total, 0);
+    assert.equal(projZero.summary.total_partner_count, 0);
+    assert.equal(projZero.summary.total_payable_minor, "0");
+    assert.equal(projZero.summary.sub_ledger_count, 0);
   });
 });

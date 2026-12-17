@@ -5,7 +5,9 @@ import {
   type QuickApplyResult,
   type SpatialMapSummary,
   jobList,
+  jobListWithContact,
   jobDetail,
+  jobDetailWithContact,
   jobLookupKey,
   quickApplyResultSchema,
 } from "./jobs-contract.ts";
@@ -31,18 +33,21 @@ function stripPagingForSummary(filters: JobsQuery): JobsQuery {
     page: _page,
     page_size: _pageSize,
     include_map_summary: _includeMapSummary,
+    include_contact: _includeContact,
     ...rest
   } = filters;
   void _page;
   void _pageSize;
   void _includeMapSummary;
+  void _includeContact;
   return { ...rest, page: 1, page_size: 50 };
 }
 
 export async function listPublicJobs(filters: JobsQuery) {
   const { include_map_summary: _ignored, ...rpcFilters } = filters;
   void _ignored;
-  return jobList.parse(
+  const schema = filters.include_contact === "true" ? jobListWithContact : jobList;
+  return schema.parse(
     await read("recruitment_post_public_portal_list_v1", {
       p_filters: rpcFilters,
     }),
@@ -75,7 +80,11 @@ export async function listPublicJobsMapSummary(
 export async function listPublicJobsWithMapSummary(filters: JobsQuery) {
   if (filters.page === 1 && filters.page_size <= 50) {
     const baseFilters = stripPagingForSummary(filters);
-    const firstPage = await listPublicJobs(baseFilters);
+    const firstPageFilters: JobsQuery =
+      filters.include_contact === "true"
+        ? { ...baseFilters, include_contact: "true" }
+        : baseFilters;
+    const firstPage = await listPublicJobs(firstPageFilters);
     const allItems = [...firstPage.items];
     const totalPages50 = firstPage.pagination.total_pages;
 
@@ -114,9 +123,19 @@ export async function listPublicJobsWithMapSummary(filters: JobsQuery) {
   return { list, mapSummary };
 }
 
-export async function getPublicJob(slug: string) {
+export async function getPublicJob(
+  slug: string,
+  options?: { includeContact?: boolean },
+) {
   const key = slug.trim().toLowerCase();
   if (key.length > 120 || !jobLookupKey.test(key)) return null;
+  if (options?.includeContact) {
+    const data = await read("recruitment_post_public_portal_get_v2", {
+      p_slug_or_code: key,
+      p_include_contact: true,
+    });
+    return data === null ? null : jobDetailWithContact.parse(data);
+  }
   const data = await read("recruitment_post_public_portal_get_v1", {
     p_slug_or_code: key,
   });

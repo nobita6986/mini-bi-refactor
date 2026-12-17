@@ -24,6 +24,7 @@ import {
 type ProvisionedResult = {
   canonicalCode: string;
   resumed?: boolean;
+  initialPassword?: string;
 };
 
 type IssuedActivationResult = {
@@ -249,7 +250,7 @@ export function PartnerAccountCatalogCell({
   const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const accountState = partnerAccount?.account_state ?? "UNPROVISIONED";
   const isUnprovisioned = !partnerAccount || accountState === "UNPROVISIONED";
@@ -267,7 +268,7 @@ export function PartnerAccountCatalogCell({
     setShowNew(false);
     setShowConfirm(false);
     setError(null);
-    setCopied(false);
+    setCopiedKey(null);
   }
 
   async function submitProvisionOrRotate(mode: "provision" | "rotate", event: FormEvent) {
@@ -327,13 +328,20 @@ export function PartnerAccountCatalogCell({
         const rec = data as {
           canonical_code: string;
           resumed?: boolean;
+          initial_password?: unknown;
         };
+        const initialPassword =
+          typeof rec.initial_password === "string" && rec.initial_password.length > 0
+            ? rec.initial_password
+            : undefined;
         setReason("");
+        setCopiedKey(null);
         setDialog({
           kind: "provisioned",
           result: {
             canonicalCode: rec.canonical_code,
             resumed: rec.resumed,
+            ...(initialPassword ? { initialPassword } : {}),
           },
         });
         notify.success({ title: "Đã cấp tài khoản đối tác" });
@@ -459,13 +467,13 @@ export function PartnerAccountCatalogCell({
     }
   }
 
-  async function copyActivationCode(code: string) {
+  async function copyText(text: string, key: string, successMessage: string) {
     try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      notify.success({ title: "Đã sao chép mã kích hoạt." });
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      notify.success({ title: successMessage });
     } catch {
-      setCopied(false);
+      setCopiedKey(null);
     }
   }
 
@@ -555,36 +563,101 @@ export function PartnerAccountCatalogCell({
       >
         {dialog?.kind === "provisioned" ? (
           <div className="space-y-4">
-            <Alert tone="info" title="Tài khoản đã được tạo với mật khẩu ngẫu nhiên bảo mật">
-              <p>
-                Hệ thống tự sinh mật khẩu ban đầu ngẫu nhiên (không dùng mật khẩu cố định và không cần mã kích hoạt).
-                Vui lòng bấm <span className="font-semibold">Đặt lại mật khẩu ngay</span> để thiết lập mật khẩu bàn giao
-                cho đối tác đăng nhập tại mục <span className="font-semibold">Vendor/CTV</span> cùng mã đăng nhập dưới đây.
-              </p>
-            </Alert>
+            {dialog.result.initialPassword ? (
+              <Alert tone="info" title="Tài khoản đã sẵn sàng đăng nhập — Mật khẩu chỉ hiển thị 1 lần">
+                <p>
+                  Bàn giao mã đăng nhập và mật khẩu bên dưới để đối tác đăng nhập ngay tại{" "}
+                  <span className="font-mono font-semibold">/login</span> (tab{" "}
+                  <span className="font-semibold">Vendor/CTV</span>). Hệ thống không lưu mật khẩu dạng đọc được —
+                  hãy sao chép hoặc lưu lại ngay. Nếu bị mất hoặc muốn đặt mật khẩu tùy chọn, bấm{" "}
+                  <span className="font-semibold">Đặt lại mật khẩu ngay</span>.
+                </p>
+              </Alert>
+            ) : (
+              <Alert tone="info" title="Tài khoản đã được tạo với mật khẩu ngẫu nhiên bảo mật">
+                <p>
+                  Hệ thống tự sinh mật khẩu ban đầu ngẫu nhiên (không dùng mật khẩu cố định và không cần mã kích hoạt).
+                  Vui lòng bấm <span className="font-semibold">Đặt lại mật khẩu ngay</span> để thiết lập mật khẩu bàn giao
+                  cho đối tác đăng nhập tại mục <span className="font-semibold">Vendor/CTV</span> cùng mã đăng nhập dưới đây.
+                </p>
+              </Alert>
+            )}
 
             <div className="space-y-2 rounded-lg border border-border bg-surface-muted p-3.5 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted">Mã đăng nhập</span>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-semibold text-foreground">
+                  <span className="font-mono font-semibold text-foreground select-all">
                     {dialog.result.canonicalCode}
                   </span>
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => void copyActivationCode(dialog.result.canonicalCode)}
+                    onClick={() =>
+                      void copyText(
+                        dialog.result.canonicalCode,
+                        "login-code",
+                        "Đã sao chép mã đăng nhập.",
+                      )
+                    }
                   >
-                    {copied ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
-                    {copied ? "Đã chép" : "Sao chép"}
+                    {copiedKey === "login-code" ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
+                    {copiedKey === "login-code" ? "Đã chép" : "Sao chép"}
                   </Button>
                 </div>
               </div>
+              {dialog.result.initialPassword ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-muted">Mật khẩu khởi tạo (hiện 1 lần)</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code
+                      data-testid="partner-provisioned-initial-password"
+                      className="rounded border border-border bg-surface px-2 py-1 font-mono text-sm font-bold text-primary select-all"
+                    >
+                      {dialog.result.initialPassword}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        void copyText(
+                          dialog.result.initialPassword!,
+                          "initial-password",
+                          "Đã sao chép mật khẩu khởi tạo.",
+                        )
+                      }
+                    >
+                      {copiedKey === "initial-password" ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
+                      {copiedKey === "initial-password" ? "Đã chép" : "Sao chép"}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted">Trạng thái</span>
                 <span className="font-medium text-status-success-text">Đang hoạt động</span>
               </div>
+              {dialog.result.initialPassword ? (
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void copyText(
+                        `Mã đăng nhập: ${dialog.result.canonicalCode}\nMật khẩu: ${dialog.result.initialPassword}`,
+                        "credentials-pair",
+                        "Đã sao chép tài khoản và mật khẩu.",
+                      )
+                    }
+                  >
+                    {copiedKey === "credentials-pair" ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
+                    {copiedKey === "credentials-pair" ? "Đã chép TK & MK" : "Sao chép TK & MK"}
+                  </Button>
+                </div>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
@@ -601,6 +674,7 @@ export function PartnerAccountCatalogCell({
                   setConfirmPassword("");
                   setShowNew(false);
                   setShowConfirm(false);
+                  setCopiedKey(null);
                   setDialog({ kind: "reset-password" });
                 }}
               >
@@ -635,10 +709,16 @@ export function PartnerAccountCatalogCell({
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => void copyActivationCode(dialog.result.activationCode)}
+                    onClick={() =>
+                      void copyText(
+                        dialog.result.activationCode,
+                        "activation-code",
+                        "Đã sao chép mã kích hoạt.",
+                      )
+                    }
                   >
-                    {copied ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
-                    {copied ? "Đã chép" : "Sao chép"}
+                    {copiedKey === "activation-code" ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
+                    {copiedKey === "activation-code" ? "Đã chép" : "Sao chép"}
                   </Button>
                 </div>
               </div>
@@ -666,7 +746,7 @@ export function PartnerAccountCatalogCell({
           >
             <p className="text-sm text-muted">
               {dialog.kind === "provision"
-                ? "Hệ thống sẽ tạo và liên kết tài khoản đăng nhập cho đối tác ở trạng thái đang hoạt động với mật khẩu khởi tạo ngẫu nhiên bảo mật (không cần mã kích hoạt). Sau khi cấp xong, hãy bấm Đặt lại mật khẩu ngay để thiết lập mật khẩu bàn giao cho đối tác."
+                ? "Hệ thống sẽ tạo và liên kết tài khoản đăng nhập cho đối tác ở trạng thái đang hoạt động với mật khẩu khởi tạo ngẫu nhiên bảo mật, hiển thị một lần ngay sau khi tạo (không cần mã kích hoạt). Nếu muốn đặt mật khẩu tùy chọn, bạn vẫn có thể bấm Đặt lại mật khẩu ngay."
                 : "Mã kích hoạt cũ sẽ bị thu hồi ngay lập tức và thay thế bằng mã kích hoạt một lần mới."}
             </p>
             <label className="flex flex-col gap-1 text-sm font-medium">

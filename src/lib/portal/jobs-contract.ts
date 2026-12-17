@@ -14,6 +14,7 @@ const query = z.strictObject({
   gender_requirement: z.enum(RECRUITMENT_POST_GENDER_REQUIREMENTS).optional(),
   salary_advance_available: z.literal("true").optional(),
   include_map_summary: z.literal("true").optional(),
+  include_contact: z.literal("true").optional(),
   sort: z.enum(["updated_desc","published_desc"]).default("updated_desc"),
   page: unsigned.pipe(z.int().max(2147483647)).default(1),
   page_size: unsigned.pipe(z.int().max(50)).default(12),
@@ -41,6 +42,29 @@ export function parseJobsQuery(params: URLSearchParams) {
   return query.safeParse(Object.fromEntries(params)).data ?? null;
 }
 
+const detailQuery = z.strictObject({
+  include_contact: z.literal("true").optional(),
+});
+export function parsePublicJobDetailQuery(params: URLSearchParams): { includeContact: boolean } | null {
+  for (const key of params.keys()) if (params.getAll(key).length !== 1) return null;
+  const parsed = detailQuery.safeParse(Object.fromEntries(params));
+  return parsed.success ? { includeContact: parsed.data.include_contact === "true" } : null;
+}
+
+export const PUBLIC_JOB_CONTACT_ROLES = ["POSTER", "PROJECT_MANAGER", "CONTACT"] as const;
+export type PublicJobContactRole = (typeof PUBLIC_JOB_CONTACT_ROLES)[number];
+const contactPhoneSchema = z
+  .string()
+  .regex(/^[0-9+(). -]{6,32}$/)
+  .refine((v) => v.replace(/[^0-9]/g, "").length >= 6)
+  .nullable();
+const contactNameSchema = z
+  .string()
+  .max(160)
+  .refine((v) => !/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(v))
+  .nullable();
+const contactRoleSchema = z.enum(PUBLIC_JOB_CONTACT_ROLES).nullable();
+
 export const jobLookupKey = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const canonical = z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
 const item = z.record(z.string(),z.unknown()).transform((record,ctx) => {
@@ -52,25 +76,68 @@ const item = z.record(z.string(),z.unknown()).transform((record,ctx) => {
   }
   return {...job,public_slug};
 });
-export type PublicJob = z.output<typeof item>;
+const itemWithContact = z.record(z.string(),z.unknown()).transform((record,ctx) => {
+  const {public_slug, contact_phone, contact_name, contact_role, ...base} = record;
+  const job = projectRecruitmentPostPublicJobItemV1(base);
+  const parsedPhone = contactPhoneSchema.safeParse(contact_phone);
+  const parsedName = contactNameSchema.safeParse(contact_name);
+  const parsedRole = contactRoleSchema.safeParse(contact_role);
+  if (
+    !job ||
+    typeof public_slug !== "string" ||
+    !canonical.safeParse(public_slug).success ||
+    !public_slug.endsWith("-"+job.brief_id) ||
+    !Object.hasOwn(record, "contact_phone") ||
+    !Object.hasOwn(record, "contact_name") ||
+    !Object.hasOwn(record, "contact_role") ||
+    !parsedPhone.success ||
+    !parsedName.success ||
+    !parsedRole.success
+  ) {
+    ctx.addIssue({code:"custom",message:"Invalid public job"});
+    return z.NEVER;
+  }
+  return {
+    ...job,
+    public_slug,
+    contact_phone: parsedPhone.data,
+    contact_name: parsedName.data,
+    contact_role: parsedRole.data,
+  };
+});
+export type PublicJob = z.output<typeof item> & {
+  contact_phone?: string | null;
+  contact_name?: string | null;
+  contact_role?: PublicJobContactRole | null;
+};
 const count = z.int().nonnegative();
 const facet = z.object({display_name:z.string().min(1),job_count:count});
 const collator = new Intl.Collator("vi");
 function order<T extends {display_name:string}>(items:T[], code:(v:T)=>string) {
   return items.sort((a,b)=>collator.compare(a.display_name,b.display_name)||code(a).localeCompare(code(b)));
 }
+const listPagination = z.strictObject({page:z.int().positive(),page_size:z.int().min(1).max(50),total_count:count,total_pages:count});
+const listFacets = z.strictObject({
+  total_published_count:count,
+  provinces:z.array(facet.extend({province_code:z.string().regex(CATALOG_CODE_PATTERN)}).strict()).transform(v=>order(v,i=>i.province_code)),
+  industrial_parks:z.array(facet.extend({industrial_park_code:z.string().regex(CATALOG_CODE_PATTERN),province_code:z.string().regex(CATALOG_CODE_PATTERN)}).strict()).transform(v=>order(v,i=>i.industrial_park_code)),
+  labor_types:z.array(facet.extend({labor_type_key:z.string().regex(LABOR_TYPE_KEY_PATTERN)}).strict()).transform(v=>order(v,i=>i.labor_type_key)),
+});
 export const jobList = z.strictObject({
   items:z.array(item).max(50),
-  pagination:z.strictObject({page:z.int().positive(),page_size:z.int().min(1).max(50),total_count:count,total_pages:count}),
-  facets:z.strictObject({
-    total_published_count:count,
-    provinces:z.array(facet.extend({province_code:z.string().regex(CATALOG_CODE_PATTERN)}).strict()).transform(v=>order(v,i=>i.province_code)),
-    industrial_parks:z.array(facet.extend({industrial_park_code:z.string().regex(CATALOG_CODE_PATTERN),province_code:z.string().regex(CATALOG_CODE_PATTERN)}).strict()).transform(v=>order(v,i=>i.industrial_park_code)),
-    labor_types:z.array(facet.extend({labor_type_key:z.string().regex(LABOR_TYPE_KEY_PATTERN)}).strict()).transform(v=>order(v,i=>i.labor_type_key)),
-  }),
+  pagination:listPagination,
+  facets:listFacets,
+});
+export const jobListWithContact = z.strictObject({
+  items:z.array(itemWithContact).max(50),
+  pagination:listPagination,
+  facets:listFacets,
 });
 export const jobDetail = z.strictObject({
   match_status:z.enum(["FOUND_CANONICAL","FOUND_ALIAS"]),canonical_slug:canonical,item,related_items:z.array(item).max(3),
+}).refine(d=>d.canonical_slug===d.item.public_slug);
+export const jobDetailWithContact = z.strictObject({
+  match_status:z.enum(["FOUND_CANONICAL","FOUND_ALIAS"]),canonical_slug:canonical,item:itemWithContact,related_items:z.array(itemWithContact).max(3),
 }).refine(d=>d.canonical_slug===d.item.public_slug);
 
 export const QUICK_APPLY_BODY_MAX_BYTES = 4096;

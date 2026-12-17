@@ -2294,7 +2294,12 @@
       },
       "strict_exact_keys": true,
       "status": "active",
-      "host_scope": "portal"
+      "host_scope": "portal",
+      "compat_notes": "Default response MUST emit exact legacy jobs.v1 + public_slug keys (omit contact_phone/contact_name/contact_role and map_summary) to preserve published mobile requireExactKeys(); emit contact_* ONLY when query ?include_contact=true is passed.",
+      "opt_in_query_flags": [
+        "include_map_summary=true",
+        "include_contact=true"
+      ]
     },
     {
       "method": "GET",
@@ -2330,7 +2335,11 @@
       },
       "strict_exact_keys": true,
       "status": "active",
-      "host_scope": "portal"
+      "host_scope": "portal",
+      "compat_notes": "Default response MUST emit exact legacy jobs.v1 + public_slug keys (omit contact_phone/contact_name/contact_role) via recruitment_post_public_portal_get_v1; emit contact_* ONLY when query ?include_contact=true is passed.",
+      "opt_in_query_flags": [
+        "include_contact=true"
+      ]
     },
     {
       "method": "POST",

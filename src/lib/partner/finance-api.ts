@@ -123,6 +123,11 @@ export async function handleGetPartnerFinanceOverview(
     app_user_id: partner.actor.app_user_id,
     project_id: query.value.project_id,
     contract_type: query.value.contract_type,
+    period_mode: query.value.period_mode,
+    period_id: query.value.period_id,
+    month: query.value.month,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
   });
   if (!outcome.ok) return partnerFail(outcome.code);
   return partnerOk({ overview: outcome.data });

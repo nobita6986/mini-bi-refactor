@@ -48,6 +48,7 @@ export type ProvisionPartnerSuccess = {
     must_change_password: boolean;
     activated_at: string | null;
     resumed: boolean;
+    initial_password?: string;
   };
 };
 
@@ -73,6 +74,7 @@ export async function provisionPartnerAccount(
   const beginData = began.data;
 
   let createdAuthSubject: string | null = null;
+  let issuedInitialPassword: string | null = null;
   if (beginData.resumed) {
     const existing = await deps.auth.findAuthUserByLoginId({
       login_id: beginData.canonical_code,
@@ -104,6 +106,9 @@ export async function provisionPartnerAccount(
       });
       if (provenance.kind === "match") {
         createdAuthSubject = created.auth_subject;
+        if (!beginData.resumed) {
+          issuedInitialPassword = initialPassword;
+        }
       } else if (provenance.kind === "mismatch") {
         return { ok: false, code: "PARTNER_CONFLICT" };
       } else {
@@ -154,6 +159,7 @@ export async function provisionPartnerAccount(
       must_change_password: finalized.data.must_change_password,
       activated_at: finalized.data.activated_at,
       resumed: beginData.resumed,
+      ...(issuedInitialPassword !== null ? { initial_password: issuedInitialPassword } : {}),
     },
   };
 }
