@@ -11,6 +11,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { formatVnDate } from "@/lib/vn-date-format";
 
@@ -18,7 +19,7 @@ import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import {
@@ -1522,6 +1523,24 @@ export function AttendanceReportManager({
           </Button>
         </div>
       </header>
+
+      {surface === "config" ? (
+        <div
+          data-testid="attendance-config-branch-hub-banner"
+          className="flex flex-col gap-3 rounded-xl border border-primary/25 bg-[var(--selected-bg)] p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-sm font-medium text-foreground">
+            Hồ sơ Chi nhánh 360°, Trưởng chi nhánh, Hợp đồng thuê &amp; Kho trực thuộc đã có tại Trung tâm Chi nhánh.
+          </p>
+          <Link
+            href="/branches"
+            data-testid="attendance-config-open-branches-link"
+            className={cn(buttonClasses({ variant: "primary", size: "sm" }), "shrink-0")}
+          >
+            Mở Trung tâm Chi nhánh
+          </Link>
+        </div>
+      ) : null}
 
       {loadState.kind === "error" ? (
         <Alert tone="error" role="alert" title="Không thể làm mới báo cáo">
