@@ -14,6 +14,10 @@ import {
   DEFAULT_PORTAL_LOGO_SRC,
   type PublicPortalBranding,
 } from "@/lib/portal/portal-branding-contract";
+import {
+  formatPublicJobContactLabel,
+  toSafeTelHref,
+} from "@/lib/portal/contact-phone";
 import type {
   JobsQuery,
   PublicJob,
@@ -215,6 +219,8 @@ function JobListCard({
     cand.age_min || cand.age_max
       ? `${cand.age_min ?? 18}–${cand.age_max ?? 45} tuổi`
       : "18–45 tuổi";
+  const contactPhone = job.contact_phone?.trim() ?? "";
+  const contactTelHref = toSafeTelHref(contactPhone);
 
   return (
     <article
@@ -286,6 +292,25 @@ function JobListCard({
           <span>🎯 {gen.expected_headcount} người</span>
         )}
       </div>
+
+      {contactPhone && (
+        <div className="job-card-contact-row" data-testid="job-card-contact">
+          {contactTelHref ? (
+            <a
+              href={contactTelHref}
+              className="job-card-contact-phone"
+              onClick={(e) => e.stopPropagation()}
+            >
+              📞 {contactPhone}
+            </a>
+          ) : (
+            <span className="job-card-contact-phone">📞 {contactPhone}</span>
+          )}
+          <span className="job-card-contact-label">
+            {formatPublicJobContactLabel(job.contact_name, job.contact_role)}
+          </span>
+        </div>
+      )}
 
       <div className="card-bottom-row job-card-footer">
         <div className="card-actions-primary">
@@ -487,6 +512,7 @@ export function SpatialExplorer({
 
       const shouldIncludeSummary = Boolean(wide && options.includeMapSummary);
       const apiParams = new URLSearchParams(params);
+      apiParams.set("include_contact", "true");
       if (shouldIncludeSummary) {
         apiParams.set("include_map_summary", "true");
       }
@@ -602,6 +628,7 @@ export function SpatialExplorer({
             page: pageNum,
             page_size: 50,
           });
+          p.set("include_contact", "true");
           return p.toString();
         };
         const firstRes = await fetch(`/api/public/jobs?${buildQs(1)}`, {

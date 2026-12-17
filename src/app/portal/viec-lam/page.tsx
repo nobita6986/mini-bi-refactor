@@ -45,7 +45,7 @@ export default async function JobsPage({
   }
 
   const [result, workerNav, portalBranding] = await Promise.all([
-    listPublicJobsWithMapSummary(filters).catch(() => null),
+    listPublicJobsWithMapSummary({ ...filters, include_contact: "true" }).catch(() => null),
     getPublicWorkerNavContext(),
     getPublicPortalBranding().catch(() => DEFAULT_PORTAL_BRANDING),
   ]);

@@ -9,6 +9,7 @@ import {
   type PartnerFinanceDueStatus,
   type PartnerFinanceMonthlyReport,
   type PartnerFinanceOverview,
+  type PartnerFinanceOverviewPeriodMode,
   type PartnerFinanceTransactionCategoryFilter,
   type PartnerFinanceTransactionsPage,
 } from "./finance-contract.ts";
@@ -24,6 +25,11 @@ export type PartnerFinanceRepository = {
     app_user_id: string;
     project_id: string | null;
     contract_type: PartnerFinanceContractTypeFilter;
+    period_mode?: PartnerFinanceOverviewPeriodMode | null;
+    period_id?: string | null;
+    month?: string | null;
+    from_date?: string | null;
+    to_date?: string | null;
   }): Promise<PartnerRepoOutcome<PartnerFinanceOverview>>;
   listTransactions(input: {
     auth_subject: string;
@@ -130,6 +136,11 @@ export function createPartnerFinanceRepository(
           p_app_user_id: input.app_user_id,
           p_project_id: input.project_id,
           p_contract_type: input.contract_type,
+          p_period_mode: input.period_mode ?? null,
+          p_period_id: input.period_id ?? null,
+          p_month: input.month ?? null,
+          p_from_date: input.from_date ?? null,
+          p_to_date: input.to_date ?? null,
         },
         projectPartnerFinanceOverview,
       );

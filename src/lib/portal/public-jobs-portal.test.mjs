@@ -75,12 +75,19 @@ import {
 import { handlePublicJobApply } from "./apply-handler.ts";
 import { createQuickApplyRateLimiter } from "./apply-rate-limit.ts";
 import {
+  formatPublicJobContactLabel,
+  toSafeTelHref,
+} from "./contact-phone.ts";
+import {
   jobDetail,
+  jobDetailWithContact,
   jobList,
+  jobListWithContact,
   jobLookupKey,
   normalizeApplicantName,
   normalizeVietnamPhone,
   parseJobsQuery,
+  parsePublicJobDetailQuery,
   parseQuickApplyBody,
 } from "./jobs-contract.ts";
 import {
@@ -1049,6 +1056,98 @@ test("parseJobsQuery strictly validates include_map_summary", () => {
     parseJobsQuery(new URLSearchParams("include_map_summary=false")),
     null,
   );
+  assert.equal(
+    parseJobsQuery(new URLSearchParams("include_contact=true"))?.include_contact,
+    "true",
+  );
+  assert.equal(
+    parseJobsQuery(new URLSearchParams("include_contact=true&include_map_summary=true"))?.include_contact,
+    "true",
+  );
+  for (const bad of ["include_contact=false", "include_contact=1", "include_contact=true&include_contact=true"]) {
+    assert.equal(parseJobsQuery(new URLSearchParams(bad)), null, bad);
+  }
+
+  assert.deepEqual(parsePublicJobDetailQuery(new URLSearchParams()), { includeContact: false });
+  assert.deepEqual(parsePublicJobDetailQuery(new URLSearchParams("include_contact=true")), { includeContact: true });
+  for (const bad of ["include_contact=false", "include_contact=1", "foo=bar", "include_contact=true&include_contact=true"]) {
+    assert.equal(parsePublicJobDetailQuery(new URLSearchParams(bad)), null, bad);
+  }
+
+  const baseJob = makePublicJobRecord();
+  const baseListPayload = {
+    items: [baseJob],
+    pagination: { page: 1, page_size: 12, total_count: 1, total_pages: 1 },
+    facets: { total_published_count: 1, provinces: [], industrial_parks: [], labor_types: [] },
+  };
+  assert.equal(Object.hasOwn(jobList.parse(baseListPayload).items[0], "contact_phone"), false);
+
+  const contactJob = {
+    ...baseJob,
+    contact_phone: "0912 345 678",
+    contact_name: "Nguyễn Văn A",
+    contact_role: "PROJECT_MANAGER",
+  };
+  assert.throws(() => jobList.parse({ ...baseListPayload, items: [contactJob] }));
+  assert.throws(() =>
+    jobDetail.parse({ match_status: "FOUND_CANONICAL", canonical_slug: baseJob.public_slug, item: contactJob, related_items: [] }),
+  );
+  const parsedContactList = jobListWithContact.parse({ ...baseListPayload, items: [contactJob] });
+  assert.equal(parsedContactList.items[0].contact_phone, "0912 345 678");
+  assert.equal(parsedContactList.items[0].contact_role, "PROJECT_MANAGER");
+  const parsedContactDetail = jobDetailWithContact.parse({
+    match_status: "FOUND_CANONICAL",
+    canonical_slug: baseJob.public_slug,
+    item: contactJob,
+    related_items: [contactJob],
+  });
+  assert.equal(parsedContactDetail.item.contact_name, "Nguyễn Văn A");
+  assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, manager_phone: "0900000000" }] }),
+  );
+  assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_phone: "123" }] }),
+  );
+  assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_phone: "+84+123456" }] }),
+  );
+  assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_phone: "+8412345678901234" }] }),
+  );
+  assert.throws(() =>
+    jobListWithContact.parse({ ...baseListPayload, items: [{ ...contactJob, contact_role: "ADMIN" }] }),
+  );
+  assert.throws(() => jobListWithContact.parse(baseListPayload));
+
+  // Shared client-safe tel: helper
+  assert.equal(toSafeTelHref("0912 345 678"), "tel:0912345678");
+  assert.equal(toSafeTelHref(" +84 (912) 345-678\u00A0"), "tel:+84912345678");
+  assert.equal(toSafeTelHref("123456"), "tel:123456");
+  assert.equal(toSafeTelHref("+123456789012345"), "tel:+123456789012345");
+  for (const unsafe of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "12345",
+    "1234567890123456",
+    "0912***678",
+    "0912•••678",
+    "0912345678x12",
+    "0912345678X12",
+    "0912345abc",
+    "++849123456",
+    "+84+123456",
+    "0912/345678",
+    "0912345678#1",
+    "0912345678\n0900",
+    "０９１２３４５６７８",
+  ]) {
+    assert.equal(toSafeTelHref(unsafe), null, `expected null for ${JSON.stringify(unsafe)}`);
+  }
+  assert.equal(formatPublicJobContactLabel("Trần A", "PROJECT_MANAGER"), "QLDA · Trần A");
+  assert.equal(formatPublicJobContactLabel(null, "POSTER"), "Người đăng tin");
+  assert.equal(formatPublicJobContactLabel("  ", "CONTACT"), "Liên hệ");
 });
 
 test("Unverified out-of-catalog KCNs never receive synthetic GPS or 3D coordinates", () => {
@@ -2652,4 +2751,49 @@ test("parseQuickApplyBody & handlePublicJobApply forward valid ref_code, fail-op
     "status",
     "submitted_at",
   ]);
+});
+
+test("Public jobs [slug] route and JobDetailModal support opt-in contact phone display", async () => {
+  const { GET } = await import("../../app/api/public/jobs/[slug]/route.ts");
+  const badRes = await GET(new Request("https://hrpartner.vn/api/public/jobs/abc?include_contact=false"), {
+    params: Promise.resolve({ slug: "abc" }),
+  });
+  assert.equal(badRes.status, 400);
+  assert.deepEqual(await badRes.json(), { code: "INVALID_QUERY" });
+  const extraRes = await GET(new Request("https://hrpartner.vn/api/public/jobs/abc?foo=1"), {
+    params: Promise.resolve({ slug: "abc" }),
+  });
+  assert.equal(extraRes.status, 400);
+
+  const { JobDetailModal } = await import("../../components/portal/job-detail-modal.tsx");
+  const jobWithContact = {
+    ...makePublicJobRecord(),
+    contact_phone: "0912 345 678",
+    contact_name: "Trần QLDA",
+    contact_role: "PROJECT_MANAGER",
+  };
+  for (const mode of ["quick", "full"]) {
+    const html = renderToStaticMarkup(
+      createElement(JobDetailModal, {
+        job: jobWithContact,
+        mode,
+        onApply: () => {},
+        initialMedia: null,
+      }),
+    );
+    assert.match(html, /href="tel:0912345678"/);
+    assert.match(html, /QLDA · Trần QLDA/);
+    assert.match(html, /Gọi 0912 345 678/);
+  }
+  const maskedHtml = renderToStaticMarkup(
+    createElement(JobDetailModal, {
+      job: { ...makePublicJobRecord(), contact_phone: "0912***678", contact_name: "Ẩn", contact_role: "CONTACT" },
+      mode: "quick",
+      onApply: () => {},
+      initialMedia: null,
+    }),
+  );
+  assert.match(maskedHtml, /0912\*\*\*678/);
+  assert.doesNotMatch(maskedHtml, /href="tel:/);
+  assert.doesNotMatch(maskedHtml, /modal-call-contact-btn/);
 });

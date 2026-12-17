@@ -2446,6 +2446,37 @@ html[data-theme="executive-gold"],
   white-space: nowrap;
 }
 
+.job-card-contact-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.job-card-contact-phone,
+.modal-contact-link {
+  font-weight: 700;
+  color: var(--hud-primary);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.job-card-contact-phone:hover,
+.modal-contact-link:hover {
+  text-decoration: underline;
+}
+
+.job-card-contact-label {
+  color: var(--hud-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .job-card-footer {
   margin-top: auto;
   padding-top: 9px;

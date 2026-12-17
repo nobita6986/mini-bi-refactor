@@ -1265,6 +1265,19 @@ export const WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES = Object.freeze
   "public.worker_portal__internal_complaint_routing_info_json(worker_complaints, text)",
   "public.worker_portal__internal_assignable_staff_json()",
 ]);
+export const JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME =
+  "20261217090000_jobs_contact_phone_and_finance_fixes.sql";
+export const JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.partner_vendor_finance_overview(uuid, uuid, text, text)",
+]);
+export const JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.partner_vendor_finance_overview(uuid, uuid, text, text, text, uuid, text, date, date)",
+  "public.recruitment_post_public_portal_get_v2(text, boolean)",
+]);
+export const JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_INTERNAL_SIGNATURES = Object.freeze([
+  "public.recruitment_post__internal_resolve_contact(public.recruitment_project_briefs)",
+  "public.recruitment_post__internal_portal_item(uuid, boolean)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1756,6 +1769,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerComplaintsGovernanceV2Applied: has(
       WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME,
     ),
+    jobsContactPhoneAndFinanceFixesApplied: has(
+      JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1883,6 +1899,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     approvalWorkdayPhase5Applied = false,
     workerComplaintsAndReferralsApplied = false,
     workerComplaintsGovernanceV2Applied = false,
+    jobsContactPhoneAndFinanceFixesApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2127,6 +2144,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(workerComplaintsGovernanceV2Applied
       ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES
       : []),
+    ...(jobsContactPhoneAndFinanceFixesApplied
+      ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2173,6 +2193,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !vendorFinanceListPeriodMetricsApplied ||
         !VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !jobsContactPhoneAndFinanceFixesApplied ||
+        !JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

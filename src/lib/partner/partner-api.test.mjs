@@ -1607,6 +1607,7 @@ test("6. Provisioning resume links matching Auth provenance without duplicate cr
   assert.equal(resumeBody.provision.account_state, "ACTIVE");
   assert.equal(resumeBody.provision.must_change_password, false);
   assert.equal(resumeBody.provision.activation_code, undefined);
+  assert.equal(resumeBody.provision.initial_password, undefined);
   assert.equal(JSON.stringify(resumeBody).includes(PARTNER_INITIAL_PASSWORD), false);
 
   // 6b. Mismatched provenance fails closed (409 PARTNER_CONFLICT)
@@ -2787,7 +2788,7 @@ test("vendor portal filter cards enforce explicit mobile single-column track and
   for (const [relPath, expectedGridCount, expectedControlCount] of [
     ["../../components/partner/vendor-recruitment-view.tsx", 1, 4],
     ["../../components/partner/vendor-workers-view.tsx", 1, 4],
-    ["../../components/partner/vendor-finance-portal-view.tsx", 3, 8],
+    ["../../components/partner/vendor-finance-portal-view.tsx", 3, 12],
   ]) {
     const source = readFileSync(new URL(relPath, import.meta.url), "utf8");
     const gridMatches = source.match(/grid grid-cols-1 gap-3 sm:grid-cols-/g) ?? [];
@@ -3004,6 +3005,7 @@ test("SEC-07 & SEC-08: partner provisioning generates distinct cryptographic ran
       },
     );
     assert.equal(out.ok, true);
+    assert.equal(out.provision.initial_password, passwords[passwords.length - 1]);
   }
   assert.equal(passwords.length, 2);
   assert.notEqual(passwords[0], passwords[1]);
@@ -3041,5 +3043,172 @@ test("SEC-07 & SEC-08: partner provisioning generates distinct cryptographic ran
   assert.match(
     partnerControlsSrc,
     /dialog\?\.kind === "provisioned"[\s\S]*variant="secondary" onClick=\{closeDialog\}>[\s\S]*Đóng/,
+  );
+
+  // Item 6: reconciled pre-existing Auth user (created.kind !== "created") MUST omit initial_password
+  const reconciledOut = await provisionPartnerAccount(
+    {
+      auth_subject: UUID_ADMIN_AUTH,
+      actor_app_user_id: UUID_ADMIN_APP,
+      partner_kind: "VENDOR",
+      partner_id: "V1",
+      reason: "Reconcile existing auth user",
+      idempotency_key: "k-reconcile-no-pw-1",
+    },
+    {
+      repository: makeStubRepo({
+        provisionBegin: async () => ({
+          ok: true,
+          data: {
+            intent_id: UUID_INTENT,
+            intent_token: UUID_TOKEN,
+            state: "IN_FLIGHT",
+            resumed: false,
+            partner_account_id: UUID_VENDOR_PA,
+            partner_kind: "VENDOR",
+            partner_id: "V1",
+            canonical_code: "v1",
+            username: "v1",
+            auth_email: "v1@hrpartner.vn",
+            display_name: "Vendor One",
+          },
+        }),
+        provisionFinalize: async () => ({
+          ok: true,
+          data: {
+            partner_account_id: UUID_VENDOR_PA,
+            partner_kind: "VENDOR",
+            partner_id: "V1",
+            canonical_code: "v1",
+            username: "v1",
+            app_user_id: UUID_VENDOR_APP,
+            auth_subject: UUID_VENDOR_AUTH,
+            account_state: "ACTIVE",
+            activated_at: "2026-12-14T00:00:00.000Z",
+            activation_expires_at: null,
+            must_change_password: false,
+            version: 1,
+            revision_id: UUID_REV,
+            intent_id: UUID_INTENT,
+          },
+        }),
+      }),
+      auth: {
+        createAuthAccount: async () => ({ kind: "failure", code: "already_exists" }),
+        findAuthUserByLoginId: async () => ({ kind: "match", auth_subject: UUID_VENDOR_AUTH }),
+        readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_VENDOR_AUTH }),
+      },
+    },
+  );
+  assert.equal(reconciledOut.ok, true);
+  assert.equal(reconciledOut.provision.initial_password, undefined);
+  assert.equal("initial_password" in reconciledOut.provision, false);
+
+  const makeBeginOk = (resumed) => ({
+    ok: true,
+    data: {
+      intent_id: UUID_INTENT,
+      intent_token: UUID_TOKEN,
+      state: "IN_FLIGHT",
+      resumed,
+      partner_account_id: UUID_VENDOR_PA,
+      partner_kind: "VENDOR",
+      partner_id: "V1",
+      canonical_code: "v1",
+      username: "v1",
+      auth_email: "v1@hrpartner.vn",
+      display_name: "Vendor One",
+    },
+  });
+  const finalizeOk = {
+    ok: true,
+    data: {
+      partner_account_id: UUID_VENDOR_PA,
+      partner_kind: "VENDOR",
+      partner_id: "V1",
+      canonical_code: "v1",
+      username: "v1",
+      app_user_id: UUID_VENDOR_APP,
+      auth_subject: UUID_VENDOR_AUTH,
+      account_state: "ACTIVE",
+      activated_at: "2026-12-14T00:00:00.000Z",
+      activation_expires_at: null,
+      must_change_password: false,
+      version: 1,
+      revision_id: UUID_REV,
+      intent_id: UUID_INTENT,
+    },
+  };
+  const baseInput = {
+    auth_subject: UUID_ADMIN_AUTH,
+    actor_app_user_id: UUID_ADMIN_APP,
+    partner_kind: "VENDOR",
+    partner_id: "V1",
+    reason: "Edge case check",
+    idempotency_key: "k-edge-no-pw",
+  };
+
+  // provenance.kind !== "match" omits initial_password
+  const mismatchOut = await provisionPartnerAccount(baseInput, {
+    repository: makeStubRepo({ provisionBegin: async () => makeBeginOk(false) }),
+    auth: {
+      createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+      findAuthUserByLoginId: async () => ({ kind: "missing" }),
+      readAuthUserProvenance: async () => ({ kind: "mismatch" }),
+    },
+  });
+  assert.equal(mismatchOut.ok, false);
+  assert.equal(JSON.stringify(mismatchOut).includes("initial_password"), false);
+
+  // provisionFinalize returning !ok omits initial_password
+  const finalizeFailOut = await provisionPartnerAccount(baseInput, {
+    repository: makeStubRepo({
+      provisionBegin: async () => makeBeginOk(false),
+      provisionFinalize: async () => ({ ok: false, code: "PARTNER_CONFLICT" }),
+    }),
+    auth: {
+      createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+      findAuthUserByLoginId: async () => ({ kind: "missing" }),
+      readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_VENDOR_AUTH }),
+    },
+  });
+  assert.equal(finalizeFailOut.ok, false);
+  assert.equal(JSON.stringify(finalizeFailOut).includes("initial_password"), false);
+
+  // resumed: true + findAuthUserByLoginId returning missing omits initial_password even when createAuthAccount creates a user
+  const resumedMissingOut = await provisionPartnerAccount(baseInput, {
+    repository: makeStubRepo({
+      provisionBegin: async () => makeBeginOk(true),
+      provisionFinalize: async () => finalizeOk,
+    }),
+    auth: {
+      createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+      findAuthUserByLoginId: async () => ({ kind: "missing" }),
+      readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_VENDOR_AUTH }),
+    },
+  });
+  assert.equal(resumedMissingOut.ok, true);
+  assert.equal(resumedMissingOut.provision.resumed, true);
+  assert.equal(resumedMissingOut.provision.initial_password, undefined);
+  assert.equal("initial_password" in resumedMissingOut.provision, false);
+
+  // Regression: PartnerAccountCatalogCell must defer onMutated() until dialog closes
+  // so VendorCatalogManager/CollaboratorCatalogManager reloadList() does not unmount
+  // the row and destroy the one-time initial password or activation code dialog.
+  const provisionBranch = partnerControlsSrc.match(
+    /mode === "provision" &&[\s\S]*?return;/,
+  );
+  assert.ok(provisionBranch, "provision success branch must exist");
+  assert.doesNotMatch(provisionBranch[0], /\bonMutated\s*\(/);
+  assert.match(provisionBranch[0], /pendingRefreshRef\.current\s*=\s*true/);
+  const rotateBranch = partnerControlsSrc.match(
+    /mode === "rotate" &&[\s\S]*?return;/,
+  );
+  assert.ok(rotateBranch, "rotate success branch must exist");
+  assert.doesNotMatch(rotateBranch[0], /\bonMutated\s*\(/);
+  assert.match(rotateBranch[0], /pendingRefreshRef\.current\s*=\s*true/);
+  assert.match(
+    partnerControlsSrc,
+    /function closeDialog\(\)[\s\S]*?pendingRefreshRef\.current[\s\S]*?onMutated\(\)/,
   );
 });

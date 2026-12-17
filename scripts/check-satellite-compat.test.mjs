@@ -36,6 +36,21 @@ test("manifest includes PR #107 restored duplicate-cccd-preflight and PR #106/#1
   assert.ok(rpContext, "/api/recruitment-posts/context must be locked in enforced_endpoints");
   assert.equal(rpContext.strict_exact_keys, true);
   assert.deepEqual(rpContext.opt_in_query_flags, ["include_actor_phone=true"]);
+
+  const publicJobs = manifest.enforced_endpoints.find(
+    (e) => e.method === "GET" && e.path === "/api/public/jobs",
+  );
+  assert.equal(publicJobs?.strict_exact_keys, true);
+  assert.deepEqual(publicJobs?.opt_in_query_flags, [
+    "include_map_summary=true",
+    "include_contact=true",
+  ]);
+
+  const publicJobDetail = manifest.enforced_endpoints.find(
+    (e) => e.method === "GET" && e.path === "/api/public/jobs/{slug}",
+  );
+  assert.equal(publicJobDetail?.strict_exact_keys, true);
+  assert.deepEqual(publicJobDetail?.opt_in_query_flags, ["include_contact=true"]);
 });
 
 test("guardrail fails closed when a route file is deleted, an HTTP method is removed, or proxy denies a portal route", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -52,11 +52,76 @@ import {
   validateUiCalendarMonth,
 } from "@/lib/vendor-finance/ui-model";
 import {
+  filterAndSortPartnerSubLedgers,
+  summarizePartnerSubLedgers,
+  type PartnerOverviewBalanceFilter,
+  type PartnerOverviewProjectStatusFilter,
+  type PartnerOverviewSortOption,
+} from "@/lib/partner/finance-overview-ui";
+import {
   FinancePeriodFilterControls,
+  resolveCurrentMonthRangeFromIso,
   type FinancePeriodFilterSelection,
 } from "@/components/vendor-finance/finance-accounting-periods-controls";
 
 type PortalTab = "overview" | "transactions" | "monthly";
+
+type OverviewPeriodRequest = { mode: "current" } | FinancePeriodFilterSelection;
+
+function periodSelectionFromOverviewWindow(
+  window: PartnerFinanceOverview["period_window"] | null | undefined,
+): FinancePeriodFilterSelection | null {
+  if (!window) return null;
+  if (window.mode === "period" && window.period_id) {
+    return { mode: "period", period_id: window.period_id };
+  }
+  if (window.mode === "month" && window.month) {
+    return { mode: "month", month: window.month };
+  }
+  if (window.mode === "custom" && window.start_date && window.end_date) {
+    return {
+      mode: "custom",
+      from_date: window.start_date,
+      to_date: window.end_date,
+    };
+  }
+  if (window.mode === "all") {
+    return { mode: "all" };
+  }
+  return null;
+}
+
+const ZERO_BIGINT = BigInt(0);
+
+const OVERVIEW_BALANCE_FILTER_OPTIONS: ReadonlyArray<{
+  value: PartnerOverviewBalanceFilter;
+  label: string;
+}> = [
+  { value: "all", label: "Tất cả số dư" },
+  { value: "nonzero", label: "Còn số dư (!= 0)" },
+  { value: "payable", label: "HRP còn phải trả" },
+  { value: "advance", label: "Đang dư ứng" },
+  { value: "overdue", label: "Quá hạn thanh toán" },
+  { value: "balanced", label: "Cân bằng (= 0)" },
+];
+
+const OVERVIEW_PROJECT_STATUS_OPTIONS: ReadonlyArray<{
+  value: PartnerOverviewProjectStatusFilter;
+  label: string;
+}> = [
+  { value: "all", label: "Tất cả trạng thái dự án" },
+  { value: "active", label: "Đang hoạt động" },
+  { value: "inactive", label: "Ngừng hoạt động" },
+];
+
+const OVERVIEW_SORT_OPTIONS: ReadonlyArray<{
+  value: PartnerOverviewSortOption;
+  label: string;
+}> = [
+  { value: "balance_desc", label: "Ưu tiên còn số dư" },
+  { value: "overdue_desc", label: "Quá hạn cao nhất" },
+  { value: "name_asc", label: "Tên dự án (A–Z)" },
+];
 
 type AsyncState<T> =
   | { kind: "loading" }
@@ -268,9 +333,21 @@ export function VendorFinancePortalView({
   >([]);
 
   // Tab 1: Overview state
+  const [overviewPeriodRequest, setOverviewPeriodRequest] =
+    useState<OverviewPeriodRequest>({ mode: "current" });
+  const [overviewFilterError, setOverviewFilterError] = useState<string | null>(
+    null,
+  );
+  const [overviewSearch, setOverviewSearch] = useState("");
   const [overviewProjectId, setOverviewProjectId] = useState("");
   const [overviewContractType, setOverviewContractType] =
     useState<PartnerFinanceContractTypeFilter>("all");
+  const [overviewBalanceFilter, setOverviewBalanceFilter] =
+    useState<PartnerOverviewBalanceFilter>("all");
+  const [overviewProjectStatus, setOverviewProjectStatus] =
+    useState<PartnerOverviewProjectStatusFilter>("all");
+  const [overviewSort, setOverviewSort] =
+    useState<PartnerOverviewSortOption>("balance_desc");
   const [overviewReload, setOverviewReload] = useState(0);
   const [overviewState, setOverviewState] = useState<
     AsyncState<PartnerFinanceOverview>
@@ -333,6 +410,19 @@ export function VendorFinancePortalView({
 
   // Fetch overview (always loaded initially so KPI + project options are ready)
   useEffect(() => {
+    if (overviewPeriodRequest.mode === "month") {
+      const check = validateUiCalendarMonth(overviewPeriodRequest.month);
+      if (!check.ok) return;
+    }
+    if (
+      overviewPeriodRequest.mode === "custom" &&
+      (!overviewPeriodRequest.from_date ||
+        !overviewPeriodRequest.to_date ||
+        overviewPeriodRequest.from_date > overviewPeriodRequest.to_date)
+    ) {
+      return;
+    }
+
     const controller = new AbortController();
     void (async () => {
       await Promise.resolve();
@@ -343,6 +433,21 @@ export function VendorFinancePortalView({
       if (overviewProjectId) params.set("project_id", overviewProjectId);
       if (overviewContractType !== "all") {
         params.set("contract_type", overviewContractType);
+      }
+      if (overviewPeriodRequest.mode === "current") {
+        params.set("period_mode", "current");
+      } else if (overviewPeriodRequest.mode === "all") {
+        params.set("period_mode", "all");
+      } else if (overviewPeriodRequest.mode === "period") {
+        params.set("period_mode", "period");
+        params.set("period_id", overviewPeriodRequest.period_id);
+      } else if (overviewPeriodRequest.mode === "month") {
+        params.set("period_mode", "month");
+        params.set("month", overviewPeriodRequest.month);
+      } else if (overviewPeriodRequest.mode === "custom") {
+        params.set("period_mode", "custom");
+        params.set("from_date", overviewPeriodRequest.from_date);
+        params.set("to_date", overviewPeriodRequest.to_date);
       }
       const query = params.toString();
       const url = query ? `/api/partner/finance?${query}` : "/api/partner/finance";
@@ -402,7 +507,7 @@ export function VendorFinancePortalView({
       }
     })();
     return () => controller.abort();
-  }, [overviewProjectId, overviewContractType, overviewReload, router]);
+  }, [overviewPeriodRequest, overviewProjectId, overviewContractType, overviewReload, router]);
 
   // Fetch transactions when tab is active
   useEffect(() => {
@@ -611,6 +716,78 @@ export function VendorFinancePortalView({
     setActiveTab(nextTab);
   }
 
+  const overviewPeriodWindow =
+    overviewState.kind === "loaded"
+      ? (overviewState.data.period_window ?? null)
+      : null;
+
+  const effectiveOverviewPeriodSelection =
+    useMemo<FinancePeriodFilterSelection>(() => {
+      if (overviewPeriodRequest.mode !== "current") {
+        return overviewPeriodRequest;
+      }
+      const fromWindow = periodSelectionFromOverviewWindow(overviewPeriodWindow);
+      if (fromWindow) {
+        return fromWindow;
+      }
+      const todayIso =
+        authoritativeToday ||
+        new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(
+          new Date(),
+        );
+      const coveringOpen = availablePeriods.find(
+        (p) => p.status === "OPEN" && p.start_date <= todayIso && p.end_date >= todayIso,
+      );
+      if (coveringOpen) {
+        return { mode: "period", period_id: coveringOpen.period_id };
+      }
+      const anyOpen = availablePeriods.find((p) => p.status === "OPEN");
+      if (anyOpen) {
+        return { mode: "period", period_id: anyOpen.period_id };
+      }
+      return { mode: "month", month: resolveCurrentMonthRangeFromIso(todayIso).month };
+    }, [overviewPeriodRequest, overviewPeriodWindow, availablePeriods, authoritativeToday]);
+
+  const isAllTimeOverview =
+    overviewPeriodWindow?.mode === "all" ||
+    (!overviewPeriodWindow && effectiveOverviewPeriodSelection.mode === "all");
+
+  const overviewSubLedgers =
+    overviewState.kind === "loaded" ? overviewState.data.sub_ledgers : null;
+
+  const visibleSubLedgers = useMemo(
+    () =>
+      overviewSubLedgers
+        ? filterAndSortPartnerSubLedgers(overviewSubLedgers, {
+            search: overviewSearch,
+            balanceFilter: overviewBalanceFilter,
+            projectStatus: overviewProjectStatus,
+            sort: overviewSort,
+          })
+        : [],
+    [
+      overviewSubLedgers,
+      overviewSearch,
+      overviewBalanceFilter,
+      overviewProjectStatus,
+      overviewSort,
+    ],
+  );
+
+  const visibleSummary = useMemo(
+    () => summarizePartnerSubLedgers(visibleSubLedgers),
+    [visibleSubLedgers],
+  );
+
+  const hasOverviewFilters =
+    overviewPeriodRequest.mode !== "current" ||
+    overviewSearch.trim() !== "" ||
+    overviewProjectId !== "" ||
+    overviewContractType !== "all" ||
+    overviewBalanceFilter !== "all" ||
+    overviewProjectStatus !== "all" ||
+    overviewSort !== "balance_desc";
+
   function openBookTransactions(
     projectId: string | null,
     contractType: PartnerFinanceContractTypeFilter,
@@ -618,7 +795,10 @@ export function VendorFinancePortalView({
     setTxFilterError(null);
     setTxProjectId(projectId ?? "");
     setTxContractType(contractType);
-    setTxPeriodFilter({ mode: "all" });
+    setTxPeriodFilter(
+      periodSelectionFromOverviewWindow(overviewPeriodWindow) ??
+        effectiveOverviewPeriodSelection,
+    );
     setTxDueStatus("all");
     setTxCategory("all");
     setTxPage(1);
@@ -731,68 +911,216 @@ export function VendorFinancePortalView({
               title="Bộ lọc công nợ hiện tại"
               description="Công nợ và dư ứng được quản lý tách biệt theo từng dự án và loại hợp đồng, không bù trừ chéo giữa các sổ."
               action={
-                overviewProjectId || overviewContractType !== "all" ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setOverviewProjectId("");
-                      setOverviewContractType("all");
-                    }}
-                  >
-                    Đặt lại
-                  </Button>
-                ) : null
+                <div className="flex flex-wrap items-center gap-2">
+                  {overviewState.kind === "loaded" ? (
+                    <span
+                      data-testid="partner-finance-overview-count"
+                      className="text-xs font-medium text-muted"
+                    >
+                      Hiển thị {visibleSubLedgers.length} /{" "}
+                      {overviewState.data.sub_ledgers.length} sổ
+                    </span>
+                  ) : null}
+                  {overviewPeriodWindow?.label ? (
+                    <StatusBadge
+                      tone={overviewPeriodWindow.mode === "all" ? "neutral" : "info"}
+                      dataTestId="partner-finance-overview-period-badge"
+                    >
+                      {overviewPeriodWindow.label}
+                    </StatusBadge>
+                  ) : null}
+                  {hasOverviewFilters ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setOverviewFilterError(null);
+                        setOverviewPeriodRequest({ mode: "current" });
+                        setOverviewSearch("");
+                        setOverviewProjectId("");
+                        setOverviewContractType("all");
+                        setOverviewBalanceFilter("all");
+                        setOverviewProjectStatus("all");
+                        setOverviewSort("balance_desc");
+                      }}
+                    >
+                      Đặt lại
+                    </Button>
+                  ) : null}
+                </div>
               }
             />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-overview-project"
-                  className="text-xs font-medium text-muted"
-                >
-                  Dự án
-                </label>
-                <select
-                  id="pf-overview-project"
-                  value={overviewProjectId}
-                  onChange={(event) => {
-                    setOverviewProjectId(event.target.value);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  <option value="">Tất cả dự án</option>
-                  {availableProjects.map((project) => (
-                    <option key={project.project_id} value={project.project_id}>
-                      {project.display_name}
-                      {project.active ? "" : " (Ngừng hoạt động)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-overview-contract"
-                  className="text-xs font-medium text-muted"
-                >
-                  Loại hợp đồng
-                </label>
-                <select
-                  id="pf-overview-contract"
-                  value={overviewContractType}
-                  onChange={(event) => {
-                    setOverviewContractType(
-                      parseContractFilter(event.target.value),
+            <div className="space-y-3">
+              <FinancePeriodFilterControls
+                periods={availablePeriods}
+                selection={effectiveOverviewPeriodSelection}
+                todayIso={authoritativeToday}
+                allowAllOption
+                allowMonthOption
+                compact
+                onChange={(next) => {
+                  setOverviewPeriodRequest(next);
+                  if (next.mode === "month" && next.month) {
+                    const check = validateUiCalendarMonth(next.month);
+                    setOverviewFilterError(check.ok ? null : check.message);
+                  } else if (
+                    next.mode === "custom" &&
+                    next.from_date &&
+                    next.to_date &&
+                    next.from_date > next.to_date
+                  ) {
+                    setOverviewFilterError(
+                      "Từ ngày phải nhỏ hơn hoặc bằng Đến ngày.",
                     );
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  {CONTRACT_FILTER_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  } else {
+                    setOverviewFilterError(null);
+                  }
+                }}
+              />
+              {overviewFilterError ? (
+                <p role="alert" className="text-sm text-status-danger-text">
+                  {overviewFilterError}
+                </p>
+              ) : null}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-overview-search"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Tìm dự án
+                  </label>
+                  <input
+                    id="pf-overview-search"
+                    type="search"
+                    value={overviewSearch}
+                    onChange={(event) => {
+                      setOverviewSearch(event.target.value);
+                    }}
+                    placeholder="Tên hoặc mã dự án…"
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  />
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-overview-project"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Dự án
+                  </label>
+                  <select
+                    id="pf-overview-project"
+                    value={overviewProjectId}
+                    onChange={(event) => {
+                      setOverviewProjectId(event.target.value);
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    <option value="">Tất cả dự án</option>
+                    {availableProjects.map((project) => (
+                      <option key={project.project_id} value={project.project_id}>
+                        {project.display_name}
+                        {project.active ? "" : " (Ngừng hoạt động)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-overview-contract"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Loại hợp đồng
+                  </label>
+                  <select
+                    id="pf-overview-contract"
+                    value={overviewContractType}
+                    onChange={(event) => {
+                      setOverviewContractType(
+                        parseContractFilter(event.target.value),
+                      );
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {CONTRACT_FILTER_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-overview-balance"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Trạng thái số dư
+                  </label>
+                  <select
+                    id="pf-overview-balance"
+                    value={overviewBalanceFilter}
+                    onChange={(event) => {
+                      setOverviewBalanceFilter(
+                        event.target.value as PartnerOverviewBalanceFilter,
+                      );
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {OVERVIEW_BALANCE_FILTER_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-overview-project-status"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Trạng thái dự án
+                  </label>
+                  <select
+                    id="pf-overview-project-status"
+                    value={overviewProjectStatus}
+                    onChange={(event) => {
+                      setOverviewProjectStatus(
+                        event.target.value as PartnerOverviewProjectStatusFilter,
+                      );
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {OVERVIEW_PROJECT_STATUS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-overview-sort"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Sắp xếp
+                  </label>
+                  <select
+                    id="pf-overview-sort"
+                    value={overviewSort}
+                    onChange={(event) => {
+                      setOverviewSort(
+                        event.target.value as PartnerOverviewSortOption,
+                      );
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {OVERVIEW_SORT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           </Card>
@@ -835,24 +1163,32 @@ export function VendorFinancePortalView({
 
           {overviewState.kind === "loaded" ? (
             <>
-              {(BigInt(overviewState.data.summary.overdue_payable_minor ?? "0") > BigInt(0) ||
-                (overviewState.data.summary.overdue_entry_count ?? 0) > 0) ? (
+              {(BigInt(visibleSummary.overdue_payable_minor) > ZERO_BIGINT ||
+                visibleSummary.overdue_entry_count > 0) ? (
                 <Alert
                   tone="error"
-                  title={`Công nợ quá hạn thanh toán (${overviewState.data.summary.overdue_entry_count ?? 0} khoản)`}
+                  title={`Công nợ quá hạn thanh toán (${visibleSummary.overdue_entry_count} khoản)`}
                 >
                   <p data-testid="partner-finance-overview-overdue-banner">
                     Hiện có{" "}
                     <strong className="font-mono tabular-nums">
                       {formatAggregatedVndMinor(
-                        overviewState.data.summary.overdue_payable_minor ?? "0",
+                        visibleSummary.overdue_payable_minor,
                       )}
                     </strong>{" "}
                     công nợ đã quá hạn thanh toán trên sổ của bạn.{" "}
                     <button
                       type="button"
                       onClick={() => {
+                        setTxFilterError(null);
+                        setTxProjectId(overviewProjectId);
+                        setTxContractType(overviewContractType);
+                        setTxPeriodFilter(
+                          periodSelectionFromOverviewWindow(overviewPeriodWindow) ??
+                            effectiveOverviewPeriodSelection,
+                        );
                         setTxDueStatus("OVERDUE");
+                        setTxCategory("all");
                         setTxPage(1);
                         setActiveTab("transactions");
                       }}
@@ -867,24 +1203,32 @@ export function VendorFinancePortalView({
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <PartnerKpiCard
                   label="HRP còn phải trả"
-                  value={formatAggregatedVndMinor(
-                    overviewState.data.summary.payable_minor,
-                  )}
-                  hint={`Tổng công nợ phải trả trên ${overviewState.data.summary.sub_ledger_count} sổ`}
+                  value={formatAggregatedVndMinor(visibleSummary.payable_minor)}
+                  hint={`Trên ${visibleSummary.sub_ledger_count} sổ${
+                    overviewState.data.summary.total_period_payable_minor !==
+                    undefined
+                      ? ` · ${isAllTimeOverview ? "Tổng nợ PS" : "Nợ trong kỳ"}: ${formatAggregatedVndMinor(visibleSummary.total_period_payable_minor)}`
+                      : ""
+                  }`}
                 />
                 <PartnerKpiCard
                   label="Quá hạn thanh toán"
                   value={formatAggregatedVndMinor(
-                    overviewState.data.summary.overdue_payable_minor ?? "0",
+                    visibleSummary.overdue_payable_minor,
                   )}
-                  hint={`${overviewState.data.summary.overdue_entry_count ?? 0} khoản đã quá hạn chưa tất toán`}
+                  hint={`${visibleSummary.overdue_entry_count} khoản đã quá hạn chưa tất toán`}
                 />
                 <PartnerKpiCard
                   label="Dư ứng theo sổ"
                   value={formatAggregatedVndMinor(
-                    overviewState.data.summary.sub_ledger_advance_minor,
+                    visibleSummary.sub_ledger_advance_minor,
                   )}
-                  hint="Tổng dư ứng riêng tại các sổ dự án (tách biệt với công nợ)"
+                  hint={
+                    overviewState.data.summary.total_period_paid_minor !==
+                    undefined
+                      ? `Đã TT: ${formatAggregatedVndMinor(visibleSummary.total_period_paid_minor)}`
+                      : "Tổng dư ứng riêng tại các sổ dự án (tách biệt với công nợ)"
+                  }
                 />
                 <PartnerKpiCard
                   label="Dư ứng chung chưa phân bổ"
@@ -905,10 +1249,10 @@ export function VendorFinancePortalView({
                     title="Chưa có sổ tài chính nào"
                     description={`${partnerLabel} hiện chưa có dữ liệu công nợ hoặc tạm ứng trên hệ thống.`}
                   />
-                ) : overviewState.data.sub_ledgers.length === 0 ? (
+                ) : visibleSubLedgers.length === 0 ? (
                   <EmptyState
                     title="Không có sổ phù hợp bộ lọc"
-                    description="Thử thay đổi dự án hoặc loại hợp đồng để xem lại các sổ hiện có."
+                    description="Thử thay đổi từ khóa, dự án, loại hợp đồng hoặc trạng thái để xem lại các sổ hiện có."
                   />
                 ) : (
                   <ResponsiveTableRegion
@@ -921,22 +1265,13 @@ export function VendorFinancePortalView({
                           Sổ dự án
                         </th>
                         <th scope="col" className="px-3 py-3">
-                          Loại hợp đồng
-                        </th>
-                        <th scope="col" className="px-3 py-3">
                           Trạng thái số dư
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
                           HRP phải trả
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
-                          {partnerLabel} dư ứng
-                        </th>
-                        <th scope="col" className="px-3 py-3 text-right">
-                          Bút toán
-                        </th>
-                        <th scope="col" className="px-3 py-3">
-                          Ngày gần nhất
+                          Đã ứng
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
                           Giao dịch
@@ -944,7 +1279,7 @@ export function VendorFinancePortalView({
                       </tr>
                     </thead>
                     <tbody>
-                      {overviewState.data.sub_ledgers.map((book) => {
+                      {visibleSubLedgers.map((book) => {
                         const dirMeta = balanceDirectionMeta(
                           book.balance_direction,
                           partnerLabel,
@@ -956,8 +1291,32 @@ export function VendorFinancePortalView({
                               book.project_id ??
                               "Sổ dự án";
                         const hasBookOverdue =
-                          BigInt(book.overdue_payable_minor ?? "0") > BigInt(0) ||
-                          (book.overdue_entry_count ?? 0) > 0;
+                          BigInt(book.overdue_payable_minor ?? "0") >
+                            ZERO_BIGINT || (book.overdue_entry_count ?? 0) > 0;
+                        const openingMinor = book.opening_balance_minor ?? "0";
+                        const openingBig = BigInt(openingMinor);
+                        const payableMinor = book.period_payable_minor ?? "0";
+                        const payableBig = BigInt(payableMinor);
+                        const paidMinor = book.period_paid_minor ?? "0";
+                        const paidBig = BigInt(paidMinor);
+                        const cashBig = BigInt(book.period_payment_minor ?? "0");
+                        const offsetBig = BigInt(
+                          book.period_advance_offset_minor ?? "0",
+                        );
+                        const paidTooltip =
+                          offsetBig !== ZERO_BIGINT
+                            ? `Chi trả tiền: ${formatVndMinor(cashBig.toString())} · Khấu trừ ứng: ${formatVndMinor(offsetBig.toString())}`
+                            : undefined;
+                        const showOpeningCol =
+                          !isAllTimeOverview || openingBig !== ZERO_BIGINT;
+                        const closingLabel =
+                          book.balance_direction === "ADVANCE"
+                            ? "Đã ứng"
+                            : "Còn lại";
+                        const closingMinor =
+                          book.balance_direction === "ADVANCE"
+                            ? book.advance_minor
+                            : book.payable_minor;
                         return (
                           <tr
                             key={book.book_key}
@@ -965,31 +1324,127 @@ export function VendorFinancePortalView({
                           >
                             <td
                               data-card-header="true"
-                              className="px-3 py-3 font-medium"
+                              className="min-w-[260px] px-3 py-2.5"
                             >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span>{bookName}</span>
-                                {book.ledger_scope === "PROJECT_ACCOUNTANT" &&
-                                !book.project_active ? (
-                                  <StatusBadge tone="neutral">
-                                    Ngừng HĐ
-                                  </StatusBadge>
-                                ) : null}
-                                {hasBookOverdue ? (
-                                  <StatusBadge tone="danger">
-                                    Quá hạn {formatVndMinor(book.overdue_payable_minor ?? "0")} ({book.overdue_entry_count ?? 0})
-                                  </StatusBadge>
-                                ) : null}
-                              </div>
-                            </td>
-                            <td data-label="Loại hợp đồng" className="px-3 py-3">
-                              <StatusBadge
-                                tone={
-                                  CONTRACT_TYPE_BADGE_TONES[book.contract_type]
+                              <button
+                                type="button"
+                                data-testid="partner-subledger-card"
+                                onClick={() =>
+                                  openBookTransactions(
+                                    book.project_id,
+                                    book.contract_type,
+                                  )
                                 }
+                                className="block w-full rounded-lg border border-border bg-surface-muted/40 px-2.5 py-2 text-left text-xs transition-all duration-150 hover:border-primary/50 hover:bg-surface hover:shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                               >
-                                {CONTRACT_TYPE_LABELS_VI[book.contract_type]}
-                              </StatusBadge>
+                                <div className="flex flex-wrap items-center gap-1.5 leading-snug">
+                                  <StatusBadge
+                                    tone={
+                                      CONTRACT_TYPE_BADGE_TONES[
+                                        book.contract_type
+                                      ]
+                                    }
+                                    className="shrink-0 whitespace-nowrap"
+                                  >
+                                    {CONTRACT_TYPE_LABELS_VI[book.contract_type]}
+                                  </StatusBadge>
+                                  <strong className="min-w-0 break-words text-foreground">
+                                    {bookName}
+                                  </strong>
+                                  {book.ledger_scope === "PROJECT_ACCOUNTANT" &&
+                                  !book.project_active ? (
+                                    <StatusBadge
+                                      tone="neutral"
+                                      className="shrink-0 whitespace-nowrap"
+                                    >
+                                      Ngừng HĐ
+                                    </StatusBadge>
+                                  ) : null}
+                                  {hasBookOverdue ? (
+                                    <StatusBadge
+                                      tone="danger"
+                                      className="shrink-0 whitespace-nowrap"
+                                    >
+                                      Quá hạn{" "}
+                                      {formatVndMinor(
+                                        book.overdue_payable_minor ?? "0",
+                                      )}{" "}
+                                      ({book.overdue_entry_count ?? 0})
+                                    </StatusBadge>
+                                  ) : null}
+                                </div>
+                                <div
+                                  className={`mt-1.5 grid gap-2 border-t border-border/60 pt-1.5 font-mono tabular-nums ${
+                                    showOpeningCol
+                                      ? "grid-cols-2 sm:grid-cols-4"
+                                      : "grid-cols-1 sm:grid-cols-3"
+                                  }`}
+                                >
+                                  {showOpeningCol ? (
+                                    <div className="min-w-0 sm:text-right">
+                                      <span className="block font-sans text-[10px] font-medium leading-tight text-muted">
+                                        Số dư đầu kỳ
+                                      </span>
+                                      <span className="block whitespace-nowrap text-xs leading-snug text-foreground">
+                                        {openingBig === ZERO_BIGINT
+                                          ? formatVndMinor("0")
+                                          : formatSignedVndDelta(openingMinor)}
+                                      </span>
+                                    </div>
+                                  ) : null}
+                                  <div className="min-w-0 sm:text-right">
+                                    <span className="block font-sans text-[10px] font-medium leading-tight text-muted">
+                                      {isAllTimeOverview
+                                        ? "Tổng nợ PS"
+                                        : "Nợ trong kỳ"}
+                                    </span>
+                                    <span
+                                      className={`block whitespace-nowrap text-xs leading-snug ${
+                                        payableBig !== ZERO_BIGINT
+                                          ? "font-medium text-[var(--navy)]"
+                                          : "text-muted"
+                                      }`}
+                                    >
+                                      {formatVndMinor(payableMinor)}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className="min-w-0 sm:text-right"
+                                    title={paidTooltip}
+                                  >
+                                    <span className="block font-sans text-[10px] font-medium leading-tight text-muted">
+                                      Đã thanh toán
+                                    </span>
+                                    <span
+                                      className={`block whitespace-nowrap text-xs leading-snug ${
+                                        paidBig > ZERO_BIGINT
+                                          ? "font-medium text-emerald-700 dark:text-emerald-400"
+                                          : paidBig < ZERO_BIGINT
+                                            ? "font-medium text-amber-700 dark:text-amber-300"
+                                            : "text-muted"
+                                      }`}
+                                    >
+                                      {formatVndMinor(paidMinor)}
+                                    </span>
+                                  </div>
+                                  <div className="min-w-0 sm:text-right">
+                                    <span className="block font-sans text-[10px] font-medium leading-tight text-muted">
+                                      {closingLabel}
+                                    </span>
+                                    <span
+                                      className={`block whitespace-nowrap text-xs font-semibold leading-snug ${
+                                        book.balance_direction === "PAYABLE"
+                                          ? "text-amber-800 dark:text-amber-300"
+                                          : book.balance_direction === "ADVANCE"
+                                            ? "text-sky-700 dark:text-sky-300"
+                                            : "text-muted"
+                                      }`}
+                                    >
+                                      {formatVndMinor(closingMinor)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </button>
                             </td>
                             <td
                               data-label="Trạng thái số dư"
@@ -1006,27 +1461,10 @@ export function VendorFinancePortalView({
                               {formatVndMinor(book.payable_minor)}
                             </td>
                             <td
-                              data-label={`${partnerLabel} dư ứng`}
+                              data-label="Đã ứng"
                               className="px-3 py-3 text-right font-mono tabular-nums"
                             >
                               {formatVndMinor(book.advance_minor)}
-                            </td>
-                            <td
-                              data-label="Bút toán"
-                              className="px-3 py-3 text-right font-mono tabular-nums"
-                            >
-                              {book.entry_count}
-                              <span className="block text-[11px] text-muted">
-                                {book.has_opening_entry
-                                  ? "Đã có đầu kỳ"
-                                  : "Chưa có đầu kỳ"}
-                              </span>
-                            </td>
-                            <td
-                              data-label="Ngày gần nhất"
-                              className="px-3 py-3 font-mono text-xs"
-                            >
-                              {formatPartnerDateVi(book.latest_effective_date)}
                             </td>
                             <td
                               data-card-actions="true"

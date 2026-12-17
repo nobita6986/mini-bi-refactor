@@ -209,8 +209,18 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
         if (fnName === "partner_vendor_finance_overview") {
           data = await serviceRpc(
             fnName,
-            [params.p_auth_subject, params.p_app_user_id, params.p_project_id, params.p_contract_type],
-            ["uuid", "uuid", "text", "text"],
+            [
+              params.p_auth_subject,
+              params.p_app_user_id,
+              params.p_project_id,
+              params.p_contract_type,
+              params.p_period_mode ?? null,
+              params.p_period_id ?? null,
+              params.p_month ?? null,
+              params.p_from_date ?? null,
+              params.p_to_date ?? null,
+            ],
+            ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
           );
         } else if (fnName === "partner_vendor_finance_list_transactions") {
           data = await serviceRpc(
@@ -1159,6 +1169,9 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
       has_any_ledger: false,
       overdue_payable_minor: "0",
       overdue_entry_count: 0,
+      total_opening_balance_minor: "0",
+      total_period_payable_minor: "0",
+      total_period_paid_minor: "0",
     });
     assert.deepEqual(emptyOv.sub_ledgers, []);
     assert.deepEqual(emptyOv.available_projects, []);
@@ -1311,6 +1324,66 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
       [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all"],
       ["uuid", "uuid", "text", "text"],
     );
+    // Migration #362: period metrics identity, period_window, and nonzero-first sorting
+    assert.equal(vaOverview.period_window.mode, "all");
+    assert.equal(vaOverview.summary.total_opening_balance_minor, "0");
+    assert.ok(vaOverview.sub_ledgers.length >= 2);
+    for (const sl of vaOverview.sub_ledgers) {
+      assert.equal(
+        BigInt(sl.opening_balance_minor) + BigInt(sl.period_payable_minor) - BigInt(sl.period_paid_minor),
+        BigInt(sl.current_balance_minor),
+      );
+    }
+    // Check default ordering: non-zero books sorted with overdue first, then abs(balance) desc
+    const absBalances = vaOverview.sub_ledgers.map((sl) => ({
+      bal: BigInt(sl.current_balance_minor),
+      abs: BigInt(sl.current_balance_minor) < 0n ? -BigInt(sl.current_balance_minor) : BigInt(sl.current_balance_minor),
+      over: BigInt(sl.overdue_payable_minor ?? "0"),
+    }));
+    for (let i = 1; i < absBalances.length; i += 1) {
+      const prev = absBalances[i - 1];
+      const cur = absBalances[i];
+      if (prev.bal === 0n) assert.equal(cur.bal, 0n, "Zero-balance books must stay after non-zero books");
+      else if (cur.bal !== 0n && (prev.over > 0n) === (cur.over > 0n)) {
+        assert.ok(prev.abs >= cur.abs, "Non-zero books must be sorted by abs(balance) desc");
+      }
+    }
+    const vaMonthOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", "month", null, REPORT_MONTH, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
+    );
+    assert.equal(vaMonthOv.period_window.mode, "month");
+    assert.equal(vaMonthOv.period_window.month, REPORT_MONTH);
+    assert.equal(vaOverview.summary.shared_advance_movement_count, 5);
+    assert.equal(vaMonthOv.summary.shared_advance_movement_count, 5);
+    const vaMidNovOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", "custom", null, null, "2026-11-01", "2026-11-11"],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
+    );
+    assert.equal(vaMidNovOv.summary.shared_advance_balance_minor, "10000000");
+    assert.equal(vaMidNovOv.summary.shared_advance_movement_count, 3);
+    const vaOctOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", "month", null, "2026-10", null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
+    );
+    assert.equal(vaOctOv.summary.shared_advance_balance_minor, "0");
+    assert.equal(vaOctOv.summary.shared_advance_movement_count, 0);
+    for (const sl of vaMonthOv.sub_ledgers) {
+      assert.equal(
+        BigInt(sl.opening_balance_minor) + BigInt(sl.period_payable_minor) - BigInt(sl.period_paid_minor),
+        BigInt(sl.current_balance_minor),
+      );
+    }
+    const vaCurrentOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", "current", null, null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "date", "date"],
+    );
+    assert.ok(vaCurrentOv.period_window.mode === "period" || vaCurrentOv.period_window.mode === "month");
+    assertNoFinancePii(vaMonthOv, [VENDOR_B.partner_id, VENDOR_B.display_name, ACCT_1.app, CASH_HOLDER.app, OWNER.name]);
     console.log(
       "[T3 Reconciliation Summary]",
       JSON.stringify({

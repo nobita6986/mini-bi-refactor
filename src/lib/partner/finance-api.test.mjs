@@ -22,6 +22,10 @@ import {
   projectPartnerFinanceTransactions,
 } from "./finance-contract.ts";
 import {
+  filterAndSortPartnerSubLedgers,
+  summarizePartnerSubLedgers,
+} from "./finance-overview-ui.ts";
+import {
   classifyPartnerFinanceRpcError,
   createPartnerFinanceRepository,
 } from "./finance-repository.ts";
@@ -423,19 +427,49 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
   const { deps } = makeDeps();
 
   // Overview query validation
+  const emptyPeriod = { period_mode: null, period_id: null, month: null, from_date: null, to_date: null };
   assert.deepEqual(parsePartnerFinanceOverviewQuery(new URL("https://app.example/api/partner/finance")), {
     ok: true,
-    value: { project_id: null, contract_type: "all" },
+    value: { project_id: null, contract_type: "all", ...emptyPeriod },
   });
   assert.deepEqual(
     parsePartnerFinanceOverviewQuery(new URL("https://app.example/api/partner/finance?project_id=prj_1&contract_type=OFFICIAL")),
-    { ok: true, value: { project_id: "prj_1", contract_type: "OFFICIAL" } },
+    { ok: true, value: { project_id: "prj_1", contract_type: "OFFICIAL", ...emptyPeriod } },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceOverviewQuery(new URL("https://app.example/api/partner/finance?period_mode=current")),
+    { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_mode: "current" } },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceOverviewQuery(new URL(`https://app.example/api/partner/finance?period_id=${UUID_TXN_1}`)),
+    { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_id: UUID_TXN_1 } },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceOverviewQuery(new URL(`https://app.example/api/partner/finance?period_mode=period&period_id=${UUID_TXN_1}`)),
+    { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_mode: "period", period_id: UUID_TXN_1 } },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceOverviewQuery(new URL("https://app.example/api/partner/finance?period_mode=month&month=2026-11")),
+    { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_mode: "month", month: "2026-11" } },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceOverviewQuery(new URL("https://app.example/api/partner/finance?period_mode=custom&from_date=2026-11-01&to_date=2026-11-15")),
+    { ok: true, value: { project_id: null, contract_type: "all", ...emptyPeriod, period_mode: "custom", from_date: "2026-11-01", to_date: "2026-11-15" } },
   );
   for (const badOverview of [
     "https://app.example/api/partner/finance?unknown=1",
     "https://app.example/api/partner/finance?project_id=a&project_id=b",
     "https://app.example/api/partner/finance?project_id=../etc",
     "https://app.example/api/partner/finance?contract_type=TEMP",
+    "https://app.example/api/partner/finance?period_mode=bogus",
+    "https://app.example/api/partner/finance?period_mode=all&month=2026-11",
+    "https://app.example/api/partner/finance?period_mode=current&month=2026-11",
+    `https://app.example/api/partner/finance?period_mode=current&period_id=${UUID_TXN_1}`,
+    "https://app.example/api/partner/finance?period_mode=period",
+    "https://app.example/api/partner/finance?period_mode=month",
+    "https://app.example/api/partner/finance?period_mode=custom&from_date=2026-11-01",
+    "https://app.example/api/partner/finance?period_mode=custom&from_date=2026-11-15&to_date=2026-11-01",
+    `https://app.example/api/partner/finance?period_id=${UUID_TXN_1}&month=2026-11`,
   ]) {
     assert.deepEqual(parsePartnerFinanceOverviewQuery(new URL(badOverview)), {
       ok: false,
@@ -583,6 +617,48 @@ test("4. Fail-closed output projections reject PII keys, invalid money strings, 
   assert.equal(v2Overview?.partner?.partner_kind, "COLLABORATOR");
   assert.equal(v2Overview?.partner?.tax_type, "TNCN");
   assert.equal(v2Overview?.periods?.[0].period_code, "2026-11");
+
+  // Period metrics additive overview payload passes while rejecting invalid period_window / signed money
+  const periodOverview = projectPartnerFinanceOverview(
+    makeValidOverview({
+      period_window: {
+        mode: "period",
+        period_id: UUID_TXN_1,
+        period_code: "2026-11",
+        label: "Kỳ 11/2026",
+        start_date: "2026-11-01",
+        end_date: "2026-11-30",
+        status: "OPEN",
+        month: null,
+      },
+      summary: {
+        ...makeValidOverview().summary,
+        total_opening_balance_minor: "-100000",
+        total_period_payable_minor: "500000",
+        total_period_paid_minor: "200000",
+      },
+      sub_ledgers: [
+        {
+          ...makeValidOverview().sub_ledgers[0],
+          opening_balance_minor: "-100000",
+          period_payable_minor: "500000",
+          period_paid_minor: "200000",
+          period_payment_minor: "150000",
+          period_advance_offset_minor: "50000",
+          period_entry_count: 3,
+        },
+      ],
+    }),
+  );
+  assert.equal(periodOverview?.period_window?.label, "Kỳ 11/2026");
+  assert.equal(periodOverview?.summary.total_opening_balance_minor, "-100000");
+  assert.equal(periodOverview?.sub_ledgers[0].period_entry_count, 3);
+  assert.equal(
+    projectPartnerFinanceOverview(
+      makeValidOverview({ period_window: { mode: "current", period_id: null, period_code: null, label: null, start_date: null, end_date: null, status: null, month: null } }),
+    ),
+    null,
+  );
 
   const v2Txns = projectPartnerFinanceTransactions(
     makeValidTransactions({
@@ -880,4 +956,45 @@ test("6. Partner portal as-of-date Dec payment & two-period cross-period reversa
       BigInt(row.closing_balance_minor),
     );
   }
+});
+
+test("Partner overview UI filter, sort, Vietnamese search, and BigInt summary helpers", () => {
+  const base = makeValidOverview().sub_ledgers[0];
+  const books = [
+    { ...base, book_key: "k_zero", project_id: "P_ZERO", project_display_name: "An Bình", project_active: true, current_balance_minor: "0", balance_direction: "BALANCED", payable_minor: "0", advance_minor: "0", overdue_payable_minor: "0", overdue_entry_count: 0, opening_balance_minor: "0", period_payable_minor: "0", period_paid_minor: "0" },
+    { ...base, book_key: "k_pay_big", project_id: "P_PAY", project_display_name: "Điện tử Bắc Ninh", project_active: true, current_balance_minor: "9007199254741000", balance_direction: "PAYABLE", payable_minor: "9007199254741000", advance_minor: "0", overdue_payable_minor: "0", overdue_entry_count: 0, opening_balance_minor: "100", period_payable_minor: "9007199254741000", period_paid_minor: "100" },
+    { ...base, book_key: "k_overdue", project_id: "P_OV", project_display_name: "Đông Á", project_active: false, current_balance_minor: "500000", balance_direction: "PAYABLE", payable_minor: "500000", advance_minor: "0", overdue_payable_minor: "500000", overdue_entry_count: 1, opening_balance_minor: "500000", period_payable_minor: "0", period_paid_minor: "0" },
+    { ...base, book_key: "k_adv", project_id: "P_ADV", project_display_name: "Cơ khí Hà Nội", project_active: true, current_balance_minor: "-2000000", balance_direction: "ADVANCE", payable_minor: "0", advance_minor: "2000000", overdue_payable_minor: "0", overdue_entry_count: 0, opening_balance_minor: "-2000000", period_payable_minor: "0", period_paid_minor: "0" },
+  ];
+
+  // Default balance_desc: non-zero first, overdue prioritized over non-overdue, then abs desc, zero last
+  assert.deepEqual(
+    filterAndSortPartnerSubLedgers(books, { search: "", balanceFilter: "all", projectStatus: "all", sort: "balance_desc" }).map((b) => b.book_key),
+    ["k_overdue", "k_pay_big", "k_adv", "k_zero"],
+  );
+  // Vietnamese diacritic-insensitive search
+  assert.deepEqual(
+    filterAndSortPartnerSubLedgers(books, { search: "dien tu bac", balanceFilter: "all", projectStatus: "all", sort: "balance_desc" }).map((b) => b.book_key),
+    ["k_pay_big"],
+  );
+  // Balance & project status filters
+  assert.equal(filterAndSortPartnerSubLedgers(books, { search: "", balanceFilter: "nonzero", projectStatus: "all", sort: "balance_desc" }).length, 3);
+  assert.deepEqual(filterAndSortPartnerSubLedgers(books, { search: "", balanceFilter: "advance", projectStatus: "all", sort: "balance_desc" }).map((b) => b.book_key), ["k_adv"]);
+  assert.deepEqual(filterAndSortPartnerSubLedgers(books, { search: "", balanceFilter: "balanced", projectStatus: "all", sort: "balance_desc" }).map((b) => b.book_key), ["k_zero"]);
+  assert.deepEqual(filterAndSortPartnerSubLedgers(books, { search: "", balanceFilter: "all", projectStatus: "inactive", sort: "balance_desc" }).map((b) => b.book_key), ["k_overdue"]);
+  assert.deepEqual(
+    filterAndSortPartnerSubLedgers(books, { search: "", balanceFilter: "all", projectStatus: "all", sort: "name_asc" }).map((b) => b.book_key),
+    ["k_zero", "k_adv", "k_pay_big", "k_overdue"],
+  );
+  // BigInt summary
+  assert.deepEqual(summarizePartnerSubLedgers(books), {
+    payable_minor: "9007199255241000",
+    sub_ledger_advance_minor: "2000000",
+    overdue_payable_minor: "500000",
+    overdue_entry_count: 1,
+    total_opening_balance_minor: "-1499900",
+    total_period_payable_minor: "9007199254741000",
+    total_period_paid_minor: "100",
+    sub_ledger_count: 4,
+  });
 });

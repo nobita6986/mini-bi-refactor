@@ -1310,5 +1310,268 @@ describe("HRP Staff Profile Phase 1 — Schema, External Isolation & OCC Guard (
         where p.oid = 'public.recruitment_post__internal_actor_phone(uuid)'::pg_catalog.regprocedure`,
     );
     assert.deepEqual(aclRow, { pub_exec: false, anon_exec: false, auth_exec: false, svc_exec: false });
+
+    // 7. Migration #362: contact phone resolution & opt-in public portal contact_*
+    const FORBIDDEN_PUBLIC_KEYS = [
+      "manager_phone", "manager_name", "created_by_display_name", "updated_by_display_name",
+      "withdrawn_by_display_name", "created_by_app_user_id", "updated_by_app_user_id",
+      "withdrawn_by_app_user_id", "allowed_actions", "status", "project", "project_id",
+      "industrial_park_id", "province_id", "withdrawn_at", "published_by",
+    ];
+    const assertNoForbiddenKeys = (obj) => {
+      const stack = [obj];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        if (!cur || typeof cur !== "object") continue;
+        if (Array.isArray(cur)) { stack.push(...cur); continue; }
+        for (const [k, v] of Object.entries(cur)) {
+          assert.equal(FORBIDDEN_PUBLIC_KEYS.includes(k), false, `Forbidden public key leaked: ${k}`);
+          if (v && typeof v === "object") stack.push(v);
+        }
+      }
+    };
+
+    const pubListDefault = await serviceRpc(
+      "recruitment_post_public_portal_list_v1",
+      [JSON.stringify({ page: 1, page_size: 20 })],
+      ["jsonb"],
+    );
+    const defaultItem = pubListDefault.items.find((it) => it.brief_id === created.post.brief_id);
+    assert.ok(defaultItem, "Published brief must appear in public list");
+    assert.equal(Object.hasOwn(defaultItem, "contact_phone"), false);
+    assert.equal(Object.hasOwn(defaultItem, "contact_name"), false);
+    assert.equal(Object.hasOwn(defaultItem, "contact_role"), false);
+    assertNoForbiddenKeys(pubListDefault);
+
+    const pubGetV1 = await serviceRpc("recruitment_post_public_portal_get_v1", [defaultItem.public_slug], ["text"]);
+    assert.equal(Object.hasOwn(pubGetV1.item, "contact_phone"), false);
+
+    // Priority 1: active poster phone
+    const pubListContact = await serviceRpc(
+      "recruitment_post_public_portal_list_v1",
+      [JSON.stringify({ page: 1, page_size: 20, include_contact: "true" })],
+      ["jsonb"],
+    );
+    const contactItem = pubListContact.items.find((it) => it.brief_id === created.post.brief_id);
+    assert.equal(contactItem.contact_phone, "0944555666");
+    assert.equal(contactItem.contact_name, "Hồ sơ Nhân sự PM");
+    assert.equal(contactItem.contact_role, "POSTER");
+    assertNoForbiddenKeys(pubListContact);
+
+    const pubGetV2 = await serviceRpc(
+      "recruitment_post_public_portal_get_v2",
+      [defaultItem.public_slug, true],
+      ["text", "boolean"],
+    );
+    assert.equal(pubGetV2.item.contact_phone, "0944555666");
+    assert.equal(pubGetV2.item.contact_role, "POSTER");
+    assertNoForbiddenKeys(pubGetV2);
+
+    // Priority 2: active poster with no phone -> active QLDA phone (internal projection + public portal)
+    const unlinkedPost = await serviceRpc(
+      "recruitment_post_create",
+      [pmUnlinked.auth, pmUnlinked.app, JSON.stringify({
+        project_id: "PRJ_RP_PHONE",
+        industrial_park_id: parkId,
+        ...makeContent({ customer_name: "KH Poster No Phone", manager_name: "Stored Name", manager_phone: "0933111222" }),
+      }), nextUuid()],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    assert.equal(unlinkedPost.post.general.manager_phone, "0944555666");
+    assert.equal(unlinkedPost.post.general.manager_name, "Hồ sơ Nhân sự PM");
+
+    // Link person for pmUnlinked as second QLDA with phone 0977888999, then deactivate pmLinked
+    const qlda2Person = await createPerson({
+      code: "EMP-RP-QLDA2",
+      fullName: "QLDA Hai",
+      deptId: deptByKey.RECRUITMENT,
+      accountRef: pmUnlinked.app,
+      expectedAccountVersion: 1,
+    });
+    const qlda2PersonId = qlda2Person.person.person_id;
+    await serviceRpc(
+      "hrp_profile_update_fields_admin",
+      [pmUnlinked.auth, pmUnlinked.app, qlda2PersonId, 1, "0977888999", null, null, null, "", "rp-qlda2-phone-1"],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    await setup.query(
+      `update public.organization_persons
+          set status = 'INACTIVE', deactivated_at = now(), deactivated_by_user_id = $2::uuid, deactivate_reason = 'test resigned'
+        where person_id = $1::uuid`,
+      [pmPersonId, OWNER.app],
+    );
+    const afterResignV2 = await serviceRpc(
+      "recruitment_post_public_portal_get_v2",
+      [defaultItem.public_slug, true],
+      ["text", "boolean"],
+    );
+    assert.equal(afterResignV2.item.contact_phone, "0977888999");
+    assert.equal(afterResignV2.item.contact_name, "QLDA Hai");
+    assert.equal(afterResignV2.item.contact_role, "PROJECT_MANAGER");
+
+    // Priority 3: clear qlda2 phone -> inactive poster MUST fail closed to hotline (even if manager_phone differs, link ended, or phone cleared)
+    await setup.query("update public.organization_persons set phone = null where person_id = $1::uuid", [qlda2PersonId]);
+    await setup.query("begin");
+    await setup.query("select pg_catalog.set_config('recruitment_post.write_marker', 'on', true)");
+    await setup.query(
+      "update public.recruitment_project_briefs set manager_phone = '0933111222', manager_name = 'Resigned Old Name', version = version + 1, updated_at = clock_timestamp() where brief_id = $1::uuid",
+      [created.post.brief_id],
+    );
+    await setup.query("commit");
+    await setup.query(
+      "update public.organization_account_person_links set ended_at = now(), version = version + 1 where app_user_id = $1::uuid and ended_at is null",
+      [pmLinked.app],
+    );
+    await setup.query("update public.organization_persons set phone = null where person_id = $1::uuid", [pmPersonId]);
+    await setup.query("update public.direct_entry_app_users set enabled = false where app_user_id = $1::uuid", [pmLinked.app]);
+
+    const hotlineV2 = await serviceRpc(
+      "recruitment_post_public_portal_get_v2",
+      [defaultItem.public_slug, true],
+      ["text", "boolean"],
+    );
+    assert.equal(hotlineV2.item.contact_phone, "0366 060 116");
+    assert.equal(hotlineV2.item.contact_name, "Hotline HRPartner");
+    assert.equal(hotlineV2.item.contact_role, "CONTACT");
+
+    // Internal projection also replaces manager_name with Hotline HRPartner so resigned name is never paired with hotline
+    const hotlineInternal = await serviceRpc(
+      "recruitment_post_get",
+      [pmUnlinked.auth, pmUnlinked.app, created.post.brief_id],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(hotlineInternal.post.general.manager_phone, "0366 060 116");
+    assert.equal(hotlineInternal.post.general.manager_name, "Hotline HRPartner");
+
+    // Disabled QLDA (ended verified link, stale a.is_current=true) and inactive recruiter MUST be skipped
+    const qlda3User = await seedInternalAccount("pm.phone.qlda3.disabled", "QLDA Ba Disabled");
+    const qlda4User = await seedInternalAccount("pm.phone.qlda4.inactiverec", "QLDA Bon InactiveRec");
+    const qlda5User = await seedInternalAccount("pm.phone.qlda5.active", "QLDA Nam Active");
+    const qlda3RecId = nextUuid();
+    const qlda4RecId = nextUuid();
+    const qlda5RecId = nextUuid();
+    await setup.query(
+      `insert into public.recruiters (recruiter_id, display_name, active) values
+        ($1::uuid, 'Rec QLDA3 DisabledLink', true),
+        ($2::uuid, 'Rec QLDA4 Inactive', true),
+        ($3::uuid, 'Rec QLDA5 ActiveOpR', true)`,
+      [qlda3RecId, qlda4RecId, qlda5RecId],
+    );
+    await setup.query(
+      `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values
+        ($1::uuid, 'hrp', '2025-01-01', true),
+        ($2::uuid, 'hrp', '2025-01-01', true),
+        ($3::uuid, 'hrp', '2025-01-01', true)`,
+      [qlda3RecId, qlda4RecId, qlda5RecId],
+    );
+    await setup.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, joined_on, status, version, recruiter_id, phone) values
+        ($1::uuid, 'EMP-RP-QLDA3', 'QLDA Ba', '2025-01-01', 'ACTIVE', 1, $2::uuid, '0966555444'),
+        ($3::uuid, 'EMP-RP-QLDA4', 'QLDA Bon', '2025-01-01', 'ACTIVE', 1, $4::uuid, '0955444333'),
+        ($5::uuid, 'EMP-RP-QLDA5', 'QLDA Nam', '2025-01-01', 'ACTIVE', 1, $6::uuid, '0944333222')`,
+      [nextUuid(), qlda3RecId, nextUuid(), qlda4RecId, nextUuid(), qlda5RecId],
+    );
+    await setup.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values
+        ($1::uuid, $2::uuid, true, '2025-01-01', true),
+        ($3::uuid, $4::uuid, true, '2025-01-01', true),
+        ($5::uuid, $6::uuid, true, '2025-01-01', true)`,
+      [qlda3User.app, qlda3RecId, qlda4User.app, qlda4RecId, qlda5User.app, qlda5RecId],
+    );
+    await setup.query(
+      `insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, valid_from, is_current) values
+        ('PRJ_RP_PHONE', $1::uuid, '2025-01-01', true),
+        ('PRJ_RP_PHONE', $2::uuid, '2025-01-01', true)`,
+      [qlda3RecId, qlda4RecId],
+    );
+    // Disable qlda3User (ends verified link is_current=false while leaving assignment is_current=true)
+    await setup.query("update public.direct_entry_app_users set enabled = false where app_user_id = $1::uuid", [qlda3User.app]);
+    // Simulate deactivated qlda4RecId even with stale a.is_current=true to verify r.active=true defense-in-depth
+    await setup.query("begin");
+    await setup.query("set local session_replication_role = 'replica'");
+    await setup.query("update public.recruiters set active = false where recruiter_id = $1::uuid", [qlda4RecId]);
+    await setup.query("update public.direct_entry_project_manager_assignments set is_current = true where manager_recruiter_id in ($1::uuid, $2::uuid)", [qlda3RecId, qlda4RecId]);
+    await setup.query("commit");
+    const { rows: qlda34State } = await setup.query(
+      `select a.manager_recruiter_id, a.is_current, r.active as rec_active, l.is_current as link_current
+         from public.direct_entry_project_manager_assignments a
+         join public.recruiters r on r.recruiter_id = a.manager_recruiter_id
+         left join public.direct_entry_app_user_recruiter_links l on l.recruiter_id = a.manager_recruiter_id
+        where a.manager_recruiter_id in ($1::uuid, $2::uuid)`,
+      [qlda3RecId, qlda4RecId],
+    );
+    assert.equal(qlda34State.find((r) => r.manager_recruiter_id === qlda3RecId)?.is_current, true);
+    assert.equal(qlda34State.find((r) => r.manager_recruiter_id === qlda3RecId)?.link_current, false);
+    assert.equal(qlda34State.find((r) => r.manager_recruiter_id === qlda4RecId)?.is_current, true);
+    assert.equal(qlda34State.find((r) => r.manager_recruiter_id === qlda4RecId)?.rec_active, false);
+
+    const skipDisabledQlda = await serviceRpc(
+      "recruitment_post_public_portal_get_v2",
+      [defaultItem.public_slug, true],
+      ["text", "boolean"],
+    );
+    assert.equal(skipDisabledQlda.item.contact_phone, "0366 060 116");
+    assert.equal(skipDisabledQlda.item.contact_name, "Hotline HRPartner");
+
+    // Active recruiter with enabled user and op_r phone (no account_person_link) is picked, then skipped once deactivated
+    await setup.query(
+      `insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, valid_from, is_current)
+       values ('PRJ_RP_PHONE', $1::uuid, '2025-01-01', true)`,
+      [qlda5RecId],
+    );
+    const pickQlda5 = await serviceRpc(
+      "recruitment_post_public_portal_get_v2",
+      [defaultItem.public_slug, true],
+      ["text", "boolean"],
+    );
+    assert.equal(pickQlda5.item.contact_phone, "0944333222");
+    assert.equal(pickQlda5.item.contact_name, "QLDA Nam");
+    assert.equal(pickQlda5.item.contact_role, "PROJECT_MANAGER");
+    await setup.query("update public.recruiters set active = false where recruiter_id = $1::uuid", [qlda5RecId]);
+
+    // Active poster without org phone falls through to stored manager_phone; >160-char manager_name truncates cleanly to 160
+    const longManagerName = "N".repeat(200);
+    await setup.query("begin");
+    await setup.query("select pg_catalog.set_config('recruitment_post.write_marker', 'on', true)");
+    await setup.query(
+      "update public.recruitment_project_briefs set manager_name = $2, version = version + 1, updated_at = clock_timestamp() where brief_id = $1::uuid",
+      [unlinkedPost.post.brief_id, longManagerName],
+    );
+    await setup.query("commit");
+    const pubListAfter = await serviceRpc(
+      "recruitment_post_public_portal_list_v1",
+      [JSON.stringify({ page: 1, page_size: 20, include_contact: "true" })],
+      ["jsonb"],
+    );
+    const unlinkedPublicItem = pubListAfter.items.find((it) => it.brief_id === unlinkedPost.post.brief_id);
+    assert.ok(unlinkedPublicItem, "unlinkedPost must appear in public list");
+    assert.equal(unlinkedPublicItem.contact_phone, "0933111222");
+    assert.equal(unlinkedPublicItem.contact_role, "CONTACT");
+    assert.equal(unlinkedPublicItem.contact_name.length, 160);
+    assert.equal(unlinkedPublicItem.contact_name, "N".repeat(160));
+
+    // Verify zero grants on new internal helpers and service_role-only on get_v2
+    for (const sig of [
+      "public.recruitment_post__internal_resolve_contact(public.recruitment_project_briefs)",
+      "public.recruitment_post__internal_portal_item(uuid, boolean)",
+    ]) {
+      const { rows: [r] } = await setup.query(
+        `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub,
+                pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+                pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth,
+                pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc
+           from pg_catalog.pg_proc p where p.oid = $1::pg_catalog.regprocedure`,
+        [sig],
+      );
+      assert.deepEqual(r, { pub: false, anon: false, auth: false, svc: false }, sig);
+    }
+    const { rows: [v2Acl] } = await setup.query(
+      `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub,
+              pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+              pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth,
+              pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc
+         from pg_catalog.pg_proc p where p.oid = 'public.recruitment_post_public_portal_get_v2(text, boolean)'::pg_catalog.regprocedure`,
+    );
+    assert.deepEqual(v2Acl, { pub: false, anon: false, auth: false, svc: true });
   });
 });

@@ -279,6 +279,10 @@ import {
   WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME,
   WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES,
   WORKER_COMPLAINTS_GOVERNANCE_V2_INTERNAL_SIGNATURES,
+  JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME,
+  JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES,
+  JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES,
+  JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1443,6 +1447,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME)
           ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES
           : []),
+        ...(names.includes(JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME)
+          ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1452,6 +1459,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       const vendorFinanceExplicitPeriodApplied = names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME);
       const vendorFinanceListPeriodMetricsApplied = names.includes(
         VENDOR_FINANCE_LIST_PERIOD_METRICS_MIGRATION_NAME,
+      );
+      const jobsContactPhoneAndFinanceFixesApplied = names.includes(
+        JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME,
       );
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
@@ -1471,7 +1481,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (vendorFinanceExplicitPeriodApplied &&
             VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (vendorFinanceListPeriodMetricsApplied &&
-            VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (jobsContactPhoneAndFinanceFixesApplied &&
+            JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1675,6 +1687,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(WORKER_COMPLAINTS_GOVERNANCE_V2_MIGRATION_NAME)
             ? WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES
             : []),
+          ...(names.includes(JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME)
+            ? JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES
+            : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1713,6 +1728,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !vendorFinanceListPeriodMetricsApplied ||
               !VENDOR_FINANCE_LIST_PERIOD_METRICS_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !jobsContactPhoneAndFinanceFixesApplied ||
+              !JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -5702,6 +5722,69 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME)) {
+          const m362Normalized = (
+            await readFile(path.join(MIGRATION_DIR, JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME), "utf8")
+          )
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          for (const sig of JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES) {
+            assert.ok(
+              m362Normalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Migration 362 RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              m362Normalized.includes(`grant execute on function ${sig.toLowerCase()} to service_role;`),
+              `Migration 362 RPC ${sig} grants EXECUTE only to service_role`,
+            );
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(row, {
+              secdef: true,
+              search_path_ok: true,
+              owner_bypassrls: true,
+              pub_exec: false,
+              anon_exec: false,
+              auth_exec: false,
+              svc_exec: true,
+            }, `${sig} ACL/definer invalid`);
+          }
+          for (const retiredSig of JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES) {
+            const { rows: [r] } = await client.query(
+              "select pg_catalog.to_regprocedure($1) as oid",
+              [retiredSig],
+            );
+            assert.equal(r.oid, null, `Retired RPC must be dropped: ${retiredSig}`);
+          }
+          for (const internalSig of JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_INTERNAL_SIGNATURES) {
+            const { rows: [ir] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.deepEqual(ir, { pub_exec: false, anon_exec: false, auth_exec: false, svc_exec: false }, `${internalSig} must have 0 grants`);
+          }
+        }
+
         if (names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)) {
           const autoPeriodMigration = await readFile(
             path.join(MIGRATION_DIR, VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME),
@@ -6806,6 +6889,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of WORKER_COMPLAINTS_GOVERNANCE_V2_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse worker complaints governance v2 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_MIGRATION_NAME)) {
+                for (const sig of JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_ADDED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 362 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

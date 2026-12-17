@@ -4,6 +4,10 @@ import Link from "next/link";
 import { useRouter as readNextAppRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ProjectMediaGalleryViewer } from "@/components/project-hub/project-media-gallery-viewer";
+import {
+  formatPublicJobContactLabel,
+  toSafeTelHref,
+} from "@/lib/portal/contact-phone";
 import type { PublicJob, SafeWorkerApplicant } from "@/lib/portal/jobs-contract";
 import {
   captureReferralCodeFromSearch,
@@ -246,6 +250,12 @@ export function JobDetailModal({
     pay.average_income_min_vnd,
     pay.average_income_max_vnd,
   );
+  const contactPhone = job.contact_phone?.trim() ?? "";
+  const contactTelHref = toSafeTelHref(contactPhone);
+  const contactLabel = formatPublicJobContactLabel(
+    job.contact_name,
+    job.contact_role,
+  );
 
   const shiftRateEntries = SHIFT_RATE_FIELDS.map((field) => {
     const raw = pay[field.key as keyof typeof pay] as string | null | undefined;
@@ -363,6 +373,21 @@ export function JobDetailModal({
                       {c.gender_label} ({ageLabel}) · {eduLabel}
                     </div>
                   </div>
+                  {contactPhone && (
+                    <div className="bi-info-item" data-testid="modal-job-contact">
+                      <div className="bi-info-label">Liên hệ tuyển dụng</div>
+                      <div className="bi-info-value is-mono">
+                        {contactTelHref ? (
+                          <a href={contactTelHref} className="modal-contact-link">
+                            📞 {contactPhone}
+                          </a>
+                        ) : (
+                          <span className="modal-contact-link">📞 {contactPhone}</span>
+                        )}
+                      </div>
+                      <div className="bi-info-cond">{contactLabel}</div>
+                    </div>
+                  )}
                 </div>
                 <div className="bi-description-box">
                   <div className="bi-info-label">Mô tả công việc:</div>
@@ -451,6 +476,21 @@ export function JobDetailModal({
                     <div className="bi-info-item">
                       <div className="bi-info-label">Lịch tiếp nhận</div>
                       <div className="bi-info-value">{g.supply_schedule_text}</div>
+                    </div>
+                  )}
+                  {contactPhone && (
+                    <div className="bi-info-item" data-testid="modal-job-contact">
+                      <div className="bi-info-label">Liên hệ tuyển dụng</div>
+                      <div className="bi-info-value is-mono">
+                        {contactTelHref ? (
+                          <a href={contactTelHref} className="modal-contact-link">
+                            📞 {contactPhone}
+                          </a>
+                        ) : (
+                          <span className="modal-contact-link">📞 {contactPhone}</span>
+                        )}
+                      </div>
+                      <div className="bi-info-cond">{contactLabel}</div>
                     </div>
                   )}
                 </div>
@@ -722,6 +762,15 @@ export function JobDetailModal({
             >
               Ứng tuyển
             </button>
+            {contactPhone && contactTelHref && (
+              <a
+                href={contactTelHref}
+                data-testid="modal-call-contact-btn"
+                className="cta-btn cta-detail"
+              >
+                📞 Gọi {contactPhone}
+              </a>
+            )}
             {workerReferralContext ? (
               <button
                 type="button"
