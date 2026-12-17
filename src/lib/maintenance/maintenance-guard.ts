@@ -1,6 +1,8 @@
 import { hasPairedFullAdminAuthority } from "../admin/effective-access-page-guard.ts";
 import type { DirectEntryActor } from "../auth/direct-entry-v2.ts";
 import type { AuthHostScope } from "../auth/auth-session-core.ts";
+import { DEFAULT_BI_BRAND_NAME } from "../appearance/contract.ts";
+import { JOB_PORTAL_NAME } from "../portal/brand.ts";
 import type { PortalHostRole } from "../portal/host.ts";
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -191,7 +193,7 @@ export function renderMaintenanceHtmlPage(input: {
 }): string {
   const portalTitle =
     input.portalTitle?.trim() ||
-    (input.scope === "bi" ? "HRPartner BI" : "Việc làm HRPartner");
+    (input.scope === "bi" ? `${DEFAULT_BI_BRAND_NAME} BI` : JOB_PORTAL_NAME);
   const message =
     input.message.trim().length > 0
       ? input.message.trim()

@@ -19,6 +19,8 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+import { DEFAULT_BI_SHORT_NAME } from "@/lib/appearance/contract";
 import { authUiErrorMessage } from "@/lib/auth/auth-ui";
 import {
   getCurrentHcmYearMonth,
@@ -93,17 +95,19 @@ function periodSelectionFromOverviewWindow(
 
 const ZERO_BIGINT = BigInt(0);
 
-const OVERVIEW_BALANCE_FILTER_OPTIONS: ReadonlyArray<{
+function buildOverviewBalanceFilterOptions(shortName: string): ReadonlyArray<{
   value: PartnerOverviewBalanceFilter;
   label: string;
-}> = [
-  { value: "all", label: "Tất cả số dư" },
-  { value: "nonzero", label: "Còn số dư (!= 0)" },
-  { value: "payable", label: "HRP còn phải trả" },
-  { value: "advance", label: "Đang dư ứng" },
-  { value: "overdue", label: "Quá hạn thanh toán" },
-  { value: "balanced", label: "Cân bằng (= 0)" },
-];
+}> {
+  return [
+    { value: "all", label: "Tất cả số dư" },
+    { value: "nonzero", label: "Còn số dư (!= 0)" },
+    { value: "payable", label: `${shortName} còn phải trả` },
+    { value: "advance", label: "Đang dư ứng" },
+    { value: "overdue", label: "Quá hạn thanh toán" },
+    { value: "balanced", label: "Cân bằng (= 0)" },
+  ];
+}
 
 const OVERVIEW_PROJECT_STATUS_OPTIONS: ReadonlyArray<{
   value: PartnerOverviewProjectStatusFilter;
@@ -184,13 +188,14 @@ function parseCategoryFilter(
 function balanceDirectionMeta(
   direction: PartnerFinanceBalanceDirection,
   partnerLabel = "Vendor",
+  shortName = DEFAULT_BI_SHORT_NAME,
 ): {
   label: string;
   tone: BadgeTone;
 } {
   switch (direction) {
     case "PAYABLE":
-      return { label: "HRP còn phải trả", tone: "warning" };
+      return { label: `${shortName} còn phải trả`, tone: "warning" };
     case "ADVANCE":
       return { label: `${partnerLabel} đang dư ứng`, tone: "info" };
     case "BALANCED":
@@ -324,6 +329,11 @@ export function VendorFinancePortalView({
   initialPartnerKind?: PartnerFinancePartnerKind;
 } = {}) {
   const router = useRouter();
+  const { shortName } = useOrgBranding();
+  const overviewBalanceFilterOptions = useMemo(
+    () => buildOverviewBalanceFilterOptions(shortName),
+    [shortName],
+  );
   const [activeTab, setActiveTab] = useState<PortalTab>("overview");
   const [availableProjects, setAvailableProjects] = useState<
     PartnerFinanceAvailableProject[]
@@ -1066,7 +1076,7 @@ export function VendorFinancePortalView({
                     }}
                     className={PARTNER_FILTER_CONTROL_CLASS}
                   >
-                    {OVERVIEW_BALANCE_FILTER_OPTIONS.map((option) => (
+                    {overviewBalanceFilterOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
@@ -1202,7 +1212,7 @@ export function VendorFinancePortalView({
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <PartnerKpiCard
-                  label="HRP còn phải trả"
+                  label={`${shortName} còn phải trả`}
                   value={formatAggregatedVndMinor(visibleSummary.payable_minor)}
                   hint={`Trên ${visibleSummary.sub_ledger_count} sổ${
                     overviewState.data.summary.total_period_payable_minor !==
@@ -1268,7 +1278,7 @@ export function VendorFinancePortalView({
                           Trạng thái số dư
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
-                          HRP phải trả
+                          {shortName} phải trả
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
                           Đã ứng
@@ -1283,6 +1293,7 @@ export function VendorFinancePortalView({
                         const dirMeta = balanceDirectionMeta(
                           book.balance_direction,
                           partnerLabel,
+                          shortName,
                         );
                         const bookName =
                           book.ledger_scope === "LEGACY_UNALLOCATED"
@@ -1455,7 +1466,7 @@ export function VendorFinancePortalView({
                               </StatusBadge>
                             </td>
                             <td
-                              data-label="HRP phải trả"
+                              data-label={`${shortName} phải trả`}
                               className="px-3 py-3 text-right font-mono tabular-nums"
                             >
                               {formatVndMinor(book.payable_minor)}
@@ -2154,6 +2165,7 @@ export function VendorFinancePortalView({
                         const closingMeta = balanceDirectionMeta(
                           row.closing_direction,
                           partnerLabel,
+                          shortName,
                         );
                         const hasInMonthOpening =
                           row.opening_payable_in_month_minor !== "0" ||
@@ -2307,6 +2319,7 @@ export function VendorFinancePortalView({
                         const closingMeta = balanceDirectionMeta(
                           lrow.closing_direction,
                           partnerLabel,
+                          shortName,
                         );
                         return (
                           <tr

@@ -56,10 +56,19 @@ import {
 } from "lucide-react";
 
 import {
+  DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_SHORT_NAME,
+} from "../appearance/contract.ts";
+import {
   decideNavEntryVisibility,
   resolveWorkReportManagementPath,
   type NavActorProjection,
 } from "./registry-capability.ts";
+
+export type NavBranding = {
+  brandName?: string;
+  shortName?: string;
+};
 
 /** Trạng thái vòng đời của một nav entry. */
 export type NavStatus = "current" | "planned";
@@ -239,7 +248,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     id: "direct-entry",
     label: "Nhập hồ sơ",
     path: "/direct-entry",
-    description: "Nhập hồ sơ trực tiếp cho HRP: hồ sơ, thanh toán, tài liệu.",
+    description: `Nhập hồ sơ trực tiếp cho ${DEFAULT_BI_SHORT_NAME}: hồ sơ, thanh toán, tài liệu.`,
     icon: ClipboardList,
     status: "current",
     capability: "entry_admin",
@@ -506,9 +515,9 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
   {
     id: "attendance-report",
-    label: "Báo cáo chấm công HRP",
+    label: `Báo cáo chấm công ${DEFAULT_BI_SHORT_NAME}`,
     path: "/admin/attendance",
-    description: "Tra cứu lịch sử check-in GPS, báo cáo tháng và báo cáo giải trình HRP.",
+    description: `Tra cứu lịch sử check-in GPS, báo cáo tháng và báo cáo giải trình ${DEFAULT_BI_SHORT_NAME}.`,
     icon: CalendarDays,
     status: "current",
     capability: "attendance_report",
@@ -541,7 +550,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     id: "attendance-config",
     label: "Cấu hình chấm công",
     path: "/admin/attendance/config",
-    description: "Quản lý chi nhánh HRP và cấu hình tọa độ/khung giờ chấm công.",
+    description: `Quản lý chi nhánh ${DEFAULT_BI_SHORT_NAME} và cấu hình tọa độ/khung giờ chấm công.`,
     icon: Settings,
     status: "current",
     capability: "attendance_config",
@@ -620,9 +629,9 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
   {
     id: "bulletins",
-    label: "Bản tin HRPartner",
+    label: `Bản tin ${DEFAULT_BI_BRAND_NAME}`,
     path: "/bulletins",
-    description: "Tra cứu kho bản tin HRPartner vĩnh viễn và quản trị xuất bản bản tin nội bộ.",
+    description: `Tra cứu kho bản tin ${DEFAULT_BI_BRAND_NAME} vĩnh viễn và quản trị xuất bản bản tin nội bộ.`,
     icon: Newspaper,
     status: "current",
     capability: "bulletins",
@@ -767,7 +776,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     id: "partner-public-jobs",
     label: "Tin tuyển dụng",
     path: "/viec-lam",
-    description: "Mở danh sách tin tuyển dụng công khai trên cổng Việc làm HRPartner.",
+    description: `Mở danh sách tin tuyển dụng công khai trên cổng Việc làm ${DEFAULT_BI_BRAND_NAME}.`,
     icon: ClipboardList,
     status: "current",
     capability: "partner_vendor",
@@ -909,8 +918,11 @@ export function filterEntriesForActor(input: {
 export function projectNavMenuEntries(
   entries: readonly NavEntry[],
   actor: NavActorProjection | null,
+  branding?: NavBranding | null,
 ): NavMenuEntry[] {
   const workReportManagementPath = resolveWorkReportManagementPath(actor);
+  const brandName = branding?.brandName?.trim() || DEFAULT_BI_BRAND_NAME;
+  const shortName = branding?.shortName?.trim() || DEFAULT_BI_SHORT_NAME;
   const pendingLeaveApprovalCount =
     typeof actor?.pendingLeaveApprovalCount === "number" &&
     Number.isFinite(actor.pendingLeaveApprovalCount) &&
@@ -918,19 +930,27 @@ export function projectNavMenuEntries(
       ? Math.trunc(actor.pendingLeaveApprovalCount)
       : undefined;
 
-  return entries.map(({ id, label, path, group, subGroup }) => ({
-    id,
-    label,
-    path:
-      id === "work-report-management" && workReportManagementPath
-        ? workReportManagementPath
-        : path,
-    group,
-    ...(subGroup ? { subGroup } : {}),
-    ...(id === "leave-approvals" && pendingLeaveApprovalCount !== undefined
-      ? { badgeCount: pendingLeaveApprovalCount }
-      : {}),
-  }));
+  return entries.map(({ id, label, path, group, subGroup }) => {
+    const resolvedLabel =
+      id === "attendance-report"
+        ? `Báo cáo chấm công ${shortName}`
+        : id === "bulletins"
+          ? `Bản tin ${brandName}`
+          : label;
+    return {
+      id,
+      label: resolvedLabel,
+      path:
+        id === "work-report-management" && workReportManagementPath
+          ? workReportManagementPath
+          : path,
+      group,
+      ...(subGroup ? { subGroup } : {}),
+      ...(id === "leave-approvals" && pendingLeaveApprovalCount !== undefined
+        ? { badgeCount: pendingLeaveApprovalCount }
+        : {}),
+    };
+  });
 }
 
 const BI_WORK_REPORTS_NAV_ENTRY_IDS = new Set([
@@ -981,6 +1001,7 @@ export function resolveBiInternalMenuEntries(input: {
   viewport?: "desktop" | "mobile";
   directEntryEnabled: boolean;
   env?: Record<string, string | undefined>;
+  branding?: NavBranding | null;
 }): NavMenuEntry[] {
   const env = input.env ?? process.env;
   const viewport = input.viewport ?? "desktop";
@@ -1007,7 +1028,7 @@ export function resolveBiInternalMenuEntries(input: {
     },
   });
 
-  return projectNavMenuEntries(entries, input.actor);
+  return projectNavMenuEntries(entries, input.actor, input.branding);
 }
 
 export type NavSearchParamsInput =

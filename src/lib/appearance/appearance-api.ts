@@ -465,6 +465,9 @@ export async function handleMutateAdminBranding(
             actorUserId: adminOutcome.actor.app_user_id,
             expectedVersion: parsed.expected_version,
             brandName: parsed.brand_name,
+            shortName: parsed.short_name,
+            companyLegalName: parsed.company_legal_name,
+            supportHotline: parsed.support_hotline,
             appTitle: parsed.app_title,
             logoAssetId: parsed.logo_asset_id,
             faviconAssetId: parsed.favicon_asset_id,
@@ -519,6 +522,7 @@ export async function handleMutateAdminTheme(
       defaultThemeId: parsed.default_theme_id,
       enabledThemeIds: parsed.enabled_theme_ids,
       allowUserThemeOverride: parsed.allow_user_theme_override,
+      allowUserLayoutOverride: parsed.allow_user_layout_override,
     });
 
     if (!result.ok) {

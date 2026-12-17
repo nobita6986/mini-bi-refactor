@@ -36,7 +36,7 @@ test("login form: native form, allowedModes toggle (BI HRP-only, Public NLD+Part
   assert.match(form, /\{effectiveModes\.length > 1 && \(/);
   assert.match(form, /effectiveModes\.length === 2 \? "grid-cols-2" : "grid-cols-3"/);
 
-  assert.match(form, /hrp:\s*"HRP"/);
+  assert.match(form, /hrp:\s*DEFAULT_BI_SHORT_NAME/);
   assert.match(form, /partner:\s*"Vendor\/CTV"/);
   assert.match(form, /worker:\s*"NLĐ"/);
   assert.match(form, /rawNext\.startsWith\("\/partner"\) && allowedModes\.includes\("partner"\)/);
@@ -117,7 +117,7 @@ test("session control: logout 204 -> /login, khong gia vo thanh cong, 44px touch
 
 test("login page la server page mong + Suspense + truyen allowedModes cho BI & Public host", () => {
   assert.match(page, /export async function generateMetadata/);
-  assert.match(page, /Đăng nhập — HRPartner/);
+  assert.match(page, /buildPortalLoginTitle\(DEFAULT_BI_BRAND_NAME\)/);
   assert.match(page, /getPublicPortalBranding/);
   assert.match(page, /resolvePortalLoginDocumentTitle\(portalBranding\)/);
   assert.match(page, /<ChristmasLoginShell/);
@@ -135,7 +135,7 @@ test("login page la server page mong + Suspense + truyen allowedModes cho BI & P
 });
 
 test("public jobs host login uses LoginGate inside shared ChristmasLoginShell with dual NLD/Partner modes and notFound guard", () => {
-  assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?return \(\s*<div data-ui-surface="public_jobs"[^>]*>\s*<PublicWorkerLogin/);
+  assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?<div data-ui-surface="public_jobs"[^>]*>\s*<PublicWorkerLogin/);
   assert.match(page, /<div data-ui-surface="public_jobs"[^>]*>[\s\S]*?<PublicWorkerLogin/);
   assert.match(page, /<div data-ui-surface="bi_login"[^>]*>[\s\S]*?<ChristmasLoginShell/);
   assert.match(publicWorkerLogin, /<ChristmasLoginShell/);
@@ -184,7 +184,7 @@ test("Về trang chủ link renders outside <form>, visible on desktop and mobil
 
 test("shared Christmas 2006 skin uses strictly scoped CSS, HRPartner brand text, and clean visual assets", () => {
   assert.match(shell, /portalKind === "jobs"/);
-  assert.match(shell, /"HRPartner"/);
+  assert.match(shell, /DEFAULT_BI_BRAND_NAME/);
   assert.doesNotMatch(shell, /HR Partner/);
   assert.match(shell, /DEFAULT_PORTAL_BRAND_NAME/);
   assert.match(shell, /DEFAULT_PORTAL_LOGO_SRC/);
@@ -363,7 +363,9 @@ registerHooks({
           export const useState = rt.useState;
           export const useCallback = rt.useCallback;
           export const useEffect = rt.useEffect;
-          export default { useState, useCallback, useEffect };
+          export const createContext = (v) => ({ _currentValue: v, Provider: ({ children }) => children });
+          export const useContext = (ctx) => ctx._currentValue;
+          export default { useState, useCallback, useEffect, createContext, useContext };
         `,
       };
     }

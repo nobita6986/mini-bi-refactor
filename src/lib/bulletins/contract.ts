@@ -1,4 +1,9 @@
 import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
+import {
+  DEFAULT_BI_BRAND_NAME,
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 import { containsForbiddenClientAuthorityKey } from "../recruitment-posts/contract.ts";
 
@@ -48,7 +53,13 @@ export const BULLETIN_DEFAULT_FEED_PAGE_SIZE = 10;
 export const BULLETIN_MAX_FEED_PAGE_SIZE = 50;
 export const BULLETIN_DEFAULT_ARCHIVE_PAGE_SIZE = 20;
 export const BULLETIN_MAX_ARCHIVE_PAGE_SIZE = 50;
-export const BULLETIN_DEFAULT_AUTHOR_DISPLAY = "Phòng Hành chính - Nhân sự HRPartner";
+export const BULLETIN_DEFAULT_AUTHOR_DISPLAY = `Phòng Hành chính - Nhân sự ${DEFAULT_BI_BRAND_NAME}`;
+
+export function formatBulletinDefaultAuthor(
+  branding: Partial<OrgBrandingIdentity> | null = null,
+): string {
+  return `Phòng Hành chính - Nhân sự ${resolveBrandingIdentity(branding).brandName}`;
+}
 
 const SINGLE_LINE_CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 const MULTILINE_CONTROL_CHAR_PATTERN = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;

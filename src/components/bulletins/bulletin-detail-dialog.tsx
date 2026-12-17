@@ -15,6 +15,8 @@ import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+import { formatBulletinDefaultAuthor } from "@/lib/bulletins/contract";
 import {
   BULLETIN_CATEGORY_LABELS,
   BULLETIN_STATUS_LABELS,
@@ -68,6 +70,7 @@ export function BulletinArticlePreview({
   attachments: readonly BulletinAttachment[];
   emptyBodyHint?: string;
 }) {
+  const branding = useOrgBranding();
   const [zoomedImageId, setZoomedImageId] = useState<string | null>(null);
   const [expandedPdfIds, setExpandedPdfIds] = useState<Record<string, boolean>>({});
 
@@ -147,7 +150,7 @@ export function BulletinArticlePreview({
               Người / Bộ phận phát hành
             </dt>
             <dd className="font-medium text-foreground break-words">
-              {authorDisplay.trim() || "Phòng Hành chính - Nhân sự HRPartner"}
+              {authorDisplay.trim() || formatBulletinDefaultAuthor(branding)}
             </dd>
           </div>
           <div className="min-w-0">
@@ -446,6 +449,7 @@ export function BulletinDetailDialog({
   canManage?: boolean;
   onEdit?: (bulletin: BulletinItem) => void;
 }) {
+  const branding = useOrgBranding();
   const autoMarkedIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -465,10 +469,10 @@ export function BulletinDetailDialog({
     }
   }, [open, bulletin, onMarkRead]);
 
-  const dialogTitle = bulletin?.title || "Chi tiết bản tin HRPartner";
+  const dialogTitle = bulletin?.title || `Chi tiết bản tin ${branding.brandName}`;
   const dialogDescription = bulletin
     ? `${bulletin.category_display || BULLETIN_CATEGORY_LABELS[bulletin.category]} · ${bulletin.author_display}`
-    : "Thông tin chi tiết bản tin nội bộ từ Phòng Hành chính - Nhân sự HRPartner.";
+    : `Thông tin chi tiết bản tin nội bộ từ ${formatBulletinDefaultAuthor(branding)}.`;
 
   return (
     <FormDialog

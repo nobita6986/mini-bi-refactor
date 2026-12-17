@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   neutralizeSpreadsheetCell,
   SPREADSHEET_FORMULA_TRIGGER_RE,
 } from "../export/spreadsheet-security.ts";
@@ -22,7 +26,7 @@ import {
   getCurrentVnBusinessDate,
   MATRIX_LEAVE_SESSION_LABELS,
   MATRIX_LEAVE_TYPE_LABELS,
-  MATRIX_LEGEND_ITEMS,
+  buildMatrixLegendItems,
   MATRIX_WEEKDAY_LABELS,
 } from "./attendance-monthly-matrix-ui-model.ts";
 
@@ -122,13 +126,14 @@ export async function buildAttendanceMonthlyMatrixXlsx(
     items: AttendanceMonthlyMatrixEmployeeRowProjection[];
     slot_policy?: AttendanceMonthlyMatrixSlotPolicySummaryProjection;
   },
-  options?: { todayBusinessDate?: string },
+  options?: { todayBusinessDate?: string; branding?: Partial<OrgBrandingIdentity> | null },
 ): Promise<Uint8Array> {
+  const { brandName, shortName } = resolveBrandingIdentity(options?.branding);
   const todayBusinessDate = options?.todayBusinessDate ?? getCurrentVnBusinessDate();
   const imported = await import("exceljs");
   const excel = imported.default ?? imported;
   const workbook = new excel.Workbook();
-  workbook.creator = "Mini BI Attendance";
+  workbook.creator = `${brandName} BI Attendance`;
 
   const matrixSheet = workbook.addWorksheet("Ma trận chấm công");
   const baseHeaders = [
@@ -392,9 +397,9 @@ export async function buildAttendanceMonthlyMatrixXlsx(
   legendSheet.addRow(["CHÚ GIẢI MÀU SẮC, TRẠNG THÁI & QUY TẮC KHUNG GIỜ CHẤM CÔNG"]);
   legendSheet.getRow(1).font = { bold: true, size: 12 };
   legendSheet.addRow([]);
-  legendSheet.addRow(["Nhãn trạng thái", "Ý nghĩa hiển thị", "Quy tắc rà soát cho HR HRP"]);
+  legendSheet.addRow(["Nhãn trạng thái", "Ý nghĩa hiển thị", `Quy tắc rà soát cho HR ${shortName}`]);
   legendSheet.getRow(3).font = { bold: true };
-  for (const item of MATRIX_LEGEND_ITEMS) {
+  for (const item of buildMatrixLegendItems(options?.branding)) {
     legendSheet.addRow([item.badgeText, item.title, item.description]);
   }
   legendSheet.addRow([

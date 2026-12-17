@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -59,6 +60,7 @@ const DISALLOWED_AUTHORITY_HEADERS = [
 export type AttendanceMonthlyMatrixApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: AttendanceMonthlyMatrixRepository;
+  resolveBranding?(): Promise<Partial<OrgBrandingIdentity> | null>;
 };
 
 function matrixError(code: AttendanceMonthlyMatrixErrorCode): Response {
@@ -712,14 +714,20 @@ export async function exportAttendanceMonthlyMatrixXlsx(
   const { firstReport, collectedItems } = collectionResult;
 
   try {
-    const bytes = await buildAttendanceMonthlyMatrixXlsx({
-      year_month: firstReport.filters.year_month,
-      from_date: firstReport.filters.from_date,
-      to_date: firstReport.filters.to_date,
-      calendar_days: firstReport.calendar_days,
-      items: collectedItems,
-      slot_policy: firstReport.slot_policy,
-    });
+    const branding = dependencies.resolveBranding
+      ? await dependencies.resolveBranding().catch(() => null)
+      : null;
+    const bytes = await buildAttendanceMonthlyMatrixXlsx(
+      {
+        year_month: firstReport.filters.year_month,
+        from_date: firstReport.filters.from_date,
+        to_date: firstReport.filters.to_date,
+        calendar_days: firstReport.calendar_days,
+        items: collectedItems,
+        slot_policy: firstReport.slot_policy,
+      },
+      { branding },
+    );
     const body = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(body).set(bytes);
     const filename = attendanceMonthlyMatrixExportFilename(firstReport.filters.year_month);

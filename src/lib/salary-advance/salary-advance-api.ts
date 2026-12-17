@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -71,6 +72,7 @@ export type SalaryAdvanceApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: SalaryAdvanceRepository;
   storage?: SalaryAdvanceEvidenceStorage;
+  resolveBranding?(): Promise<Partial<OrgBrandingIdentity> | null>;
 };
 
 function salAdvError(code: SalaryAdvanceErrorCode): Response {
@@ -1551,7 +1553,10 @@ export async function handleGetExportSalaryAdvanceRequests(
   }
 
   try {
-    const xlsxBytes = await buildSalaryAdvanceExportXlsx(allRows);
+    const branding = dependencies.resolveBranding
+      ? await dependencies.resolveBranding().catch(() => null)
+      : null;
+    const xlsxBytes = await buildSalaryAdvanceExportXlsx(allRows, branding);
     const filename = buildSalaryAdvanceExportFilename();
     return new Response(Buffer.from(xlsxBytes), {
       status: 200,

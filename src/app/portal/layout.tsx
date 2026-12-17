@@ -4,8 +4,11 @@ import {
   isIndexablePublicJobHost,
   resolveCanonicalPublicJobOrigin,
 } from "@/lib/portal/host";
+import { OrgBrandingProvider } from "@/lib/appearance/branding-context";
+import { resolveBrandingIdentity } from "@/lib/appearance/contract";
 import {
   DEFAULT_PORTAL_BRANDING,
+  DEFAULT_PORTAL_SUPPORT_HOTLINE,
 } from "@/lib/portal/portal-branding-contract";
 import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
 import { getPublicWorkerNavContext } from "@/lib/portal/worker-nav";
@@ -41,20 +44,37 @@ export default async function PortalLayout({
     getPublicWorkerNavContext(),
     getPublicPortalBranding().catch(() => DEFAULT_PORTAL_BRANDING),
   ]);
+  const portalBrandingIdentity = resolveBrandingIdentity({
+    brandName: portalBranding.brandName,
+    companyLegalName: portalBranding.isDefault
+      ? undefined
+      : portalBranding.brandName,
+    supportHotline: portalBranding.supportHotline,
+  });
+  const customSupportHotline =
+    !portalBranding.isDefault &&
+    portalBranding.supportHotline.trim() !== DEFAULT_PORTAL_SUPPORT_HOTLINE
+      ? portalBranding.supportHotline
+      : undefined;
   return (
-    <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
-      <PortalNoelProvider>
-        <PortalHeader
-          loginEnabled={workerNav.loginEnabled}
-          workerLoginEnabled={workerNav.workerLoginEnabled}
-          attendanceEnabled={workerNav.attendanceEnabled}
-          worker={workerNav.worker}
-          partner={workerNav.partner}
-          portalBranding={portalBranding}
-        />
-        {children}
-        <FloatingContactActions />
-      </PortalNoelProvider>
-    </div>
+    <OrgBrandingProvider value={portalBrandingIdentity}>
+      <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
+        <PortalNoelProvider>
+          <PortalHeader
+            loginEnabled={workerNav.loginEnabled}
+            workerLoginEnabled={workerNav.workerLoginEnabled}
+            attendanceEnabled={workerNav.attendanceEnabled}
+            worker={workerNav.worker}
+            partner={workerNav.partner}
+            portalBranding={portalBranding}
+          />
+          {children}
+          <FloatingContactActions
+            brandName={portalBranding.isDefault ? undefined : portalBranding.brandName}
+            supportHotline={customSupportHotline}
+          />
+        </PortalNoelProvider>
+      </div>
+    </OrgBrandingProvider>
   );
 }

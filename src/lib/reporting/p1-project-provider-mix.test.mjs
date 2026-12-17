@@ -218,8 +218,8 @@ test("12. provider filter active -> mix phản ánh filter + UI có cảnh báo"
   assert.equal(data.projectProviderMix[0].hrpCount, 0);
   assert.equal(data.projectProviderMix[0].vendorShare, 1);
   const src = readFileSync(new URL("../../components/dashboard/project-provider-mix.tsx", import.meta.url), "utf8");
-  assert.ok(src.includes("đang phản ánh bộ lọc HRP/Vendor hiện tại"), "notice text");
-  assert.ok(src.includes("Bỏ bộ lọc HRP/Vendor để so sánh đầy đủ"), "notice action text");
+  assert.ok(src.includes("đang phản ánh bộ lọc {shortName}/Vendor hiện tại"), "notice text");
+  assert.ok(src.includes("Bỏ bộ lọc {shortName}/Vendor để so sánh đầy đủ"), "notice action text");
 });
 
 test("13. Top 10 không làm mất full list", () => {

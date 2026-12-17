@@ -6,6 +6,11 @@
  */
 
 import {
+  DEFAULT_BI_SHORT_NAME,
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../../lib/appearance/contract.ts";
+import {
   APPROVAL_DEFAULT_LIMIT,
   APPROVAL_DYNAMIC_TEMPLATE_CODES,
   APPROVAL_INBOX_TABS,
@@ -43,7 +48,7 @@ export const APPROVAL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   CHANGE_REQUEST: "Chỉnh sửa hồ sơ",
   WORK_REPORT: "Báo cáo công việc",
   PROCUREMENT_EXPENSE: "Mua sắm & Chi tiêu",
-  STAFF_SALARY_ADVANCE: "Ứng lương NV HRP",
+  STAFF_SALARY_ADVANCE: `Ứng lương NV ${DEFAULT_BI_SHORT_NAME}`,
   WORKDAY_RECONCILIATION: "Đối soát công & lương",
   WORKER_DISPUTE: "Khiếu nại công/lương NLĐ",
   PROJECT_SMALL_EXPENSE: "Chi vận hành dự án",
@@ -51,7 +56,13 @@ export const APPROVAL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   HR_REWARD_DISCIPLINE: "Thưởng & Ngoại lệ nhân sự",
 };
 
-export function resolveApprovalSourceLabel(sourceKind: string): string {
+export function resolveApprovalSourceLabel(
+  sourceKind: string,
+  branding: Partial<OrgBrandingIdentity> | null = null,
+): string {
+  if (sourceKind === "STAFF_SALARY_ADVANCE") {
+    return `Ứng lương NV ${resolveBrandingIdentity(branding).shortName}`;
+  }
   return APPROVAL_SOURCE_LABELS[sourceKind] ?? sourceKind;
 }
 
@@ -1109,12 +1120,14 @@ type TaskWithOptionalAiFields = ApprovalTaskRecord & {
 export function buildPartnerMessageDraftFallback(
   requestCode: string,
   reconData: WorkdayReconDetailPayload | null | undefined,
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): string | null {
   if (!reconData || !Array.isArray(reconData.items)) return null;
   const forwardItems = reconData.items.filter(
     (it) => it.decision_code === "FORWARD_PARTNER",
   );
   if (forwardItems.length === 0) return null;
+  const { brandName } = resolveBrandingIdentity(branding);
   const periodLabel =
     reconData.period?.label || reconData.period?.period_code || "kỳ đối soát hiện tại";
   const lines = forwardItems.map((it, idx) => {
@@ -1123,7 +1136,7 @@ export function buildPartnerMessageDraftFallback(
   });
   return [
     `Kính gửi Quý Đối tác,`,
-    `Trong ${periodLabel} (Phiếu ${requestCode}), HRPartner đề nghị Quý Đối tác kiểm tra lại số công của các nhân sự sau:`,
+    `Trong ${periodLabel} (Phiếu ${requestCode}), ${brandName} đề nghị Quý Đối tác kiểm tra lại số công của các nhân sự sau:`,
     ...lines,
     `Trân trọng.`,
   ].join("\n");
@@ -1135,6 +1148,7 @@ export function extractAiPrecheckCardData(
     tasks: readonly ApprovalTaskRecord[];
   },
   reconData?: WorkdayReconDetailPayload | null,
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): AiPrecheckTaskView | null {
   const candidate = (detail.tasks as readonly TaskWithOptionalAiFields[]).find(
     (t) =>
@@ -1148,6 +1162,7 @@ export function extractAiPrecheckCardData(
     const fallbackDraft = buildPartnerMessageDraftFallback(
       detail.request.request_code,
       reconData,
+      branding,
     );
     if (!fallbackDraft) return null;
     return {
@@ -1205,7 +1220,7 @@ export function extractAiPrecheckCardData(
     rawResult.partner_message_draft.trim()
       ? rawResult.partner_message_draft.trim()
       : null) ??
-    buildPartnerMessageDraftFallback(detail.request.request_code, reconData);
+    buildPartnerMessageDraftFallback(detail.request.request_code, reconData, branding);
 
   const analyzedAt =
     (typeof rawResult?.analyzed_at === "string" && rawResult.analyzed_at.trim()

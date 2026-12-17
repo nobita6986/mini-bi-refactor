@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatVnDate } from "@/lib/vn-date-format";
 
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -855,11 +856,14 @@ function AttendanceCheckinDetailBody({
   );
 }
 
-const ATTENDANCE_TAB_LABELS: Record<AttendanceAdminWorkspaceTab, string> = {
+function getAttendanceTabLabel(tabId: AttendanceAdminWorkspaceTab, shortName: string): string {
+  return tabId === "branches" ? `Chi nhánh ${shortName}` : ATTENDANCE_TAB_LABELS[tabId];
+}
+
+const ATTENDANCE_TAB_LABELS: Record<Exclude<AttendanceAdminWorkspaceTab, "branches">, string> = {
   checkins: "Chi tiết lượt chấm công",
   "monthly-matrix": "Báo cáo tháng",
   explanations: "Báo cáo giải trình",
-  branches: "Chi nhánh HRP",
   config: "Cấu hình chấm công",
 };
 
@@ -878,6 +882,7 @@ export function AttendanceReportManager({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const notify = useNotify();
+  const { shortName } = useOrgBranding();
   const initialToday = getVietnamTodayIsoDate();
   const initialFrom = shiftIsoDateDays(initialToday, -6);
   const loginRedirectPath =
@@ -1479,7 +1484,7 @@ export function AttendanceReportManager({
           aria-label={
             surface === "config"
               ? "Cấu hình chấm công"
-              : "Báo cáo chấm công HRP"
+              : `Báo cáo chấm công ${shortName}`
           }
           className="flex min-w-0 max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-border bg-surface p-1.5 shadow-2xs"
         >
@@ -1506,7 +1511,7 @@ export function AttendanceReportManager({
                     : "font-medium text-muted hover:bg-surface-muted/70 hover:text-foreground",
                 )}
               >
-                {ATTENDANCE_TAB_LABELS[tabId]}
+                {getAttendanceTabLabel(tabId, shortName)}
               </button>
             );
           })}

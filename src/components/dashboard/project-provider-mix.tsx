@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { slotToCssVar } from "@/lib/theme/theme-registry";
 import { buildProjectMixRows, mixMajorityLabel, PROJECT_MIX_TOP } from "@/lib/reporting/p1-chart-data";
 import type { ProjectMixRow } from "@/lib/reporting/p1-chart-data";
@@ -94,6 +95,7 @@ function Legend({
 }
 
 export function ProjectProviderMixCard({ mix, providerFilterActive }: { mix: ProjectProviderMix[]; providerFilterActive: boolean }) {
+  const { shortName } = useOrgBranding();
   const rows = useMemo(() => buildProjectMixRows(mix), [mix]);
   const rowKeys = useMemo(() => rows.map((r) => r.key), [rows]);
   const slotLabels = useMemo(
@@ -139,18 +141,18 @@ export function ProjectProviderMixCard({ mix, providerFilterActive }: { mix: Pro
 
       {providerFilterActive ? (
         <p className="rounded-lg border border-border bg-muted/10 px-3 py-2 text-xs text-muted">
-          Cơ cấu này đang phản ánh bộ lọc HRP/Vendor hiện tại. Bỏ bộ lọc HRP/Vendor để so sánh đầy đủ.
+          Cơ cấu này đang phản ánh bộ lọc {shortName}/Vendor hiện tại. Bỏ bộ lọc {shortName}/Vendor để so sánh đầy đủ.
         </p>
       ) : null}
 
       {unclassifiedTotal > 0 ? (
         <p className="rounded-lg border border-border bg-muted/10 px-3 py-2 text-xs text-foreground">
-          {unclassifiedTotal} người chưa được phân loại HRP/Vendor (đã tách khỏi mẫu số tỷ lệ).
+          {unclassifiedTotal} người chưa được phân loại {shortName}/Vendor (đã tách khỏi mẫu số tỷ lệ).
         </p>
       ) : null}
 
       <p className="text-xs text-muted">
-        Tổng {projectTotalSum} người · đã phân loại HRP/Vendor {knownTotalSum} người ({pctText(projectTotalSum > 0 ? knownTotalSum / projectTotalSum : null)}).
+        Tổng {projectTotalSum} người · đã phân loại {shortName}/Vendor {knownTotalSum} người ({pctText(projectTotalSum > 0 ? knownTotalSum / projectTotalSum : null)}).
       </p>
 
       <ul className="space-y-2">
@@ -202,12 +204,12 @@ export function ProjectProviderMixCard({ mix, providerFilterActive }: { mix: Pro
         </summary>
         <div className="mt-2 max-h-80 overflow-auto rounded-xl border border-border bg-surface">
           <table className="r22-report-table w-full min-w-[640px] text-left text-sm">
-            <caption className="sr-only">Tỷ lệ HRP/Vendor theo từng dự án (đầy đủ)</caption>
+            <caption className="sr-only">Tỷ lệ {shortName}/Vendor theo từng dự án (đầy đủ)</caption>
             <thead className="sticky top-0 bg-surface-muted text-xs uppercase tracking-wide text-muted">
               <tr className="border-b border-border">
                 <th className="px-3 py-1.5 font-medium">Dự án</th>
                 <th className="px-3 py-1.5 text-right font-medium">Tổng</th>
-                <th className="px-3 py-1.5 text-right font-medium">HRP</th>
+                <th className="px-3 py-1.5 text-right font-medium">{shortName}</th>
                 <th className="px-3 py-1.5 text-right font-medium">Vendor</th>
                 <th className="px-3 py-1.5 text-right font-medium">Không xác định</th>
                 <th className="px-3 py-1.5 text-right font-medium">Không hợp lệ</th>

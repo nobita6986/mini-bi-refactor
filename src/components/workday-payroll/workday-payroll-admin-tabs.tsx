@@ -15,6 +15,7 @@ import {
   type WorkdayReconPolicy,
   type WorkdayReconPolicyRule,
 } from "@/lib/workday-payroll/contract";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatVnDate } from "@/lib/vn-date-format";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { StatusBadge } from "@/components/ui/badge";
@@ -284,6 +285,7 @@ export function WorkdayCompanyAliasesTab({
   onReload: () => Promise<void>;
 }) {
   const notify = useNotify();
+  const { shortName } = useOrgBranding();
   const [rawAlias, setRawAlias] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.project_id ?? "");
   const [busy, setBusy] = useState(false);
@@ -346,7 +348,7 @@ export function WorkdayCompanyAliasesTab({
     <div className="space-y-4" data-testid="workday-company-aliases-tab">
       <form onSubmit={handleAdd} className={styles.panelCard}>
         <h3 className="mb-3 text-sm font-bold text-[var(--navy)]">
-          Thêm Ánh xạ Tên Công ty trên Excel → Dự án HRP
+          Thêm Ánh xạ Tên Công ty trên Excel → Dự án {shortName}
         </h3>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)_auto] md:items-end">
           <div className={styles.field}>
@@ -364,7 +366,7 @@ export function WorkdayCompanyAliasesTab({
           </div>
           <div className={styles.field}>
             <label htmlFor="wp-co-project" className={styles.fieldLabel}>
-              Dự án HRP *
+              Dự án {shortName} *
             </label>
             <select
               id="wp-co-project"
@@ -463,6 +465,7 @@ export function WorkdayRecruiterAliasesTab({
   onReload: () => Promise<void>;
 }) {
   const notify = useNotify();
+  const { shortName } = useOrgBranding();
   const [rawAlias, setRawAlias] = useState("");
   const [mode, setMode] = useState<"USER" | "SYSTEM_POOL">("USER");
   const [targetUserId, setTargetUserId] = useState(users[0]?.app_user_id ?? "");
@@ -572,7 +575,7 @@ export function WorkdayRecruiterAliasesTab({
           </div>
           <div className={styles.field}>
             <label htmlFor="wp-rec-user" className={styles.fieldLabel}>
-              {mode === "USER" ? "Tài khoản HRP *" : "Nguồn hệ thống"}
+              {mode === "USER" ? `Tài khoản ${shortName} *` : "Nguồn hệ thống"}
             </label>
             {mode === "USER" ? (
               <select

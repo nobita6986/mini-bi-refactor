@@ -6,6 +6,9 @@
  */
 
 import {
+  DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_SUPPORT_HOTLINE,
+  SUPPORT_HOTLINE_MAX_LENGTH,
   buildAdminBrandingAssetUrl,
   buildBrandingAssetUrl,
   containsForbiddenAuthorityKey,
@@ -20,12 +23,14 @@ export const DEFAULT_PORTAL_BRAND_NAME = JOB_PORTAL_NAME;
 export const DEFAULT_PORTAL_APP_TITLE = JOB_PORTAL_NAME;
 export const DEFAULT_PORTAL_LOGIN_TITLE = "Đăng nhập — HRPartner";
 export const DEFAULT_PORTAL_SLOGAN = "Bản đồ 3D Khu công nghiệp & Nhà máy";
+export const DEFAULT_PORTAL_SUPPORT_HOTLINE = DEFAULT_BI_SUPPORT_HOTLINE;
 export const DEFAULT_PORTAL_LOGO_SRC = "/brand/hrpartner-logo.png";
 export const DEFAULT_PORTAL_REVISION_ID = "00000000-0000-4000-8000-000000000101";
 
 export const PORTAL_BRAND_NAME_MAX_LENGTH = 80;
 export const PORTAL_APP_TITLE_MAX_LENGTH = 120;
 export const PORTAL_SLOGAN_MAX_LENGTH = 160;
+export const PORTAL_SUPPORT_HOTLINE_MAX_LENGTH = SUPPORT_HOTLINE_MAX_LENGTH;
 export const PORTAL_BRANDING_JSON_MAX_BODY_BYTES = 8192;
 export const PORTAL_BRANDING_REVISIONS_HISTORY_LIMIT = 20;
 
@@ -142,6 +147,7 @@ export type PublicPortalBranding = {
   brandName: string;
   appTitle: string;
   slogan: string;
+  supportHotline: string;
   logoUrl: string;
   logoAssetId: string | null;
   logoSha256: string | null;
@@ -157,6 +163,7 @@ export type PortalBrandingRevisionSummary = {
   brandName: string;
   appTitle: string;
   slogan: string;
+  supportHotline: string;
   logoAssetId: string | null;
   logoSha256: string | null;
   logoUrl: string;
@@ -180,6 +187,7 @@ export type ApplyPortalBrandingBody = {
   brand_name: string;
   app_title: string;
   slogan: string;
+  support_hotline?: string;
   logo_asset_id: string | null;
 };
 
@@ -204,6 +212,7 @@ export const DEFAULT_PORTAL_BRANDING: PublicPortalBranding = {
   brandName: DEFAULT_PORTAL_BRAND_NAME,
   appTitle: DEFAULT_PORTAL_APP_TITLE,
   slogan: DEFAULT_PORTAL_SLOGAN,
+  supportHotline: DEFAULT_PORTAL_SUPPORT_HOTLINE,
   logoUrl: DEFAULT_PORTAL_LOGO_SRC,
   logoAssetId: null,
   logoSha256: null,
@@ -215,22 +224,28 @@ export const DEFAULT_PORTAL_BRANDING: PublicPortalBranding = {
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 
+export function buildPortalLoginTitle(brandName?: string): string {
+  const name =
+    typeof brandName === "string" && brandName.trim().length > 0
+      ? brandName.trim()
+      : DEFAULT_BI_BRAND_NAME;
+  return `Đăng nhập — ${name}`;
+}
+
 export function resolvePortalLoginDocumentTitle(
   branding: PublicPortalBranding,
 ): string {
   if (branding.isDefault) {
     return DEFAULT_PORTAL_LOGIN_TITLE;
   }
-  const appTitle = branding.appTitle.trim();
-  return appTitle.length > 0
-    ? `Đăng nhập — ${appTitle}`
-    : DEFAULT_PORTAL_LOGIN_TITLE;
+  return buildPortalLoginTitle(branding.appTitle);
 }
 
 function validateBoundedText(
   value: unknown,
   fieldName: string,
   maxLength: number,
+  minLength = 1,
 ): string {
   if (typeof value !== "string") {
     throw new PortalBrandingValidationError(
@@ -240,7 +255,7 @@ function validateBoundedText(
   }
   const trimmed = value.trim();
   if (
-    trimmed.length === 0 ||
+    trimmed.length < minLength ||
     trimmed.length > maxLength ||
     CONTROL_CHAR_PATTERN.test(trimmed)
   ) {
@@ -266,6 +281,15 @@ export function validatePortalAppTitle(value: unknown): string {
 
 export function validatePortalSlogan(value: unknown): string {
   return validateBoundedText(value, "slogan", PORTAL_SLOGAN_MAX_LENGTH);
+}
+
+export function validatePortalSupportHotline(value: unknown): string {
+  return validateBoundedText(
+    value,
+    "support_hotline",
+    PORTAL_SUPPORT_HOTLINE_MAX_LENGTH,
+    0,
+  );
 }
 
 function validatePortalVersion(value: unknown): number {
@@ -315,6 +339,7 @@ export function validatePortalBrandingMutationBody(
       "brand_name",
       "app_title",
       "slogan",
+      "support_hotline",
       "logo_asset_id",
     ]);
     for (const key of Object.keys(raw)) {
@@ -331,6 +356,9 @@ export function validatePortalBrandingMutationBody(
       brand_name: validatePortalBrandName(raw.brand_name),
       app_title: validatePortalAppTitle(raw.app_title),
       slogan: validatePortalSlogan(raw.slogan),
+      ...(raw.support_hotline !== undefined
+        ? { support_hotline: validatePortalSupportHotline(raw.support_hotline) }
+        : {}),
       logo_asset_id: validateNullableAssetId(raw.logo_asset_id),
     };
   }
@@ -405,6 +433,10 @@ export function projectPublicPortalBranding(
     typeof raw.slogan === "string" && raw.slogan.trim().length > 0
       ? raw.slogan.trim()
       : DEFAULT_PORTAL_SLOGAN;
+  const supportHotline =
+    typeof raw.support_hotline === "string"
+      ? raw.support_hotline.trim()
+      : DEFAULT_PORTAL_SUPPORT_HOTLINE;
 
   const logoAssetId = isAppearanceUuid(raw.logo_asset_id)
     ? raw.logo_asset_id.trim().toLowerCase()
@@ -433,6 +465,7 @@ export function projectPublicPortalBranding(
     brandName,
     appTitle,
     slogan,
+    supportHotline,
     logoUrl: logoAssetId
       ? buildBrandingAssetUrl(logoAssetId, logoSha256)
       : DEFAULT_PORTAL_LOGO_SRC,
@@ -477,6 +510,10 @@ export function projectAdminPortalBrandingPayload(
       typeof item.slogan === "string" && item.slogan.trim().length > 0
         ? item.slogan.trim()
         : DEFAULT_PORTAL_SLOGAN;
+    const supportHotline =
+      typeof item.support_hotline === "string"
+        ? item.support_hotline.trim()
+        : DEFAULT_PORTAL_SUPPORT_HOTLINE;
     const logoAssetId = isAppearanceUuid(item.logo_asset_id)
       ? item.logo_asset_id.trim().toLowerCase()
       : null;
@@ -492,6 +529,7 @@ export function projectAdminPortalBrandingPayload(
       brandName,
       appTitle,
       slogan,
+      supportHotline,
       logoAssetId,
       logoSha256,
       logoUrl: logoAssetId

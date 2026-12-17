@@ -6,6 +6,12 @@ import { ArrowLeft } from "lucide-react";
 import { BiBrandLogo, BiBrandName } from "@/components/appearance/bi-brand-logo";
 import { PortalBrandLogo } from "@/components/portal/portal-brand-logo";
 import {
+  DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_COMPANY_LEGAL_NAME,
+  DEFAULT_BI_LOGO_SRC,
+  formatHotlineHref,
+} from "@/lib/appearance/contract";
+import {
   DEFAULT_PORTAL_BRAND_NAME,
   DEFAULT_PORTAL_LOGO_SRC,
 } from "@/lib/portal/portal-branding-contract";
@@ -17,8 +23,10 @@ export function ChristmasLoginShell({
   backHref,
   backLabel = "Về trang chủ",
   brandName,
+  companyLegalName,
+  supportHotline,
   logoSrc,
-  fallbackLogoSrc = "/brand/hrpartner-logo.png",
+  fallbackLogoSrc = DEFAULT_BI_LOGO_SRC,
   children,
 }: {
   portalKind: "bi" | "jobs";
@@ -26,17 +34,30 @@ export function ChristmasLoginShell({
   backHref?: string;
   backLabel?: string;
   brandName?: string;
+  companyLegalName?: string;
+  supportHotline?: string;
   logoSrc?: string;
   fallbackLogoSrc?: string;
   children: ReactNode;
 }) {
   const isJobs = portalKind === "jobs";
+  const trimmedBrand = brandName?.trim() || "";
   const resolvedBrandName = isJobs
-    ? brandName?.trim() || DEFAULT_PORTAL_BRAND_NAME
-    : brandName?.trim() || "HRPartner";
+    ? trimmedBrand || DEFAULT_PORTAL_BRAND_NAME
+    : trimmedBrand || DEFAULT_BI_BRAND_NAME;
   const resolvedLogoSrc = isJobs
     ? logoSrc?.trim() || DEFAULT_PORTAL_LOGO_SRC
-    : logoSrc?.trim() || "/brand/hrpartner-logo.png";
+    : logoSrc?.trim() || DEFAULT_BI_LOGO_SRC;
+  const isDefaultBrand =
+    !trimmedBrand ||
+    trimmedBrand === DEFAULT_BI_BRAND_NAME ||
+    trimmedBrand === DEFAULT_PORTAL_BRAND_NAME;
+  const resolvedCompanyLegalName =
+    companyLegalName?.trim() ||
+    (!isDefaultBrand ? trimmedBrand : DEFAULT_BI_COMPANY_LEGAL_NAME);
+  const resolvedHotline = supportHotline?.trim() || "";
+  const hotlineHref = resolvedHotline ? formatHotlineHref(resolvedHotline) : "";
+  const copyrightYear = new Date().getFullYear();
 
   return (
     <main className="xmas-login-shell">
@@ -155,7 +176,12 @@ export function ChristmasLoginShell({
       </div>
 
       <footer className="xmas-footer">
-        <span>© 2026 HRPartner</span>
+        <span>© {copyrightYear} {resolvedCompanyLegalName}</span>
+        {hotlineHref ? (
+          <a href={hotlineHref} className="underline-offset-2 hover:underline">
+            Hotline: {resolvedHotline}
+          </a>
+        ) : null}
         <span>{isJobs ? resolvedBrandName : "Hệ thống điều hành"}</span>
       </footer>
     </main>

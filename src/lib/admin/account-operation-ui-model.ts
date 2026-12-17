@@ -6,6 +6,10 @@
  * Password is never retained beyond the in-memory request and never echoed.
  */
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   MAX_PASSWORD_BYTES,
   MIN_PASSWORD_BYTES,
   projectEditNameEnvelope,
@@ -141,7 +145,9 @@ export function buildPersonnelFromAccountRequest(input: {
   todayVn?: string;
   reason?: string | null;
   idempotencyKey: string;
+  branding?: Partial<OrgBrandingIdentity> | null;
 }): RequestResult {
+  const { shortName } = resolveBrandingIdentity(input.branding);
   const businessToday = resolveBusinessTodayVn(input.todayVn);
   const validFrom = typeof input.validFrom === "string" && input.validFrom.trim() !== ""
     ? input.validFrom.trim()
@@ -149,11 +155,11 @@ export function buildPersonnelFromAccountRequest(input: {
   const dateFailure = validFrom === null
     ? null
     : !DATE.test(validFrom)
-      ? "Ngày hiệu lực HRP không hợp lệ."
+      ? `Ngày hiệu lực ${shortName} không hợp lệ.`
       : validFrom > businessToday
-        ? "Ngày hiệu lực HRP không được ở tương lai."
+        ? `Ngày hiệu lực ${shortName} không được ở tương lai.`
         : validFrom < businessToday
-          ? "Ngày hiệu lực HRP không được ở quá khứ."
+          ? `Ngày hiệu lực ${shortName} không được ở quá khứ.`
           : null;
   const failure = validateUuid(input.accountRef)
     ?? validateVersion(input.expectedAccountVersion) ?? (input.expectedAccountVersion < 1

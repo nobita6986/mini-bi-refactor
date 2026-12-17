@@ -21,6 +21,7 @@ import {
   type ApprovalRequestRecord,
   type ApprovalTaskAction,
 } from "@/lib/approvals/contract";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -70,6 +71,7 @@ export function ApprovalDynamicDetailDrawer({
   onEditRequest: (request: ApprovalRequestRecord) => void;
   onOpenRelatedRequest?: (relatedRequestId: string) => void;
 }) {
+  const branding = useOrgBranding();
   const notify = useNotify();
   const [detail, setDetail] = useState<ApprovalRequestDetailResult | null>(initialDetail);
   const [loading, setLoading] = useState<boolean>(false);
@@ -488,8 +490,8 @@ export function ApprovalDynamicDetailDrawer({
 
   const req = detail?.request ?? null;
   const aiPrecheck = useMemo(
-    () => (detail ? extractAiPrecheckCardData(detail, reconData) : null),
-    [detail, reconData],
+    () => (detail ? extractAiPrecheckCardData(detail, reconData, branding) : null),
+    [detail, reconData, branding],
   );
   const pendingTask = detail?.my_pending_task ?? null;
   const allowed = new Set(detail?.allowed_actions ?? []);
@@ -509,7 +511,7 @@ export function ApprovalDynamicDetailDrawer({
       title={req ? `${req.request_code} · ${req.title}` : "Chi tiết phiếu phê duyệt"}
       description={
         req
-          ? `${resolveApprovalSourceLabel(req.template_code)} · ${APPROVAL_REQUEST_STATUS_LABELS[req.status] ?? req.status}`
+          ? `${resolveApprovalSourceLabel(req.template_code, branding)} · ${APPROVAL_REQUEST_STATUS_LABELS[req.status] ?? req.status}`
           : undefined
       }
     >
@@ -523,7 +525,7 @@ export function ApprovalDynamicDetailDrawer({
         <div className={styles.drawerBody}>
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone="neutral">
-              {resolveApprovalSourceLabel(req.template_code)}
+              {resolveApprovalSourceLabel(req.template_code, branding)}
             </StatusBadge>
             <StatusBadge tone={resolveApprovalStatusTone(req.status)}>
               {APPROVAL_REQUEST_STATUS_LABELS[req.status] ?? req.status}

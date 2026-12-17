@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { useOptionalBiAppearancePreview } from "@/components/appearance/bi-appearance-preview";
 import type { BiLayoutId } from "@/lib/appearance/skin-package-contract";
+import { useOptionalTheme } from "@/lib/theme/theme-provider";
 import { cn } from "@/lib/utils";
 
 import { ActivePageLabel } from "./active-page-label";
@@ -32,11 +33,17 @@ export function BiShellSwitcher({
   themeSelector,
 }: BiShellSwitcherProps) {
   const previewContext = useOptionalBiAppearancePreview();
+  const themeContext = useOptionalTheme();
   const previewLayoutId = previewContext?.preview?.layoutId;
+  const userLayoutId = themeContext?.canUserSelectLayout
+    ? themeContext.effectiveLayoutId
+    : undefined;
   const effectiveLayoutId: BiLayoutId =
     previewLayoutId === "sidebar" || previewLayoutId === "topnav"
       ? previewLayoutId
-      : serverLayoutId;
+      : userLayoutId === "sidebar" || userLayoutId === "topnav"
+        ? userLayoutId
+        : serverLayoutId;
 
   const nextNavigation =
     navigation.layoutId === effectiveLayoutId

@@ -30,6 +30,8 @@ import {
 import "react-data-grid/lib/styles.css";
 import { createPortal } from "react-dom";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+
 import { DdmmDateInput } from "./direct-entry-ddmm-date-input";
 
 import {
@@ -230,6 +232,7 @@ function SelectCellEditor(
     catalogs: SpreadsheetCatalogOptions | undefined;
   },
 ) {
+  const { shortName } = useOrgBranding();
   const rowCatalogs = props.row.catalogOptions ?? props.catalogs;
   const options = spreadsheetSelectOptions(
     props.columnKey, rowCatalogs, props.row.providerType,
@@ -279,7 +282,7 @@ function SelectCellEditor(
         }}
         onBlur={commitBlur}>
         <option value="">—</option>
-        <option value="hrp">HRP (trực tiếp)</option>
+        <option value="hrp">{shortName} (trực tiếp)</option>
         <option value="vendor">Vendor</option>
         <option value="ctv">CTV</option>
       </select>
@@ -699,6 +702,7 @@ function cellsTextEditor(
 }
 
 export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProps) {
+  const { shortName } = useOrgBranding();
   const {
     rows, validation, catalogOptions, onCellsChange, onPasteApplied, onPasteRejected,
     onProviderTypeChange,
@@ -777,7 +781,7 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
           if (column.key === "project_id") return row.projectLabel;
           if (column.key === "provider_type") {
             if (row.providerType === "ctv") return "CTV";
-            if (row.providerType === "hrp") return "HRP";
+            if (row.providerType === "hrp") return shortName;
             if (row.providerType === "vendor") return "Vendor";
             return "";
           }
@@ -882,7 +886,7 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
       .map((key) => directEntryGridColumn(key))
       .filter((column): column is DirectEntryGridColumn => column !== undefined);
     return dataColumns.map(build);
-  }, [catalogOptions, isEditable, issueFor, rowIndexOf, zoomFactor]);
+  }, [catalogOptions, isEditable, issueFor, rowIndexOf, shortName, zoomFactor]);
 
   const onRowsChange = useCallback((next: SpreadsheetGridRow[]) => {
     for (const row of next) {

@@ -1,3 +1,7 @@
+import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
 import type { ApplicationExportRow } from "./applications-contract.ts";
 
 export const APPLICATION_EXPORT_XLSX_CONTENT_TYPE =
@@ -54,11 +58,13 @@ export function formatApplicationSubmittedAtVn(isoTimestamp: string): string {
 
 export async function buildApplicationsExportXlsx(
   rows: readonly ApplicationExportRow[],
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): Promise<Uint8Array> {
+  const { brandName } = resolveBrandingIdentity(branding);
   const imported = await import("exceljs");
   const excel = imported.default;
   const workbook = new excel.Workbook();
-  workbook.creator = "HR Partner BI";
+  workbook.creator = `${brandName} BI`;
   const sheet = workbook.addWorksheet("Đơn ứng tuyển");
 
   sheet.addRow([...APPLICATION_EXPORT_COLUMNS]);

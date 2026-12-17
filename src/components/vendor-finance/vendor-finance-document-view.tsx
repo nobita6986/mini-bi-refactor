@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageShell } from "@/components/ui/page-shell";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import type {
   VendorFinancePartnerKind,
   VendorFinanceSingleEntryResponse,
@@ -42,6 +43,7 @@ export function VendorFinanceDocumentView({
   entryId: string;
   partnerKind?: VendorFinancePartnerKind;
 }) {
+  const { brandName, companyLegalName } = useOrgBranding();
   const [reloadNonce, setReloadNonce] = useState(0);
   const [data, setData] = useState<VendorFinanceSingleEntryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -206,14 +208,14 @@ export function VendorFinanceDocumentView({
             <div className="flex items-center gap-3">
               <Image
                 src="/brand/hrpartner-logo.png"
-                alt="HR Partner"
+                alt={brandName}
                 width={2166}
                 height={1706}
                 className="h-11 w-auto object-contain"
               />
               <div>
                 <p className="text-sm font-bold uppercase tracking-wide text-foreground">
-                  HR Partner — Hệ thống Quản trị Nội bộ BI
+                  {companyLegalName} — Hệ thống Quản trị Nội bộ BI
                 </p>
                 <p className="text-xs text-muted">
                   Phân hệ Quản lý Tài chính & Công nợ Đối tác ({partnerKindLabel})

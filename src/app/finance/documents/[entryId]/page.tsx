@@ -1,15 +1,21 @@
 import { notFound } from "next/navigation";
 
 import { VendorFinanceDocumentView } from "@/components/vendor-finance/vendor-finance-document-view";
+import { DEFAULT_BI_APP_TITLE } from "@/lib/appearance/contract";
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { isUuidString } from "@/lib/vendor-finance/ui-model";
 
 import { renderVendorFinancePageGate } from "../../_lib/finance-page-gate";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
-  title: { absolute: "Chứng từ tài chính Vendor / CTV — Hệ thống báo cáo HRP" },
-};
+export async function generateMetadata() {
+  const appearance = await getPublicOrgAppearance().catch(() => null);
+  const appTitle = appearance?.branding.appTitle ?? DEFAULT_BI_APP_TITLE;
+  return {
+    title: { absolute: `Chứng từ tài chính Vendor / CTV — ${appTitle}` },
+  };
+}
 
 function normalizeSafeEntryId(raw: string): string | null {
   try {

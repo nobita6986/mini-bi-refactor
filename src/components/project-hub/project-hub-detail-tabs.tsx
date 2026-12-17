@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { StatusBadge } from "@/components/ui/badge";
@@ -298,6 +299,7 @@ export function ProjectHubWorkforceTab({
   projectId: string;
   workforceSummary: ProjectHubWorkforceSummary | null;
 }) {
+  const { shortName } = useOrgBranding();
   if (!workforceSummary) {
     return (
       <div data-testid="project-hub-tab-workforce">
@@ -380,9 +382,9 @@ export function ProjectHubWorkforceTab({
             Phân bổ kênh nguồn đang làm (ON)
           </h3>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-            <MetricTile label="HRP Tự tuyển" value={ch.hrp_self_on} />
-            <MetricTile label="HRP Ads" value={ch.hrp_ads_on} />
-            <MetricTile label="HRP CTV" value={ch.hrp_ctv_on} />
+            <MetricTile label={`${shortName} Tự tuyển`} value={ch.hrp_self_on} />
+            <MetricTile label={`${shortName} Ads`} value={ch.hrp_ads_on} />
+            <MetricTile label={`${shortName} CTV`} value={ch.hrp_ctv_on} />
             <MetricTile label="Vendor" value={ch.vendor_on} />
             <MetricTile label="Tăng cường đến" value={ch.temp_loan_in_on} />
             <MetricTile label="Tăng cường đi" value={ch.temp_loan_out_on} />

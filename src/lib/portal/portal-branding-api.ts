@@ -276,6 +276,7 @@ export async function handleMutateAdminPortalBranding(
             brandName: parsed.brand_name,
             appTitle: parsed.app_title,
             slogan: parsed.slogan,
+            supportHotline: parsed.support_hotline,
             logoAssetId: parsed.logo_asset_id,
           })
         : await dependencies.repository[

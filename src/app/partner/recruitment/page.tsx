@@ -12,7 +12,7 @@ import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Tuyển dụng của tôi — HR Partner",
+  title: "Tuyển dụng của tôi — Cổng Đối tác",
 };
 
 export default async function PartnerRecruitmentPage() {

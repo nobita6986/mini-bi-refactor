@@ -1,5 +1,6 @@
 import "server-only";
 
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { handleExportWorkdayPartnerXlsx } from "@/lib/approvals/api";
 import { createApprovalRepository } from "@/lib/approvals/repository";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
@@ -12,6 +13,8 @@ function dependencies() {
   return {
     resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
     repository: createApprovalRepository(),
+    resolveBranding: async () =>
+      (await getPublicOrgAppearance().catch(() => null))?.branding ?? null,
   };
 }
 

@@ -25,6 +25,9 @@ export const BI_APPEARANCE_PREVIEW_STORAGE_KEY = "mini-bi-appearance-preview-v1"
 
 export type BiAppearancePreviewState = {
   brandName?: string;
+  shortName?: string;
+  companyLegalName?: string;
+  supportHotline?: string;
   appTitle?: string;
   logoUrl?: string;
   faviconUrl?: string;
@@ -173,7 +176,10 @@ function sanitizePreviewCustomTheme(raw: unknown): CustomThemeDef | undefined {
 function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
-  const brandName = sanitizePreviewText(record.brandName);
+  const brandName = sanitizePreviewText(record.brandName, 80);
+  const shortName = sanitizePreviewText(record.shortName, 24);
+  const companyLegalName = sanitizePreviewText(record.companyLegalName, 160);
+  const supportHotline = sanitizePreviewText(record.supportHotline, 32);
   const appTitle = sanitizePreviewText(record.appTitle);
   const logoUrl = sanitizePreviewAssetUrl(record.logoUrl);
   const faviconUrl = sanitizePreviewAssetUrl(record.faviconUrl);
@@ -191,6 +197,9 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
 
   if (
     !brandName &&
+    !shortName &&
+    !companyLegalName &&
+    !supportHotline &&
     !appTitle &&
     !logoUrl &&
     !faviconUrl &&
@@ -202,6 +211,9 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
   }
   return {
     ...(brandName ? { brandName } : {}),
+    ...(shortName ? { shortName } : {}),
+    ...(companyLegalName ? { companyLegalName } : {}),
+    ...(supportHotline ? { supportHotline } : {}),
     ...(appTitle ? { appTitle } : {}),
     ...(logoUrl ? { logoUrl } : {}),
     ...(faviconUrl ? { faviconUrl } : {}),

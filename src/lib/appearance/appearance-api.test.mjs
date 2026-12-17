@@ -19,9 +19,15 @@ import { createBrandingStorage } from "./branding-storage.ts";
 import {
   DEFAULT_BI_APP_TITLE,
   DEFAULT_BI_BRAND_NAME,
+  DEFAULT_BI_COMPANY_LEGAL_NAME,
   DEFAULT_BI_FAVICON_SRC,
   DEFAULT_BI_LOGO_SRC,
+  DEFAULT_BI_SHORT_NAME,
+  DEFAULT_BI_SUPPORT_HOTLINE,
+  DEFAULT_ORG_BRANDING_IDENTITY,
   DEFAULT_PUBLIC_ORG_APPEARANCE,
+  formatHotlineHref,
+  resolveBrandingIdentity,
 } from "./contract.ts";
 import { createServiceAppearanceRepository } from "./repository.ts";
 import {
@@ -117,6 +123,21 @@ function makePgliteRpc(db) {
             args.p_sha256,
           ];
           break;
+        case "org_branding_save_revision_v2":
+          query =
+            "select public.org_branding_save_revision_v2($1::uuid, $2::integer, $3::text, $4::text, $5::uuid, $6::uuid, $7::text, $8::text, $9::text) as res";
+          params = [
+            args.p_actor_user_id,
+            args.p_expected_version,
+            args.p_brand_name,
+            args.p_app_title,
+            args.p_logo_asset_id,
+            args.p_favicon_asset_id,
+            args.p_short_name,
+            args.p_company_legal_name,
+            args.p_support_hotline,
+          ];
+          break;
         case "org_branding_save_revision_v1":
           query =
             "select public.org_branding_save_revision_v1($1::uuid, $2::integer, $3::text, $4::text, $5::uuid, $6::uuid) as res";
@@ -155,6 +176,19 @@ function makePgliteRpc(db) {
             args.p_default_theme_id,
             args.p_enabled_theme_ids,
             args.p_allow_user_theme_override,
+          ];
+          break;
+        case "org_theme_layout_settings_save_v3":
+          query =
+            "select public.org_theme_layout_settings_save_v3($1::uuid, $2::integer, $3::text, $4::text, $5::text[], $6::boolean, $7::boolean) as res";
+          params = [
+            args.p_actor_user_id,
+            args.p_expected_version,
+            args.p_layout_id,
+            args.p_default_theme_id,
+            args.p_enabled_theme_ids,
+            args.p_allow_user_theme_override,
+            args.p_allow_user_layout_override,
           ];
           break;
         case "org_theme_layout_settings_save_v2":
@@ -1072,4 +1106,196 @@ test("skin_raster upload, validateOnly, install, layout+theme save, public URL v
   const afterDelete = (await deleteOk.json()).data;
   assert.equal(afterDelete.theme.version, 4);
   assert.deepEqual(afterDelete.skins, []);
+});
+
+test("white-label identity fields and allow_user_layout_override roundtrip, preserve, clear, and validate", async () => {
+  assert.deepEqual(resolveBrandingIdentity(null), DEFAULT_ORG_BRANDING_IDENTITY);
+  assert.deepEqual(
+    resolveBrandingIdentity({
+      brandName: " AcmeStaff ",
+      shortName: "  ",
+      companyLegalName: " Acme JSC ",
+      supportHotline: "1900 8888",
+    }),
+    {
+      brandName: "AcmeStaff",
+      shortName: DEFAULT_BI_SHORT_NAME,
+      companyLegalName: "Acme JSC",
+      supportHotline: "1900 8888",
+    },
+  );
+  assert.equal(resolveBrandingIdentity({}).supportHotline, DEFAULT_BI_SUPPORT_HOTLINE);
+  assert.equal(resolveBrandingIdentity({ supportHotline: undefined }).supportHotline, DEFAULT_BI_SUPPORT_HOTLINE);
+  assert.equal(resolveBrandingIdentity({ supportHotline: "" }).supportHotline, "");
+  assert.equal(resolveBrandingIdentity({ supportHotline: "   " }).supportHotline, "");
+  assert.equal(formatHotlineHref("0366 060 116"), "tel:0366060116");
+  assert.equal(formatHotlineHref("+84 366-060.116"), "tel:+84366060116");
+  assert.equal(formatHotlineHref("  "), "");
+  assert.equal(formatHotlineHref("+++"), "");
+
+  const db = await createAppearanceDb();
+  const repository = createServiceAppearanceRepository(makePgliteRpc(db));
+  const deps = {
+    resolveSession: fullAdminSession(),
+    repository,
+    invalidateCache: () => {},
+    revalidateLayout: () => {},
+  };
+
+  const applyCustom = await handleMutateAdminBranding(
+    makeRequest("/api/admin/settings/appearance/branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 1,
+        brand_name: "AcmeStaff",
+        short_name: " ACME ",
+        company_legal_name: "Acme Staffing JSC",
+        support_hotline: "1900 8888",
+        app_title: "Acme BI",
+        logo_asset_id: null,
+        favicon_asset_id: null,
+      },
+    }),
+    deps,
+  );
+  assert.equal(applyCustom.status, 200);
+  const custom = (await applyCustom.json()).data;
+  assert.equal(custom.branding.shortName, "ACME");
+  assert.equal(custom.branding.companyLegalName, "Acme Staffing JSC");
+  assert.equal(custom.branding.supportHotline, "1900 8888");
+  assert.equal(custom.revisions[0].shortName, "ACME");
+  assert.equal(custom.revisions[0].companyLegalName, "Acme Staffing JSC");
+  assert.equal(custom.revisions[0].supportHotline, "1900 8888");
+
+  // Omitting optional identity fields preserves active revision values.
+  const applyOmitted = await handleMutateAdminBranding(
+    makeRequest("/api/admin/settings/appearance/branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 2,
+        brand_name: "AcmeStaff v2",
+        app_title: "Acme BI v2",
+        logo_asset_id: null,
+        favicon_asset_id: null,
+      },
+    }),
+    deps,
+  );
+  assert.equal(applyOmitted.status, 200);
+  const preserved = (await applyOmitted.json()).data;
+  assert.equal(preserved.branding.shortName, "ACME");
+  assert.equal(preserved.branding.companyLegalName, "Acme Staffing JSC");
+  assert.equal(preserved.branding.supportHotline, "1900 8888");
+
+  // Empty support_hotline clears it without reverting to default.
+  const applyCleared = await handleMutateAdminBranding(
+    makeRequest("/api/admin/settings/appearance/branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 3,
+        brand_name: "AcmeStaff v3",
+        app_title: "Acme BI v3",
+        support_hotline: "   ",
+        logo_asset_id: null,
+        favicon_asset_id: null,
+      },
+    }),
+    deps,
+  );
+  assert.equal(applyCleared.status, 200);
+  assert.equal((await applyCleared.json()).data.branding.supportHotline, "");
+
+  // Invalid identity payloads return 400.
+  for (const patch of [
+    { short_name: "" },
+    { short_name: "x".repeat(25) },
+    { short_name: "A\u0007B" },
+    { short_name: null },
+    { company_legal_name: "   " },
+    { company_legal_name: "x".repeat(161) },
+    { support_hotline: "1".repeat(33) },
+    { support_hotline: "1900\u0000" },
+  ]) {
+    const bad = await handleMutateAdminBranding(
+      makeRequest("/api/admin/settings/appearance/branding", {
+        method: "POST",
+        json: {
+          action: "apply",
+          expected_version: 4,
+          brand_name: "AcmeStaff",
+          app_title: "Acme BI",
+          logo_asset_id: null,
+          favicon_asset_id: null,
+          ...patch,
+        },
+      }),
+      deps,
+    );
+    assert.equal(bad.status, 400, `expected 400 for ${JSON.stringify(patch)}`);
+  }
+
+  // Restore rev 1 recovers default identity fields.
+  const rev1Id = custom.revisions.find((r) => r.revisionNumber === 1).revisionId;
+  const restored = await handleMutateAdminBranding(
+    makeRequest("/api/admin/settings/appearance/branding", {
+      method: "POST",
+      json: { action: "restore", expected_version: 4, target_revision_id: rev1Id },
+    }),
+    deps,
+  );
+  assert.equal(restored.status, 200);
+  const restoredBody = (await restored.json()).data;
+  assert.equal(restoredBody.branding.shortName, DEFAULT_BI_SHORT_NAME);
+  assert.equal(restoredBody.branding.companyLegalName, DEFAULT_BI_COMPANY_LEGAL_NAME);
+  assert.equal(restoredBody.branding.supportHotline, DEFAULT_BI_SUPPORT_HOTLINE);
+
+  // allow_user_layout_override saves, preserves when omitted, and rejects non-booleans.
+  const badTheme = await handleMutateAdminTheme(
+    makeRequest("/api/admin/settings/appearance/theme", {
+      method: "POST",
+      json: {
+        expected_version: 1,
+        default_theme_id: "hr-partner",
+        enabled_theme_ids: ["hr-partner"],
+        allow_user_theme_override: true,
+        allow_user_layout_override: "false",
+      },
+    }),
+    deps,
+  );
+  assert.equal(badTheme.status, 400);
+
+  const lockLayout = await handleMutateAdminTheme(
+    makeRequest("/api/admin/settings/appearance/theme", {
+      method: "POST",
+      json: {
+        expected_version: 1,
+        default_theme_id: "hr-partner",
+        enabled_theme_ids: ["hr-partner"],
+        allow_user_theme_override: true,
+        allow_user_layout_override: false,
+      },
+    }),
+    deps,
+  );
+  assert.equal(lockLayout.status, 200);
+  assert.equal((await lockLayout.json()).data.theme.allowUserLayoutOverride, false);
+
+  const keepLayoutLock = await handleMutateAdminTheme(
+    makeRequest("/api/admin/settings/appearance/theme", {
+      method: "POST",
+      json: {
+        expected_version: 2,
+        default_theme_id: "hr-partner",
+        enabled_theme_ids: ["hr-partner"],
+        allow_user_theme_override: false,
+      },
+    }),
+    deps,
+  );
+  assert.equal(keepLayoutLock.status, 200);
+  assert.equal((await keepLayoutLock.json()).data.theme.allowUserLayoutOverride, false);
 });

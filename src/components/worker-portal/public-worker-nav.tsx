@@ -26,6 +26,7 @@ import {
   WORKER_PORTAL_UTILITY_TABS,
   getWorkerPortalTabs,
 } from "@/components/worker-portal/worker-portal-shell";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
@@ -92,7 +93,7 @@ export function PublicPortalBrand({
       <Image
         unoptimized
         src="/brand/hrpartner-logo.png"
-        alt={label === "HRPartner" ? "HRPartner" : "HR Partner"}
+        alt={label}
         width={2166}
         height={1706}
         className="h-8 w-auto"
@@ -439,6 +440,7 @@ export function PublicWorkerNav({
   const pathname = getOptionalPathname();
   const router = getOptionalRouter();
   const theme = useOptionalTheme();
+  const { brandName } = useOrgBranding();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const navLinks = worker
@@ -448,7 +450,7 @@ export function PublicWorkerNav({
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
       <div className="mx-auto flex h-14 w-full max-w-7xl flex-nowrap items-center justify-between gap-2 px-3 sm:px-5 lg:px-6">
-        <PublicPortalBrand label="HRPartner" />
+        <PublicPortalBrand label={brandName} />
 
         {worker ? (
           <nav

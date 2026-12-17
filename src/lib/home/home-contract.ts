@@ -1,3 +1,8 @@
+import {
+  DEFAULT_BI_SHORT_NAME,
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
 import type { NavMenuEntry } from "../navigation/registry.ts";
 
 export const HOME_BUSINESS_CARD_IDS = [
@@ -1009,7 +1014,7 @@ export const QUICK_LAUNCH_CATALOG_META: Readonly<Record<string, QuickLaunchCatal
   "attendance-report": {
     entryId: "attendance-report",
     cardId: "card_manager_people",
-    shortLabel: "Chấm công HRP",
+    shortLabel: `Chấm công ${DEFAULT_BI_SHORT_NAME}`,
     defaultOrder: 11,
   },
   "work-report-reviews": {
@@ -1063,7 +1068,7 @@ export const QUICK_LAUNCH_CATALOG_META: Readonly<Record<string, QuickLaunchCatal
   bulletins: {
     entryId: "bulletins",
     cardId: "profile_banner",
-    shortLabel: "Bản tin HRP",
+    shortLabel: `Bản tin ${DEFAULT_BI_SHORT_NAME}`,
     defaultOrder: 20,
   },
   "admin-users": {
@@ -1166,6 +1171,17 @@ export function recordQuickLaunchVisit(
  * Resolves Quick-Launch slots using the 3-tier hybrid ranking (Pinned -> Time-decayed -> Cold-start)
  * and enforces Zero-Leak RBAC by intersecting every candidate against server `allowedEntries`.
  */
+export function resolveQuickLaunchShortLabel(
+  entryId: string,
+  fallbackLabel: string,
+  branding: Partial<OrgBrandingIdentity> | null = null,
+): string {
+  const { shortName } = resolveBrandingIdentity(branding);
+  if (entryId === "attendance-report") return `Chấm công ${shortName}`;
+  if (entryId === "bulletins") return `Bản tin ${shortName}`;
+  return QUICK_LAUNCH_CATALOG_META[entryId]?.shortLabel ?? fallbackLabel;
+}
+
 export function resolveQuickLaunchSlots(input: {
   allowedEntries: readonly NavMenuEntry[];
   activeCardIds: readonly HomeCardId[];
@@ -1173,6 +1189,7 @@ export function resolveQuickLaunchSlots(input: {
   usageMap?: QuickLaunchUsageMap;
   nowMs?: number;
   maxSlots?: number;
+  branding?: Partial<OrgBrandingIdentity> | null;
 }): QuickLaunchSlot[] {
   const maxSlots = Math.max(1, Math.min(input.maxSlots ?? QUICK_LAUNCH_MAX_SLOTS, 12));
   const nowMs = input.nowMs ?? Date.now();
@@ -1196,7 +1213,7 @@ export function resolveQuickLaunchSlots(input: {
     slots.push({
       entryId,
       label: entry.label,
-      shortLabel: QUICK_LAUNCH_CATALOG_META[entryId]?.shortLabel ?? entry.label,
+      shortLabel: resolveQuickLaunchShortLabel(entryId, entry.label, input.branding),
       path: entry.path,
       source,
       pinned: source === "pinned",

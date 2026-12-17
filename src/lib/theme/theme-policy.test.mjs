@@ -3,6 +3,9 @@ import test from "node:test";
 import vm from "node:vm";
 
 import {
+  BI_COLOR_MODE_COOKIE,
+  BI_LAYOUT_PREF_COOKIE,
+  BI_THEME_PREF_COOKIE,
   DEFAULT_THEME_ID,
   DEFAULT_THEME_POLICY,
   THEMES,
@@ -11,9 +14,15 @@ import {
   getThemeFromList,
   isPortalPathname,
   isThemeIdValidInList,
+  normalizeHiddenThemeIds,
   normalizeThemePolicy,
+  parseColorModePrefCookie,
+  parseLayoutPrefCookie,
+  resolveEffectiveColorMode,
+  resolveEffectiveLayoutId,
   resolveEffectiveThemeId,
   sanitizeSkinBackgroundUrl,
+  toggleHiddenThemeId,
 } from "./theme-registry.ts";
 
 const SIDEBAR_CUSTOM_SKIN = {
@@ -129,6 +138,7 @@ function runInitScriptInVm({
   activeLayoutId,
   pathname = "/dashboard",
   storedThemeId = null,
+  cookie = "",
   prefersDark = false,
   initialSkinBg = false,
 } = {}) {
@@ -151,7 +161,8 @@ function runInitScriptInVm({
   if (storedThemeId !== null && storedThemeId !== undefined) {
     storage.set(THEME_STORAGE_KEY, storedThemeId);
   }
-  const sandbox = {
+    let metaColorScheme = null;
+    const sandbox = {
     window: {
       location: { pathname },
       matchMedia(query) {
@@ -171,6 +182,17 @@ function runInitScriptInVm({
       },
     },
     document: {
+      cookie,
+      querySelector(selector) {
+        if (selector === 'meta[name="color-scheme"]') {
+          return {
+            setAttribute(name, value) {
+              if (name === "content") metaColorScheme = value;
+            },
+          };
+        }
+        return null;
+      },
       documentElement: {
         style,
         setAttribute(name, value) {
@@ -198,6 +220,8 @@ function runInitScriptInVm({
   vm.runInNewContext(script, sandbox);
   return {
     themeId: attrs.get("data-theme") ?? null,
+    colorModeAttr: attrs.get("data-color-mode") ?? null,
+    metaColorScheme,
     skinBgAttr: attrs.get("data-bi-skin-bg") ?? null,
     colorScheme: style.colorScheme,
     cssVars,
@@ -257,19 +281,25 @@ test("normalizeThemePolicy sanitizes invalid inputs and preserves valid subset",
     allowUserThemeOverride: false,
   });
   assert.deepEqual(normalized, {
+    layoutId: "topnav",
     defaultThemeId: "royal-navy",
     enabledThemeIds: ["royal-navy", "ocean-trust"],
     allowUserThemeOverride: false,
+    allowUserLayoutOverride: true,
   });
 
   const emptyEnabled = normalizeThemePolicy({
+    layoutId: "sidebar",
     defaultThemeId: "emerald-growth",
     enabledThemeIds: ["invalid-id"],
+    allowUserLayoutOverride: false,
   });
   assert.deepEqual(emptyEnabled, {
+    layoutId: "sidebar",
     defaultThemeId: "emerald-growth",
     enabledThemeIds: ["emerald-growth"],
     allowUserThemeOverride: true,
+    allowUserLayoutOverride: false,
   });
 });
 
@@ -770,4 +800,85 @@ test("buildThemeInitScript sets data-bi-skin-bg and --bi-skin-bg-image strictly 
       `Portal ${portalPath} must clear --bi-skin-bg-image`,
     );
   }
+});
+
+test("personal layout, color mode, hidden theme helpers, and init-script cookies", () => {
+  assert.equal(parseLayoutPrefCookie("sidebar"), "sidebar");
+  assert.equal(parseLayoutPrefCookie(" topnav "), "topnav");
+  assert.equal(parseLayoutPrefCookie("bogus"), "system");
+  assert.equal(parseLayoutPrefCookie(null), "system");
+
+  assert.equal(parseColorModePrefCookie("dark"), "dark");
+  assert.equal(parseColorModePrefCookie("light"), "light");
+  assert.equal(parseColorModePrefCookie("auto"), "system");
+  assert.equal(parseColorModePrefCookie(undefined), "system");
+
+  assert.equal(
+    resolveEffectiveLayoutId("sidebar", { layoutId: "topnav", allowUserLayoutOverride: true }),
+    "sidebar",
+  );
+  assert.equal(
+    resolveEffectiveLayoutId("system", { layoutId: "sidebar", allowUserLayoutOverride: true }),
+    "sidebar",
+  );
+  assert.equal(
+    resolveEffectiveLayoutId("sidebar", { layoutId: "topnav", allowUserLayoutOverride: false }),
+    "topnav",
+  );
+  assert.equal(
+    resolveEffectiveLayoutId("sidebar", { layoutId: "sidebar", allowUserLayoutOverride: true }, false),
+    "topnav",
+  );
+
+  assert.equal(resolveEffectiveColorMode("system", "dark"), "dark");
+  assert.equal(resolveEffectiveColorMode("light", "dark"), "light");
+  assert.equal(resolveEffectiveColorMode("dark", "light"), "dark");
+
+  assert.deepEqual(normalizeHiddenThemeIds("bad", ["a", "b"], "a"), []);
+  assert.deepEqual(normalizeHiddenThemeIds(["a", "b", "x", "b"], ["a", "b", "c"], "a"), ["b"]);
+  assert.deepEqual(normalizeHiddenThemeIds(["a", "b"], ["a", "b"], "missing"), ["b"]);
+
+  assert.deepEqual(toggleHiddenThemeId([], "a", ["a", "b"], "a"), []);
+  assert.deepEqual(toggleHiddenThemeId([], "b", ["a", "b"], "a"), ["b"]);
+  assert.deepEqual(toggleHiddenThemeId(["b"], "b", ["a", "b"], "a"), []);
+  assert.deepEqual(toggleHiddenThemeId([], "a", ["a"], "other"), []);
+
+  const cookieResult = runInitScriptInVm({
+    policy: {
+      layoutId: "topnav",
+      defaultThemeId: "hr-partner",
+      enabledThemeIds: ["hr-partner", "ocean-trust", SIDEBAR_CUSTOM_SKIN.id],
+      allowUserThemeOverride: true,
+      allowUserLayoutOverride: true,
+    },
+    isBiHost: true,
+    customThemes: [SIDEBAR_CUSTOM_SKIN],
+    activeLayoutId: "topnav",
+    storedThemeId: "ocean-trust",
+    prefersDark: false,
+    cookie: `${BI_COLOR_MODE_COOKIE}=dark; ${BI_THEME_PREF_COOKIE}=${SIDEBAR_CUSTOM_SKIN.id}; ${BI_LAYOUT_PREF_COOKIE}=sidebar`,
+  });
+  assert.equal(cookieResult.themeId, SIDEBAR_CUSTOM_SKIN.id);
+  assert.equal(cookieResult.colorModeAttr, "dark");
+  assert.equal(cookieResult.colorScheme, "dark");
+  assert.equal(cookieResult.metaColorScheme, "dark");
+  assert.equal(cookieResult.cssVars.get("--primary"), SIDEBAR_CUSTOM_SKIN.dark.primary);
+
+  const lockedLayoutResult = runInitScriptInVm({
+    policy: {
+      layoutId: "topnav",
+      defaultThemeId: "hr-partner",
+      enabledThemeIds: ["hr-partner", SIDEBAR_CUSTOM_SKIN.id],
+      allowUserThemeOverride: true,
+      allowUserLayoutOverride: false,
+    },
+    isBiHost: true,
+    customThemes: [SIDEBAR_CUSTOM_SKIN],
+    activeLayoutId: "topnav",
+    prefersDark: true,
+    cookie: `${BI_COLOR_MODE_COOKIE}=light; ${BI_THEME_PREF_COOKIE}=${SIDEBAR_CUSTOM_SKIN.id}; ${BI_LAYOUT_PREF_COOKIE}=sidebar`,
+  });
+  assert.equal(lockedLayoutResult.themeId, "hr-partner");
+  assert.equal(lockedLayoutResult.colorModeAttr, "light");
+  assert.equal(lockedLayoutResult.metaColorScheme, "light");
 });

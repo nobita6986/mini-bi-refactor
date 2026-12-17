@@ -1,0 +1,918 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import Module, { registerHooks } from "node:module";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "../../..");
+
+function readRel(relPath) {
+  return readFileSync(path.join(repoRoot, relPath), "utf8");
+}
+
+function resolveCandidate(basePath) {
+  for (const candidate of [
+    basePath,
+    `${basePath}.ts`,
+    `${basePath}.tsx`,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    path.join(basePath, "index.ts"),
+    path.join(basePath, "index.tsx"),
+  ]) {
+    try {
+      if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+const mockEnv = {
+  pathname: "/dashboard",
+  cookies: new Map(),
+  appearance: null,
+};
+
+function loadCjsTsModule(filePath, overrides = {}, cache = new Map()) {
+  const abs = path.resolve(filePath);
+  if (cache.has(abs)) return cache.get(abs).exports;
+  if (abs.endsWith(".css")) return {};
+  const src = readFileSync(abs, "utf8");
+  const { outputText } = ts.transpileModule(src, {
+    fileName: abs,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+  const mod = { exports: {} };
+  cache.set(abs, mod);
+  const localRequire = Module.createRequire(abs);
+  const customRequire = (specifier) => {
+    if (Object.prototype.hasOwnProperty.call(overrides, specifier)) {
+      return overrides[specifier];
+    }
+    if (specifier.endsWith(".css")) return {};
+    if (specifier.startsWith("@/")) {
+      const resolved = resolveCandidate(path.join(repoRoot, "src", specifier.slice(2)));
+      if (resolved) return loadCjsTsModule(resolved, overrides, cache);
+    }
+    if (specifier.startsWith("./") || specifier.startsWith("../")) {
+      const resolved = resolveCandidate(path.resolve(path.dirname(abs), specifier));
+      if (resolved) return loadCjsTsModule(resolved, overrides, cache);
+    }
+    return localRequire(specifier);
+  };
+  const fn = new Function("exports", "require", "module", "__filename", "__dirname", outputText);
+  fn(mod.exports, customRequire, mod, abs, path.dirname(abs));
+  return mod.exports;
+}
+
+function createFakeDom({ prefersDark = false, protocol = "https:" } = {}) {
+  let dark = prefersDark;
+  const attrs = new Map();
+  const cssVars = new Map();
+  const style = {
+    colorScheme: "",
+    setProperty(name, value) {
+      cssVars.set(name, value);
+    },
+    removeProperty(name) {
+      cssVars.delete(name);
+    },
+  };
+  const cookieStore = new Map();
+  const cookieWrites = [];
+  const meta = { content: "light dark" };
+  const storage = new Map();
+  const windowListeners = new Map();
+  const mediaListeners = new Set();
+
+  const documentObj = {
+    documentElement: {
+      style,
+      setAttribute(name, value) {
+        attrs.set(name, value);
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+    },
+    body: { __portalRoot: true },
+    querySelector(selector) {
+      if (selector === 'meta[name="color-scheme"]') return meta;
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    activeElement: null,
+  };
+  Object.defineProperty(documentObj, "cookie", {
+    get() {
+      return Array.from(cookieStore.entries())
+        .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+        .join("; ");
+    },
+    set(raw) {
+      cookieWrites.push(String(raw));
+      const [pair, ...parts] = String(raw).split(";");
+      const eq = pair.indexOf("=");
+      if (eq === -1) return;
+      const name = pair.slice(0, eq).trim();
+      const val = pair.slice(eq + 1).trim();
+      const hasZeroMaxAge = parts.some((p) => p.trim().toLowerCase() === "max-age=0");
+      if (hasZeroMaxAge) cookieStore.delete(name);
+      else cookieStore.set(name, decodeURIComponent(val));
+    },
+  });
+
+  const windowObj = {
+    location: { protocol, pathname: mockEnv.pathname },
+    innerWidth: 1280,
+    innerHeight: 800,
+    matchMedia(query) {
+      return {
+        matches: query.includes("dark") ? dark : false,
+        addEventListener(_ev, cb) {
+          mediaListeners.add(cb);
+        },
+        removeEventListener(_ev, cb) {
+          mediaListeners.delete(cb);
+        },
+      };
+    },
+    localStorage: {
+      getItem(k) {
+        return storage.has(k) ? storage.get(k) : null;
+      },
+      setItem(k, v) {
+        storage.set(k, String(v));
+      },
+      removeItem(k) {
+        storage.delete(k);
+      },
+    },
+    addEventListener(ev, cb) {
+      if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+      windowListeners.get(ev).add(cb);
+    },
+    removeEventListener(ev, cb) {
+      windowListeners.get(ev)?.delete(cb);
+    },
+  };
+
+  return {
+    documentObj,
+    windowObj,
+    attrs,
+    cssVars,
+    style,
+    meta,
+    cookieStore,
+    cookieWrites,
+    storage,
+    setPrefersDark(next) {
+      dark = next;
+    },
+  };
+}
+
+function createStatefulReact() {
+  const states = [];
+  const memos = [];
+  const refs = [];
+  let pendingEffects = [];
+  let cursor = { state: 0, memo: 0, ref: 0, id: 0 };
+  const contextValues = new Map();
+
+  const fakeReact = {
+    ...React,
+    createContext(defaultValue) {
+      const ctx = { _currentValue: defaultValue };
+      ctx.Provider = function Provider({ value, children }) {
+        contextValues.set(ctx, value);
+        return children;
+      };
+      return ctx;
+    },
+    useContext(ctx) {
+      return contextValues.has(ctx) ? contextValues.get(ctx) : ctx._currentValue;
+    },
+    useState(initial) {
+      const i = cursor.state++;
+      if (!(i in states)) {
+        states[i] = typeof initial === "function" ? initial() : initial;
+      }
+      const setState = (next) => {
+        states[i] = typeof next === "function" ? next(states[i]) : next;
+      };
+      return [states[i], setState];
+    },
+    useMemo(factory, deps) {
+      const i = cursor.memo++;
+      const prev = memos[i];
+      const changed =
+        !prev || !deps || deps.length !== prev.deps.length || deps.some((d, idx) => !Object.is(d, prev.deps[idx]));
+      if (changed) memos[i] = { value: factory(), deps: deps ? [...deps] : undefined };
+      return memos[i].value;
+    },
+    useCallback(fn, deps) {
+      return fakeReact.useMemo(() => fn, deps);
+    },
+    useRef(initial) {
+      const i = cursor.ref++;
+      if (!(i in refs)) refs[i] = { current: initial };
+      return refs[i];
+    },
+    useId() {
+      return `r-${cursor.id++}`;
+    },
+    useEffect(effect) {
+      pendingEffects.push(effect);
+    },
+    useSyncExternalStore(_sub, getSnapshot) {
+      return getSnapshot();
+    },
+  };
+
+  function beginRender() {
+    cursor = { state: 0, memo: 0, ref: 0, id: 0 };
+    pendingEffects = [];
+  }
+  function flushEffects() {
+    const queue = pendingEffects;
+    pendingEffects = [];
+    for (const fn of queue) fn();
+  }
+  return { fakeReact, beginRender, flushEffects, contextValues };
+}
+
+function collectNodes(node, predicate, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const child of node) collectNodes(child, predicate, out);
+    return out;
+  }
+  if (predicate(node)) out.push(node);
+  if (node.props && node.props.children !== undefined) {
+    collectNodes(node.props.children, predicate, out);
+  }
+  return out;
+}
+
+function collectText(node) {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join("");
+  if (typeof node === "object" && node.props) return collectText(node.props.children);
+  return "";
+}
+
+const SIDEBAR_ONLY_SKIN = {
+  id: "acme-sidebar-only",
+  name: "Acme Sidebar",
+  supportedLayouts: ["sidebar"],
+  isCustom: true,
+  light: {
+    bg: "#f8fafc",
+    fg: "#0f172a",
+    surface: "#ffffff",
+    muted: "#475569",
+    border: "#cbd5e1",
+    primary: "#1d4ed8",
+    secondary: "#1e3a8a",
+    accent: "#0284c7",
+    ring: "#1d4ed8",
+    tooltip: "#ffffff",
+    onPrimary: "#ffffff",
+    chart: ["#1d4ed8", "#0284c7", "#0d9488", "#059669", "#d97706", "#7c3aed", "#be123c", "#475569"],
+  },
+  dark: {
+    bg: "#0b1120",
+    fg: "#e2e8f0",
+    surface: "#0f172a",
+    muted: "#94a3b8",
+    border: "#1e293b",
+    primary: "#60a5fa",
+    secondary: "#93c5fd",
+    accent: "#38bdf8",
+    ring: "#60a5fa",
+    tooltip: "#1e293b",
+    onPrimary: "#0b1120",
+    chart: ["#60a5fa", "#38bdf8", "#2dd4bf", "#34d399", "#fbbf24", "#a78bfa", "#fb7185", "#94a3b8"],
+  },
+};
+
+function withDom(dom, fn) {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = dom.documentObj;
+  globalThis.window = dom.windowObj;
+  try {
+    return fn();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+}
+
+test("ThemeProvider: layout override (system/topnav/sidebar), admin lock, and incompatible skin fallback", () => {
+  const dom = createFakeDom({ prefersDark: false });
+  withDom(dom, () => {
+    const { fakeReact, beginRender, flushEffects } = createStatefulReact();
+    let previewState = null;
+    const { ThemeProvider } = loadCjsTsModule(
+      path.join(repoRoot, "src/lib/theme/theme-provider.tsx"),
+      {
+        react: fakeReact,
+        "next/navigation": { usePathname: () => "/dashboard" },
+        "@/components/appearance/bi-appearance-preview": {
+          useOptionalBiAppearancePreview: () => previewState,
+        },
+        "./use-mounted": { useMounted: () => true },
+      },
+    );
+
+    const policy = {
+      layoutId: "topnav",
+      defaultThemeId: "hr-partner",
+      enabledThemeIds: ["hr-partner", "ocean-trust", SIDEBAR_ONLY_SKIN.id],
+      allowUserThemeOverride: true,
+      allowUserLayoutOverride: true,
+    };
+
+    const renderCtx = (overridePolicy = policy, extra = {}) => {
+      beginRender();
+      const el = ThemeProvider({
+        isBiHost: true,
+        initialPolicy: overridePolicy,
+        customThemes: [SIDEBAR_ONLY_SKIN],
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        children: null,
+        ...extra,
+      });
+      flushEffects();
+      return el.props.value;
+    };
+
+    let ctx = renderCtx();
+    assert.equal(ctx.layoutPreference, "system");
+    assert.equal(ctx.effectiveLayoutId, "topnav");
+    assert.equal(ctx.canUserSelectLayout, true);
+
+    // Switch to sidebar -> cookie written with SameSite=Lax; Path=/; Max-Age=31536000; Secure
+    ctx.setLayoutPreference("sidebar");
+    ctx = renderCtx();
+    assert.equal(ctx.layoutPreference, "sidebar");
+    assert.equal(ctx.effectiveLayoutId, "sidebar");
+    assert.equal(dom.cookieStore.get("bi_pref_layout"), "sidebar");
+    assert.match(
+      dom.cookieWrites.at(-1),
+      /bi_pref_layout=sidebar; Path=\/; Max-Age=31536000; SameSite=Lax; Secure/,
+    );
+
+    // Select sidebar-only custom skin while on sidebar
+    ctx.setTheme(SIDEBAR_ONLY_SKIN.id);
+    ctx = renderCtx();
+    assert.equal(ctx.themeId, SIDEBAR_ONLY_SKIN.id);
+    assert.equal(dom.cookieStore.get("bi_pref_theme"), SIDEBAR_ONLY_SKIN.id);
+
+    // Switch back to topnav -> incompatible sidebar-only skin smoothly falls back to compatible enabled theme
+    ctx.setLayoutPreference("topnav");
+    ctx = renderCtx();
+    assert.equal(ctx.effectiveLayoutId, "topnav");
+    assert.equal(ctx.themeId, "hr-partner");
+    assert.equal(dom.attrs.get("data-theme"), "hr-partner");
+
+    // Admin preview layout overrides user choice without overwriting cookie
+    previewState = { isPreviewActive: true, preview: { layoutId: "sidebar" } };
+    ctx = renderCtx();
+    assert.equal(ctx.effectiveLayoutId, "sidebar");
+    assert.equal(dom.cookieStore.get("bi_pref_layout"), "topnav");
+    previewState = null;
+
+    // Back to system -> clears cookie with Max-Age=0
+    ctx.setLayoutPreference("system");
+    ctx = renderCtx();
+    assert.equal(ctx.layoutPreference, "system");
+    assert.equal(ctx.effectiveLayoutId, "topnav");
+    assert.equal(dom.cookieStore.has("bi_pref_layout"), false);
+    assert.match(dom.cookieWrites.at(-1), /bi_pref_layout=; Path=\/; Max-Age=0;/);
+
+    // Locked by admin (allowUserLayoutOverride = false)
+    const lockedPolicy = { ...policy, layoutId: "sidebar", allowUserLayoutOverride: false };
+    ctx = renderCtx(lockedPolicy);
+    assert.equal(ctx.canUserSelectLayout, false);
+    assert.equal(ctx.allowUserLayoutOverride, false);
+    assert.equal(ctx.effectiveLayoutId, "sidebar");
+    ctx.setLayoutPreference("topnav");
+    ctx = renderCtx(lockedPolicy);
+    assert.equal(ctx.effectiveLayoutId, "sidebar");
+    assert.equal(dom.cookieStore.has("bi_pref_layout"), false);
+  });
+});
+
+test("ThemeProvider: color mode override (system/light/dark) updates data-color-mode, colorScheme, meta, and cookies", () => {
+  const dom = createFakeDom({ prefersDark: true });
+  withDom(dom, () => {
+    const { fakeReact, beginRender, flushEffects } = createStatefulReact();
+    const { ThemeProvider } = loadCjsTsModule(
+      path.join(repoRoot, "src/lib/theme/theme-provider.tsx"),
+      {
+        react: fakeReact,
+        "next/navigation": { usePathname: () => "/dashboard" },
+        "@/components/appearance/bi-appearance-preview": {
+          useOptionalBiAppearancePreview: () => null,
+        },
+        "./use-mounted": { useMounted: () => true },
+      },
+    );
+
+    const renderCtx = () => {
+      beginRender();
+      const el = ThemeProvider({
+        isBiHost: true,
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        children: null,
+      });
+      flushEffects();
+      return el.props.value;
+    };
+
+    // System with OS dark
+    let ctx = renderCtx();
+    assert.equal(ctx.colorModePreference, "system");
+    assert.equal(ctx.mode, "dark");
+    assert.equal(dom.attrs.get("data-color-mode"), "dark");
+    assert.equal(dom.style.colorScheme, "dark");
+    assert.equal(dom.meta.content, "light dark");
+
+    // Force light while OS is dark
+    ctx.setColorModePreference("light");
+    ctx = renderCtx();
+    assert.equal(ctx.colorModePreference, "light");
+    assert.equal(ctx.mode, "light");
+    assert.equal(dom.attrs.get("data-color-mode"), "light");
+    assert.equal(dom.style.colorScheme, "light");
+    assert.equal(dom.meta.content, "light");
+    assert.equal(dom.cookieStore.get("bi_pref_color_mode"), "light");
+
+    // Force dark while OS is light
+    dom.setPrefersDark(false);
+    ctx.setColorModePreference("dark");
+    ctx = renderCtx();
+    assert.equal(ctx.mode, "dark");
+    assert.equal(dom.attrs.get("data-color-mode"), "dark");
+    assert.equal(dom.style.colorScheme, "dark");
+    assert.equal(dom.meta.content, "dark");
+    assert.equal(dom.cookieStore.get("bi_pref_color_mode"), "dark");
+
+    // Revert to system -> clears cookie, follows OS light
+    ctx.setColorModePreference("system");
+    ctx = renderCtx();
+    assert.equal(ctx.mode, "light");
+    assert.equal(dom.attrs.get("data-color-mode"), "light");
+    assert.equal(dom.meta.content, "light dark");
+    assert.equal(dom.cookieStore.has("bi_pref_color_mode"), false);
+  });
+
+  const globalsCss = readRel("src/app/globals.css");
+  assert.match(globalsCss, /@custom-variant dark\b/);
+  assert.match(globalsCss, /:root\[data-color-mode="dark"\]/);
+  assert.match(globalsCss, /:root\[data-color-mode="light"\]/);
+});
+
+test("ThemeProvider & ThemeSelector: scheme visibility guard (cannot hide active or last) and resetPersonalPreferences", () => {
+  const dom = createFakeDom({ prefersDark: false });
+  withDom(dom, () => {
+    const { fakeReact, beginRender, flushEffects } = createStatefulReact();
+    const { ThemeProvider } = loadCjsTsModule(
+      path.join(repoRoot, "src/lib/theme/theme-provider.tsx"),
+      {
+        react: fakeReact,
+        "next/navigation": { usePathname: () => "/dashboard" },
+        "@/components/appearance/bi-appearance-preview": {
+          useOptionalBiAppearancePreview: () => null,
+        },
+        "./use-mounted": { useMounted: () => true },
+      },
+    );
+
+    const policy = {
+      layoutId: "topnav",
+      defaultThemeId: "hr-partner",
+      enabledThemeIds: ["hr-partner", "ocean-trust", "emerald-growth"],
+      allowUserThemeOverride: true,
+      allowUserLayoutOverride: true,
+    };
+
+    const renderCtx = () => {
+      beginRender();
+      const el = ThemeProvider({
+        isBiHost: true,
+        initialPolicy: policy,
+        initialLayoutPreference: "system",
+        initialColorModePreference: "system",
+        children: null,
+      });
+      flushEffects();
+      return el.props.value;
+    };
+
+    let ctx = renderCtx();
+    ctx.setTheme("ocean-trust");
+    ctx.setLayoutPreference("sidebar");
+    ctx.setColorModePreference("dark");
+    ctx = renderCtx();
+
+    // Cannot hide active theme
+    ctx.toggleThemeVisibility("ocean-trust");
+    ctx = renderCtx();
+    assert.deepEqual(ctx.hiddenThemeIds, []);
+
+    // Hide 2 non-active themes -> 1 visible remains
+    ctx.toggleThemeVisibility("hr-partner");
+    ctx = renderCtx();
+    ctx.toggleThemeVisibility("emerald-growth");
+    ctx = renderCtx();
+    assert.deepEqual([...ctx.hiddenThemeIds].sort(), ["emerald-growth", "hr-partner"]);
+    assert.deepEqual(
+      ctx.visibleThemes.map((t) => t.id),
+      ["ocean-trust"],
+    );
+
+    // Still cannot hide the last remaining visible theme
+    ctx.toggleThemeVisibility("ocean-trust");
+    ctx = renderCtx();
+    assert.equal(ctx.visibleThemes.length, 1);
+
+    // Reset clears cookies, localStorage, hidden themes, layout, color mode, and theme
+    ctx.resetPersonalPreferences();
+    ctx = renderCtx();
+    assert.equal(ctx.themeId, "hr-partner");
+    assert.equal(ctx.layoutPreference, "system");
+    assert.equal(ctx.colorModePreference, "system");
+    assert.deepEqual(ctx.hiddenThemeIds, []);
+    assert.equal(ctx.visibleThemes.length, 3);
+    assert.equal(dom.cookieStore.size, 0);
+    assert.equal(dom.storage.size, 0);
+
+    // Verify ThemeSelector renders Color Mode + locked layout badge even when admin locks theme & layout
+    const selReact = createStatefulReact();
+    const lockedCtx = {
+      ...ctx,
+      canUserSelectTheme: false,
+      canUserSelectLayout: false,
+      allowUserLayoutOverride: false,
+      isBiInternal: true,
+    };
+    const { ThemeSelector } = loadCjsTsModule(
+      path.join(repoRoot, "src/components/dashboard/theme-selector.tsx"),
+      {
+        react: selReact.fakeReact,
+        "react-dom": { createPortal: (node) => node },
+        "@/lib/theme/theme-provider": { useTheme: () => lockedCtx },
+        "@/components/app-shell/chrome-placement-context": {
+          useAppShellChromePlacement: () => "header",
+        },
+      },
+    );
+    selReact.beginRender();
+    let tree = ThemeSelector({});
+    assert.ok(tree, "ThemeSelector must still render when theme & layout are locked so color mode stays accessible");
+    const triggerBtn = collectNodes(tree, (n) => n.type === "button" && n.props["aria-label"] === "Chọn màu giao diện")[0];
+    assert.ok(triggerBtn);
+    triggerBtn.props.onClick();
+    selReact.beginRender();
+    tree = ThemeSelector({});
+    const lockedText = collectText(tree);
+    assert.match(lockedText, /Bố cục menu/);
+    assert.match(lockedText, /Quản trị khóa/);
+    assert.match(lockedText, /Chế độ hiển thị/);
+    assert.doesNotMatch(lockedText, /Bảng màu cá nhân/);
+    assert.match(lockedText, /Khôi phục mặc định/);
+
+    // Verify customize list disables active theme checkbox
+    const unlockedReact = createStatefulReact();
+    const unlockedCtx = {
+      ...ctx,
+      themeId: "ocean-trust",
+      enabledThemes: ctx.enabledThemes,
+      visibleThemes: ctx.enabledThemes.filter((t) => t.id !== "hr-partner"),
+      hiddenThemeIds: ["hr-partner"],
+      canUserSelectTheme: true,
+      canUserSelectLayout: true,
+      isBiInternal: true,
+    };
+    const { ThemeSelector: UnlockedSelector } = loadCjsTsModule(
+      path.join(repoRoot, "src/components/dashboard/theme-selector.tsx"),
+      {
+        react: unlockedReact.fakeReact,
+        "react-dom": { createPortal: (node) => node },
+        "@/lib/theme/theme-provider": { useTheme: () => unlockedCtx },
+        "@/components/app-shell/chrome-placement-context": {
+          useAppShellChromePlacement: () => "header",
+        },
+      },
+    );
+    unlockedReact.beginRender();
+    let uTree = UnlockedSelector({});
+    collectNodes(uTree, (n) => n.type === "button" && n.props["aria-label"] === "Chọn màu giao diện")[0].props.onClick();
+    unlockedReact.beginRender();
+    uTree = UnlockedSelector({});
+    const customizeBtn = collectNodes(uTree, (n) => n.type === "button" && collectText(n) === "Tùy chỉnh danh sách")[0];
+    assert.ok(customizeBtn);
+    customizeBtn.props.onClick();
+    unlockedReact.beginRender();
+    uTree = UnlockedSelector({});
+    const checkboxes = collectNodes(uTree, (n) => n.type === "input" && n.props.type === "checkbox");
+    assert.equal(checkboxes.length, 3);
+    const activeBox = checkboxes.find((c) => c.props["aria-label"].includes("Ocean Trust"));
+    assert.equal(activeBox.props.disabled, true);
+    assert.equal(activeBox.props.checked, true);
+    const hiddenBox = checkboxes.find((c) => c.props["aria-label"].includes("HR Partner"));
+    assert.equal(hiddenBox.props.checked, false);
+    assert.equal(hiddenBox.props.disabled, false);
+  });
+});
+
+const VIRTUAL_NEXT_LINK = pathToFileURL(path.join(repoRoot, "__virtual_tp_link__.mjs")).href;
+const VIRTUAL_NEXT_IMAGE = pathToFileURL(path.join(repoRoot, "__virtual_tp_image__.mjs")).href;
+const VIRTUAL_NEXT_NAV = pathToFileURL(path.join(repoRoot, "__virtual_tp_nav__.mjs")).href;
+const VIRTUAL_NEXT_HEADERS = pathToFileURL(path.join(repoRoot, "__virtual_tp_headers__.mjs")).href;
+const VIRTUAL_NEXT_SERVER = pathToFileURL(path.join(repoRoot, "__virtual_tp_server__.mjs")).href;
+const VIRTUAL_SERVER_ONLY = pathToFileURL(path.join(repoRoot, "__virtual_tp_server_only__.mjs")).href;
+const VIRTUAL_SERVER_APPEARANCE = pathToFileURL(path.join(repoRoot, "__virtual_tp_srv_app__.mjs")).href;
+const VIRTUAL_THEME_SELECTOR = pathToFileURL(path.join(repoRoot, "__virtual_tp_selector__.mjs")).href;
+const VIRTUAL_SESSION_CTRL = pathToFileURL(path.join(repoRoot, "__virtual_tp_session__.mjs")).href;
+const VIRTUAL_NOTIF_CTRL = pathToFileURL(path.join(repoRoot, "__virtual_tp_notif__.mjs")).href;
+
+globalThis.__TP_MOCK_ENV__ = mockEnv;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "next/link") return { url: VIRTUAL_NEXT_LINK, shortCircuit: true };
+    if (specifier === "next/image") return { url: VIRTUAL_NEXT_IMAGE, shortCircuit: true };
+    if (specifier === "next/navigation") return { url: VIRTUAL_NEXT_NAV, shortCircuit: true };
+    if (specifier === "next/headers") return { url: VIRTUAL_NEXT_HEADERS, shortCircuit: true };
+    if (specifier === "next/server") return { url: VIRTUAL_NEXT_SERVER, shortCircuit: true };
+    if (specifier === "server-only") return { url: VIRTUAL_SERVER_ONLY, shortCircuit: true };
+    if (specifier === "@/lib/appearance/server-appearance") {
+      return { url: VIRTUAL_SERVER_APPEARANCE, shortCircuit: true };
+    }
+    if (specifier === "@/components/dashboard/theme-selector") {
+      return { url: VIRTUAL_THEME_SELECTOR, shortCircuit: true };
+    }
+    if (specifier === "./user-session-control") {
+      return { url: VIRTUAL_SESSION_CTRL, shortCircuit: true };
+    }
+    if (specifier === "./transfer-notifications-control") {
+      return { url: VIRTUAL_NOTIF_CTRL, shortCircuit: true };
+    }
+    if (specifier.startsWith("@/")) {
+      const target = resolveCandidate(path.join(repoRoot, "src", specifier.slice(2)));
+      if (target) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    if (
+      (specifier.startsWith("./") || specifier.startsWith("../")) &&
+      context.parentURL?.startsWith("file:") &&
+      !context.parentURL.includes("/node_modules/") &&
+      !context.parentURL.includes("\\node_modules\\")
+    ) {
+      const target = resolveCandidate(path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier));
+      if (target) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === VIRTUAL_NEXT_LINK) {
+      return {
+        format: "module",
+        source: `import { createElement } from "react"; export default function Link({ href, children, ...p }) { return createElement("a", { href: String(href), ...p }, children); }`,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_NEXT_IMAGE) {
+      return {
+        format: "module",
+        source: `import { createElement } from "react"; export default function Image({ src, alt, unoptimized: _u, ...p }) { return createElement("img", { src: String(src), alt: alt ?? "", ...p }); }`,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_NEXT_NAV) {
+      return {
+        format: "module",
+        source: `export const usePathname = () => globalThis.__TP_MOCK_ENV__.pathname; export const useSearchParams = () => new URLSearchParams(); export const useRouter = () => ({ push(){}, replace(){}, refresh(){}, back(){}, forward(){}, prefetch(){} });`,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_NEXT_HEADERS) {
+      return {
+        format: "module",
+        source: `export async function cookies() { return { get: (k) => globalThis.__TP_MOCK_ENV__.cookies.has(k) ? { value: globalThis.__TP_MOCK_ENV__.cookies.get(k) } : undefined }; } export async function headers() { return new Headers(); }`,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_NEXT_SERVER) {
+      return { format: "module", source: `export async function connection() {}`, shortCircuit: true };
+    }
+    if (url === VIRTUAL_SERVER_ONLY) {
+      return { format: "module", source: `export {};`, shortCircuit: true };
+    }
+    if (url === VIRTUAL_SERVER_APPEARANCE) {
+      return {
+        format: "module",
+        source: `export async function getPublicOrgAppearance() { return globalThis.__TP_MOCK_ENV__.appearance; }`,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_THEME_SELECTOR) {
+      return { format: "module", source: `export function ThemeSelector() { return null; }`, shortCircuit: true };
+    }
+    if (url === VIRTUAL_SESSION_CTRL) {
+      return { format: "module", source: `export function UserSessionControl() { return null; }`, shortCircuit: true };
+    }
+    if (url === VIRTUAL_NOTIF_CTRL) {
+      return { format: "module", source: `export function TransferNotificationsControl() { return null; }`, shortCircuit: true };
+    }
+    if (url.endsWith(".css")) {
+      return { format: "module", source: `export default {};`, shortCircuit: true };
+    }
+    if (url.startsWith("file:") && (url.endsWith(".ts") || url.endsWith(".tsx"))) {
+      const filePath = fileURLToPath(url);
+      const { outputText } = ts.transpileModule(readFileSync(filePath, "utf8"), {
+        fileName: filePath,
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          moduleResolution: ts.ModuleResolutionKind.Bundler,
+          jsx: ts.JsxEmit.ReactJSX,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", source: outputText, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { CURRENT_NAV_ENTRIES, projectNavMenuEntries } = await import("@/lib/navigation/registry");
+const { AppShell } = await import("@/components/app-shell/app-shell");
+const { ChristmasLoginShell } = await import("@/components/auth/christmas-login-shell");
+const { OrgBrandingProvider } = await import("@/lib/appearance/branding-context");
+const { PortalInfoFooter } = await import("@/components/portal/hrp-info-sections");
+const { FloatingContactActions } = await import("@/components/portal/floating-contact-actions");
+const { QuickApplySuccessPanel } = await import("@/components/portal/quick-apply-modal");
+
+test("White-label dynamic branding: projectNavMenuEntries, AppShell, login shell, and portal components leak zero HRPartner/HRP", async () => {
+  const acme = {
+    brandName: "AcmeStaff",
+    shortName: "ACME",
+    companyLegalName: "Acme Staffing JSC",
+    supportHotline: "1900 8888",
+  };
+  const relevantEntries = CURRENT_NAV_ENTRIES.filter(
+    (e) => e.id === "attendance-report" || e.id === "bulletins" || e.id === "dashboard",
+  );
+
+  // 2-arg backward compatibility
+  const defaultProjected = projectNavMenuEntries(relevantEntries, null);
+  assert.equal(defaultProjected.find((e) => e.id === "attendance-report")?.label, "Báo cáo chấm công HRP");
+  assert.equal(defaultProjected.find((e) => e.id === "bulletins")?.label, "Bản tin HRPartner");
+
+  // 3-arg dynamic branding
+  const acmeProjected = projectNavMenuEntries(relevantEntries, null, acme);
+  assert.equal(acmeProjected.find((e) => e.id === "attendance-report")?.label, "Báo cáo chấm công ACME");
+  assert.equal(acmeProjected.find((e) => e.id === "bulletins")?.label, "Bản tin AcmeStaff");
+  for (const item of acmeProjected) {
+    assert.doesNotMatch(item.label, /HRPartner|\bHRP\b/i);
+  }
+
+  // AppShell SSR: cookie layout override + dynamic brand + bulletins label
+  const prevApi = process.env.DIRECT_ENTRY_API_ENABLED;
+  process.env.DIRECT_ENTRY_API_ENABLED = "true";
+  try {
+    mockEnv.cookies = new Map([["bi_pref_layout", "sidebar"]]);
+    mockEnv.appearance = {
+      branding: {
+        ...acme,
+        appTitle: "AcmeStaff BI",
+        logoUrl: "/api/branding/assets/11111111-1111-4111-8111-111111111111",
+        faviconUrl: "/favicon.ico",
+        logoAssetId: null,
+        faviconAssetId: null,
+        revisionNumber: 2,
+        version: 2,
+      },
+      theme: {
+        layoutId: "topnav",
+        defaultThemeId: "royal-navy",
+        enabledThemeIds: ["royal-navy", "ocean-trust"],
+        allowUserThemeOverride: true,
+        allowUserLayoutOverride: true,
+        version: 1,
+      },
+      skins: [],
+    };
+    const actor = {
+      capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage", "bulletins_read"],
+      scopes: [{ kind: "all" }],
+    };
+    const shellEl = await AppShell({
+      actor,
+      children: createElement("div", null, "Body"),
+    });
+    assert.equal(shellEl.props.serverLayoutId, "sidebar");
+    assert.equal(shellEl.props.navigation.brand.name, "AcmeStaff");
+    assert.equal(shellEl.props.navigation.brand.logoAlt, "AcmeStaff");
+    assert.equal(shellEl.props.bulletinsControl.props["aria-label"], "Bản tin AcmeStaff");
+    assert.equal(shellEl.props.bulletinsControl.props.title, "Bản tin AcmeStaff");
+    assert.equal(
+      shellEl.props.navigation.desktopItems.find((i) => i.id === "bulletins")?.label,
+      "Bản tin AcmeStaff",
+    );
+    assert.equal(
+      shellEl.props.navigation.desktopItems.find((i) => i.id === "attendance-report")?.label,
+      "Báo cáo chấm công ACME",
+    );
+    const shellHtml = renderToStaticMarkup(shellEl);
+    assert.match(shellHtml, /data-bi-layout="sidebar"/);
+    assert.match(shellHtml, /alt="AcmeStaff"/);
+    assert.doesNotMatch(shellHtml, /HRPartner|\bHRP\b/i);
+
+    // Locked layout override ignores bi_pref_layout cookie on SSR (renders topnav header with bulletins link)
+    mockEnv.appearance.theme.allowUserLayoutOverride = false;
+    const lockedShellEl = await AppShell({
+      actor,
+      children: createElement("div", null, "Body"),
+    });
+    assert.equal(lockedShellEl.props.serverLayoutId, "topnav");
+    const topnavHtml = renderToStaticMarkup(lockedShellEl);
+    assert.match(topnavHtml, /data-bi-layout="topnav"/);
+    assert.match(topnavHtml, /Bản tin AcmeStaff/);
+    assert.doesNotMatch(topnavHtml, /HRPartner|\bHRP\b/i);
+  } finally {
+    if (prevApi === undefined) delete process.env.DIRECT_ENTRY_API_ENABLED;
+    else process.env.DIRECT_ENTRY_API_ENABLED = prevApi;
+  }
+
+  // ChristmasLoginShell dynamic branding + copyright + hotline
+  const loginHtml = renderToStaticMarkup(
+    createElement(
+      ChristmasLoginShell,
+      {
+        portalKind: "bi",
+        subtitle: `Đăng nhập hệ thống ${acme.brandName}.`,
+        brandName: acme.brandName,
+        companyLegalName: acme.companyLegalName,
+        supportHotline: acme.supportHotline,
+        logoSrc: "/api/branding/assets/acme-logo",
+      },
+      createElement("div", null, "Form"),
+    ),
+  );
+  const year = new Date().getFullYear();
+  assert.match(loginHtml, /AcmeStaff/);
+  assert.ok(loginHtml.includes(`© ${year} Acme Staffing JSC`));
+  assert.match(loginHtml, /href="tel:19008888"/);
+  assert.match(loginHtml, /1900 8888/);
+  assert.doesNotMatch(loginHtml, /HRPartner|\bHRP\b/i);
+
+  // Portal components under OrgBrandingProvider
+  const portalHtml = renderToStaticMarkup(
+    createElement(
+      OrgBrandingProvider,
+      { value: acme },
+      createElement(PortalInfoFooter),
+      createElement(FloatingContactActions, {
+        brandName: acme.brandName,
+        supportHotline: acme.supportHotline,
+      }),
+      createElement(QuickApplySuccessPanel, {
+        jobSummaryLine: "KCN ABC",
+        onClose: () => {},
+        zaloOaId: "acme_oa",
+      }),
+    ),
+  );
+  assert.match(portalHtml, /AcmeStaff/);
+  assert.match(portalHtml, /href="tel:19008888"/);
+  assert.match(portalHtml, /Nhắn tin với AcmeStaff qua Zalo/);
+  assert.match(portalHtml, /Nhận lịch phỏng vấn qua Zalo AcmeStaff/);
+  assert.doesNotMatch(portalHtml, /HRPartner|\bHRP\b/i);
+});

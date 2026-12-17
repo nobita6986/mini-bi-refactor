@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
 } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import type { DraftCatalog } from "@/lib/direct-entry/write-repository";
 import type { SpreadsheetValidation } from "@/lib/direct-entry/direct-entry-grid-validation";
@@ -219,6 +220,7 @@ export function DirectEntryMultiEntryForm({
   onSave,
   onSubmitOfficial,
 }: Props) {
+  const { shortName } = useOrgBranding();
   const manager = uploadJobManager ?? getDefaultFormSaveUploadJobManager();
   const uploadSnapshot = useSyncExternalStore(
     manager.subscribe,
@@ -396,8 +398,8 @@ export function DirectEntryMultiEntryForm({
                         event.currentTarget.value === "vendor" ||
                         event.currentTarget.value === "ctv"
                           ? event.currentTarget.value : "")}>
-                      <option value="">Chọn HRP, Vendor hoặc CTV</option>
-                      <option value="hrp">HRP (trực tiếp)</option>
+                      <option value="">Chọn {shortName}, Vendor hoặc CTV</option>
+                      <option value="hrp">{shortName} (trực tiếp)</option>
                       <option value="vendor">Vendor</option>
                       <option value="ctv">CTV</option>
                     </select>
@@ -425,7 +427,7 @@ export function DirectEntryMultiEntryForm({
                         {row.providerType !== "ctv"
                           ? "Chỉ áp dụng khi nguồn là CTV"
                           : !(cells.recruiter_id ?? "").trim()
-                            ? "Chọn nhân viên HRP phụ trách trước"
+                            ? `Chọn nhân viên ${shortName} phụ trách trước`
                             : "Chọn CTV"}
                       </option>
                       {(catalog?.collaborators ?? [])

@@ -58,6 +58,9 @@ export type AppearanceRepository = {
     actorUserId: string;
     expectedVersion: number;
     brandName: string;
+    shortName?: string;
+    companyLegalName?: string;
+    supportHotline?: string;
     appTitle: string;
     logoAssetId: string | null;
     faviconAssetId: string | null;
@@ -79,6 +82,7 @@ export type AppearanceRepository = {
     defaultThemeId: string;
     enabledThemeIds: string[];
     allowUserThemeOverride: boolean;
+    allowUserLayoutOverride?: boolean;
   }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
   installSkinPackage(input: {
     actorUserId: string;
@@ -326,7 +330,7 @@ export function createServiceAppearanceRepository(
 
     saveBrandingRevision(input) {
       return invoke(
-        "org_branding_save_revision_v1",
+        "org_branding_save_revision_v2",
         {
           p_actor_user_id: input.actorUserId,
           p_expected_version: input.expectedVersion,
@@ -334,6 +338,9 @@ export function createServiceAppearanceRepository(
           p_app_title: input.appTitle,
           p_logo_asset_id: input.logoAssetId,
           p_favicon_asset_id: input.faviconAssetId,
+          p_short_name: input.shortName ?? null,
+          p_company_legal_name: input.companyLegalName ?? null,
+          p_support_hotline: input.supportHotline ?? null,
         },
         projectAdminAppearancePayload,
       );
@@ -365,7 +372,7 @@ export function createServiceAppearanceRepository(
 
     saveThemeSettings(input) {
       return invoke(
-        "org_theme_layout_settings_save_v2",
+        "org_theme_layout_settings_save_v3",
         {
           p_actor_user_id: input.actorUserId,
           p_expected_version: input.expectedVersion,
@@ -373,6 +380,7 @@ export function createServiceAppearanceRepository(
           p_default_theme_id: input.defaultThemeId,
           p_enabled_theme_ids: input.enabledThemeIds,
           p_allow_user_theme_override: input.allowUserThemeOverride,
+          p_allow_user_layout_override: input.allowUserLayoutOverride ?? null,
         },
         projectAdminAppearancePayload,
       );

@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   attendanceFullAdminOrBodNavPredicate,
   type NavActorProjection,
 } from "../navigation/registry-capability.ts";
@@ -430,56 +434,63 @@ export type MatrixLegendItem = {
   description: string;
 };
 
-export const MATRIX_LEGEND_ITEMS: readonly MatrixLegendItem[] = [
-  {
-    key: "on-time",
-    tone: "emerald",
-    badgeText: "Đúng khung giờ",
-    title: "Có lượt chấm trong phạm vi dung sai",
-    description:
-      "Lượt chấm được gán về mốc gần nhất và nằm trong khoảng dung sai cho phép trước/sau giờ mục tiêu (bao gồm đúng biên dung sai).",
-  },
-  {
-    key: "out-of-grace",
-    tone: "amber",
-    badgeText: "Sớm Xp / Muộn Xp",
-    title: "Có lượt chấm nhưng lệch ngoài dung sai",
-    description:
-      "Lượt chấm vẫn thuộc mốc gần nhất và hiển thị kèm cảnh báo số phút sớm hoặc muộn so với giờ chuẩn của mốc đó để HR rà soát.",
-  },
-  {
-    key: "leave-covered",
-    tone: "sky",
-    badgeText: "Nghỉ phép đã duyệt",
-    title: "Mốc thuộc buổi/ngày có đơn nghỉ phép đã duyệt",
-    description:
-      "Đơn nghỉ phép Cả ngày bao phủ toàn bộ các mốc trong ngày; nghỉ buổi Sáng bao phủ các mốc buổi sáng (< 12:00); nghỉ buổi Chiều bao phủ các mốc buổi chiều (>= 12:00) (không đánh dấu thiếu lượt chấm).",
-  },
-  {
-    key: "explained-approved",
-    tone: "emerald",
-    badgeText: MATRIX_EXPLAINED_APPROVED_LABEL,
-    title: "Mốc có giải trình chấm công đã được duyệt",
-    description:
-      "Nhân viên đã gửi giải trình cho mốc thiếu chấm công hoặc lệch dung sai và được cấp có thẩm quyền phê duyệt (không tạo lượt check-in giả, không sửa dữ liệu gốc).",
-  },
-  {
-    key: "explanation-rejected",
-    tone: "red",
-    badgeText: MATRIX_EXPLANATION_REJECTED_LABEL,
-    title: "Mốc có giải trình bị từ chối",
-    description:
-      "Mốc giữ nguyên trạng thái thiếu chấm công hoặc lệch khung giờ ban đầu và hiển thị rõ nhãn Giải trình bị từ chối.",
-  },
-  {
-    key: "missing-slot",
-    tone: "red",
-    badgeText: MATRIX_MISSING_SLOT_LABEL,
-    title: "Mốc chưa có lượt chấm & không có phép duyệt",
-    description:
-      "Tô nổi bật để HR HRP đối chiếu nghĩa vụ chấm công thực tế của từng nhân sự; đây là tín hiệu rà soát, không tự động kết luận vắng không phép.",
-  },
-] as const;
+export function buildMatrixLegendItems(
+  branding: Partial<OrgBrandingIdentity> | null = null,
+): readonly MatrixLegendItem[] {
+  const { shortName } = resolveBrandingIdentity(branding);
+  return [
+    {
+      key: "on-time",
+      tone: "emerald",
+      badgeText: "Đúng khung giờ",
+      title: "Có lượt chấm trong phạm vi dung sai",
+      description:
+        "Lượt chấm được gán về mốc gần nhất và nằm trong khoảng dung sai cho phép trước/sau giờ mục tiêu (bao gồm đúng biên dung sai).",
+    },
+    {
+      key: "out-of-grace",
+      tone: "amber",
+      badgeText: "Sớm Xp / Muộn Xp",
+      title: "Có lượt chấm nhưng lệch ngoài dung sai",
+      description:
+        "Lượt chấm vẫn thuộc mốc gần nhất và hiển thị kèm cảnh báo số phút sớm hoặc muộn so với giờ chuẩn của mốc đó để HR rà soát.",
+    },
+    {
+      key: "leave-covered",
+      tone: "sky",
+      badgeText: "Nghỉ phép đã duyệt",
+      title: "Mốc thuộc buổi/ngày có đơn nghỉ phép đã duyệt",
+      description:
+        "Đơn nghỉ phép Cả ngày bao phủ toàn bộ các mốc trong ngày; nghỉ buổi Sáng bao phủ các mốc buổi sáng (< 12:00); nghỉ buổi Chiều bao phủ các mốc buổi chiều (>= 12:00) (không đánh dấu thiếu lượt chấm).",
+    },
+    {
+      key: "explained-approved",
+      tone: "emerald",
+      badgeText: MATRIX_EXPLAINED_APPROVED_LABEL,
+      title: "Mốc có giải trình chấm công đã được duyệt",
+      description:
+        "Nhân viên đã gửi giải trình cho mốc thiếu chấm công hoặc lệch dung sai và được cấp có thẩm quyền phê duyệt (không tạo lượt check-in giả, không sửa dữ liệu gốc).",
+    },
+    {
+      key: "explanation-rejected",
+      tone: "red",
+      badgeText: MATRIX_EXPLANATION_REJECTED_LABEL,
+      title: "Mốc có giải trình bị từ chối",
+      description:
+        "Mốc giữ nguyên trạng thái thiếu chấm công hoặc lệch khung giờ ban đầu và hiển thị rõ nhãn Giải trình bị từ chối.",
+    },
+    {
+      key: "missing-slot",
+      tone: "red",
+      badgeText: MATRIX_MISSING_SLOT_LABEL,
+      title: "Mốc chưa có lượt chấm & không có phép duyệt",
+      description:
+        `Tô nổi bật để HR ${shortName} đối chiếu nghĩa vụ chấm công thực tế của từng nhân sự; đây là tín hiệu rà soát, không tự động kết luận vắng không phép.`,
+    },
+  ];
+}
+
+export const MATRIX_LEGEND_ITEMS: readonly MatrixLegendItem[] = buildMatrixLegendItems();
 
 export function getVietnamCurrentYearMonth(now: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1921,13 +1932,15 @@ export function buildAssignEmployeeToBranchPayload(input: {
   validFrom?: string;
   idempotencyKey: string;
   todayVn?: string;
+  branding?: Partial<OrgBrandingIdentity> | null;
 }): BranchMutationPayloadResult {
+  const { shortName } = resolveBrandingIdentity(input.branding);
   const userId = input.appUserId.trim().toLowerCase();
   if (!UUID_PATTERN.test(userId)) {
     return { ok: false, message: "Vui lòng chọn nhân viên hợp lệ để phân công chi nhánh." };
   }
   if (!input.branch || !UUID_PATTERN.test(input.branch.branch_id)) {
-    return { ok: false, message: "Vui lòng chọn chi nhánh HRP hợp lệ." };
+    return { ok: false, message: `Vui lòng chọn chi nhánh ${shortName} hợp lệ.` };
   }
   if (!input.branch.active) {
     return {
@@ -2028,7 +2041,9 @@ export function buildUnassignEmployeeFromBranchPayload(input: {
 export function mapBranchAdminMutationError(
   status: number,
   code: string | null,
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): { isConflict: boolean; message: string } {
+  const { shortName } = resolveBrandingIdentity(branding);
   if (code === "ATTENDANCE_BRANCH_ASSIGNMENT_FUTURE_DATE") {
     return {
       isConflict: false,
@@ -2039,7 +2054,7 @@ export function mapBranchAdminMutationError(
   if (code === "ATTENDANCE_BRANCH_CODE_CONFLICT") {
     return {
       isConflict: true,
-      message: "Mã chi nhánh HRP đã tồn tại. Vui lòng dùng mã khác hoặc tải lại danh sách.",
+      message: `Mã chi nhánh ${shortName} đã tồn tại. Vui lòng dùng mã khác hoặc tải lại danh sách.`,
     };
   }
   if (code === "ATTENDANCE_BRANCH_VERSION_CONFLICT") {
@@ -2058,7 +2073,7 @@ export function mapBranchAdminMutationError(
   if (code === "ATTENDANCE_BRANCH_TARGET_USER_INVALID") {
     return {
       isConflict: false,
-      message: "Nhân viên được chọn không hợp lệ hoặc không thuộc diện chấm công HRP.",
+      message: `Nhân viên được chọn không hợp lệ hoặc không thuộc diện chấm công ${shortName}.`,
     };
   }
   if (code === "ATTENDANCE_BRANCH_ASSIGNMENT_OVERLAP") {
@@ -2096,7 +2111,7 @@ export function mapBranchAdminMutationError(
   if (status === 403 || code === "ATTENDANCE_BRANCH_WRITE_DENIED") {
     return {
       isConflict: false,
-      message: "Tài khoản hiện tại chỉ có quyền xem, không có quyền quản trị chi nhánh HRP.",
+      message: `Tài khoản hiện tại chỉ có quyền xem, không có quyền quản trị chi nhánh ${shortName}.`,
     };
   }
   if (status === 401 || code === "UNAUTHENTICATED") {
@@ -2119,7 +2134,7 @@ export function mapBranchAdminMutationError(
   }
   return {
     isConflict: false,
-    message: "Không thể lưu thay đổi chi nhánh HRP lúc này. Vui lòng thử lại.",
+    message: `Không thể lưu thay đổi chi nhánh ${shortName} lúc này. Vui lòng thử lại.`,
   };
 }
 

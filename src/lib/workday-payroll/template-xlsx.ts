@@ -1,4 +1,8 @@
 import {
+  resolveBrandingIdentity,
+  type OrgBrandingIdentity,
+} from "../appearance/contract.ts";
+import {
   buildStandardXlsxDownloadHeaders,
   neutralizeSpreadsheetCell,
 } from "../export/spreadsheet-security.ts";
@@ -50,10 +54,12 @@ const GUIDE_LINES: ReadonlyArray<readonly [string, string]> = [
  */
 export async function buildWorkdayPayrollTemplateXlsx(
   input: WorkdayTemplateInput = {},
+  branding: Partial<OrgBrandingIdentity> | null = null,
 ): Promise<Uint8Array> {
+  const { brandName } = resolveBrandingIdentity(branding);
   const excel = await loadExcelJs();
   const workbook = new excel.Workbook();
-  workbook.creator = "HR Partner BI";
+  workbook.creator = `${brandName} BI`;
 
   const sheet = workbook.addWorksheet(WORKDAY_TEMPLATE_SHEET_NAME);
   const headerRow = sheet.addRow(

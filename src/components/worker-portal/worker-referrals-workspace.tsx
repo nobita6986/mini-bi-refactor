@@ -7,6 +7,7 @@ import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { createClientIdempotencyKey } from "@/lib/worker-complaints/ui-model";
 import type {
   WorkerReferralItem,
@@ -91,6 +92,7 @@ export function WorkerReferralsWorkspace({
 }: {
   initialState?: WorkerReferralsLoadState;
 } = {}) {
+  const { brandName } = useOrgBranding();
   const [state, setState] = useState<WorkerReferralsLoadState>(
     initialState ?? { kind: "loading" },
   );
@@ -210,7 +212,7 @@ export function WorkerReferralsWorkspace({
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         await navigator.share({
-          title: "Việc làm HRPartner",
+          title: `Việc làm ${brandName}`,
           text: `Vào xem việc làm qua mã giới thiệu ${code} của mình nhé:`,
           url,
         });

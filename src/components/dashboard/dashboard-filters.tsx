@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { parseAsString, useQueryStates } from "nuqs";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { CatalogFilterCombobox } from "@/components/ui/catalog-filter-combobox";
 import { useNotify } from "@/components/ui/notify-provider";
 import { VnDateField } from "@/components/ui/vn-date-field";
@@ -53,6 +54,7 @@ export function DashboardFilters({
   /** The own-scope dashboard hides the recruiter filter (scope is one person). */
   showRecruiter?: boolean;
 }) {
+  const { shortName } = useOrgBranding();
   // P3-UI-COMPANY-DISPLAY-NAMES: danh sach chon hien thi ten gon; gia tri value
   // van la project key nen khong doi khoa lien ket hay ket qua loc.
   const projectDisplayNames = useMemo(
@@ -206,7 +208,7 @@ export function DashboardFilters({
               onChange={(value) => applyFilters({ recruiter: value || null })}
             />
           ) : null}
-          <Field id="f-provider" label="HRP/Vendor">
+          <Field id="f-provider" label={`${shortName}/Vendor`}>
             <select id="f-provider" className={inputClass} value={filters.provider ?? ""} onChange={(e) => applyFilters({ provider: e.target.value || null })}>
               <option value="">Tất cả</option>
               {PROVIDER_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.display}</option>)}

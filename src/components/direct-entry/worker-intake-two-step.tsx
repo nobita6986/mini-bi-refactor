@@ -26,6 +26,7 @@ import {
   type FormEvent,
 } from "react";
 
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   CRM_HANDOFFS_ENDPOINT,
   CRM_NOTIFICATIONS_CHANGED_EVENT,
@@ -349,6 +350,7 @@ export function WorkerIntakeTwoStep({
   onRefreshSession,
 }: WorkerIntakeTwoStepProps) {
   const notify = useNotify();
+  const { shortName } = useOrgBranding();
   const uploadManager = useMemo(() => getDefaultFormSaveUploadJobManager(), []);
   const uploadSnapshot = useSyncExternalStore(
     uploadManager.subscribe,
@@ -1601,13 +1603,13 @@ export function WorkerIntakeTwoStep({
           : rawF2;
 
       if (!f2.provider_type) {
-        setStep2ValidationMessage("Vui lòng chọn Nguồn tuyển (HRP / Vendor / CTV).");
+        setStep2ValidationMessage(`Vui lòng chọn Nguồn tuyển (${shortName} / Vendor / CTV).`);
         return;
       }
       if (!f2.recruiter_id) {
         setStep2ValidationMessage(
           f2.provider_type === "ctv"
-            ? "Vui lòng chọn nhân viên HRP phụ trách trước."
+            ? `Vui lòng chọn nhân viên ${shortName} phụ trách trước.`
             : "Vui lòng chọn Người tuyển / Vendor.",
         );
         return;
@@ -1628,7 +1630,7 @@ export function WorkerIntakeTwoStep({
       if (isTemporaryLoan) {
         if (loanCountsForRecruitmentKpi === true && f2.provider_type !== "hrp") {
           setStep2ValidationMessage(
-            "Điều động tăng cường tạm thời chỉ áp dụng cho nguồn tuyển HRP trực tiếp (không áp dụng Vendor/CTV).",
+            `Điều động tăng cường tạm thời chỉ áp dụng cho nguồn tuyển ${shortName} trực tiếp (không áp dụng Vendor/CTV).`,
           );
           return;
         }
@@ -1819,6 +1821,7 @@ export function WorkerIntakeTwoStep({
       notify,
       onSaved,
       projectOptions,
+      shortName,
       step2Busy,
       step2UploadSlots,
       uploadManager,
@@ -3076,7 +3079,7 @@ export function WorkerIntakeTwoStep({
                     />
                     <span>
                       <strong>Điều động tăng cường / Lương ngày (giữ biên chế dự án cũ)</strong> —
-                      Chọn <strong>+1 công</strong> áp dụng nguồn tuyển HRP trực tiếp (tối đa 1 lần / 30 ngày);
+                      Chọn <strong>+1 công</strong> áp dụng nguồn tuyển {shortName} trực tiếp (tối đa 1 lần / 30 ngày);
                       chọn <strong>0 công</strong> giữ nguyên người tuyển gốc từ dự án chính.
                     </span>
                   </label>
@@ -3560,7 +3563,7 @@ export function WorkerIntakeTwoStep({
                     }}
                   >
                     <option value="">Chọn nguồn</option>
-                    <option value="hrp">HRP (trực tiếp)</option>
+                    <option value="hrp">{shortName} (trực tiếp)</option>
                     <option value="vendor">Vendor</option>
                     <option value="ctv">CTV</option>
                   </select>
@@ -3577,11 +3580,11 @@ export function WorkerIntakeTwoStep({
                     allLabel="Chọn người tuyển"
                     placeholder={
                       draft.step2Form.provider_type === "hrp"
-                        ? "Gõ tên, mã hoặc login nhân viên HRP..."
+                        ? `Gõ tên, mã hoặc login nhân viên ${shortName}...`
                         : draft.step2Form.provider_type === "vendor"
                           ? "Gõ tìm tên hoặc mã Vendor..."
                           : draft.step2Form.provider_type === "ctv"
-                            ? "Gõ tìm nhân viên HRP phụ trách..."
+                            ? `Gõ tìm nhân viên ${shortName} phụ trách...`
                             : "Chọn nguồn tuyển trước"
                     }
                     options={recruiterComboboxOptions}
@@ -3634,7 +3637,7 @@ export function WorkerIntakeTwoStep({
                       allLabel="Chọn CTV"
                       placeholder={
                         !draft.step2Form.recruiter_id
-                          ? "Chọn nhân viên HRP phụ trách trước"
+                          ? `Chọn nhân viên ${shortName} phụ trách trước`
                           : "Gõ tên hoặc mã CTV..."
                       }
                       options={collaboratorComboboxOptions}
