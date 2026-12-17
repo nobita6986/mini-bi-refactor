@@ -27,9 +27,11 @@ const EXPECTED_CURRENT_IDS = [
   "admin-settings-appearance",
   "admin-users",
   "approvals",
+  "assets",
   "attendance-config",
   "attendance-explanations",
   "attendance-report",
+  "branch-finance",
   "bulletins",
   "catalog-collaborators",
   "catalog-industrial-parks",
@@ -159,7 +161,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       {
         id: "finance",
         label: "Tài chính",
-        children: ["finance", "finance-reports", "salary-advances", "workday-payroll"],
+        children: ["finance", "finance-reports", "salary-advances", "workday-payroll", "branch-finance"],
       },
       {
         id: "admin",
@@ -169,6 +171,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "admin-permission-groups",
           "admin-departments",
           "admin-branches",
+          "assets",
           "admin-settings-appearance",
           "admin-approvals",
         ],
@@ -429,6 +432,8 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "admin_permission_groups",
     "admin_approvals",
     "branches",
+    "assets",
+    "branch_finance",
     "catalog_admin_area",
     "recruitment_location_catalog",
     "vendor_catalog",
@@ -576,6 +581,9 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/admin/approvals")?.id, "admin-approvals");
   assert.equal(findEntryByPath("/branches")?.id, "admin-branches");
   assert.equal(findEntryByPath("/branches/11111111-1111-4111-8111-111111111111")?.id, "admin-branches");
+  assert.equal(findEntryByPath("/assets")?.id, "assets");
+  assert.equal(findEntryByPath("/assets/TS-HO-0001")?.id, "assets");
+  assert.equal(findEntryByPath("/finance/branches")?.id, "branch-finance");
   assert.equal(findEntryByPath("/admin/departments")?.id, "admin-departments");
   assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin-departments");
   assert.equal(

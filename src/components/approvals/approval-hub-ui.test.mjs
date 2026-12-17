@@ -139,6 +139,7 @@ const makeIcon = (name) => function Icon(props) { return createElement("svg", { 
 export const AlertCircle = makeIcon("AlertCircle");
 export const AlertTriangle = makeIcon("AlertTriangle");
 export const ArrowDown = makeIcon("ArrowDown");
+export const ArrowLeft = makeIcon("ArrowLeft");
 export const ArrowLeftRight = makeIcon("ArrowLeftRight");
 export const ArrowRight = makeIcon("ArrowRight");
 export const ArrowUp = makeIcon("ArrowUp");
@@ -146,6 +147,7 @@ export const Ban = makeIcon("Ban");
 export const Banknote = makeIcon("Banknote");
 export const BarChart3 = makeIcon("BarChart3");
 export const BellRing = makeIcon("BellRing");
+export const Boxes = makeIcon("Boxes");
 export const Briefcase = makeIcon("Briefcase");
 export const Building2 = makeIcon("Building2");
 export const Calendar = makeIcon("Calendar");
@@ -174,6 +176,7 @@ export const GitMerge = makeIcon("GitMerge");
 export const HeartHandshake = makeIcon("HeartHandshake");
 export const History = makeIcon("History");
 export const KeyRound = makeIcon("KeyRound");
+export const Landmark = makeIcon("Landmark");
 export const LayoutDashboard = makeIcon("LayoutDashboard");
 export const LayoutGrid = makeIcon("LayoutGrid");
 export const LayoutTemplate = makeIcon("LayoutTemplate");
@@ -320,8 +323,15 @@ const {
   resolveApprovalStatusTone,
   resolveAvailableQuickActions,
   resolveReconItemBiSummary,
+  resolveTemplateBranchScopeRule,
   summarizePartnerRowsForWorker,
   unwrapSavedWorkflowVersion,
+  APPROVAL_COST_CATEGORY_CODES,
+  ASSET_DISPOSAL_KINDS,
+  PROCUREMENT_ITEM_KINDS,
+  UI_APPROVAL_ASSIGNEE_SOURCES,
+  extractPendingAssetIntakeLines,
+  normalizeApprovalBranchSpendContext,
 } = await import("@/components/approvals/approval-hub-ui-model");
 const { validateWorkflowNodes } = await import("@/lib/approvals/workflow-validator");
 const { CURRENT_NAV_ENTRIES } = await import("@/lib/navigation/registry");
@@ -2084,5 +2094,432 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
     );
     assert.ok(workerPanelSrc.includes('sp.set("period_id"'));
     assert.equal(workerPanelSrc.includes('sp.set("periodId"'), false);
+  });
+
+  it("supports Branch Scope, BRANCH_MANAGER workflow assignee, ASSET_TRANSFER/ASSET_DISPOSAL forms, Spend Context + Duplicate Detector, and 1-click Asset Intake CTA", () => {
+    // 1. UI Model: 15 cost categories, item kinds, disposal kinds, BRANCH_MANAGER assignee, branch_id URLs
+    assert.equal(APPROVAL_COST_CATEGORY_CODES.length, 15);
+    assert.deepEqual(PROCUREMENT_ITEM_KINDS, [
+      "PHYSICAL_ASSET",
+      "INTANGIBLE_ASSET",
+      "CONSUMABLE_OR_SERVICE",
+    ]);
+    assert.deepEqual(ASSET_DISPOSAL_KINDS, ["LIQUIDATE", "SCRAP_DAMAGED", "LOST_WRITE_OFF"]);
+    assert.ok(UI_APPROVAL_ASSIGNEE_SOURCES.includes("BRANCH_MANAGER"));
+    assert.equal(resolveApprovalSourceLabel("ASSET_TRANSFER"), "Luân chuyển tài sản chi nhánh");
+    assert.equal(resolveApprovalSourceLabel("ASSET_DISPOSAL"), "Thanh lý / Báo hỏng tài sản");
+
+    assert.equal(
+      buildApprovalHubPageHref({
+        tab: "MONITORING",
+        branch_id: "77777777-7777-4777-8777-777777777777",
+      }),
+      "/approvals?tab=MONITORING&branch_id=77777777-7777-4777-8777-777777777777",
+    );
+    assert.equal(
+      buildApprovalInboxApiUrl({
+        tab: "ACTION_REQUIRED",
+        branch_id: "77777777-7777-4777-8777-777777777777",
+        limit: 20,
+        offset: 0,
+      }),
+      "/api/approvals/inbox?tab=ACTION_REQUIRED&branch_id=77777777-7777-4777-8777-777777777777&limit=20&offset=0",
+    );
+
+    assert.deepEqual(resolveTemplateBranchScopeRule("PROCUREMENT_EXPENSE"), {
+      supportsBranch: true,
+      requiresBranch: true,
+    });
+    assert.deepEqual(
+      resolveTemplateBranchScopeRule("PROJECT_SMALL_EXPENSE", {
+        template_code: "PROJECT_SMALL_EXPENSE",
+        supports_branch_scope: true,
+        requires_branch_scope: false,
+      }),
+      { supportsBranch: true, requiresBranch: false },
+    );
+
+    // 2. Workflow Builder renders BRANCH_MANAGER ("Trưởng chi nhánh của phiếu")
+    const branchMgrNode = createEmptyWorkflowNode(1);
+    branchMgrNode.node_key = "branch_mgr";
+    branchMgrNode.title = "Trưởng CN duyệt";
+    branchMgrNode.assignee_source = "BRANCH_MANAGER";
+    const builderHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: [
+          {
+            template_id: "tpl-proc",
+            template_code: "PROCUREMENT_EXPENSE",
+            name_vi: "Đề xuất mua sắm & chi phí",
+            description_vi: null,
+            category: "FINANCE",
+            is_spending: true,
+            default_settlement_mode: "RECEIPT_SETTLEMENT",
+            early_close_on_disburse_default: false,
+            is_active: true,
+            active_version_id: "ver-proc-1",
+            active_version_no: 1,
+          },
+        ],
+        initialDirectory: { users: [], groups: [], module_roles: [] },
+        initialVersions: [
+          {
+            version_id: "ver-proc-1",
+            template_id: "tpl-proc",
+            version_no: 1,
+            title: "v1",
+            status: "DRAFT",
+            nodes_json: [branchMgrNode],
+            created_at: "2026-12-17T00:00:00.000Z",
+            updated_at: "2026-12-17T00:00:00.000Z",
+            published_at: null,
+          },
+        ],
+      }),
+    );
+    assert.ok(builderHtml.includes("Trưởng chi nhánh của phiếu"));
+    assert.ok(builderHtml.includes('value="BRANCH_MANAGER"'));
+
+    // 3. ApprovalHubWorkspace renders searchable Branch filter combobox
+    const sampleBranches = [
+      {
+        branch_id: "77777777-7777-4777-8777-777777777771",
+        branch_code: "HO",
+        display_name: "Trụ sở chính",
+        branch_kind: "HO",
+      },
+      {
+        branch_id: "77777777-7777-4777-8777-777777777772",
+        branch_code: "CN-BN",
+        display_name: "Chi nhánh Bắc Ninh",
+        branch_kind: "BRANCH",
+      },
+    ];
+    const hubWithBranchesHtml = renderToStaticMarkup(
+      React.createElement(ApprovalHubWorkspace, {
+        initialTab: "ACTION_REQUIRED",
+        initialBranchId: "77777777-7777-4777-8777-777777777772",
+        initialBranchesForTest: sampleBranches,
+        initialInbox: { total_count: 0, limit: 50, offset: 0, has_more: false, items: [] },
+        initialCounts: makeSampleCounts(),
+      }),
+    );
+    assert.ok(hubWithBranchesHtml.includes('data-testid="approval-hub-filter-branch"'));
+
+    // 4. ApprovalCreateDialog renders PROCUREMENT_EXPENSE line fields + ASSET_TRANSFER + ASSET_DISPOSAL
+    const createTemplates = [
+      {
+        template_id: "tpl-proc",
+        template_code: "PROCUREMENT_EXPENSE",
+        name_vi: "Đề xuất mua sắm & chi phí",
+        description_vi: null,
+        category: "FINANCE",
+        is_spending: true,
+        default_settlement_mode: "RECEIPT_SETTLEMENT",
+        early_close_on_disburse_default: false,
+        is_active: true,
+        active_version_id: "ver-1",
+        active_version_no: 1,
+      },
+      {
+        template_id: "tpl-transfer",
+        template_code: "ASSET_TRANSFER",
+        name_vi: "Luân chuyển tài sản",
+        description_vi: null,
+        category: "OPERATIONS",
+        is_spending: false,
+        default_settlement_mode: "NONE",
+        early_close_on_disburse_default: false,
+        is_active: true,
+        active_version_id: "ver-2",
+        active_version_no: 1,
+      },
+      {
+        template_id: "tpl-disposal",
+        template_code: "ASSET_DISPOSAL",
+        name_vi: "Thanh lý / hủy tài sản",
+        description_vi: null,
+        category: "OPERATIONS",
+        is_spending: false,
+        default_settlement_mode: "NONE",
+        early_close_on_disburse_default: false,
+        is_active: true,
+        active_version_id: "ver-3",
+        active_version_no: 1,
+      },
+    ];
+
+    const procDialogHtml = renderToStaticMarkup(
+      React.createElement(ApprovalCreateDialog, {
+        open: true,
+        onOpenChange: () => {},
+        templates: createTemplates,
+        initialTemplateCode: "PROCUREMENT_EXPENSE",
+        initialBranchId: "77777777-7777-4777-8777-777777777772",
+        initialBranchesForTest: sampleBranches,
+        initialPersonsForTest: [
+          {
+            person_id: "88888888-8888-4888-8888-888888888881",
+            display_name: "Lê Nhân Viên",
+            employee_code: "NV-101",
+          },
+        ],
+        onCompleted: () => {},
+      }),
+    );
+    assert.ok(procDialogHtml.includes('data-testid="approval-create-branch-combobox"'));
+    assert.ok(procDialogHtml.includes("Dự kiến cấp cho cá nhân"));
+
+    const transferDialogHtml = renderToStaticMarkup(
+      React.createElement(ApprovalCreateDialog, {
+        open: true,
+        onOpenChange: () => {},
+        templates: createTemplates,
+        initialTemplateCode: "ASSET_TRANSFER",
+        initialBranchesForTest: sampleBranches,
+        onCompleted: () => {},
+      }),
+    );
+    assert.ok(transferDialogHtml.includes('data-testid="approval-transfer-to-branch"'));
+    assert.ok(transferDialogHtml.includes('data-testid="approval-transfer-asset-code"'));
+
+    const disposalDialogHtml = renderToStaticMarkup(
+      React.createElement(ApprovalCreateDialog, {
+        open: true,
+        onOpenChange: () => {},
+        templates: createTemplates,
+        initialTemplateCode: "ASSET_DISPOSAL",
+        initialBranchesForTest: sampleBranches,
+        onCompleted: () => {},
+      }),
+    );
+    assert.ok(disposalDialogHtml.includes('data-testid="approval-disposal-kind"'));
+    assert.ok(disposalDialogHtml.includes('data-testid="approval-disposal-asset-code"'));
+
+    // 5. Spend Context & Duplicate Detector (FULL_FINANCE vs BRANCH_OPS) + 1-Click Asset Intake CTA
+    const completedProcDetail = {
+      request: {
+        request_id: "99999999-9999-4999-8999-999999999998",
+        request_code: "DX-2026-888",
+        template_id: "tpl-proc",
+        template_code: "PROCUREMENT_EXPENSE",
+        template_name: "Đề xuất mua sắm & chi phí",
+        workflow_version_id: "ver-1",
+        title: "Mua 2 Laptop Dell Latitude cho CN Bắc Ninh",
+        description: "Trang bị máy cho nhân sự tuyển dụng mới",
+        project_id: null,
+        project_name: null,
+        branch_id: "77777777-7777-4777-8777-777777777772",
+        branch_code: "CN-BN",
+        branch_name: "Chi nhánh Bắc Ninh",
+        requester_app_user_id: "44444444-4444-4444-8444-444444444444",
+        requester_name: "Nguyễn Trưởng CN",
+        requester_employee_code: "CN-01",
+        amount_vnd: "32000000",
+        disbursed_amount_vnd: "32000000",
+        settled_amount_vnd: null,
+        settlement_delta_vnd: null,
+        settlement_mode: "RECEIPT_SETTLEMENT",
+        compensation_amount_vnd: "0",
+        early_close_on_disburse: false,
+        parent_request_id: null,
+        status: "COMPLETED",
+        current_iteration: 1,
+        current_node_key: null,
+        version: 4,
+        payload_json: {},
+        form_data: {
+          items: [
+            {
+              name: "Laptop Dell Latitude 5440",
+              quantity: 2,
+              unit_price_vnd: 16000000,
+              item_kind: "PHYSICAL_ASSET",
+              cost_category_code: "IT_HARDWARE",
+              intended_recipient_person_id: "88888888-8888-4888-8888-888888888881",
+              intended_recipient_name: "Lê Nhân Viên",
+            },
+          ],
+        },
+        blueprint_snapshot: [],
+        submitted_at: "2026-12-16T02:00:00.000Z",
+        disbursed_at: "2026-12-17T03:00:00.000Z",
+        closed_at: "2026-12-17T04:00:00.000Z",
+        created_at: "2026-12-16T01:00:00.000Z",
+        updated_at: "2026-12-17T04:00:00.000Z",
+      },
+      iterations: [],
+      tasks: [],
+      events: [],
+      attachments: [],
+      child_requests: [],
+      my_pending_task: null,
+      allowed_actions: ["COMMENT"],
+    };
+
+    const pendingLines = extractPendingAssetIntakeLines(completedProcDetail.request);
+    assert.equal(pendingLines.length, 1);
+    assert.equal(pendingLines[0].item_name, "Laptop Dell Latitude 5440");
+    assert.equal(pendingLines[0].quantity, 2);
+
+    const fullFinanceSpendCtx = normalizeApprovalBranchSpendContext({
+      access_tier: "FULL_FINANCE",
+      branch_id: "77777777-7777-4777-8777-777777777772",
+      branch_code: "CN-BN",
+      branch_name: "Chi nhánh Bắc Ninh",
+      branch_kind: "BRANCH",
+      period_month: "2026-12",
+      what_if: {
+        baseline_ceiling_vnd: 100000000,
+        baseline_label: "Hạn mức OPEX kỳ",
+        spent_in_period_vnd: 55000000,
+        other_pending_vnd: 10000000,
+        current_request_vnd: 32000000,
+        projected_total_vnd: 97000000,
+        ratio_pct: 97,
+        band: "AMBER",
+      },
+      period_requests: [
+        {
+          request_id: "req-other-1",
+          request_code: "DX-2026-801",
+          title: "Mua văn phòng phẩm tháng 12",
+          status: "IN_PROGRESS",
+          amount_vnd: 10000000,
+          submitted_at: "2026-12-10T00:00:00.000Z",
+        },
+      ],
+      six_month_spend: [
+        { period_month: "2026-11", opex_vnd: 42000000, capex_vnd: 15000000 },
+        { period_month: "2026-12", opex_vnd: 55000000, capex_vnd: 32000000 },
+      ],
+      stock_matches: [
+        {
+          asset_code: "TS-BN-LAP-01",
+          display_name: "Laptop Dell Latitude dự phòng",
+          cost_category_code: "IT_HARDWARE",
+          branch_in_stock_qty: 1,
+          branch_in_use_qty: 5,
+          ho_in_stock_qty: 3,
+        },
+      ],
+      duplicate_alerts: [
+        {
+          severity: "HIGH_MATCH",
+          prior_request_id: "req-prior-1",
+          prior_request_code: "DX-2026-410",
+          prior_title: "Mua Laptop Dell cho CN Bắc Ninh",
+          prior_item_name: "Laptop Dell Latitude 5430",
+          cost_category_code: "IT_HARDWARE",
+          amount_vnd: 30000000,
+          submitted_at: "2026-09-12T00:00:00.000Z",
+        },
+      ],
+    });
+    assert.ok(fullFinanceSpendCtx);
+
+    const fullFinanceDrawerHtml = renderToStaticMarkup(
+      React.createElement(ApprovalDynamicDetailDrawer, {
+        requestId: completedProcDetail.request.request_id,
+        open: true,
+        onOpenChange: () => {},
+        onMutated: () => {},
+        initialDetail: completedProcDetail,
+        initialSpendContext: fullFinanceSpendCtx,
+      }),
+    );
+    assert.ok(fullFinanceDrawerHtml.includes('data-testid="approval-asset-intake-cta"'));
+    assert.ok(
+      fullFinanceDrawerHtml.includes("Ghi nhận vào Kho Chi nhánh / Giao cá nhân"),
+    );
+    assert.ok(
+      fullFinanceDrawerHtml.includes(
+        "/assets?tab=pending-intakes&amp;branch_id=77777777-7777-4777-8777-777777777772",
+      ),
+    );
+    assert.ok(
+      fullFinanceDrawerHtml.includes('data-testid="approval-branch-spend-context-panel"'),
+    );
+    assert.ok(fullFinanceDrawerHtml.includes("Hạn mức OPEX kỳ"));
+    assert.ok(fullFinanceDrawerHtml.includes("100.000.000 ₫"));
+    assert.ok(fullFinanceDrawerHtml.includes("Kho HO trống: 3 (có thể điều chuyển)"));
+    assert.ok(fullFinanceDrawerHtml.includes("Trùng từ khóa cao"));
+    assert.ok(fullFinanceDrawerHtml.includes("DX-2026-410"));
+
+    // BRANCH_OPS tier strictly excludes ceiling / revenue numbers while showing OPEX+CAPEX, stock, and duplicates
+    const branchOpsSpendCtx = normalizeApprovalBranchSpendContext({
+      ...fullFinanceSpendCtx,
+      access_tier: "BRANCH_OPS",
+      what_if: {
+        baseline_ceiling_vnd: null,
+        baseline_label: null,
+        spent_in_period_vnd: 55000000,
+        other_pending_vnd: 10000000,
+        current_request_vnd: 32000000,
+        projected_total_vnd: 97000000,
+        ratio_pct: null,
+        band: "GREEN",
+      },
+    });
+    const branchOpsDrawerHtml = renderToStaticMarkup(
+      React.createElement(ApprovalDynamicDetailDrawer, {
+        requestId: completedProcDetail.request.request_id,
+        open: true,
+        onOpenChange: () => {},
+        onMutated: () => {},
+        initialDetail: completedProcDetail,
+        initialSpendContext: branchOpsSpendCtx,
+      }),
+    );
+    assert.ok(branchOpsDrawerHtml.includes('data-testid="spend-context-branch-ops-summary"'));
+    assert.equal(branchOpsDrawerHtml.includes("Hạn mức OPEX kỳ"), false);
+    assert.equal(branchOpsDrawerHtml.includes("100.000.000 ₫"), false);
+    assert.ok(branchOpsDrawerHtml.includes("Trùng từ khóa cao"));
+
+    // 6. Navigation Registry checks for /assets and /finance/branches
+    const assetsNav = CURRENT_NAV_ENTRIES.find((e) => e.id === "assets");
+    const branchFinNav = CURRENT_NAV_ENTRIES.find((e) => e.id === "branch-finance");
+    assert.ok(assetsNav);
+    assert.ok(branchFinNav);
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: assetsNav.capability,
+        actor: { capabilities: [], scopes: [] },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      true,
+    );
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: assetsNav.capability,
+        actor: {
+          capabilities: [],
+          scopes: [],
+          partner_account: { partner_kind: "VENDOR", must_change_password: false },
+        },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      false,
+    );
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: branchFinNav.capability,
+        actor: { capabilities: [], scopes: [], hasBranchFinanceAccess: false },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      false,
+    );
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: branchFinNav.capability,
+        actor: { capabilities: [], scopes: [], hasBranchFinanceAccess: true },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      true,
+    );
   });
 });

@@ -148,6 +148,15 @@ function createHarness() {
       },
     }),
     salaryAdvanceAccessImpl: async () => ({ ok: true, data: { can_access: false } }),
+    approvalAccessImpl: async () => ({
+      ok: true,
+      data: {
+        is_full_admin: false,
+        is_bod_approver: false,
+        is_finance_reviewer: false,
+        can_config_workflows: false,
+      },
+    }),
     changeRequestHistoricalImpl: async () => ({ hasHistoricalRequests: false }),
   };
 
@@ -232,12 +241,7 @@ function createHarness() {
     },
     "@/lib/approvals/repository": {
       createApprovalRepository: () => ({
-        getActorAccess: async () => ({
-          ok: true,
-          data: {
-            can_config_workflows: false,
-          },
-        }),
+        getActorAccess: async (input) => state.approvalAccessImpl(input),
       }),
     },
     "@/lib/branches/branch-repository": {
@@ -802,6 +806,39 @@ test("resolveLeaveManagementAccessForRequest & resolveNavActorForAppShell expose
       assert.equal(leaveAccess.pendingApprovalCount, 0);
       assert.equal(projection.hasLeaveApprovalAccess, true);
       assert.equal(projection.pendingLeaveApprovalCount, undefined);
+    });
+  });
+});
+
+test("resolveNavActorForAppShell projects hasBranchFinanceAccess for APPROVAL_FINANCE_REVIEWER / BoD approver without extra imports", async () => {
+  const { state, navModule, registryCapability } = createHarness();
+  state.actorResult = { ok: true, actor: { ...USER_A, enabled: true } };
+  state.approvalAccessImpl = async () => ({
+    ok: true,
+    data: {
+      is_full_admin: false,
+      is_bod_approver: false,
+      is_finance_reviewer: true,
+      can_config_workflows: false,
+    },
+  });
+
+  await withEnv({ WORK_REPORTS_API_ENABLED: "false", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
+    await runInRequest(async () => {
+      const projection = await navModule.resolveNavActorForAppShell({ directEntryEnabled: true });
+      assert.equal(projection.hasBranchFinanceAccess, true);
+      assert.equal(projection.hasApprovalConfigAdminAccess, undefined);
+      assert.equal(registryCapability.branchFinanceNavPredicate(projection), true);
+    });
+  });
+
+  // Disabled actor fails closed even if approval repo would return true
+  state.actorResult = { ok: true, actor: { ...USER_A, enabled: false } };
+  await withEnv({ WORK_REPORTS_API_ENABLED: "false", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
+    await runInRequest(async () => {
+      const projection = await navModule.resolveNavActorForAppShell({ directEntryEnabled: true });
+      assert.equal(projection.hasBranchFinanceAccess, undefined);
+      assert.equal(registryCapability.branchFinanceNavPredicate(projection), false);
     });
   });
 });
