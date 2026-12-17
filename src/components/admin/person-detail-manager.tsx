@@ -8,6 +8,16 @@ import {
   type ProvisionStepperMode,
 } from "@/components/admin/account-provision-and-link-stepper";
 import { AccountGroupsSection } from "@/components/admin/account-groups-section";
+import {
+  extractUnreturnedAssetsConflict,
+  PersonOffboardingAssetGuard,
+} from "@/components/admin/person-offboarding-asset-guard";
+import {
+  normalizePersonHoldingsResponse,
+  validateOffboardingAssetGuard,
+  type AssetHoldingItem,
+} from "@/components/assets/assets-ui-model";
+import { PersonAssetHoldingsCard } from "@/components/assets/person-asset-holdings-card";
 import { HrpProfileUnifiedView } from "@/components/hrp-profile/hrp-profile-unified-view";
 import {
   DepartmentSelectPicker,
@@ -178,8 +188,17 @@ export function PersonDetailManager({
   const [accountAccessReloadToken, setAccountAccessReloadToken] = useState(0);
   const [recruiterReloadToken, setRecruiterReloadToken] = useState(0);
   const [unifiedProfileReloadToken, setUnifiedProfileReloadToken] = useState(0);
+  const [assetHoldingsReloadToken, setAssetHoldingsReloadToken] = useState(0);
   const [latestAccountVersion, setLatestAccountVersion] = useState<number | null>(null);
   const [recruiterState, setRecruiterState] = useState<RecruiterLoadState>({ kind: "idle" });
+
+  // Phase 5 Offboarding Red Guard state
+  const [activeAssetHoldings, setActiveAssetHoldings] = useState<AssetHoldingItem[]>([]);
+  const [holdingsLoadedPersonId, setHoldingsLoadedPersonId] = useState<string | null>(null);
+  const [holdingsChecking, setHoldingsChecking] = useState(false);
+  const [serverUnreturnedCount, setServerUnreturnedCount] = useState(0);
+  const [offboardingOverrideConfirmed, setOffboardingOverrideConfirmed] = useState(false);
+  const [offboardingOverrideReason, setOffboardingOverrideReason] = useState("");
 
   const reqSeqRef = useRef(0);
   const recruiterReqSeqRef = useRef(0);
@@ -349,8 +368,24 @@ export function PersonDetailManager({
     setLatestAccountVersion(version);
   }, []);
 
+  const handlePersonHoldingsLoaded = useCallback(
+    (holdings: AssetHoldingItem[]) => {
+      setActiveAssetHoldings(holdings);
+      setHoldingsLoadedPersonId(personId);
+      setServerUnreturnedCount(0);
+    },
+    [personId],
+  );
+
+  const resetOffboardingOverride = useCallback(() => {
+    setServerUnreturnedCount(0);
+    setOffboardingOverrideConfirmed(false);
+    setOffboardingOverrideReason("");
+  }, []);
+
   const closeDialog = useCallback(() => {
     clearRamResetPasswords();
+    resetOffboardingOverride();
     setDialog(null);
     setPendingIntent(null);
     setUncertainInspected(false);
@@ -358,7 +393,7 @@ export function PersonDetailManager({
     setActiveHeadBlockMsg(null);
     setFormError(null);
     setSelectedTargetDept(null);
-  }, [clearRamResetPasswords]);
+  }, [clearRamResetPasswords, resetOffboardingOverride]);
 
   useEffect(() => {
     const personChanged = lastPersonIdRef.current !== personId;
@@ -384,6 +419,10 @@ export function PersonDetailManager({
         setSelectedTargetDept(null);
         setLatestAccountVersion(null);
         setRecruiterState({ kind: "idle" });
+        setActiveAssetHoldings([]);
+        setHoldingsLoadedPersonId(null);
+        setHoldingsChecking(false);
+        resetOffboardingOverride();
       }
       if (!workspaceGuard.isActive(tracked.epoch, controller) || reqSeq !== reqSeqRef.current) {
         tracked.release();
@@ -464,7 +503,14 @@ export function PersonDetailManager({
       controller.abort();
       tracked.release();
     };
-  }, [clearRamResetPasswords, handleSessionLost, personId, reloadToken, workspaceGuard]);
+  }, [
+    clearRamResetPasswords,
+    handleSessionLost,
+    personId,
+    reloadToken,
+    resetOffboardingOverride,
+    workspaceGuard,
+  ]);
 
   const person = state.kind === "ready" ? state.person : null;
   const recruiterId = person?.recruiter_id ?? null;
@@ -563,7 +609,51 @@ export function PersonDetailManager({
     setAccountAccessReloadToken((v) => v + 1);
     setRecruiterReloadToken((v) => v + 1);
     setUnifiedProfileReloadToken((v) => v + 1);
+    setAssetHoldingsReloadToken((v) => v + 1);
   }, [busy, pendingIntent]);
+
+  const isDeactivatingPerson =
+    dialog?.kind === "edit" &&
+    personStatus === "INACTIVE" &&
+    person?.status === "ACTIVE";
+  const isDisablingAccount =
+    dialog?.kind === "toggle-login" && dialog.nextEnabled === false;
+  const isDeactivatingFlow = isDeactivatingPerson || isDisablingAccount;
+
+  // Lazy fetch active holdings right when deactivation/disabling is initiated if not yet loaded
+  useEffect(() => {
+    if (!isDeactivatingFlow || !person) return;
+    if (holdingsLoadedPersonId === person.person_id) return;
+    const controller = new AbortController();
+    void (async () => {
+      setHoldingsChecking(true);
+      try {
+        const res = await fetch(
+          `/api/assets/person-holdings?person_id=${encodeURIComponent(person.person_id)}`,
+          {
+            method: "GET",
+            cache: "no-store",
+            signal: controller.signal,
+            headers: { Accept: "application/json" },
+          },
+        );
+        const payload: unknown = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        const parsed = normalizePersonHoldingsResponse(payload);
+        if (res.ok && parsed) {
+          setActiveAssetHoldings(parsed.active_holdings);
+          setHoldingsLoadedPersonId(person.person_id);
+        }
+      } catch {
+        // Ignore background lookup failure; backend still enforces 409 PERSON_HAS_UNRETURNED_ASSETS
+      } finally {
+        if (!controller.signal.aborted) {
+          setHoldingsChecking(false);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [holdingsLoadedPersonId, isDeactivatingFlow, person]);
 
   const activeHeadAssignments = useMemo(
     () => (person ? person.head_assignments.filter((item) => item.ended_at === null) : []),
@@ -580,6 +670,7 @@ export function PersonDetailManager({
 
   const openEditDialog = () => {
     if (!person || busy || pendingIntent !== null) return;
+    resetOffboardingOverride();
     setEmployeeCode(person.employee_code);
     setFullName(person.full_name);
     setJoinedOn(person.joined_on ?? "");
@@ -632,6 +723,7 @@ export function PersonDetailManager({
     if (!person?.active_account_link || authoritativeAccountVersion === null || busy || pendingIntent !== null) {
       return;
     }
+    resetOffboardingOverride();
     setReason("");
     setFormError(null);
     setConflictMsg(null);
@@ -718,6 +810,18 @@ export function PersonDetailManager({
       if (!workspaceGuard.isActive(tracked.epoch, controller)) return;
 
       if (intent.family === "person-org") {
+        const unreturned = extractUnreturnedAssetsConflict(response.status, payload);
+        if (unreturned.matched) {
+          setPendingIntent(null);
+          setServerUnreturnedCount(unreturned.unreturnedCount);
+          setHoldingsLoadedPersonId(null);
+          setAssetHoldingsReloadToken((v) => v + 1);
+          setFormError(
+            unreturned.message ??
+              "Nhân sự đang giữ CCDC / tài sản chưa thu hồi về kho. Vui lòng thu hồi trước hoặc tích xác nhận ngoại lệ kèm lý do (tối thiểu 5 ký tự).",
+          );
+          return;
+        }
         const outcome = classifyPersonOrgMutationResponse(response.status, payload, intent.op);
         if (outcome.kind === "applied") {
           notify.success({
@@ -753,6 +857,18 @@ export function PersonDetailManager({
       }
 
       if (intent.family === "toggle-login") {
+        const unreturned = extractUnreturnedAssetsConflict(response.status, payload);
+        if (unreturned.matched) {
+          setPendingIntent(null);
+          setServerUnreturnedCount(unreturned.unreturnedCount);
+          setHoldingsLoadedPersonId(null);
+          setAssetHoldingsReloadToken((v) => v + 1);
+          setFormError(
+            unreturned.message ??
+              "Nhân sự đang giữ CCDC / tài sản chưa thu hồi về kho. Vui lòng thu hồi trước hoặc tích xác nhận ngoại lệ kèm lý do (tối thiểu 5 ký tự).",
+          );
+          return;
+        }
         const outcome = classifyAccountMutation(response.status, payload);
         if (outcome.kind === "applied") {
           notify.success({
@@ -1043,6 +1159,16 @@ export function PersonDetailManager({
     if (dialog.kind === "reset-password" && dialog.manualCheckLocked) return;
 
     if (dialog.kind === "edit") {
+      const assetGuard = validateOffboardingAssetGuard({
+        isDeactivating: isDeactivatingPerson,
+        activeHoldingsCount: Math.max(activeAssetHoldings.length, serverUnreturnedCount),
+        overrideConfirmed: offboardingOverrideConfirmed,
+        overrideReason: offboardingOverrideReason,
+      });
+      if (!assetGuard.allowed) {
+        setFormError(assetGuard.errorMessage);
+        return;
+      }
       const idempotencyKey = newOrgIdempotencyKey();
       const req = buildUpdatePersonRequest({
         expectedPersonVersion: dialog.baselinePersonVersion,
@@ -1057,12 +1183,18 @@ export function PersonDetailManager({
         setFormError(req.message);
         return;
       }
+      const bodyPayload: Record<string, unknown> = assetGuard.overrideReasonToSend
+        ? {
+            ...req.body,
+            offboarding_asset_override_reason: assetGuard.overrideReasonToSend,
+          }
+        : req.body;
       void dispatchIntent({
         family: "person-org",
         url: `/api/admin/organization/persons/${encodeURIComponent(dialog.baselinePersonId)}`,
         method: "PATCH",
         op: "update",
-        body: req.body,
+        body: bodyPayload,
         idempotencyKey: req.idempotencyKey,
         message: "",
       });
@@ -1150,6 +1282,16 @@ export function PersonDetailManager({
     }
 
     if (dialog.kind === "toggle-login") {
+      const assetGuard = validateOffboardingAssetGuard({
+        isDeactivating: !dialog.nextEnabled,
+        activeHoldingsCount: Math.max(activeAssetHoldings.length, serverUnreturnedCount),
+        overrideConfirmed: offboardingOverrideConfirmed,
+        overrideReason: offboardingOverrideReason,
+      });
+      if (!assetGuard.allowed) {
+        setFormError(assetGuard.errorMessage);
+        return;
+      }
       const idempotencyKey = newAccountIntentKey();
       const req = buildAccountStateRequest({
         expectedVersion: dialog.expectedAccountVersion,
@@ -1160,12 +1302,18 @@ export function PersonDetailManager({
         setFormError(req.message);
         return;
       }
+      const bodyPayload: Record<string, unknown> = assetGuard.overrideReasonToSend
+        ? {
+            ...req.body,
+            offboarding_asset_override_reason: assetGuard.overrideReasonToSend,
+          }
+        : req.body;
       const actionPath = dialog.nextEnabled ? "enable" : "disable";
       void dispatchIntent({
         family: "toggle-login",
         url: `/api/admin/access/accounts/${encodeURIComponent(dialog.accountRef)}/${actionPath}`,
         nextEnabled: dialog.nextEnabled,
-        body: req.body,
+        body: bodyPayload,
         idempotencyKey,
         message: "",
       });
@@ -1967,6 +2115,18 @@ export function PersonDetailManager({
           </Card>
           </div>
 
+          {/* BLOCK 5: CCDC, Thiết bị, SIM & Tài khoản đang giữ (Phase 3 & Phase 5) */}
+          <section data-testid="person-block-5-assets">
+            <PersonAssetHoldingsCard
+              key={`assets:${person.person_id}`}
+              mode="admin"
+              personId={person.person_id}
+              canManage
+              reloadToken={assetHoldingsReloadToken}
+              onHoldingsLoaded={handlePersonHoldingsLoaded}
+            />
+          </section>
+
           {/* Unified 360° HRP Staff Profile (Phase 1–3) */}
           <section
             id="unified-profile"
@@ -2174,6 +2334,19 @@ export function PersonDetailManager({
                   sự đang là Trưởng phòng, phải kết thúc chức danh Trưởng phòng trước.
                 </StatusBanner>
               ) : null}
+
+              {isDeactivatingPerson ? (
+                <PersonOffboardingAssetGuard
+                  holdings={activeAssetHoldings}
+                  fallbackUnreturnedCount={serverUnreturnedCount}
+                  loading={holdingsChecking}
+                  disabled={isFormInputLocked}
+                  overrideConfirmed={offboardingOverrideConfirmed}
+                  overrideReason={offboardingOverrideReason}
+                  onOverrideConfirmedChange={setOffboardingOverrideConfirmed}
+                  onOverrideReasonChange={setOffboardingOverrideReason}
+                />
+              ) : null}
             </>
           ) : null}
 
@@ -2223,6 +2396,19 @@ export function PersonDetailManager({
                 </p>
               )}
             </Alert>
+          ) : null}
+
+          {dialog?.kind === "toggle-login" && !dialog.nextEnabled ? (
+            <PersonOffboardingAssetGuard
+              holdings={activeAssetHoldings}
+              fallbackUnreturnedCount={serverUnreturnedCount}
+              loading={holdingsChecking}
+              disabled={isFormInputLocked}
+              overrideConfirmed={offboardingOverrideConfirmed}
+              overrideReason={offboardingOverrideReason}
+              onOverrideConfirmedChange={setOffboardingOverrideConfirmed}
+              onOverrideReasonChange={setOffboardingOverrideReason}
+            />
           ) : null}
 
           {dialog?.kind === "reset-password" ? (
