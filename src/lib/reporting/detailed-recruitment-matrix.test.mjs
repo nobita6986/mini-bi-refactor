@@ -1411,3 +1411,170 @@ test("Detailed Matrix (9): Vietnamese uppercase diacritic names merge into singl
   assert.equal(teamMatrix.rows.length, 2);
   assert.equal(teamMatrix.grandTotal, 7);
 });
+
+test("Detailed Matrix (10): PGlite Migration #372 excludes locked/disabled HRP recruiters from 0-hire catalogs, team_roster, and intake dropdown", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      do $$ begin
+        if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
+        if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+        if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
+      end $$;
+      create schema if not exists auth;
+      create table if not exists auth.users (
+        id uuid primary key,
+        email text,
+        raw_user_meta_data jsonb default '{}'::jsonb
+      );
+    `);
+    const names = (await readdir(MIGRATION_DIR))
+      .filter((n) => n.endsWith(".sql"))
+      .sort();
+    for (const name of names) {
+      await db.exec(await readFile(path.join(MIGRATION_DIR, name), "utf8"));
+    }
+
+    const AUTH_BOD = uuid(9101);
+    const USER_BOD = uuid(9201);
+    const AUTH_ACT = uuid(9102);
+    const USER_ACT = uuid(9202);
+    const AUTH_LOCK = uuid(9103);
+    const USER_LOCK = uuid(9203);
+
+    const TEAM_A = uuid(9301);
+    const REC_ACT = uuid(9401);
+    const REC_LOCK = uuid(9402);
+
+    await db.query(
+      `insert into auth.users (id, email) values
+         ($1::uuid, 'bod@hrp.local'),
+         ($2::uuid, 'act@hrp.local'),
+         ($3::uuid, 'lock@hrp.local')`,
+      [AUTH_BOD, AUTH_ACT, AUTH_LOCK],
+    );
+    await db.query(
+      `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed) values
+         ($1::uuid, $2::uuid, 'BoD Viewer', true, true),
+         ($3::uuid, $4::uuid, 'NV Active', true, true),
+         ($5::uuid, $6::uuid, 'NV Locked', true, true)`,
+      [USER_BOD, AUTH_BOD, USER_ACT, AUTH_ACT, USER_LOCK, AUTH_LOCK],
+    );
+    await db.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, reason)
+       select g.group_id, $1::uuid, 'test' from public.authz_user_groups g where g.code = 'SYSTEM_ADMIN'`,
+      [USER_BOD],
+    );
+    await db.query(
+      `insert into public.teams (team_id, code, display_name, active) values ($1::uuid, 'TEAM_LOCK_TEST', 'Team Kiểm Thử', true)`,
+      [TEAM_A],
+    );
+    await db.query(
+      `insert into public.recruiters (recruiter_id, display_name, personnel_code, active) values
+         ($1::uuid, 'Nguyễn Hoạt Động', 'NV_ACT', true),
+         ($2::uuid, 'Phạm Bị Khóa', 'NV_LOCK', true)`,
+      [REC_ACT, REC_LOCK],
+    );
+    await db.query(
+      `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values
+         ($1::uuid, 'hrp', null, '2025-01-01T00:00:00Z', true),
+         ($2::uuid, 'hrp', null, '2025-01-01T00:00:00Z', true)`,
+      [REC_ACT, REC_LOCK],
+    );
+    await db.query(
+      `insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values
+         ($1::uuid, $3::uuid, '2025-01-01T00:00:00Z', true),
+         ($2::uuid, $3::uuid, '2025-01-01T00:00:00Z', true)`,
+      [REC_ACT, REC_LOCK, TEAM_A],
+    );
+    await db.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values
+         ($1::uuid, $2::uuid, true, '2025-01-01T00:00:00Z', true),
+         ($3::uuid, $4::uuid, true, '2025-01-01T00:00:00Z', true)`,
+      [USER_ACT, REC_ACT, USER_LOCK, REC_LOCK],
+    );
+
+    // Disable USER_LOCK -> trigger suspends link without touching recruiters.active or team/provider memberships
+    await db.query(
+      `update public.direct_entry_app_users set enabled = false where app_user_id = $1::uuid`,
+      [USER_LOCK],
+    );
+
+    // 1. Matrix catalog keeps row for historical lookup, but clears isActiveHrp & currentTeamIds
+    const matRes = await db.query(
+      "select public.direct_entry_reporting_detailed_matrix_catalog($1::uuid, $2::uuid) as payload",
+      [AUTH_BOD, USER_BOD],
+    );
+    const catalog = parseDetailedMatrixCatalogPayload(matRes.rows[0].payload);
+    const recAct = catalog.recruiters.find((r) => r.recruiterId === REC_ACT);
+    const recLock = catalog.recruiters.find((r) => r.recruiterId === REC_LOCK);
+    assert.equal(recAct?.isActiveHrp, true);
+    assert.deepEqual(recAct?.currentTeamIds, [TEAM_A]);
+    assert.equal(recLock?.isActiveHrp, false);
+    assert.deepEqual(recLock?.currentTeamIds, []);
+
+    const zeroMatrix = buildDetailedRecruitmentMatrix({
+      facts: [],
+      catalog,
+      filters: { from: "2026-12-01", to: "2026-12-18" },
+      resolution: "day",
+      teamId: ALL_RECRUITERS_TEAM_FILTER,
+    });
+    assert.equal(zeroMatrix.rows.some((r) => r.recruiterId === REC_ACT), true);
+    assert.equal(zeroMatrix.rows.some((r) => r.recruiterId === REC_LOCK), false);
+
+    // 2. Team roster in scoped_facts excludes locked recruiter
+    const factsRes = await db.query(
+      "select public.direct_entry_reporting_scoped_facts($1::uuid, $2::uuid, '{}'::jsonb) as payload",
+      [AUTH_BOD, USER_BOD],
+    );
+    const roster = factsRes.rows[0].payload.team_roster;
+    assert.equal(roster.some((m) => m.recruiter_display === "Nguyễn Hoạt Động"), true);
+    assert.equal(roster.some((m) => m.recruiter_display === "Phạm Bị Khóa"), false);
+
+    // 3. Direct Entry intake dropdown excludes locked recruiter
+    const intakeRes = await db.query(
+      "select public.direct_entry_input_catalog($1::uuid, $2::uuid, '2026-12-18'::date) as payload",
+      [AUTH_BOD, USER_BOD],
+    );
+    const intakeRecs = intakeRes.rows[0].payload.recruiters;
+    assert.equal(intakeRecs.some((r) => r.recruiter_id === REC_ACT), true);
+    assert.equal(intakeRecs.some((r) => r.recruiter_id === REC_LOCK), false);
+
+    // 4. Re-enable USER_LOCK & restore suspended link -> immediately reappears everywhere
+    await db.query(
+      `update public.direct_entry_app_users set enabled = true where app_user_id = $1::uuid`,
+      [USER_LOCK],
+    );
+    await db.query(
+      `update public.direct_entry_app_user_recruiter_links
+          set is_current = true, suspended_by_account_disable = false
+        where app_user_id = $1::uuid and recruiter_id = $2::uuid`,
+      [USER_LOCK, REC_LOCK],
+    );
+
+    const matReRes = await db.query(
+      "select public.direct_entry_reporting_detailed_matrix_catalog($1::uuid, $2::uuid) as payload",
+      [AUTH_BOD, USER_BOD],
+    );
+    const recUnlocked = parseDetailedMatrixCatalogPayload(matReRes.rows[0].payload).recruiters.find(
+      (r) => r.recruiterId === REC_LOCK,
+    );
+    assert.equal(recUnlocked?.isActiveHrp, true);
+    assert.deepEqual(recUnlocked?.currentTeamIds, [TEAM_A]);
+
+    const factsReRes = await db.query(
+      "select public.direct_entry_reporting_scoped_facts($1::uuid, $2::uuid, '{}'::jsonb) as payload",
+      [AUTH_BOD, USER_BOD],
+    );
+    assert.equal(factsReRes.rows[0].payload.team_roster.some((m) => m.recruiter_display === "Phạm Bị Khóa"), true);
+
+    const intakeReRes = await db.query(
+      "select public.direct_entry_input_catalog($1::uuid, $2::uuid, '2026-12-18'::date) as payload",
+      [AUTH_BOD, USER_BOD],
+    );
+    assert.equal(intakeReRes.rows[0].payload.recruiters.some((r) => r.recruiter_id === REC_LOCK), true);
+  } finally {
+    await db.close();
+  }
+});
