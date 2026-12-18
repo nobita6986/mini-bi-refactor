@@ -19,6 +19,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
@@ -42,6 +43,8 @@ import {
 import { cn } from "@/lib/utils";
 
 import styles from "./branch-360.module.css";
+import type { BranchFinanceDetailView } from "@/components/branch-finance/branch-finance-ui-model";
+import type { ApprovalInboxItem } from "@/lib/approvals/contract";
 import {
   BranchApprovalsTab,
   BranchCompactDirectoryView,
@@ -52,6 +55,7 @@ import {
   BranchProjectsTab,
   BranchStaffTab,
   BranchWarehousesTab,
+  type BranchAssetsSlotContext,
 } from "./branch-detail-tabs";
 import {
   branchKindBadgeMeta,
@@ -106,6 +110,8 @@ export type BranchDetailInitialTestState = {
   readonly editNotesOpen?: boolean;
   readonly editLeaseOpen?: boolean;
   readonly todayIsoForTest?: string;
+  readonly initialFinanceDataForTest?: BranchFinanceDetailView | null;
+  readonly initialApprovalItemsForTest?: readonly ApprovalInboxItem[];
 };
 
 type BranchDetailFetchOutcome =
@@ -166,10 +172,12 @@ export function BranchDetailWorkspace({
   branchId,
   initialTab: initialTabProp = null,
   initialTestState,
+  renderAssetsSlot,
 }: {
   branchId: string;
   initialTab?: string | null;
   initialTestState?: BranchDetailInitialTestState;
+  renderAssetsSlot?: (ctx: BranchAssetsSlotContext) => ReactNode;
 }) {
   const notify = useNotify();
   const router = useOptionalRouter();
@@ -794,14 +802,26 @@ export function BranchDetailWorkspace({
                 actionsDisabled={actionsDisabled}
                 onMutated={reloadDetail}
                 onVersionConflict={setConflictMessage}
+                renderAssetsSlot={renderAssetsSlot}
               />
             ) : null}
 
             {activeTab === "finance" ? (
-              <BranchFinanceTab permissions={permissions} />
+              <BranchFinanceTab
+                branchId={branchId}
+                profile={profile}
+                permissions={permissions}
+                initialFinanceDataForTest={initialTestState?.initialFinanceDataForTest}
+              />
             ) : null}
 
-            {activeTab === "approvals" ? <BranchApprovalsTab /> : null}
+            {activeTab === "approvals" ? (
+              <BranchApprovalsTab
+                branchId={branchId}
+                branchName={profile.display_name}
+                initialItemsForTest={initialTestState?.initialApprovalItemsForTest}
+              />
+            ) : null}
 
             {activeTab === "docs" ? (
               <BranchDocsAndHistoryTab

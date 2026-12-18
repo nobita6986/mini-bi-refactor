@@ -22,13 +22,29 @@ import {
   type ApprovalTaskRecord,
   type ApprovalWorkflowVersion,
 } from "../../lib/approvals/contract.ts";
-import type {
-  ApprovalAssigneeSource,
-  ApprovalConsensusMode,
-  ApprovalNodeType,
-  ApprovalResubmitMode,
-  ApprovalWorkflowNode,
+import {
+  APPROVAL_ASSIGNEE_SOURCES,
+  type ApprovalAssigneeSource,
+  type ApprovalConsensusMode,
+  type ApprovalNodeType,
+  type ApprovalResubmitMode,
+  type ApprovalWorkflowNode,
 } from "../../lib/approvals/workflow-validator.ts";
+import {
+  COST_CATEGORY_CODES,
+  COST_CATEGORY_LABELS,
+  resolveCostCategoryLabel,
+  toNullableNumber,
+  toSafeVndNumber,
+  type CostCategoryCode,
+} from "../branch-finance/branch-finance-ui-model.ts";
+
+export {
+  COST_CATEGORY_CODES as APPROVAL_COST_CATEGORY_CODES,
+  COST_CATEGORY_LABELS as APPROVAL_COST_CATEGORY_LABELS,
+  resolveCostCategoryLabel as resolveApprovalCostCategoryLabel,
+  type CostCategoryCode as ApprovalCostCategoryCode,
+};
 
 export type ApprovalStatusBadgeTone =
   | "success"
@@ -54,6 +70,13 @@ export const APPROVAL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   PROJECT_SMALL_EXPENSE: "Chi vận hành dự án",
   PROJECT_LAUNCH_ONBOARDING: "Mở / Điều chỉnh dự án",
   HR_REWARD_DISCIPLINE: "Thưởng & Ngoại lệ nhân sự",
+  ASSET_TRANSFER: "Luân chuyển tài sản chi nhánh",
+  ASSET_DISPOSAL: "Thanh lý / Báo hỏng tài sản",
+  BUSINESS_TRIP_REQUEST: "Công tác & công tác phí",
+  BRANCH_RECURRING_PAYMENT: "Thanh toán định kỳ chi nhánh",
+  ASSET_ALLOCATION_REQUEST: "Cấp phát CCDC & thiết bị",
+  RECRUITMENT_REQUEST: "Tuyển dụng nhân sự nội bộ",
+  CONTRACT_SIGNING_REQUEST: "Trình ký hợp đồng / công văn",
 };
 
 export function resolveApprovalSourceLabel(
@@ -76,9 +99,16 @@ export const APPROVAL_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
     label: APPROVAL_SOURCE_LABELS[kind],
   })),
   { value: "PROCUREMENT_EXPENSE", label: APPROVAL_SOURCE_LABELS.PROCUREMENT_EXPENSE },
+  { value: "ASSET_TRANSFER", label: APPROVAL_SOURCE_LABELS.ASSET_TRANSFER },
+  { value: "ASSET_DISPOSAL", label: APPROVAL_SOURCE_LABELS.ASSET_DISPOSAL },
   { value: "STAFF_SALARY_ADVANCE", label: APPROVAL_SOURCE_LABELS.STAFF_SALARY_ADVANCE },
   { value: "WORKDAY_RECONCILIATION", label: APPROVAL_SOURCE_LABELS.WORKDAY_RECONCILIATION },
   { value: "WORKER_DISPUTE", label: APPROVAL_SOURCE_LABELS.WORKER_DISPUTE },
+  { value: "BUSINESS_TRIP_REQUEST", label: APPROVAL_SOURCE_LABELS.BUSINESS_TRIP_REQUEST },
+  { value: "BRANCH_RECURRING_PAYMENT", label: APPROVAL_SOURCE_LABELS.BRANCH_RECURRING_PAYMENT },
+  { value: "ASSET_ALLOCATION_REQUEST", label: APPROVAL_SOURCE_LABELS.ASSET_ALLOCATION_REQUEST },
+  { value: "RECRUITMENT_REQUEST", label: APPROVAL_SOURCE_LABELS.RECRUITMENT_REQUEST },
+  { value: "CONTRACT_SIGNING_REQUEST", label: APPROVAL_SOURCE_LABELS.CONTRACT_SIGNING_REQUEST },
 ];
 
 export const APPROVAL_TAB_ITEMS: ReadonlyArray<{
@@ -109,6 +139,7 @@ export function buildApprovalHubPageHref(params: {
   tab: ApprovalInboxTab;
   source_kind?: string | null;
   project_id?: string | null;
+  branch_id?: string | null;
   search?: string | null;
 }): string {
   const qs = new URLSearchParams();
@@ -116,6 +147,9 @@ export function buildApprovalHubPageHref(params: {
   if (params.source_kind) qs.set("source_kind", params.source_kind);
   if (params.project_id && params.project_id.trim()) {
     qs.set("project_id", params.project_id.trim());
+  }
+  if (params.branch_id && params.branch_id.trim()) {
+    qs.set("branch_id", params.branch_id.trim());
   }
   if (params.search && params.search.trim()) {
     qs.set("search", params.search.trim());
@@ -127,6 +161,7 @@ export function buildApprovalInboxApiUrl(params: {
   tab: ApprovalInboxTab;
   source_kind?: string | null;
   project_id?: string | null;
+  branch_id?: string | null;
   search?: string | null;
   limit?: number;
   offset?: number;
@@ -136,6 +171,9 @@ export function buildApprovalInboxApiUrl(params: {
   if (params.source_kind) qs.set("source_kind", params.source_kind);
   if (params.project_id && params.project_id.trim()) {
     qs.set("project_id", params.project_id.trim());
+  }
+  if (params.branch_id && params.branch_id.trim()) {
+    qs.set("branch_id", params.branch_id.trim());
   }
   if (params.search && params.search.trim()) {
     qs.set("search", params.search.trim());
@@ -240,6 +278,8 @@ const META_FIELD_LABELS: Readonly<Record<string, string>> = {
   qlda_response_status: "Phản hồi QLDA",
   claimant_display_name: "Người khiếu nại",
   target_field_count: "Số trường thay đổi",
+  branch_code: "Mã chi nhánh",
+  branch_name: "Chi nhánh / HO",
 };
 
 export type ApprovalMetaRow = {
@@ -509,21 +549,71 @@ export const APPROVAL_RESUBMIT_LABELS: Readonly<Record<ApprovalResubmitMode, str
   RESTART_FROM_FIRST: "Chạy lại từ bước đầu tiên",
 };
 
-export const APPROVAL_ASSIGNEE_SOURCE_LABELS: Readonly<Record<ApprovalAssigneeSource, string>> = {
+export type UiApprovalAssigneeSource = ApprovalAssigneeSource | "BRANCH_MANAGER";
+
+export const UI_APPROVAL_ASSIGNEE_SOURCES: readonly UiApprovalAssigneeSource[] =
+  Array.from(
+    new Set<UiApprovalAssigneeSource>([
+      ...APPROVAL_ASSIGNEE_SOURCES,
+      "BRANCH_MANAGER",
+    ]),
+  );
+
+export const APPROVAL_ASSIGNEE_SOURCE_LABELS: Readonly<
+  Record<UiApprovalAssigneeSource, string>
+> = {
   SPECIFIC_USERS: "Chỉ định đích danh nhân sự",
   PROJECT_MANAGER: "Quản lý dự án (QLDA)",
   PROJECT_ACCOUNTANT: "Kế toán dự án",
   DEPARTMENT_HEAD: "Trưởng phòng ban",
+  BRANCH_MANAGER: "Trưởng chi nhánh của phiếu",
   DIRECT_TEAM_LEADER: "Tổ trưởng trực tiếp",
   REQUESTER: "Người đề xuất (Requester)",
   USER_GROUP: "Nhóm quyền (User Group)",
   MODULE_ROLE: "Vai trò phân hệ (Module Role)",
 };
 
+export const PROCUREMENT_ITEM_KINDS = [
+  "PHYSICAL_ASSET",
+  "INTANGIBLE_ASSET",
+  "CONSUMABLE_OR_SERVICE",
+] as const;
+export type ProcurementItemKind = (typeof PROCUREMENT_ITEM_KINDS)[number];
+
+export const PROCUREMENT_ITEM_KIND_LABELS: Readonly<
+  Record<ProcurementItemKind, string>
+> = {
+  PHYSICAL_ASSET: "Tài sản vật lý / Thiết bị / SIM (nhập kho)",
+  INTANGIBLE_ASSET: "Tài sản số / Bản quyền / SaaS (nhập kho số)",
+  CONSUMABLE_OR_SERVICE: "Tiêu hao / Dịch vụ vận hành (OPEX)",
+};
+
+export const ASSET_DISPOSAL_KINDS = [
+  "LIQUIDATE",
+  "SCRAP_DAMAGED",
+  "LOST_WRITE_OFF",
+] as const;
+export type AssetDisposalKind = (typeof ASSET_DISPOSAL_KINDS)[number];
+
+export const ASSET_DISPOSAL_KIND_LABELS: Readonly<
+  Record<AssetDisposalKind, string>
+> = {
+  LIQUIDATE: "Thanh lý / Nhượng bán tài sản",
+  SCRAP_DAMAGED: "Hủy bỏ do hư hỏng không thể khắc phục",
+  LOST_WRITE_OFF: "Báo mất / Ghi giảm tài sản",
+};
+
 export type ProcurementLineItem = {
   title: string;
+  name?: string;
   qty: number;
+  quantity?: number;
   unit_price_vnd: number;
+  item_kind?: ProcurementItemKind;
+  cost_category_code?: CostCategoryCode;
+  warehouse_id?: string | null;
+  intended_recipient_person_id?: string | null;
+  intended_recipient_name?: string | null;
 };
 
 export function computeProcurementItemsTotal(
@@ -531,7 +621,8 @@ export function computeProcurementItemsTotal(
 ): number {
   let total = 0;
   for (const item of items) {
-    const qty = Number.isFinite(item.qty) && item.qty > 0 ? item.qty : 0;
+    const rawQty = item.quantity ?? item.qty;
+    const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
     const price =
       Number.isFinite(item.unit_price_vnd) && item.unit_price_vnd > 0
         ? item.unit_price_vnd
@@ -651,6 +742,9 @@ export const RUN_IF_FIELD_OPTIONS: ReadonlyArray<{
   { field: "settled_amount_vnd", label: "Số tiền quyết toán (VNĐ)", valueType: "number" },
   { field: "settlement_mode", label: "Chế độ hoàn ứng", valueType: "string" },
   { field: "early_close_on_disburse", label: "Đủ chứng từ gốc (true/false)", valueType: "string" },
+  { field: "branch_kind", label: "Loại đơn vị (HO / BRANCH)", valueType: "string" },
+  { field: "has_physical_asset", label: "Có tài sản vật lý (true/false)", valueType: "string" },
+  { field: "has_intangible_asset", label: "Có tài sản số (true/false)", valueType: "string" },
 ];
 
 export const RUN_IF_OP_OPTIONS: ReadonlyArray<{
@@ -1235,6 +1329,336 @@ export function extractAiPrecheckCardData(
     partner_message_draft: partnerDraft,
     analyzed_at: analyzedAt,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 & Phase 4 Branch Scope, Spend Context & Asset Intake UI Models
+// ---------------------------------------------------------------------------
+
+export type ApprovalBranchWarehouseOption = {
+  warehouse_id: string;
+  warehouse_code: string;
+  display_name: string;
+  warehouse_kind: string;
+  is_default?: boolean;
+  active?: boolean;
+};
+
+export type ApprovalBranchPersonOption = {
+  person_id: string;
+  app_user_id?: string | null;
+  display_name: string;
+  personnel_code?: string | null;
+  phone?: string | null;
+};
+
+export type ApprovalBranchCatalogItem = {
+  branch_id: string;
+  branch_code: string;
+  display_name: string;
+  branch_kind: "HO" | "BRANCH";
+  active?: boolean;
+  warehouses?: ApprovalBranchWarehouseOption[];
+};
+
+export type ApprovalTemplateBranchFlags = {
+  template_code: string;
+  supports_branch_scope?: boolean;
+  requires_branch_scope?: boolean;
+};
+
+export function resolveTemplateBranchScopeRule(
+  templateCode: string,
+  template?: ApprovalTemplateBranchFlags | null,
+): { supportsBranch: boolean; requiresBranch: boolean } {
+  const code = templateCode.trim().toUpperCase();
+  const requiresBranch =
+    Boolean(template?.requires_branch_scope) ||
+    code === "PROCUREMENT_EXPENSE" ||
+    code === "ASSET_TRANSFER" ||
+    code === "ASSET_DISPOSAL" ||
+    code === "BRANCH_RECURRING_PAYMENT" ||
+    code === "ASSET_ALLOCATION_REQUEST";
+  const supportsBranch =
+    requiresBranch ||
+    Boolean(template?.supports_branch_scope) ||
+    code === "PROJECT_SMALL_EXPENSE" ||
+    code === "PROJECT_LAUNCH_ONBOARDING" ||
+    code === "BUSINESS_TRIP_REQUEST" ||
+    code === "RECRUITMENT_REQUEST" ||
+    code === "CONTRACT_SIGNING_REQUEST";
+  return { supportsBranch, requiresBranch };
+}
+
+export type ApprovalSpendContextBand = "GREEN" | "AMBER" | "RED";
+
+export type ApprovalSpendContextWhatIf = {
+  baseline_ceiling_vnd: number;
+  baseline_label: string;
+  spent_in_period_vnd: number;
+  other_pending_vnd: number;
+  current_request_vnd: number;
+  projected_total_vnd: number;
+  ratio_pct: number | null;
+  band: ApprovalSpendContextBand;
+};
+
+export type ApprovalSpendContextPeriodRequest = {
+  request_id: string;
+  request_code: string;
+  title: string;
+  status: string;
+  amount_vnd: number;
+  submitted_at: string | null;
+};
+
+export type ApprovalSpendContextSixMonthPoint = {
+  period_month: string;
+  opex_vnd: number;
+  capex_vnd: number;
+};
+
+export type ApprovalSpendContextStockMatch = {
+  asset_code: string;
+  display_name: string;
+  cost_category_code: string;
+  branch_in_stock_qty: number;
+  branch_in_use_qty: number;
+  ho_in_stock_qty: number;
+};
+
+export type ApprovalSpendContextDuplicateAlert = {
+  severity: "HIGH_MATCH" | "SAME_CATEGORY";
+  prior_request_id: string;
+  prior_request_code: string;
+  prior_title: string;
+  prior_item_name: string;
+  cost_category_code: string;
+  amount_vnd: number;
+  submitted_at: string | null;
+};
+
+export type ApprovalBranchSpendContextView = {
+  access_tier: "FULL_FINANCE" | "BRANCH_OPS";
+  branch_id: string;
+  branch_code: string;
+  branch_name: string;
+  branch_kind: "HO" | "BRANCH";
+  period_month: string;
+  what_if: ApprovalSpendContextWhatIf;
+  period_requests: ApprovalSpendContextPeriodRequest[];
+  six_month_spend: ApprovalSpendContextSixMonthPoint[];
+  stock_matches: ApprovalSpendContextStockMatch[];
+  duplicate_alerts: ApprovalSpendContextDuplicateAlert[];
+};
+
+function isObj(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function normalizeApprovalBranchSpendContext(
+  rawPayload: unknown,
+): ApprovalBranchSpendContextView | null {
+  if (!isObj(rawPayload)) return null;
+  const data =
+    "ok" in rawPayload
+      ? rawPayload.ok === true && isObj(rawPayload.data)
+        ? rawPayload.data
+        : null
+      : rawPayload;
+  if (!data || !isObj(data)) return null;
+  if (typeof data.branch_id !== "string" || !data.branch_id.trim()) return null;
+
+  const accessTier = data.access_tier === "BRANCH_OPS" ? "BRANCH_OPS" : "FULL_FINANCE";
+  const rawWhatIf = isObj(data.what_if) ? data.what_if : {};
+  const rawBand = String(rawWhatIf.band ?? "GREEN").toUpperCase();
+  const band: ApprovalSpendContextBand =
+    rawBand === "RED" ? "RED" : rawBand === "AMBER" ? "AMBER" : "GREEN";
+
+  const spent = toSafeVndNumber(rawWhatIf.spent_in_period_vnd);
+  const otherPending = toSafeVndNumber(rawWhatIf.other_pending_vnd);
+  const currentReq = toSafeVndNumber(rawWhatIf.current_request_vnd);
+  const projected =
+    rawWhatIf.projected_total_vnd !== undefined
+      ? toSafeVndNumber(rawWhatIf.projected_total_vnd)
+      : spent + otherPending + currentReq;
+  const ceiling = toSafeVndNumber(rawWhatIf.baseline_ceiling_vnd);
+  const ratioPct =
+    toNullableNumber(rawWhatIf.ratio_pct) ??
+    (ceiling > 0 ? Math.round((projected / ceiling) * 1000) / 10 : null);
+
+  const periodRequests: ApprovalSpendContextPeriodRequest[] = (
+    Array.isArray(data.period_requests) ? data.period_requests : []
+  )
+    .filter(isObj)
+    .map((r) => ({
+      request_id: String(r.request_id ?? ""),
+      request_code: String(r.request_code ?? ""),
+      title: String(r.title ?? ""),
+      status: String(r.status ?? "IN_PROGRESS"),
+      amount_vnd: toSafeVndNumber(r.amount_vnd),
+      submitted_at:
+        typeof r.submitted_at === "string" && r.submitted_at.trim()
+          ? r.submitted_at.trim()
+          : null,
+    }))
+    .filter((r) => r.request_id.length > 0);
+
+  const sixMonthSpend: ApprovalSpendContextSixMonthPoint[] = (
+    Array.isArray(data.six_month_spend) ? data.six_month_spend : []
+  )
+    .filter(isObj)
+    .map((pt) => ({
+      period_month: String(pt.period_month ?? ""),
+      opex_vnd: toSafeVndNumber(pt.opex_vnd),
+      capex_vnd: toSafeVndNumber(pt.capex_vnd),
+    }));
+
+  const stockMatches: ApprovalSpendContextStockMatch[] = (
+    Array.isArray(data.stock_matches) ? data.stock_matches : []
+  )
+    .filter(isObj)
+    .map((s) => ({
+      asset_code: String(s.asset_code ?? ""),
+      display_name: String(s.display_name ?? ""),
+      cost_category_code: String(s.cost_category_code ?? "OTHER"),
+      branch_in_stock_qty: Math.max(0, toSafeVndNumber(s.branch_in_stock_qty)),
+      branch_in_use_qty: Math.max(0, toSafeVndNumber(s.branch_in_use_qty)),
+      ho_in_stock_qty: Math.max(0, toSafeVndNumber(s.ho_in_stock_qty)),
+    }))
+    .filter((s) => s.asset_code.length > 0 || s.display_name.length > 0);
+
+  const duplicateAlerts: ApprovalSpendContextDuplicateAlert[] = (
+    Array.isArray(data.duplicate_alerts) ? data.duplicate_alerts : []
+  )
+    .filter(isObj)
+    .map((d) => ({
+      severity:
+        String(d.severity ?? "SAME_CATEGORY").toUpperCase() === "HIGH_MATCH"
+          ? ("HIGH_MATCH" as const)
+          : ("SAME_CATEGORY" as const),
+      prior_request_id: String(d.prior_request_id ?? ""),
+      prior_request_code: String(d.prior_request_code ?? ""),
+      prior_title: String(d.prior_title ?? ""),
+      prior_item_name: String(d.prior_item_name ?? d.prior_title ?? ""),
+      cost_category_code: String(d.cost_category_code ?? "OTHER"),
+      amount_vnd: toSafeVndNumber(d.amount_vnd),
+      submitted_at:
+        typeof d.submitted_at === "string" && d.submitted_at.trim()
+          ? d.submitted_at.trim()
+          : null,
+    }))
+    .filter((d) => d.prior_request_code.length > 0 || d.prior_request_id.length > 0);
+
+  return {
+    access_tier: accessTier,
+    branch_id: data.branch_id.trim(),
+    branch_code: String(data.branch_code ?? ""),
+    branch_name: String(data.branch_name ?? ""),
+    branch_kind: data.branch_kind === "HO" ? "HO" : "BRANCH",
+    period_month: String(data.period_month ?? ""),
+    what_if: {
+      baseline_ceiling_vnd: ceiling,
+      baseline_label:
+        typeof rawWhatIf.baseline_label === "string" && rawWhatIf.baseline_label.trim()
+          ? rawWhatIf.baseline_label.trim()
+          : data.branch_kind === "HO"
+            ? "Hạn mức OPEX HO"
+            : "Doanh thu kỳ",
+      spent_in_period_vnd: spent,
+      other_pending_vnd: otherPending,
+      current_request_vnd: currentReq,
+      projected_total_vnd: projected,
+      ratio_pct: ratioPct,
+      band,
+    },
+    period_requests: periodRequests,
+    six_month_spend: sixMonthSpend,
+    stock_matches: stockMatches,
+    duplicate_alerts: duplicateAlerts,
+  };
+}
+
+export type ApprovalPendingAssetIntakeLine = {
+  request_id: string;
+  request_code: string;
+  line_index: number;
+  item_name: string;
+  item_kind: "PHYSICAL_ASSET" | "INTANGIBLE_ASSET";
+  cost_category_code: string;
+  quantity: number;
+  unit_price_vnd: number;
+  branch_id: string | null;
+  branch_name: string | null;
+  warehouse_id: string | null;
+  intended_recipient_person_id: string | null;
+  intended_recipient_name: string | null;
+};
+
+export function extractPendingAssetIntakeLines(
+  request: ApprovalRequestRecord & {
+    branch_id?: string | null;
+    branch_name?: string | null;
+  },
+): ApprovalPendingAssetIntakeLine[] {
+  if (request.template_code !== "PROCUREMENT_EXPENSE") return [];
+  const disbursed = toSafeVndNumber(request.disbursed_amount_vnd);
+  const isReadyForIntake = request.status === "COMPLETED" || disbursed > 0;
+  if (!isReadyForIntake) return [];
+
+  const rawItems = Array.isArray(request.form_data?.items)
+    ? request.form_data.items
+    : [];
+  const branchId =
+    request.branch_id ??
+    (typeof request.form_data?.branch_id === "string" && request.form_data.branch_id.trim()
+      ? request.form_data.branch_id.trim()
+      : null);
+  const branchName =
+    request.branch_name ??
+    (typeof request.form_data?.branch_name === "string" &&
+    request.form_data.branch_name.trim()
+      ? request.form_data.branch_name.trim()
+      : null);
+
+  const out: ApprovalPendingAssetIntakeLine[] = [];
+  rawItems.forEach((raw, index) => {
+    if (!isObj(raw)) return;
+    const kind = String(raw.item_kind ?? "").toUpperCase();
+    if (kind !== "PHYSICAL_ASSET" && kind !== "INTANGIBLE_ASSET") return;
+    const itemName = String(raw.name ?? raw.title ?? "").trim();
+    if (!itemName) return;
+    const qty = Math.max(1, toSafeVndNumber(raw.quantity ?? raw.qty ?? 1));
+    const unitPrice = Math.max(0, toSafeVndNumber(raw.unit_price_vnd));
+    out.push({
+      request_id: request.request_id,
+      request_code: request.request_code,
+      line_index: index,
+      item_name: itemName,
+      item_kind: kind,
+      cost_category_code: String(raw.cost_category_code ?? "OTHER"),
+      quantity: qty,
+      unit_price_vnd: unitPrice,
+      branch_id: branchId,
+      branch_name: branchName,
+      warehouse_id:
+        typeof raw.warehouse_id === "string" && raw.warehouse_id.trim()
+          ? raw.warehouse_id.trim()
+          : null,
+      intended_recipient_person_id:
+        typeof raw.intended_recipient_person_id === "string" &&
+        raw.intended_recipient_person_id.trim()
+          ? raw.intended_recipient_person_id.trim()
+          : null,
+      intended_recipient_name:
+        typeof raw.intended_recipient_name === "string" &&
+        raw.intended_recipient_name.trim()
+          ? raw.intended_recipient_name.trim()
+          : null,
+    });
+  });
+
+  return out;
 }
 
 

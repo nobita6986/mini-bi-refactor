@@ -7,9 +7,26 @@
  */
 
 import {
+  COST_CATEGORY_CODES,
+  PROCUREMENT_ITEM_KINDS,
+  containsForbiddenAssetSecret,
+  hasForbiddenSecretInUnknown,
+  type CostCategoryCode,
+  type ProcurementItemKind,
+} from "../assets/asset-contract.ts";
+import {
   validateWorkflowNodes,
   type ApprovalWorkflowNode,
 } from "./workflow-validator.ts";
+
+export {
+  COST_CATEGORY_CODES,
+  PROCUREMENT_ITEM_KINDS,
+  containsForbiddenAssetSecret,
+  hasForbiddenSecretInUnknown,
+  type CostCategoryCode,
+  type ProcurementItemKind,
+};
 
 export const APPROVAL_DEFAULT_LIMIT = 50;
 export const APPROVAL_MAX_LIMIT = 100;
@@ -46,6 +63,13 @@ export const APPROVAL_DYNAMIC_TEMPLATE_CODES = [
   "PROJECT_SMALL_EXPENSE",
   "PROJECT_LAUNCH_ONBOARDING",
   "HR_REWARD_DISCIPLINE",
+  "ASSET_TRANSFER",
+  "ASSET_DISPOSAL",
+  "BUSINESS_TRIP_REQUEST",
+  "BRANCH_RECURRING_PAYMENT",
+  "ASSET_ALLOCATION_REQUEST",
+  "RECRUITMENT_REQUEST",
+  "CONTRACT_SIGNING_REQUEST",
 ] as const;
 export type ApprovalDynamicTemplateCode = (typeof APPROVAL_DYNAMIC_TEMPLATE_CODES)[number];
 
@@ -109,6 +133,8 @@ export const APPROVAL_ERROR_CODES = [
   "APPROVAL_DELEGATION_CYCLE",
   "APPROVAL_ATTACHMENT_INVALID",
   "APPROVAL_STORAGE_UNAVAILABLE",
+  "APPROVAL_BRANCH_REQUIRED",
+  "ASSET_SECRET_FORBIDDEN",
 ] as const;
 export type ApprovalErrorCode = (typeof APPROVAL_ERROR_CODES)[number];
 
@@ -138,6 +164,10 @@ export const APPROVAL_ERROR_MESSAGES: Readonly<Record<ApprovalErrorCode, string>
     APPROVAL_ATTACHMENT_INVALID:
       "Tệp đính kèm không hợp lệ (chỉ hỗ trợ PDF, JPG, PNG, WebP tối đa 15MB).",
     APPROVAL_STORAGE_UNAVAILABLE: "Kho lưu trữ chứng từ tạm thời gián đoạn. Vui lòng thử lại sau.",
+    APPROVAL_BRANCH_REQUIRED:
+      "Mẫu đề xuất này bắt buộc phải chọn Đơn vị / Chi nhánh trực thuộc.",
+    ASSET_SECRET_FORBIDDEN:
+      "Không được phép nhập mật khẩu, Private Key, API key hoặc token bảo mật vào nội dung phiếu.",
   });
 
 export function approvalErrorMessage(code: ApprovalErrorCode): string {
@@ -169,6 +199,8 @@ export function approvalHttpStatusForError(code: ApprovalErrorCode): number {
     case "APPROVAL_INVALID_WORKFLOW":
     case "APPROVAL_DELEGATION_CYCLE":
     case "APPROVAL_ATTACHMENT_INVALID":
+    case "APPROVAL_BRANCH_REQUIRED":
+    case "ASSET_SECRET_FORBIDDEN":
       return 400;
     case "APPROVAL_STORAGE_UNAVAILABLE":
     case "APPROVAL_UNAVAILABLE":
@@ -229,6 +261,7 @@ export type ApprovalInboxQuery = {
   tab: ApprovalInboxTab;
   source_kind: string | null;
   project_id: string | null;
+  branch_id?: string | null;
   search: string | null;
   limit: number;
   offset: number;
@@ -267,6 +300,8 @@ export type ApprovalTemplate = {
   active_version_no: number | null;
   form_schema: Record<string, unknown>;
   is_active: boolean;
+  supports_branch_scope?: boolean;
+  requires_branch_scope?: boolean;
   created_at: string | null;
   updated_at: string | null;
 };
@@ -354,6 +389,9 @@ export type ApprovalRequestRecord = {
   requester_code: string | null;
   department_id: string | null;
   department_name: string | null;
+  branch_id?: string | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
   project_id: string | null;
   project_name: string | null;
   amount_vnd: string;
@@ -539,6 +577,7 @@ const INBOX_QUERY_ALLOWED_KEYS = new Set([
   "tab",
   "source_kind",
   "project_id",
+  "branch_id",
   "search",
   "limit",
   "offset",
@@ -633,6 +672,16 @@ export function parseApprovalInboxQuery(url: URL): ApprovalParsed<ApprovalInboxQ
     project_id = trimmed;
   }
 
+  const rawBranchId = url.searchParams.get("branch_id");
+  let branch_id: string | undefined = undefined;
+  if (rawBranchId !== null && rawBranchId.trim() !== "" && rawBranchId.trim().toUpperCase() !== "ALL") {
+    const trimmed = rawBranchId.trim();
+    if (!isApprovalUuid(trimmed)) {
+      return { ok: false, code: "APPROVAL_INVALID_QUERY" };
+    }
+    branch_id = trimmed.toLowerCase();
+  }
+
   const search = normalizeSingleLineText(url.searchParams.get("search"), APPROVAL_SEARCH_MAX_LENGTH);
   if (search === undefined) return { ok: false, code: "APPROVAL_INVALID_QUERY" };
 
@@ -658,6 +707,7 @@ export function parseApprovalInboxQuery(url: URL): ApprovalParsed<ApprovalInboxQ
       tab,
       source_kind,
       project_id,
+      ...(branch_id !== undefined ? { branch_id } : {}),
       search,
       limit,
       offset,
@@ -708,6 +758,7 @@ export type CreateOrUpdateRequestBody = {
   title: string | null;
   summary: string | null;
   department_id: string | null;
+  branch_id?: string | null;
   amount_vnd: number;
   project_id: string | null;
   form_data: Record<string, unknown>;
@@ -719,6 +770,7 @@ const CREATE_REQUEST_ALLOWED_KEYS = new Set([
   "title",
   "summary",
   "department_id",
+  "branch_id",
   "amount_vnd",
   "project_id",
   "settlement_mode",
@@ -731,6 +783,7 @@ const UPDATE_REQUEST_ALLOWED_KEYS = new Set([
   "title",
   "summary",
   "department_id",
+  "branch_id",
   "amount_vnd",
   "project_id",
   "settlement_mode",
@@ -738,10 +791,62 @@ const UPDATE_REQUEST_ALLOWED_KEYS = new Set([
   "idempotency_key",
 ]);
 
+function validateProcurementItemsInFormData(
+  formData: Record<string, unknown>,
+): boolean {
+  if (formData.items === undefined || formData.items === null) return true;
+  if (!Array.isArray(formData.items)) return false;
+  for (const rawItem of formData.items) {
+    if (!isRecord(rawItem)) return false;
+    if (rawItem.item_kind !== undefined && rawItem.item_kind !== null && rawItem.item_kind !== "") {
+      if (
+        typeof rawItem.item_kind !== "string" ||
+        !(PROCUREMENT_ITEM_KINDS as readonly string[]).includes(rawItem.item_kind.trim().toUpperCase())
+      ) {
+        return false;
+      }
+    }
+    if (
+      rawItem.cost_category_code !== undefined &&
+      rawItem.cost_category_code !== null &&
+      rawItem.cost_category_code !== ""
+    ) {
+      if (
+        typeof rawItem.cost_category_code !== "string" ||
+        !(COST_CATEGORY_CODES as readonly string[]).includes(
+          rawItem.cost_category_code.trim().toUpperCase(),
+        )
+      ) {
+        return false;
+      }
+    }
+    if (
+      rawItem.warehouse_id !== undefined &&
+      rawItem.warehouse_id !== null &&
+      rawItem.warehouse_id !== "" &&
+      !isApprovalUuid(rawItem.warehouse_id)
+    ) {
+      return false;
+    }
+    if (
+      rawItem.intended_recipient_person_id !== undefined &&
+      rawItem.intended_recipient_person_id !== null &&
+      rawItem.intended_recipient_person_id !== "" &&
+      !isApprovalUuid(rawItem.intended_recipient_person_id)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function parseCreateRequestBody(body: unknown): ApprovalParsed<CreateOrUpdateRequestBody> {
   if (!isRecord(body)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
   if (Object.keys(body).some((k) => !CREATE_REQUEST_ALLOWED_KEYS.has(k))) {
     return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  if (hasForbiddenSecretInUnknown(body)) {
+    return { ok: false, code: "ASSET_SECRET_FORBIDDEN" };
   }
   const template_code =
     typeof body.template_code === "string" && TEMPLATE_CODE_PATTERN.test(body.template_code.trim())
@@ -755,6 +860,14 @@ export function parseCreateRequestBody(body: unknown): ApprovalParsed<CreateOrUp
       : isApprovalUuid(body.department_id)
         ? body.department_id.toLowerCase()
         : undefined;
+  const branch_id =
+    body.branch_id === undefined
+      ? undefined
+      : body.branch_id === null || body.branch_id === ""
+        ? null
+        : isApprovalUuid(body.branch_id)
+          ? body.branch_id.toLowerCase()
+          : false;
   const project_id =
     body.project_id === undefined || body.project_id === null || body.project_id === ""
       ? null
@@ -775,6 +888,7 @@ export function parseCreateRequestBody(body: unknown): ApprovalParsed<CreateOrUp
     !title ||
     summary === undefined ||
     department_id === undefined ||
+    branch_id === false ||
     project_id === undefined ||
     amount_vnd === null ||
     idempotency_key === undefined
@@ -786,6 +900,9 @@ export function parseCreateRequestBody(body: unknown): ApprovalParsed<CreateOrUp
   if (body.form_data !== undefined && body.form_data !== null) {
     if (!isRecord(body.form_data)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
     form_data = { ...body.form_data };
+  }
+  if (!validateProcurementItemsInFormData(form_data)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
   }
   if (body.settlement_mode !== undefined && body.settlement_mode !== null) {
     if (!isOneOf(body.settlement_mode, APPROVAL_SETTLEMENT_MODES)) {
@@ -803,6 +920,7 @@ export function parseCreateRequestBody(body: unknown): ApprovalParsed<CreateOrUp
       title,
       summary,
       department_id,
+      ...(branch_id !== undefined ? { branch_id } : {}),
       amount_vnd,
       project_id,
       form_data,
@@ -821,6 +939,9 @@ export function parseUpdateRequestBody(
   if (Object.keys(body).some((k) => !UPDATE_REQUEST_ALLOWED_KEYS.has(k))) {
     return { ok: false, code: "APPROVAL_INPUT_INVALID" };
   }
+  if (hasForbiddenSecretInUnknown(body)) {
+    return { ok: false, code: "ASSET_SECRET_FORBIDDEN" };
+  }
   const expected_version = parseNonNegInt(body.expected_version);
   if (expected_version === null) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
 
@@ -832,6 +953,14 @@ export function parseUpdateRequestBody(
       : isApprovalUuid(body.department_id)
         ? body.department_id.toLowerCase()
         : undefined;
+  const branch_id =
+    body.branch_id === undefined
+      ? undefined
+      : body.branch_id === null || body.branch_id === ""
+        ? null
+        : isApprovalUuid(body.branch_id)
+          ? body.branch_id.toLowerCase()
+          : false;
   const project_id =
     body.project_id === undefined || body.project_id === null || body.project_id === ""
       ? null
@@ -851,6 +980,7 @@ export function parseUpdateRequestBody(
     title === undefined ||
     summary === undefined ||
     department_id === undefined ||
+    branch_id === false ||
     project_id === undefined ||
     amount_vnd === null ||
     idempotency_key === undefined
@@ -862,6 +992,9 @@ export function parseUpdateRequestBody(
   if (body.form_data !== undefined && body.form_data !== null) {
     if (!isRecord(body.form_data)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
     form_data = { ...body.form_data };
+  }
+  if (!validateProcurementItemsInFormData(form_data)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
   }
   if (body.settlement_mode !== undefined && body.settlement_mode !== null) {
     if (!isOneOf(body.settlement_mode, APPROVAL_SETTLEMENT_MODES)) {
@@ -879,6 +1012,7 @@ export function parseUpdateRequestBody(
       title,
       summary,
       department_id,
+      ...(branch_id !== undefined ? { branch_id } : {}),
       amount_vnd,
       project_id,
       form_data,
@@ -1634,6 +1768,12 @@ export function projectApprovalTemplate(value: unknown): ApprovalTemplate | null
     active_version_no,
     form_schema,
     is_active,
+    ...(typeof value.supports_branch_scope === "boolean"
+      ? { supports_branch_scope: value.supports_branch_scope }
+      : {}),
+    ...(typeof value.requires_branch_scope === "boolean"
+      ? { requires_branch_scope: value.requires_branch_scope }
+      : {}),
     created_at,
     updated_at,
   };
@@ -1945,6 +2085,19 @@ export function projectApprovalRequestRecord(value: unknown): ApprovalRequestRec
   const created_at = str(value.created_at);
   const updated_at = str(value.updated_at);
 
+  const branch_id =
+    value.branch_id === undefined
+      ? undefined
+      : value.branch_id === null
+        ? null
+        : isApprovalUuid(value.branch_id)
+          ? value.branch_id
+          : false;
+  const branch_code =
+    value.branch_code === undefined ? undefined : nullableStr(value.branch_code);
+  const branch_name =
+    value.branch_name === undefined ? undefined : nullableStr(value.branch_name);
+
   if (
     !request_id ||
     !request_code ||
@@ -1960,6 +2113,7 @@ export function projectApprovalRequestRecord(value: unknown): ApprovalRequestRec
     requester_code === undefined ||
     department_id === undefined ||
     department_name === undefined ||
+    branch_id === false ||
     project_id === undefined ||
     project_name === undefined ||
     amount_vnd === null ||
@@ -2002,6 +2156,9 @@ export function projectApprovalRequestRecord(value: unknown): ApprovalRequestRec
     requester_code,
     department_id,
     department_name,
+    ...(branch_id !== undefined ? { branch_id } : {}),
+    ...(branch_code !== undefined ? { branch_code } : {}),
+    ...(branch_name !== undefined ? { branch_name } : {}),
     project_id,
     project_name,
     amount_vnd,

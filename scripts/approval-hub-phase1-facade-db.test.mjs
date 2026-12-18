@@ -703,7 +703,7 @@ describe(
       assert.equal(rawBuf.includes(13), false, "#351 must have 0 CR bytes");
 
       for (const sig of [
-        "public.approval_hub_list_inbox_v1(text, uuid, text, text, text, text, integer, integer)",
+        "public.approval_hub_list_inbox_v1(text, uuid, text, text, text, text, integer, integer, uuid)",
         "public.approval_hub_get_counts_v1(text, uuid)",
       ]) {
         const { rows: [row] } = await client.query(

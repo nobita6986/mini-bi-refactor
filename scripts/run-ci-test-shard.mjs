@@ -113,6 +113,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/crm-sync-entry-conversion-perf-db.test.mjs",
   "scripts/worker-complaints-and-referrals-db.test.mjs",
   "scripts/approval-hub-inbox-perf-db.test.mjs",
+  "scripts/branch-360-phases-2-to-5-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -315,6 +316,8 @@ const PGLITE_TEST_WEIGHTS = {
   "test:branch-360-phase1-db": 8,
   "test:branch-360-phase1-api": 1,
   "test:branch-360-phase1-ui": 1,
+  "test:branch-360-phases-2-to-5-api": 1.5,
+  "test:branch-360-phases-2-to-5-ui": 1.5,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 241.1,
@@ -412,6 +415,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:vfin-01": 2.5,
   "test:crm-sync-entry-conversion-perf-db": 20,
   "test:approval-hub-inbox-perf-db": 20,
+  "test:branch-360-phases-2-to-5-db": 18,
 };
 
 const rawArgs = process.argv.slice(2);

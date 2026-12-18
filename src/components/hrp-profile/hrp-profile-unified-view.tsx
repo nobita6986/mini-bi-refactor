@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { PersonAssetHoldingsCard } from "@/components/assets/person-asset-holdings-card";
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -1276,6 +1277,16 @@ export function HrpProfileUnifiedView({
                 </div>
               </div>
             </Card>
+          </div>
+        ) : null}
+
+        {/* Employee Self-Service Individual CCDC, Devices, SIM & Software Custody */}
+        {mode === "self" && data.person && showSection("personal") ? (
+          <div data-testid="hrp-profile-self-assets-section">
+            <PersonAssetHoldingsCard
+              mode="self"
+              reloadToken={internalReloadTick + reloadToken}
+            />
           </div>
         ) : null}
 
