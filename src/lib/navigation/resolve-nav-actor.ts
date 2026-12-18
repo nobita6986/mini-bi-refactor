@@ -411,7 +411,10 @@ export const resolveCrmAccessForRequest = cache(
 );
 
 export const resolveApprovalConfigAccessForRequest = cache(
-  async (): Promise<{ canConfigWorkflows: boolean }> => {
+  async (): Promise<{
+    canConfigWorkflows: boolean;
+    canViewBranchFinance: boolean;
+  }> => {
     const actor = await resolveActorForRequest();
     if (
       !actor.ok ||
@@ -419,7 +422,7 @@ export const resolveApprovalConfigAccessForRequest = cache(
       actor.actor.partner_account !== undefined ||
       actor.actor.worker_account !== undefined
     ) {
-      return { canConfigWorkflows: false };
+      return { canConfigWorkflows: false, canViewBranchFinance: false };
     }
     try {
       const access = await createApprovalRepository().getActorAccess({
@@ -428,9 +431,14 @@ export const resolveApprovalConfigAccessForRequest = cache(
       });
       return {
         canConfigWorkflows: access.ok && access.data.can_config_workflows === true,
+        canViewBranchFinance:
+          access.ok &&
+          (access.data.is_full_admin === true ||
+            access.data.is_bod_approver === true ||
+            access.data.is_finance_reviewer === true),
       };
     } catch {
-      return { canConfigWorkflows: false };
+      return { canConfigWorkflows: false, canViewBranchFinance: false };
     }
   },
 );
@@ -705,6 +713,9 @@ export const resolveNavActorForAppShell = cache(
     }
     if (approvalConfigAccess?.canConfigWorkflows) {
       projection.hasApprovalConfigAdminAccess = true;
+    }
+    if (approvalConfigAccess?.canViewBranchFinance) {
+      projection.hasBranchFinanceAccess = true;
     }
     if (workdayPayrollAccess?.canAccess) {
       projection.hasWorkdayPayrollAccess = true;

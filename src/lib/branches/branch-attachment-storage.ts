@@ -98,6 +98,18 @@ export function buildBranchAttachmentObjectKey(
   return `${environment}/company-attachments/branch/${branchId.toLowerCase()}/${attachmentId.toLowerCase()}.${ext}`;
 }
 
+export function buildAssetAttachmentObjectKey(
+  environment: DocumentEnvironment,
+  assetId: string,
+  attachmentId: string,
+  ext: "webp" | "pdf",
+): string {
+  if (!BRANCH_UUID_PATTERN.test(assetId) || !BRANCH_UUID_PATTERN.test(attachmentId)) {
+    throw new BranchAttachmentStorageError("BRANCH_ATTACHMENT_INVALID", "Invalid attachment UUID");
+  }
+  return `${environment}/company-attachments/asset/${assetId.toLowerCase()}/${attachmentId.toLowerCase()}.${ext}`;
+}
+
 export async function sanitizeBranchAttachment(input: {
   bytes: Uint8Array;
   declaredMimeType?: string | null;

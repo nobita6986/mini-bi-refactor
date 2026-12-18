@@ -273,6 +273,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
         { id: "finance-reports", label: "Báo cáo công nợ", path: "/finance/reports" },
         { id: "salary-advances", label: "Ứng lương NLĐ", path: "/salary-advances" },
         { id: "workday-payroll", label: "Bảng công & Đối soát", path: "/finance/workday-payroll" },
+        { id: "branch-finance", label: "Tài chính chi nhánh", path: "/finance/branches" },
       ],
     );
     for (const item of items) {
@@ -328,10 +329,12 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
       "attendance-report",
       "attendance-config",
       "approvals",
+      "branch-finance",
       "admin-users",
       "admin-permission-groups",
       "admin-departments",
       "admin-branches",
+      "assets",
       "admin-settings-appearance",
       "admin-approvals",
     ],
@@ -713,7 +716,10 @@ test("Q1: assignment-tab-model + WorkReportsModuleNav + AssignmentManager stay s
     },
     "next/link": {
       __esModule: true,
-      default: ({ href, children, scroll: _scroll, ...props }) => React.createElement("a", { href, ...props }, children),
+      default: ({ href, children, scroll, ...props }) => {
+        void scroll;
+        return React.createElement("a", { href, ...props }, children);
+      },
     },
     "@/lib/utils": { cn: (...classes) => classes.filter(Boolean).join(" ") },
     "@/lib/work-reports/assignment-tab-model": { parseWorkReportAssignmentTab },
@@ -791,7 +797,10 @@ test("Q2: RecruitmentPostFeedWorkspace derives live tab from useSearchParams, av
     {
       "next/link": {
         __esModule: true,
-        default: ({ href, children, scroll: _scroll, ...props }) => React.createElement("a", { href, ...props }, children),
+        default: ({ href, children, scroll, ...props }) => {
+          void scroll;
+          return React.createElement("a", { href, ...props }, children);
+        },
       },
       "next/navigation": {
         useRouter: () => ({ push: () => {}, replace: () => {} }),

@@ -2,7 +2,7 @@
 
 import {
   AlertTriangle,
-  Boxes,
+  ArrowRight,
   Briefcase,
   CalendarCheck2,
   ClipboardCheck,
@@ -20,6 +20,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  RefreshCw,
   StickyNote,
   Trash2,
   Upload,
@@ -27,9 +28,33 @@ import {
   UserPlus,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
+import {
+  buildApprovalHubPageHref,
+  buildApprovalInboxApiUrl,
+  formatApprovalAmountVnd,
+  isDynamicEngineInboxItem,
+  resolveApprovalSourceLabel,
+  resolveApprovalStatusTone,
+} from "@/components/approvals/approval-hub-ui-model";
+import { BranchAssetsTabPanel } from "@/components/assets/branch-assets-tab-panel";
+import { BranchFinanceTabPanel } from "@/components/branch-finance/branch-finance-tab-panel";
+import type { BranchFinanceDetailView } from "@/components/branch-finance/branch-finance-ui-model";
 import { EmptyState } from "@/components/reporting/empty-state";
+import {
+  projectApprovalInboxResult,
+  type ApprovalInboxItem,
+  type ApprovalInboxTab,
+} from "@/lib/approvals/contract";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import {
@@ -1859,18 +1884,33 @@ export function BranchProjectsTab({
 // Tab 5: Warehouses & Assets (Kho & Tài sản)
 // ---------------------------------------------------------------------------
 
+export type BranchAssetsSlotContext = {
+  branchId: string;
+  branchName: string;
+  warehouses: ReadonlyArray<{
+    warehouse_id: string;
+    warehouse_code: string;
+    display_name: string;
+    warehouse_kind: string;
+    active: boolean;
+  }>;
+  canManage: boolean;
+};
+
 export function BranchWarehousesTab({
   branchId,
   detail,
   actionsDisabled,
   onMutated,
   onVersionConflict,
+  renderAssetsSlot,
 }: {
   branchId: string;
   detail: BranchDetailResult;
   actionsDisabled: boolean;
   onMutated: () => Promise<void>;
   onVersionConflict: (message: string) => void;
+  renderAssetsSlot?: (ctx: BranchAssetsSlotContext) => ReactNode;
 }) {
   const notify = useNotify();
   const { permissions, warehouses, employee_options: employeeOptions } = detail;
@@ -2141,21 +2181,24 @@ export function BranchWarehousesTab({
         )}
       </section>
 
-      {/* Phase 3 Asset Cards & Software Licenses Roadmap Box */}
-      <section
-        className={cn(styles.mutedPanel, "p-4 sm:p-5 flex items-start gap-3")}
-        data-testid="branch-phase3-assets-callout"
-      >
-        <Boxes className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-        <div className="space-y-1 text-sm">
-          <h3 className="font-semibold text-[var(--navy)]">
-            Phân hệ Thẻ Tài sản vật lý &amp; Bản quyền phần mềm (Phase 3)
-          </h3>
-          <p className="text-xs text-muted">
-            Danh mục Thẻ Tài sản vật lý, Biên bản cấp phát / điều chuyển thiết bị giữa các kho và quản lý Bản quyền phần mềm sẽ được kết nối trực tiếp vào từng kho trực thuộc tại đây ở Phase 3.
-          </p>
+      {/* Phase 3 Asset Cards & Software Licenses Panel */}
+      {renderAssetsSlot ? (
+        renderAssetsSlot({
+          branchId,
+          branchName: detail.profile.display_name,
+          warehouses,
+          canManage: permissions.can_edit_warehouse,
+        })
+      ) : (
+        <div data-testid="branch-phase3-assets-callout">
+          <BranchAssetsTabPanel
+            branchId={branchId}
+            branchName={detail.profile.display_name}
+            warehouses={warehouses}
+            canManage={permissions.can_edit_warehouse}
+          />
         </div>
-      </section>
+      )}
 
       {/* Create / Edit Warehouse Dialog */}
       <FormDialog
@@ -2321,76 +2364,162 @@ export function BranchWarehousesTab({
 }
 
 // ---------------------------------------------------------------------------
-// Tab 6: Finance & P&L (Tài chính & P&L — Phase 4 Preparation)
+// Tab 6: Finance & P&L (Tài chính & P&L — Phase 4 Live Engine)
 // ---------------------------------------------------------------------------
 
 export function BranchFinanceTab({
+  branchId,
+  profile,
   permissions,
+  initialFinanceDataForTest,
 }: {
+  branchId: string;
+  profile: BranchProfileDetail;
   permissions: BranchDetailPermissions;
+  initialFinanceDataForTest?: BranchFinanceDetailView | null;
 }) {
-  const { shortName } = useOrgBranding();
   const isExecutiveOrFinance =
     permissions.tier === "EXECUTIVE" || permissions.tier === "FINANCE";
 
   return (
-    <section
-      className={cn(styles.surfacePanel, "p-5 sm:p-6 space-y-4")}
-      data-bi-panel="card"
-      data-testid="branch-panel-finance"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <Landmark className="h-5 w-5 text-primary" aria-hidden="true" />
-          <div>
-            <h2 className="text-base font-semibold text-[var(--navy)]">
-              Báo cáo Tài chính &amp; P&amp;L theo Đơn vị
-            </h2>
-            <p className="text-xs text-muted">
-              Khung tổng hợp hiệu quả tài chính theo kỳ kế toán — sẵn sàng tích hợp dữ liệu thực ở Phase 4.
-            </p>
-          </div>
-        </div>
-        <StatusBadge tone="info">Phase 4 Roadmap</StatusBadge>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className={cn(styles.mutedPanel, "p-3.5 space-y-1")}>
-          <div className="text-xs font-semibold text-[var(--navy)]">Doanh thu theo kỳ</div>
-          <p className="text-xs text-muted">
-            Tổng hợp doanh thu đối soát từ các dự án trực thuộc gắn với đơn vị.
-          </p>
-        </div>
-        <div className={cn(styles.mutedPanel, "p-3.5 space-y-1")}>
-          <div className="text-xs font-semibold text-[var(--navy)]">Chi phí Lương NLĐ &amp; Đối tác</div>
-          <p className="text-xs text-muted">
-            Đối chiếu chi phí lương NLĐ trực tiếp {shortName} và công nợ đối soát Vendor / CTV.
-          </p>
-        </div>
-        <div className={cn(styles.mutedPanel, "p-3.5 space-y-1")}>
-          <div className="text-xs font-semibold text-[var(--navy)]">Chi phí Vận hành (OPEX)</div>
-          <p className="text-xs text-muted">
-            {isExecutiveOrFinance
-              ? "Tổng hợp chi phí vận hành văn phòng, mặt bằng, điện nước và hành chính tại đơn vị."
-              : "Theo dõi định mức chi phí vận hành hành chính được phân bổ cho đơn vị."}
-          </p>
-        </div>
-        <div className={cn(styles.mutedPanel, "p-3.5 space-y-1")}>
-          <div className="text-xs font-semibold text-[var(--navy)]">Đầu tư &amp; Khấu hao (CAPEX)</div>
-          <p className="text-xs text-muted">
-            Kết nối từ phân hệ Mua sắm tài sản (Phase 2) và Thẻ Tài sản kho (Phase 3).
-          </p>
-        </div>
-      </div>
-    </section>
+    <BranchFinanceTabPanel
+      branchId={branchId}
+      branchKind={profile.branch_kind}
+      branchName={profile.display_name}
+      leaseMonthlyRentVnd={
+        permissions.can_view_lease ? (profile.lease?.monthly_rent_vnd ?? null) : null
+      }
+      canManage={isExecutiveOrFinance}
+      initialDataForTest={initialFinanceDataForTest}
+    />
   );
 }
 
 // ---------------------------------------------------------------------------
-// Tab 7: Approvals & Procurement (Đề xuất — Phase 2 Bridge)
+// Tab 7: Approvals & Procurement (Đề xuất — Phase 2 Branch-Scoped Live List)
 // ---------------------------------------------------------------------------
 
-export function BranchApprovalsTab() {
+const BRANCH_APPROVAL_SCOPE_TABS: ReadonlyArray<{
+  id: ApprovalInboxTab;
+  label: string;
+}> = [
+  { id: "MONITORING", label: "Theo dõi đơn vị" },
+  { id: "ACTION_REQUIRED", label: "Cần tôi duyệt" },
+  { id: "MY_SUBMITTED", label: "Tôi đã gửi" },
+];
+
+export function BranchApprovalsTab({
+  branchId,
+  branchName,
+  initialItemsForTest,
+}: {
+  branchId: string;
+  branchName: string;
+  initialItemsForTest?: readonly ApprovalInboxItem[];
+}) {
+  const [scopeTab, setScopeTab] = useState<ApprovalInboxTab>("MONITORING");
+  const [items, setItems] = useState<ApprovalInboxItem[]>(() =>
+    initialItemsForTest ? [...initialItemsForTest] : [],
+  );
+  const [totalCount, setTotalCount] = useState<number>(
+    initialItemsForTest ? initialItemsForTest.length : 0,
+  );
+  const [loading, setLoading] = useState<boolean>(initialItemsForTest === undefined);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const seqRef = useRef(0);
+
+  const loadApprovals = useCallback(
+    async (targetTab: ApprovalInboxTab, allowFallback = false) => {
+      const seq = ++seqRef.current;
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        let effectiveTab: ApprovalInboxTab = targetTab;
+        let res = await fetch(
+          buildApprovalInboxApiUrl({
+            tab: effectiveTab,
+            branch_id: branchId,
+            limit: 25,
+            offset: 0,
+          }),
+          {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+          },
+        );
+        if (seq !== seqRef.current) return;
+
+        if (res.status === 403 && allowFallback && effectiveTab === "MONITORING") {
+          effectiveTab = "ACTION_REQUIRED";
+          setScopeTab("ACTION_REQUIRED");
+          res = await fetch(
+            buildApprovalInboxApiUrl({
+              tab: effectiveTab,
+              branch_id: branchId,
+              limit: 25,
+              offset: 0,
+            }),
+            {
+              method: "GET",
+              credentials: "same-origin",
+              cache: "no-store",
+              headers: { Accept: "application/json" },
+            },
+          );
+          if (seq !== seqRef.current) return;
+        }
+
+        const payload = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          data?: unknown;
+          message?: string;
+        } | null;
+
+        if (!res.ok || !payload?.ok) {
+          setErrorMsg(
+            typeof payload?.message === "string" && payload.message
+              ? payload.message
+              : "Không thể tải danh sách đề xuất của đơn vị.",
+          );
+          setLoading(false);
+          return;
+        }
+
+        const projected = projectApprovalInboxResult(payload.data);
+        if (!projected) {
+          setErrorMsg("Dữ liệu danh sách đề xuất trả về không hợp lệ.");
+          setLoading(false);
+          return;
+        }
+
+        setItems(projected.items);
+        setTotalCount(projected.total_count);
+        setLoading(false);
+      } catch {
+        if (seq !== seqRef.current) return;
+        setErrorMsg("Mất kết nối mạng khi tải đề xuất chi nhánh.");
+        setLoading(false);
+      }
+    },
+    [branchId],
+  );
+
+  useEffect(() => {
+    if (initialItemsForTest !== undefined) return;
+    const timer = setTimeout(() => {
+      void loadApprovals("MONITORING", true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialItemsForTest, loadApprovals]);
+
+  const createProposalHref = `/approvals?branch_id=${encodeURIComponent(branchId)}&create=1`;
+  const hubFilteredHref = buildApprovalHubPageHref({
+    tab: scopeTab,
+    branch_id: branchId,
+  });
+
   return (
     <section
       className={cn(styles.surfacePanel, "p-5 sm:p-6 space-y-4")}
@@ -2402,23 +2531,182 @@ export function BranchApprovalsTab() {
           <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
           <div className="space-y-1">
             <h2 className="text-base font-semibold text-[var(--navy)]">
-              Đề xuất &amp; Phê duyệt trực thuộc Đơn vị
+              Đề xuất &amp; Phê duyệt trực thuộc — {branchName} ({totalCount})
             </h2>
             <p className="text-xs text-muted">
-              Tra cứu các yêu cầu phê duyệt hiện hành tại Trung tâm Phê duyệt tập trung. Luồng phiếu Đề xuất Mua sắm, Sửa chữa &amp; Cấp phát gắn trực tiếp theo Chi nhánh sẽ được mở rộng ở Phase 2.
+              Danh sách phiếu mua sắm, chi phí, điều chuyển / thanh lý tài sản và đề xuất vận hành gắn phạm vi đơn vị này.
             </p>
           </div>
         </div>
 
-        <Link
-          href="/approvals"
-          className={buttonClasses({ variant: "primary", size: "sm" })}
-          data-testid="branch-open-approvals-hub-link"
-        >
-          <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-          Mở Trung tâm Phê duyệt
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={createProposalHref}
+            className={buttonClasses({ variant: "primary", size: "sm" })}
+            data-testid="branch-create-approval-link"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Tạo đề xuất cho chi nhánh này
+          </Link>
+          <Link
+            href={hubFilteredHref}
+            className={buttonClasses({ variant: "secondary", size: "sm" })}
+            data-testid="branch-open-approvals-hub-link"
+          >
+            <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+            Mở Trung tâm Phê duyệt
+          </Link>
+        </div>
       </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-muted p-1"
+          role="group"
+          aria-label="Phạm vi hộp thư đề xuất"
+        >
+          {BRANCH_APPROVAL_SCOPE_TABS.map((t) => {
+            const active = scopeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`branch-approvals-scope-${t.id}`}
+                onClick={() => {
+                  setScopeTab(t.id);
+                  void loadApprovals(t.id, false);
+                }}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-xs font-semibold",
+                  active
+                    ? "bg-surface text-[var(--navy)] shadow-xs"
+                    : "text-muted hover:text-foreground",
+                )}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={loading}
+          onClick={() => void loadApprovals(scopeTab, false)}
+          data-testid="branch-approvals-refresh-btn"
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Làm mới
+        </Button>
+      </div>
+
+      {errorMsg ? (
+        <StatusBanner tone="error" title="Không tải được danh sách đề xuất">
+          {errorMsg}
+        </StatusBanner>
+      ) : null}
+
+      {loading && items.length === 0 ? (
+        <div className="py-8 text-center text-sm text-muted" role="status">
+          Đang tải danh sách đề xuất của đơn vị…
+        </div>
+      ) : items.length === 0 ? (
+        <EmptyState
+          title="Chưa có phiếu đề xuất nào trong nhóm này"
+          description="Bấm “Tạo đề xuất cho chi nhánh này” để lập phiếu mua sắm, chi phí vận hành hoặc điều chuyển tài sản gắn với đơn vị."
+        />
+      ) : (
+        <DataTableContainer>
+          <table className={DATA_TABLE_CLASS} data-testid="branch-approvals-table">
+            <thead className={DATA_TABLE_HEAD_CLASS}>
+              <tr>
+                <th scope="col" className={DATA_TABLE_TH_CLASS}>
+                  Phiếu đề xuất
+                </th>
+                <th scope="col" className={DATA_TABLE_TH_CLASS}>
+                  Phân loại
+                </th>
+                <th scope="col" className={DATA_TABLE_TH_CLASS}>
+                  Người lập
+                </th>
+                <th scope="col" className={cn(DATA_TABLE_TH_CLASS, "text-right")}>
+                  Giá trị
+                </th>
+                <th scope="col" className={DATA_TABLE_TH_CLASS}>
+                  Trạng thái
+                </th>
+                <th scope="col" className={cn(DATA_TABLE_TH_CLASS, "text-right")}>
+                  Chi tiết
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => {
+                const detailHref = isDynamicEngineInboxItem(item)
+                  ? `/approvals?tab=${encodeURIComponent(scopeTab)}&branch_id=${encodeURIComponent(branchId)}&requestId=${encodeURIComponent(item.source_id)}`
+                  : item.deep_link_path || hubFilteredHref;
+                return (
+                  <tr key={item.item_uid} className={DATA_TABLE_ROW_CLASS}>
+                    <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
+                      <Link
+                        href={detailHref}
+                        className="font-semibold text-[var(--navy)] hover:text-primary hover:underline"
+                      >
+                        {item.title}
+                      </Link>
+                      {item.subtitle ? (
+                        <div className="text-xs text-muted">{item.subtitle}</div>
+                      ) : null}
+                    </td>
+                    <td data-label="Phân loại" className={DATA_TABLE_TD_CLASS}>
+                      <StatusBadge tone="neutral">
+                        {resolveApprovalSourceLabel(item.source_kind)}
+                      </StatusBadge>
+                    </td>
+                    <td data-label="Người lập" className={DATA_TABLE_TD_CLASS}>
+                      <div className="text-xs">
+                        <div className="font-medium text-foreground">
+                          {item.requester_name || "—"}
+                        </div>
+                        <div className="text-muted">{formatVnDateTime(item.updated_at)}</div>
+                      </div>
+                    </td>
+                    <td
+                      data-label="Giá trị"
+                      className={cn(
+                        DATA_TABLE_TD_CLASS,
+                        "text-right font-mono text-xs font-semibold tabular-nums text-foreground",
+                      )}
+                    >
+                      {formatApprovalAmountVnd(item.amount_vnd)}
+                    </td>
+                    <td data-label="Trạng thái" className={DATA_TABLE_TD_CLASS}>
+                      <StatusBadge tone={resolveApprovalStatusTone(item.status_code)}>
+                        {item.status_label}
+                      </StatusBadge>
+                    </td>
+                    <td
+                      data-card-actions="true"
+                      className={cn(DATA_TABLE_TD_CLASS, "text-right")}
+                    >
+                      <Link
+                        href={detailHref}
+                        className={buttonClasses({ variant: "soft", size: "sm" })}
+                      >
+                        Xem phiếu
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </DataTableContainer>
+      )}
     </section>
   );
 }
