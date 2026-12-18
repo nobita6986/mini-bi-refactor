@@ -645,9 +645,10 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
   {
     id: "approvals",
-    label: "Phê duyệt",
+    label: "Đề xuất & Phê duyệt",
     path: "/approvals",
-    description: "Trung tâm phê duyệt tập trung cho nghỉ phép, giải trình công, ứng lương, khiếu nại và báo cáo.",
+    description:
+      "Tạo đề xuất mới (mua sắm, công tác, thanh toán, cấp phát...) và phê duyệt tập trung cho nghỉ phép, giải trình công, ứng lương, khiếu nại và báo cáo.",
     icon: ClipboardCheck,
     status: "current",
     capability: "approvals",

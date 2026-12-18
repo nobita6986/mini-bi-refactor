@@ -423,6 +423,17 @@ export function evaluateAssetExpiryWarning(
   };
 }
 
+export function formatBranchOptionLabel(
+  displayName: string,
+  branchCode?: string | null,
+): string {
+  const name = displayName.trim();
+  const code = branchCode?.trim() ?? "";
+  if (!code) return name;
+  if (name.toUpperCase().includes(`(${code.toUpperCase()})`)) return name;
+  return `${name} (${code})`;
+}
+
 export function createAssetIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -594,6 +605,8 @@ export type AssetViewerPermissions = {
   can_manage_assets: boolean;
   can_assign_assets: boolean;
   can_intake_assets: boolean;
+  can_create_manual_asset: boolean;
+  is_admin_or_bod: boolean;
   can_verify_stocktake: boolean;
   managed_branch_ids: string[];
   self_person_id: string | null;
@@ -671,19 +684,24 @@ export function normalizeAssetViewerPermissions(
   const rec = asRecord(raw);
   if (!rec) {
     return {
-      can_view_company_assets: true,
-      can_manage_assets: fallbackCanManage,
-      can_assign_assets: fallbackCanManage,
-      can_intake_assets: fallbackCanManage,
-      can_verify_stocktake: true,
+      can_view_company_assets: false,
+      can_manage_assets: false,
+      can_assign_assets: false,
+      can_intake_assets: false,
+      can_create_manual_asset: false,
+      is_admin_or_bod: false,
+      can_verify_stocktake: false,
       managed_branch_ids: [],
       self_person_id: null,
     };
   }
   const tier = asStr(rec.tier)?.toUpperCase() ?? "";
+  const isAdminOrBod =
+    typeof rec.is_admin_or_bod === "boolean"
+      ? rec.is_admin_or_bod
+      : tier === "EXECUTIVE" || tier === "ADMIN";
   const isExecOrManager =
-    tier === "EXECUTIVE" ||
-    tier === "ADMIN" ||
+    isAdminOrBod ||
     tier === "HR_OPERATOR" ||
     tier === "BRANCH_MANAGER" ||
     tier === "CUSTODIAN";
@@ -707,12 +725,16 @@ export function normalizeAssetViewerPermissions(
       : typeof rec.can_intake === "boolean"
         ? rec.can_intake
         : canManage;
+  const canCreateManual =
+    typeof rec.can_create_manual_asset === "boolean"
+      ? rec.can_create_manual_asset
+      : isAdminOrBod;
   const canViewCompany =
     typeof rec.can_view_company_assets === "boolean"
       ? rec.can_view_company_assets
       : typeof rec.can_view_company === "boolean"
         ? rec.can_view_company
-        : tier !== "STAFF" && tier !== "STAFF_SELF" && tier !== "EMPLOYEE";
+        : isExecOrManager || tier === "FINANCE" || canManage;
   const canStocktake =
     typeof rec.can_verify_stocktake === "boolean"
       ? rec.can_verify_stocktake
@@ -728,6 +750,8 @@ export function normalizeAssetViewerPermissions(
     can_manage_assets: canManage,
     can_assign_assets: canAssign,
     can_intake_assets: canIntake,
+    can_create_manual_asset: canCreateManual,
+    is_admin_or_bod: isAdminOrBod,
     can_verify_stocktake: canStocktake,
     managed_branch_ids: managedBranchIds,
     self_person_id: asStr(rec.self_person_id) ?? asStr(rec.person_id),
@@ -989,7 +1013,7 @@ export function normalizeAssetListResponse(payload: unknown): AssetListResponseD
     .map((entry) => normalizeAssetListItem(entry))
     .filter((entry): entry is AssetListItem => entry !== null);
 
-  const viewer = normalizeAssetViewerPermissions(root.viewer ?? root.permissions, true);
+  const viewer = normalizeAssetViewerPermissions(root.viewer ?? root.permissions, false);
   const kpiRec = asRecord(root.kpis) ?? asRecord(root.summary);
   const total = asInt(root.total ?? root.total_count, items.length);
 
@@ -1127,7 +1151,7 @@ export function normalizeAssetDetailResponse(
   const asset = normalizeAssetListItem(root.asset ?? root.profile ?? root);
   if (!asset) return null;
 
-  const viewer = normalizeAssetViewerPermissions(root.viewer ?? root.permissions, true);
+  const viewer = normalizeAssetViewerPermissions(root.viewer ?? root.permissions, false);
 
   let activeHoldings: AssetHoldingItem[] = [];
   let historicalHoldings: AssetHoldingItem[] = [];

@@ -24,6 +24,7 @@ import {
   costCategoryLabel,
   createAssetIdempotencyKey,
   findSecretViolationInRecord,
+  formatBranchOptionLabel,
   INITIAL_UPSERT_ASSET_DRAFT,
   SECRET_FORBIDDEN_WARNING_MESSAGE,
   type AssetBillingCycle,
@@ -52,6 +53,7 @@ export type AssetUpsertFormDialogProps = {
   defaultAssetClass?: AssetClass;
   branches: ReadonlyArray<AssetBranchOption>;
   warehouses: ReadonlyArray<AssetWarehouseOption>;
+  canIncreaseQuantity?: boolean;
   onSaved: (assetId?: string | null) => void;
 };
 
@@ -100,6 +102,7 @@ function AssetUpsertFormDialogOpen({
   defaultAssetClass,
   branches,
   warehouses,
+  canIncreaseQuantity = true,
   onSaved,
 }: AssetUpsertFormDialogProps) {
   const notify = useNotify();
@@ -227,7 +230,7 @@ function AssetUpsertFormDialogOpen({
     () =>
       effectiveBranches.map((b) => ({
         id: b.branch_id,
-        label: `${b.display_name} (${b.branch_code})`,
+        label: formatBranchOptionLabel(b.display_name, b.branch_code),
         keywords: b.branch_code,
       })),
     [effectiveBranches],
@@ -338,8 +341,12 @@ function AssetUpsertFormDialogOpen({
         if (!busy) onOpenChange(next);
       }}
       closeDisabled={busy}
-      title={mode === "edit" ? "Cập nhật hồ sơ Tài sản / CCDC" : "Khởi tạo Tài sản / CCDC vào Kho"}
-      description="Ghi nhận thiết bị vật lý, lô CCDC, SIM công vụ hoặc bản quyền số trực tiếp tại Kho Chi nhánh / HO."
+      title={mode === "edit" ? "Cập nhật hồ sơ Tài sản / CCDC" : "Nhập tồn đầu kỳ / Tài sản có sẵn"}
+      description={
+        mode === "edit"
+          ? "Cập nhật thông tin mô tả, vị trí kho, bảo hành hoặc gia hạn của tài sản hiện có."
+          : "Chỉ dùng cho Admin / Ban Giám đốc khai báo tài sản, CCDC, SIM hoặc bản quyền đã có sẵn trước khi vận hành trên hệ thống. Tài sản mua mới phải đi qua Đề xuất mua sắm và nhập tại tab Chờ nhập kho từ Đề xuất."
+      }
       dataTestId="asset-upsert-dialog"
       contentClassName="sm:w-[min(46rem,calc(100vw-2rem))]"
     >
@@ -487,7 +494,11 @@ function AssetUpsertFormDialogOpen({
               min={1}
               max={100000}
               className={INPUT_CLASS}
-              disabled={busy || draft.trackingMode === "SERIALIZED"}
+              disabled={
+                busy ||
+                draft.trackingMode === "SERIALIZED" ||
+                (mode === "edit" && !canIncreaseQuantity)
+              }
               value={draft.trackingMode === "SERIALIZED" ? "1" : draft.totalQuantity}
               onChange={(e) => setDraft((prev) => ({ ...prev, totalQuantity: e.target.value }))}
             />
@@ -821,7 +832,7 @@ function AssetUpsertFormDialogOpen({
             disabled={busy || liveSecretViolation.blocked}
             data-testid="asset-upsert-submit-btn"
           >
-            {busy ? "Đang lưu…" : mode === "edit" ? "Lưu thay đổi" : "Ghi nhận vào Kho"}
+            {busy ? "Đang lưu…" : mode === "edit" ? "Lưu thay đổi" : "Lưu tồn đầu kỳ vào Kho"}
           </Button>
         </div>
       </form>

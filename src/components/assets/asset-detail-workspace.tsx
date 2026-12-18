@@ -75,6 +75,7 @@ import {
   findSecretViolationInRecord,
   formatAssetByteSize,
   formatAssetVnd,
+  formatBranchOptionLabel,
   normalizeAssetDetailResponse,
   normalizePersonOptions,
   returnConditionBadgeMeta,
@@ -412,7 +413,7 @@ export function AssetDetailWorkspace({
     () =>
       effectiveBranches.map((b) => ({
         id: b.branch_id,
-        label: `${b.display_name} (${b.branch_code})`,
+        label: formatBranchOptionLabel(b.display_name, b.branch_code),
         keywords: b.branch_code,
       })),
     [effectiveBranches],
@@ -914,9 +915,9 @@ export function AssetDetailWorkspace({
   const classMeta = assetClassBadgeMeta(asset.asset_class);
   const modeMeta = assetTrackingModeBadgeMeta(asset.tracking_mode);
   const statusMeta = assetStatusBadgeMeta(asset.status);
-  const canManage = viewer?.can_manage_assets !== false;
-  const canAssign = viewer?.can_assign_assets !== false;
-  const canVerifyStocktake = viewer?.can_verify_stocktake !== false;
+  const canManage = viewer?.can_manage_assets === true;
+  const canAssign = viewer?.can_assign_assets === true;
+  const canVerifyStocktake = viewer?.can_verify_stocktake === true;
 
   const expiryDate =
     asset.asset_class === "INTANGIBLE" ? asset.expires_on : asset.warranty_expires_on;
@@ -1747,6 +1748,7 @@ export function AssetDetailWorkspace({
           existingAsset={asset}
           branches={effectiveBranches}
           warehouses={allWarehouses}
+          canIncreaseQuantity={viewer?.can_create_manual_asset === true}
           onSaved={() => setReloadTick((t) => t + 1)}
         />
       ) : null}

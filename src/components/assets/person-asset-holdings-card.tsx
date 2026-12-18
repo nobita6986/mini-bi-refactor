@@ -40,6 +40,7 @@ export type PersonAssetHoldingsCardProps = {
   mode: "self" | "admin";
   personId?: string;
   canManage?: boolean;
+  hideOpenAssetsLink?: boolean;
   reloadToken?: number;
   onHoldingsLoaded?: (activeHoldings: AssetHoldingItem[]) => void;
   initialTestState?: PersonAssetHoldingsInitialTestState;
@@ -49,6 +50,7 @@ export function PersonAssetHoldingsCard({
   mode,
   personId,
   canManage = false,
+  hideOpenAssetsLink = false,
   reloadToken = 0,
   onHoldingsLoaded,
   initialTestState,
@@ -215,12 +217,14 @@ export function PersonAssetHoldingsCard({
               >
                 Làm mới
               </Button>
-              <Link
-                href={mode === "self" ? "/assets?tab=my-holdings" : "/assets?tab=physical"}
-                className={buttonClasses({ variant: "soft", size: "sm" })}
-              >
-                {mode === "admin" && canManage ? "Kho & Cấp phát CCDC" : "Mở Kho & Tài sản"}
-              </Link>
+              {!hideOpenAssetsLink ? (
+                <Link
+                  href={mode === "self" ? "/assets?tab=my-holdings" : "/assets?tab=physical"}
+                  className={buttonClasses({ variant: "soft", size: "sm" })}
+                >
+                  {mode === "admin" && canManage ? "Kho & Cấp phát CCDC" : "Mở Kho & Tài sản"}
+                </Link>
+              ) : null}
             </div>
           }
         />

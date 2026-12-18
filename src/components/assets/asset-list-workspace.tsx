@@ -57,6 +57,7 @@ import {
   detectForbiddenSecretPattern,
   evaluateAssetExpiryWarning,
   formatAssetVnd,
+  formatBranchOptionLabel,
   normalizeAssetListResponse,
   normalizePendingIntakesResponse,
   resolveAssetWorkspaceTab,
@@ -68,6 +69,7 @@ import {
   type AssetListResponseData,
   type AssetPersonHoldingsResult,
   type AssetStatus,
+  type AssetViewerPermissions,
   type AssetWorkspaceTabId,
   type PendingAssetIntakeItem,
 } from "./assets-ui-model";
@@ -100,11 +102,13 @@ export function AssetListWorkspace({
   initialTab,
   initialBranchId,
   initialQuery,
+  initialViewerAccess,
   initialTestState,
 }: {
   initialTab?: string | null;
   initialBranchId?: string | null;
   initialQuery?: string | null;
+  initialViewerAccess?: AssetViewerPermissions | null;
   initialTestState?: AssetListInitialTestState;
 } = {}) {
   const router = useOptionalAppRouter();
@@ -112,9 +116,11 @@ export function AssetListWorkspace({
 
   const [activeTab, setActiveTab] = useState<AssetWorkspaceTabId>(
     initialTestState?.activeTab ??
-      (initialBranchId && !initialTab
-        ? "physical"
-        : resolveAssetWorkspaceTab(initialTab)),
+      (initialViewerAccess && !initialViewerAccess.can_view_company_assets
+        ? "my-holdings"
+        : initialBranchId && !initialTab
+          ? "physical"
+          : resolveAssetWorkspaceTab(initialTab)),
   );
   const [branchId, setBranchId] = useState(initialBranchId ?? "");
   const [warehouseId, setWarehouseId] = useState("");
@@ -164,9 +170,18 @@ export function AssetListWorkspace({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  const viewer = listData?.viewer ?? initialViewerAccess ?? null;
+  const canViewCompanyAssets =
+    Boolean(viewer?.can_view_company_assets) && !companyScopeForbidden;
+  const canManageAssets =
+    Boolean(viewer?.can_manage_assets) && !companyScopeForbidden;
+  const canCreateManualAsset =
+    Boolean(viewer?.can_create_manual_asset) && !companyScopeForbidden;
+
   // Load branch options once for branch filter combobox
   useEffect(() => {
     if (
+      !canViewCompanyAssets ||
       initialTestState?.listData !== undefined ||
       (listData?.branches && listData.branches.length > 0) ||
       fallbackBranches.length > 0
@@ -201,7 +216,7 @@ export function AssetListWorkspace({
       }
     })();
     return () => controller.abort();
-  }, [fallbackBranches.length, initialTestState?.listData, listData?.branches]);
+  }, [canViewCompanyAssets, fallbackBranches.length, initialTestState?.listData, listData?.branches]);
 
   // Load Company Assets or Pending Intakes based on activeTab
   useEffect(() => {
@@ -214,7 +229,7 @@ export function AssetListWorkspace({
       return;
     }
 
-    if (activeTab === "my-holdings") {
+    if (activeTab === "my-holdings" || (!canViewCompanyAssets && initialViewerAccess != null)) {
       return;
     }
 
@@ -347,7 +362,7 @@ export function AssetListWorkspace({
     () =>
       effectiveBranches.map((b) => ({
         id: b.branch_id,
-        label: `${b.display_name} (${b.branch_code})`,
+        label: formatBranchOptionLabel(b.display_name, b.branch_code),
         keywords: b.branch_code,
       })),
     [effectiveBranches],
@@ -382,8 +397,6 @@ export function AssetListWorkspace({
     setPage(1);
   };
 
-  const canManageAssets =
-    listData?.viewer ? listData.viewer.can_manage_assets : !companyScopeForbidden;
   const kpis = listData?.kpis ?? null;
   const items = listData?.items ?? [];
   const total = listData?.total ?? items.length;
@@ -430,7 +443,16 @@ export function AssetListWorkspace({
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden="true" />
               Làm mới
             </Button>
-            {canManageAssets ? (
+            {!canViewCompanyAssets ? (
+              <Link
+                href="/approvals"
+                className={buttonClasses({ variant: "primary" })}
+                data-testid="assets-create-proposal-link"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Gửi đề xuất mua sắm / cấp phát
+              </Link>
+            ) : canCreateManualAsset ? (
               <Button
                 type="button"
                 variant="primary"
@@ -438,17 +460,22 @@ export function AssetListWorkspace({
                 data-testid="assets-create-btn"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                + Ghi nhận tài sản / CCDC
+                Nhập tồn đầu kỳ / có sẵn
               </Button>
             ) : null}
           </div>
         }
       />
 
-      {/* 5 KPI Summary Cards */}
+      {/* KPI Summary Cards */}
       <section
         aria-label="Chỉ số tổng quan Kho & Tài sản"
-        className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
+        className={cn(
+          "grid gap-3",
+          canViewCompanyAssets
+            ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+            : "grid-cols-1 sm:max-w-xs",
+        )}
         data-testid="assets-kpi-grid"
       >
         <button
@@ -467,94 +494,100 @@ export function AssetListWorkspace({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab("physical")}
-          data-active={activeTab === "physical" ? "true" : "false"}
-          data-bi-kpi="true"
-          data-testid="assets-kpi-total"
-          className={styles.kpiCard}
-        >
-          <span data-bi-kpi-label="true" className={styles.kpiLabel}>
-            Tổng thẻ tài sản kho
-          </span>
-          <span data-bi-kpi-value="true" className={styles.kpiValue}>
-            {kpis ? kpis.total_assets : "—"}
-          </span>
-        </button>
+        {canViewCompanyAssets ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveTab("physical")}
+              data-active={activeTab === "physical" ? "true" : "false"}
+              data-bi-kpi="true"
+              data-testid="assets-kpi-total"
+              className={styles.kpiCard}
+            >
+              <span data-bi-kpi-label="true" className={styles.kpiLabel}>
+                Tổng thẻ tài sản kho
+              </span>
+              <span data-bi-kpi-value="true" className={styles.kpiValue}>
+                {kpis ? kpis.total_assets : "—"}
+              </span>
+            </button>
 
-        <div
-          data-bi-kpi="true"
-          data-testid="assets-kpi-in-stock"
-          className={styles.kpiCard}
-        >
-          <span data-bi-kpi-label="true" className={styles.kpiLabel}>
-            Trong kho sẵn sàng
-          </span>
-          <span data-bi-kpi-value="true" className={styles.kpiValue}>
-            {kpis ? kpis.in_stock_count : "—"}
-          </span>
-        </div>
+            <div
+              data-bi-kpi="true"
+              data-testid="assets-kpi-in-stock"
+              className={styles.kpiCard}
+            >
+              <span data-bi-kpi-label="true" className={styles.kpiLabel}>
+                Trong kho sẵn sàng
+              </span>
+              <span data-bi-kpi-value="true" className={styles.kpiValue}>
+                {kpis ? kpis.in_stock_count : "—"}
+              </span>
+            </div>
 
-        <div
-          data-bi-kpi="true"
-          data-testid="assets-kpi-in-use"
-          className={styles.kpiCard}
-        >
-          <span data-bi-kpi-label="true" className={styles.kpiLabel}>
-            Đang cấp phát / sử dụng
-          </span>
-          <span data-bi-kpi-value="true" className={styles.kpiValue}>
-            {kpis ? kpis.in_use_count : "—"}
-          </span>
-        </div>
+            <div
+              data-bi-kpi="true"
+              data-testid="assets-kpi-in-use"
+              className={styles.kpiCard}
+            >
+              <span data-bi-kpi-label="true" className={styles.kpiLabel}>
+                Đang cấp phát / sử dụng
+              </span>
+              <span data-bi-kpi-value="true" className={styles.kpiValue}>
+                {kpis ? kpis.in_use_count : "—"}
+              </span>
+            </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab("pending-intakes")}
-          data-active={activeTab === "pending-intakes" ? "true" : "false"}
-          data-bi-kpi="true"
-          data-testid="assets-kpi-pending-intakes"
-          className={cn(styles.kpiCard, "col-span-2 sm:col-span-1")}
-        >
-          <span data-bi-kpi-label="true" className={styles.kpiLabel}>
-            Chờ nhập kho từ Đề xuất
-          </span>
-          <span data-bi-kpi-value="true" className={styles.kpiValue}>
-            {activeTab === "pending-intakes"
-              ? pendingIntakes.length
-              : kpis
-                ? kpis.pending_intakes_count
-                : "—"}
-          </span>
-        </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("pending-intakes")}
+              data-active={activeTab === "pending-intakes" ? "true" : "false"}
+              data-bi-kpi="true"
+              data-testid="assets-kpi-pending-intakes"
+              className={cn(styles.kpiCard, "col-span-2 sm:col-span-1")}
+            >
+              <span data-bi-kpi-label="true" className={styles.kpiLabel}>
+                Chờ nhập kho từ Đề xuất
+              </span>
+              <span data-bi-kpi-value="true" className={styles.kpiValue}>
+                {activeTab === "pending-intakes"
+                  ? pendingIntakes.length
+                  : kpis
+                    ? kpis.pending_intakes_count
+                    : "—"}
+              </span>
+            </button>
+          </>
+        ) : null}
       </section>
 
-      {/* 4 Workspace Tabs */}
-      <div
-        role="tablist"
-        aria-label="Phân mục Kho & Tài sản"
-        className={styles.tabBar}
-        data-testid="assets-tab-bar"
-      >
-        {ASSET_WORKSPACE_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            className={styles.tabButton}
-            onClick={() => {
-              setActiveTab(tab.id);
-              setError(null);
-              setPage(1);
-            }}
-            data-testid={`assets-tab-${tab.id}`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {/* Workspace Tabs (only shown when viewer can access Company Warehouses) */}
+      {canViewCompanyAssets ? (
+        <div
+          role="tablist"
+          aria-label="Phân mục Kho & Tài sản"
+          className={styles.tabBar}
+          data-testid="assets-tab-bar"
+        >
+          {ASSET_WORKSPACE_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={styles.tabButton}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setError(null);
+                setPage(1);
+              }}
+              data-testid={`assets-tab-${tab.id}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {searchSecretCheck.blocked ? (
         <StatusBanner
@@ -570,6 +603,7 @@ export function AssetListWorkspace({
       {activeTab === "my-holdings" ? (
         <PersonAssetHoldingsCard
           mode="self"
+          hideOpenAssetsLink
           reloadToken={reloadTick}
           onHoldingsLoaded={handleMyHoldingsLoaded}
           initialTestState={
@@ -1109,8 +1143,8 @@ export function AssetListWorkspace({
         </div>
       ) : null}
 
-      {/* Create Asset Dialog */}
-      {canManageAssets ? (
+      {/* Create Opening-Balance Asset Dialog (Admin / BoD only) */}
+      {canCreateManualAsset ? (
         <AssetUpsertFormDialog
           open={createOpen}
           onOpenChange={setCreateOpen}

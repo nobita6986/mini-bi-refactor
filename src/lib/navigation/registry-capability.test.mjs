@@ -425,7 +425,6 @@ test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụ
     "cccd-review",
     "bulletins",
     "approvals",
-    "assets",
   ]);
 });
 
@@ -444,7 +443,6 @@ test("filterEntriesForActor: reader (no capability, active BI account) → Dashb
     "cccd-review",
     "bulletins",
     "approvals",
-    "assets",
   ]);
 });
 
@@ -484,7 +482,6 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh
     "cccd-review",
     "bulletins",
     "approvals",
-    "assets",
   ]);
   assert.equal(result.some((e) => e.id === "direct-entry"), false);
   assert.equal(result.some((e) => e.id === "project-operations"), true);
@@ -584,7 +581,6 @@ test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route /dir
     "cccd-review",
     "bulletins",
     "approvals",
-    "assets",
   ]);
 });
 
@@ -610,7 +606,6 @@ test("Admin catalog navigation remains available when Direct Entry UI is disable
       "catalog-collaborators",
       "bulletins",
       "approvals",
-      "assets",
     ],
   );
 });
@@ -796,7 +791,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     "group:recruitment",
     "group:attendance-leave",
     "group:work",
-    "group:admin",
   ]);
   assert.deepEqual(recruiterMenu.groups, [
     {
@@ -819,11 +813,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       id: "work",
       label: "Công việc",
       children: ["work-reports", "bulletins", "approvals"],
-    },
-    {
-      id: "admin",
-      label: "Quản trị",
-      children: ["assets"],
     },
   ]);
   assert.equal(recruiterMenu.ids.includes("admin-users"), false);
@@ -850,7 +839,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     "group:recruitment",
     "group:attendance-leave",
     "group:work",
-    "group:admin",
   ]);
   assert.deepEqual(teamLeaderMenu.groups, [
     {
@@ -881,11 +869,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "approvals",
       ],
     },
-    {
-      id: "admin",
-      label: "Quản trị",
-      children: ["assets"],
-    },
   ]);
   assert.equal(teamLeaderMenu.ids.includes("admin-users"), false);
   assert.equal(teamLeaderMenu.ids.includes("attendance-report"), true);
@@ -903,7 +886,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     "group:recruitment",
     "group:attendance-leave",
     "group:work",
-    "group:admin",
   ]);
   assert.deepEqual(departmentHeadMenu.groups, [
     {
@@ -927,11 +909,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "bulletins",
         "approvals",
       ],
-    },
-    {
-      id: "admin",
-      label: "Quản trị",
-      children: ["assets"],
     },
   ]);
   assert.equal(departmentHeadMenu.ids.includes("attendance-report"), false);
@@ -1094,7 +1071,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     "group:attendance-leave",
     "group:work",
     "group:finance",
-    "group:admin",
   ]);
   assert.deepEqual(accountingMenu.groups, [
     {
@@ -1125,11 +1101,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       id: "finance",
       label: "Tài chính",
       children: ["finance", "finance-reports"],
-    },
-    {
-      id: "admin",
-      label: "Quản trị",
-      children: ["assets"],
     },
   ]);
   assert.equal(accountingMenu.ids.includes("attendance-report"), false);
@@ -2750,7 +2721,7 @@ test("project_hub capability opens /projects for all internal BI actors and stay
 test("approvals capability opens /approvals for all internal BI actors and stays hidden for partner/worker/null", () => {
   const approvalsEntry = CURRENT_NAV_ENTRIES.find((item) => item.id === "approvals");
   assert.ok(approvalsEntry);
-  assert.equal(approvalsEntry.label, "Phê duyệt");
+  assert.equal(approvalsEntry.label, "Đề xuất & Phê duyệt");
   assert.equal(approvalsEntry.path, "/approvals");
   assert.equal(approvalsEntry.capability, "approvals");
   assert.equal(resolveNavCapabilityPredicate("approvals"), approvalsNavPredicate);
@@ -2840,7 +2811,11 @@ test("assets & branch_finance capabilities enforce internal staff self-service v
     worker_account: { account_state: "ACTIVE", must_change_password: false },
   };
 
-  assert.equal(assetsNavPredicate(plainStaff), true);
+  assert.equal(assetsNavPredicate(plainStaff), false);
+  assert.equal(assetsNavPredicate(fullAdmin), true);
+  assert.equal(assetsNavPredicate(bodActor), true);
+  assert.equal(assetsNavPredicate(financeReviewer), true);
+  assert.equal(assetsNavPredicate(branchManagerOnly), true);
   assert.equal(assetsNavPredicate(partnerActor), false);
   assert.equal(assetsNavPredicate(workerActor), false);
 

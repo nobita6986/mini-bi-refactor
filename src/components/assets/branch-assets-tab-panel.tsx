@@ -239,6 +239,8 @@ export function BranchAssetsTabPanel({
     [branchId, warehouses],
   );
 
+  const canCreateManual =
+    canManage && listData?.viewer?.can_create_manual_asset === true;
   const items = listData?.items ?? [];
   const total = listData?.total ?? items.length;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_LIMIT));
@@ -278,7 +280,7 @@ export function BranchAssetsTabPanel({
             <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
             Trung tâm Kho &amp; Tài sản
           </Link>
-          {canManage ? (
+          {canCreateManual ? (
             <Button
               type="button"
               variant="primary"
@@ -287,7 +289,7 @@ export function BranchAssetsTabPanel({
               data-testid="branch-assets-create-btn"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              + Thêm tài sản vào kho
+              Nhập tồn đầu kỳ / có sẵn
             </Button>
           ) : null}
         </div>
@@ -618,7 +620,7 @@ export function BranchAssetsTabPanel({
         </>
       )}
 
-      {canManage ? (
+      {canCreateManual ? (
         <AssetUpsertFormDialog
           open={createOpen}
           onOpenChange={setCreateOpen}

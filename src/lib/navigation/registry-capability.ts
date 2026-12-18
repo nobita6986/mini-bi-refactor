@@ -362,10 +362,6 @@ export const projectHubNavPredicate: NavCapabilityPredicate = (actor) =>
 export const approvalsNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor);
 
-/** Assets & Warehouses (`/assets`): visible to all authenticated internal BI actors so every employee can view/acknowledge their own CCDC (never partner/worker accounts). */
-export const assetsNavPredicate: NavCapabilityPredicate = (actor) =>
-  isInternalBiActor(actor);
-
 /**
  * P2.5-W06-R1: Worker Operations audience.
  *
@@ -719,6 +715,10 @@ export const branchFinanceNavPredicate: NavCapabilityPredicate = (actor) =>
   (adminAuthorityNavPredicate(actor) ||
     attendanceFullAdminOrBodNavPredicate(actor) ||
     actor.hasBranchFinanceAccess === true);
+
+/** Assets & Warehouses (`/assets`) in Admin nav: visible only to actors with branch/warehouse/finance hub access (regular staff view/acknowledge their own CCDC in `/profile`). */
+export const assetsNavPredicate: NavCapabilityPredicate = (actor) =>
+  branchesNavPredicate(actor) || branchFinanceNavPredicate(actor);
 
 export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&

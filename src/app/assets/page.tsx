@@ -4,6 +4,8 @@ import { connection } from "next/server";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { AssetListWorkspace } from "@/components/assets/asset-list-workspace";
+import { normalizeAssetViewerPermissions } from "@/components/assets/assets-ui-model";
+import { createAssetRepository } from "@/lib/assets/asset-repository";
 import { resolveInternalBiPartnerBlock } from "@/lib/navigation/partner-page-guard";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
@@ -56,11 +58,22 @@ export default async function AssetsPage({
     return <AccessDenied />;
   }
 
+  const accessRes = await createAssetRepository()
+    .getAccess({
+      auth_subject: actor.actor.auth_subject,
+      app_user_id: actor.actor.app_user_id,
+    })
+    .catch(() => null);
+  const initialViewerAccess = accessRes?.ok
+    ? normalizeAssetViewerPermissions(accessRes.data, false)
+    : normalizeAssetViewerPermissions(null, false);
+
   return (
     <AssetListWorkspace
       initialTab={initialTab}
       initialBranchId={initialBranchId}
       initialQuery={initialQuery}
+      initialViewerAccess={initialViewerAccess}
     />
   );
 }

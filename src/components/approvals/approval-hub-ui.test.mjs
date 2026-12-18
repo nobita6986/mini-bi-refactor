@@ -722,7 +722,7 @@ describe("Approval Hub Phase 1 SSR & Home Integration", () => {
   it("enforces navigation visibility, AppShell server gate, and UI/CSS hygiene", () => {
     const navEntry = CURRENT_NAV_ENTRIES.find((item) => item.id === "approvals");
     assert.ok(navEntry);
-    assert.equal(navEntry.label, "Phê duyệt");
+    assert.equal(navEntry.label, "Đề xuất & Phê duyệt");
     assert.equal(navEntry.path, "/approvals");
     assert.equal(navEntry.group, "work");
 
@@ -2529,6 +2529,15 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
       decideNavEntryVisibility({
         capabilityKey: assetsNav.capability,
         actor: { capabilities: [], scopes: [] },
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      false,
+    );
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: assetsNav.capability,
+        actor: { capabilities: [], scopes: [], hasBranchHubAccess: true },
         viewport: "desktop",
         entryVisibleInViewport: true,
       }),

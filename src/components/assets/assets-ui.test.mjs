@@ -132,9 +132,11 @@ const {
   detectForbiddenSecretPattern,
   encodeQrCodeMatrix,
   evaluateAssetExpiryWarning,
+  formatBranchOptionLabel,
   INITIAL_UPSERT_ASSET_DRAFT,
   normalizeAssetDetailResponse,
   normalizeAssetListResponse,
+  normalizeAssetViewerPermissions,
   normalizePendingIntakesResponse,
   normalizePersonHoldingsResponse,
   resolveAssetWorkspaceTab,
@@ -579,6 +581,16 @@ describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI",
     const listData = normalizeAssetListResponse({
       ok: true,
       data: {
+        viewer: {
+          tier: "EXECUTIVE",
+          is_admin_or_bod: true,
+          can_view_company_assets: true,
+          can_manage_assets: true,
+          can_assign_assets: true,
+          can_intake_assets: true,
+          can_create_manual_asset: true,
+          can_verify_stocktake: true,
+        },
         items: [simAsset, bulkAsset],
         total: 2,
         kpis: {
@@ -629,12 +641,85 @@ describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI",
     assert.match(listHtml, /Chờ nhập kho từ Đề xuất/);
     assert.match(listHtml, /0988777666/);
     assert.match(listHtml, /Kho trống: 14\/20/);
+    assert.match(listHtml, /data-testid="assets-create-btn"/);
+    assert.match(listHtml, /Nhập tồn đầu kỳ \/ có sẵn/);
+    assert.equal(listHtml.includes("+ +"), false);
+    assert.equal(listHtml.includes("Mở Kho &amp; Tài sản"), false);
     assert.equal(BRAND_LEAK_RE.test(listHtml), false);
+
+    // Fail-closed regular staff view: no create button, no company tabs, shows proposal CTA instead
+    const plainStaffListHtml = renderToStaticMarkup(
+      createElement(
+        OrgBrandingProvider,
+        { value: ACME_BRAND },
+        createElement(AssetListWorkspace, {
+          initialViewerAccess: normalizeAssetViewerPermissions(
+            {
+              tier: "STAFF_DIRECTORY",
+              can_view_company_assets: false,
+              can_manage_assets: false,
+              can_create_manual_asset: false,
+            },
+            false,
+          ),
+          initialTestState: {
+            todayIsoForTest: "2026-12-17",
+          },
+        }),
+      ),
+    );
+    assert.equal(plainStaffListHtml.includes('data-testid="assets-create-btn"'), false);
+    assert.equal(plainStaffListHtml.includes('data-testid="assets-tab-bar"'), false);
+    assert.equal(plainStaffListHtml.includes("Mở Kho &amp; Tài sản"), false);
+    assert.match(plainStaffListHtml, /data-testid="assets-create-proposal-link"/);
+    assert.match(plainStaffListHtml, /Gửi đề xuất mua sắm \/ cấp phát/);
+
+    // Branch manager view: sees company tabs, does NOT see manual create button
+    const branchMgrListData = {
+      ...listData,
+      viewer: {
+        ...listData.viewer,
+        is_admin_or_bod: false,
+        can_create_manual_asset: false,
+      },
+    };
+    const branchMgrListHtml = renderToStaticMarkup(
+      createElement(
+        OrgBrandingProvider,
+        { value: ACME_BRAND },
+        createElement(AssetListWorkspace, {
+          initialTestState: {
+            activeTab: "physical",
+            listData: branchMgrListData,
+            todayIsoForTest: "2026-12-17",
+          },
+        }),
+      ),
+    );
+    assert.match(branchMgrListHtml, /data-testid="assets-tab-bar"/);
+    assert.equal(branchMgrListHtml.includes('data-testid="assets-create-btn"'), false);
+
+    // Branch option label avoids double "(HO)" suffix
+    assert.equal(formatBranchOptionLabel("Trụ sở chính (HO)", "HO"), "Trụ sở chính (HO)");
+    assert.equal(
+      formatBranchOptionLabel("CHI NHÁNH BẮC NINH", "BACNINH"),
+      "CHI NHÁNH BẮC NINH (BACNINH)",
+    );
 
     // 2. /assets/[assetId] Detail Workspace + Phase 5 QR Stocktake + QR Sticker Dialog
     const detailData = normalizeAssetDetailResponse({
       ok: true,
       data: {
+        viewer: {
+          tier: "EXECUTIVE",
+          is_admin_or_bod: true,
+          can_view_company_assets: true,
+          can_manage_assets: true,
+          can_assign_assets: true,
+          can_intake_assets: true,
+          can_create_manual_asset: true,
+          can_verify_stocktake: true,
+        },
         asset: bulkAsset,
         active_holdings: [makeSampleHolding({ asset_id: ASSET_BULK_ID })],
         historical_holdings: [],

@@ -717,15 +717,42 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     ]);
     assert.ok(subHp.new_task_assignee_ids.includes(FULL_ADMIN.app), "ADMIN_FALLBACK assigns FULL_ADMIN when branch has no manager");
 
-    // 4. Create an asset in CN-BN01, then run ASSET_TRANSFER -> COMPLETED moves it to CN-HP01,
-    //    and ASSET_DISPOSAL ('LOST_WRITE_OFF') -> COMPLETED marks it 'LOST' and logs company_asset_events!
+    // 4. Only FULL_ADMIN (Admin / BoD) can create opening-balance assets manually or increase BULK total_quantity;
+    //    MANAGER_BN, CUSTODIAN_BN, and STAFF_OUTSIDER must fail with 42501 ASSET_FORBIDDEN.
+    for (const deniedActor of [MANAGER_BN, CUSTODIAN_BN, STAFF_OUTSIDER]) {
+      await assert.rejects(
+        svcRpc(
+          client,
+          "asset_upsert_v1",
+          "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
+          [
+            deniedActor.auth,
+            deniedActor.app,
+            JSON.stringify({
+              branch_id: cnBnId,
+              warehouse_id: bnPhysicalWhId,
+              asset_class: "PHYSICAL",
+              tracking_mode: "SERIALIZED",
+              cost_category_code: "COOLING_ELECTRICAL",
+              display_name: "Tạo thủ công trái phép",
+              total_quantity: 1,
+            }),
+            nextUuid(),
+          ],
+        ),
+        (err) => err?.code === "42501" && /ASSET_FORBIDDEN/.test(err.message),
+      );
+    }
+
+    // Create an asset in CN-BN01 (Admin/BoD opening balance), then run ASSET_TRANSFER -> COMPLETED moves it to CN-HP01,
+    // and ASSET_DISPOSAL ('LOST_WRITE_OFF') -> COMPLETED marks it 'LOST' and logs company_asset_events!
     const xferAsset = await svcRpc(
       client,
       "asset_upsert_v1",
       "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
       [
-        MANAGER_BN.auth,
-        MANAGER_BN.app,
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
         JSON.stringify({
           branch_id: cnBnId,
           warehouse_id: bnPhysicalWhId,
@@ -1117,14 +1144,14 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
       (err) => err?.code === "42501",
     );
 
-    // BULK CCDC (20 uniforms) + partial assign (5 + 15) + partial return (GOOD vs CONSUMED)
+    // BULK CCDC (20 uniforms, created by FULL_ADMIN opening balance) + partial assign (5 + 15) + partial return (GOOD vs CONSUMED)
     const bulkCreated = await svcRpc(
       client,
       "asset_upsert_v1",
       "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
       [
-        CUSTODIAN_BN.auth,
-        CUSTODIAN_BN.app,
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
         JSON.stringify({
           branch_id: cnBnId,
           warehouse_id: bnPhysicalWhId,
@@ -1138,6 +1165,43 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
         nextUuid(),
       ],
     );
+    // Branch Manager cannot increase total_quantity of an existing BULK asset via upsert (42501 ASSET_FORBIDDEN),
+    // but CAN update descriptive metadata without changing total_quantity.
+    await assert.rejects(
+      svcRpc(
+        client,
+        "asset_upsert_v1",
+        "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
+        [
+          MANAGER_BN.auth,
+          MANAGER_BN.app,
+          JSON.stringify({
+            asset_id: bulkCreated.asset.asset_id,
+            expected_version: bulkCreated.asset.version,
+            total_quantity: 25,
+          }),
+          nextUuid(),
+        ],
+      ),
+      (err) => err?.code === "42501" && /ASSET_FORBIDDEN/.test(err.message),
+    );
+    const mgrMetaUpdate = await svcRpc(
+      client,
+      "asset_upsert_v1",
+      "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        JSON.stringify({
+          asset_id: bulkCreated.asset.asset_id,
+          expected_version: bulkCreated.asset.version,
+          vendor_name: "Xưởng may Bắc Ninh",
+        }),
+        nextUuid(),
+      ],
+    );
+    assert.equal(mgrMetaUpdate.asset.total_quantity, 20);
+    assert.equal(mgrMetaUpdate.asset.version, bulkCreated.asset.version + 1);
     const bulkId = bulkCreated.asset.asset_id;
     assert.equal(bulkCreated.asset.available_quantity, 20);
 
