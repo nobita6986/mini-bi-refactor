@@ -1517,7 +1517,9 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     await assertRecruiterUnchanged(e3b.entryId, "Tier3B REJECTED");
 
     const d3bAfter = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent2.auth, actors.agent2.app, t3bLead.care_cycle_id], CASTS.cycleDetail);
-    assert.equal(d3bAfter.cycle.queue_state, "ASSIGNED", "rejected reconciliation must keep care cycle open");
+    assert.equal(d3bAfter.cycle.queue_state, "CLOSED", "rejected Step-4 PENDING_INTAKE reconciliation closes the care cycle");
+    assert.equal(d3bAfter.cycle.stage, "CLOSED_NO_CONVERT");
+    assert.equal(d3bAfter.cycle.close_reason_code, "RECONCILE_REJECTED");
 
     // --- BOD Viewer 0-PII Analytics Verification with populated PII data ---
     const bodAnalytics = await rpcOn(
