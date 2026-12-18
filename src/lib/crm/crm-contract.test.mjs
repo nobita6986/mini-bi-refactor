@@ -1442,6 +1442,7 @@ test("PM handoff contracts, notification kinds, error status codes, and linked_w
   assert.equal(CRM_NOTIFICATION_KINDS.includes("PROJECT_HANDOFF_REJECTED"), true);
   assert.equal(crmHttpStatusForError("TARGET_PROJECT_REQUIRED"), 400);
   assert.equal(crmHttpStatusForError("HANDOFF_NOT_PENDING"), 409);
+  assert.equal(crmHttpStatusForError("DISPUTE_REQUIRES_STEP4_HANDOFF"), 409);
 
   // List PM pending handoffs query parser
   const emptyHandoffQuery = parseListPmPendingHandoffsQuery(new URLSearchParams(""));

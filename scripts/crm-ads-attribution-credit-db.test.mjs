@@ -990,7 +990,7 @@ describe(
         ],
         CASTS.assignCycles,
       );
-      await rpcOn(
+      const apptFb = await rpcOn(
         db,
         "crm_upsert_appointment_v1",
         [
@@ -1000,8 +1000,15 @@ describe(
         ],
         CASTS.upsertAppointment,
       );
+      assert.equal(apptFb.conversion_id, null, "Step-3 INTERVIEW must not create conversion");
 
       const wCtvFb = await createWorkerProfile({ displayName: "Ngô Văn CTV OA", phone: "0984000102", cccd: "001299000402" });
+      await rpcOn(
+        db,
+        "crm_link_tier1_worker_conversion_v1",
+        [AGENT_A.auth, AGENT_A.app, whFbCtv.care_cycle_id, wCtvFb.workerId, prjB, "Bàn giao Step 4 vào prjB", `t1_fb_${nextUuid()}`],
+        CASTS.linkTier1,
+      );
       const eCtvFb = await createEntry({
         creatorAppId: AGENT_A.app,
         projectId: prjA, // mismatch vs prjB -> PENDING_RECONCILE
@@ -1061,7 +1068,7 @@ describe(
         ],
         CASTS.createManualLead,
       );
-      await rpcOn(
+      const apptMan = await rpcOn(
         db,
         "crm_upsert_appointment_v1",
         [
@@ -1071,7 +1078,14 @@ describe(
         ],
         CASTS.upsertAppointment,
       );
+      assert.equal(apptMan.conversion_id, null, "Step-3 INTERVIEW must not create conversion");
       const wCtvMan = await createWorkerProfile({ displayName: "Vũ Thị CTV Tự Tuyển", phone: "0984000103", cccd: "001299000403" });
+      await rpcOn(
+        db,
+        "crm_link_tier1_worker_conversion_v1",
+        [AGENT_A.auth, AGENT_A.app, manCtv.care_cycle_id, wCtvMan.workerId, prjB, "Bàn giao Step 4 vào prjB", `t1_mctv_${nextUuid()}`],
+        CASTS.linkTier1,
+      );
       const eCtvMan = await createEntry({
         creatorAppId: AGENT_A.app,
         projectId: prjA, // mismatch -> PENDING_RECONCILE

@@ -1716,8 +1716,8 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       ],
       CASTS.upsertAppt,
     );
-    assert.ok(apptOnly.conversion_id);
-    assert.equal(apptOnly.conversion_status, "WAITING_ENTRY");
+    assert.equal(apptOnly.conversion_id, null, "Step-3 INTERVIEW must NOT create crm_conversions protection row");
+    assert.equal(apptOnly.conversion_status, null, "Step-3 INTERVIEW must NOT set conversion_status");
 
     const pmBListWithInterview = await rpcOn(
       db,
@@ -1726,17 +1726,9 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       CASTS.listPendingHandoffs,
     );
     assert.equal(
-      pmBListWithInterview.items.some((i) => i.conversion_id === apptOnly.conversion_id),
+      pmBListWithInterview.items.some((i) => i.care_cycle_id === f2aCycleId),
       false,
-      "interview-only TIER2_HANDOFF_PHONE row must NOT leak into Chờ tiếp nhận từ CRM",
-    );
-    await expectRpcError(
-      db,
-      "crm_reject_pm_handoff_v1",
-      [actors.pmBPure.auth, actors.pmBPure.app, apptOnly.conversion_id, "Thử từ chối lịch hẹn PV", nextIdem("f2a_rej")],
-      CASTS.rejectHandoff,
-      "PT409",
-      /HANDOFF_NOT_PENDING/,
+      "interview-only cycle must NOT leak into Chờ tiếp nhận từ CRM",
     );
     const pmBInterviewOutScope = await rpcOn(
       db,

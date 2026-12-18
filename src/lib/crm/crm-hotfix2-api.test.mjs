@@ -638,9 +638,14 @@ test("Attribution disputes API handles lookup, list, create, resolve, OCC 409, v
   assert.equal(mapCrmRpcError({ code: "P0002", message: "DISPUTE_NOT_FOUND" }), "DISPUTE_NOT_FOUND");
   assert.equal(mapCrmRpcError({ code: "PT409", message: "DISPUTE_ALREADY_OPEN" }), "DISPUTE_ALREADY_OPEN");
   assert.equal(mapCrmRpcError({ code: "PT409", message: "DISPUTE_NOT_OPEN" }), "DISPUTE_NOT_OPEN");
+  assert.equal(
+    mapCrmRpcError({ code: "PT409", message: "DISPUTE_REQUIRES_STEP4_HANDOFF" }),
+    "DISPUTE_REQUIRES_STEP4_HANDOFF",
+  );
   assert.equal(crmHttpStatusForError("DISPUTE_NOT_FOUND"), 404);
   assert.equal(crmHttpStatusForError("DISPUTE_ALREADY_OPEN"), 409);
   assert.equal(crmHttpStatusForError("DISPUTE_NOT_OPEN"), 409);
+  assert.equal(crmHttpStatusForError("DISPUTE_REQUIRES_STEP4_HANDOFF"), 409);
 
   // Lookup key normalization (12-digit CCCD checked before +84 phone)
   assert.equal(normalizeCrmDisputeLookupKey("0012-0001-2345"), "001200012345");
@@ -956,6 +961,22 @@ test("Attribution disputes API handles lookup, list, create, resolve, OCC 409, v
   );
   assert.equal(dupRes.status, 409);
   assert.deepEqual(await dupRes.json(), { ok: false, code: "DISPUTE_ALREADY_OPEN" });
+
+  const step4Setup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT409", message: "DISPUTE_REQUIRES_STEP4_HANDOFF" },
+  }));
+  const step4Res = await handlePostCrmDisputes(
+    makeRequest("/api/crm/disputes", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-step4" },
+      body: { entry_id: ENTRY_ID, reason: "Khiếu nại khi chưa lên Bước 4" },
+    }),
+    "true",
+    step4Setup.dependencies,
+  );
+  assert.equal(step4Res.status, 409);
+  assert.deepEqual(await step4Res.json(), { ok: false, code: "DISPUTE_REQUIRES_STEP4_HANDOFF" });
 
   const csrfDisputeRes = await handlePostCrmDisputes(
     makeRequest("/api/crm/disputes", {

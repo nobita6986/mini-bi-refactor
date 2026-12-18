@@ -1369,14 +1369,14 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.equal(d1Void.conversions[0].entry_id, null);
     assert.equal(d1Void.conversions[0].confirmed_at, null);
 
-    // --- TIER 2: INTERVIEW handoff appointment + non-shared phone within +/- handoff_auto_match_days -> auto-links worker & confirms -> DELETE rolls back ---
+    // --- Step 3 INTERVIEW appointment does NOT create conversion protection or auto-convert on entry ---
     const t2Lead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
       [
         actors.agent1.auth, actors.agent1.app, "Bùi Thị Hạnh", "0972000002",
         "MANUAL", null, "PROJ_CRM_1", parkId, provinceId,
-        null, "Tier 2 test", 1998, "FEMALE", true, false, nextIdem("t2lead"),
+        null, "Step 3 no protection test", 1998, "FEMALE", true, false, nextIdem("t2lead"),
       ],
       CASTS.createManual,
     );
@@ -1386,11 +1386,12 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       [
         actors.agent1.auth, actors.agent1.app, t2Lead.care_cycle_id, null, null,
         "INTERVIEW", "SCHEDULED", new Date().toISOString(),
-        "PROJ_CRM_1", parkId, null, "Hẹn nhận việc cổng chính", nextIdem("appt2"),
+        "PROJ_CRM_1", parkId, null, "Hẹn phỏng vấn", nextIdem("appt2"),
       ],
       CASTS.upsertAppt,
     );
-    assert.equal(appt2.conversion_status, "WAITING_ENTRY");
+    assert.equal(appt2.conversion_id, null, "Step 3 INTERVIEW must NOT create crm_conversions row");
+    assert.equal(appt2.conversion_status, null, "Step 3 INTERVIEW must NOT open conversion protection");
     assert.equal(appt2.cycle_stage, "INTERVIEW_SCHEDULED");
 
     const w2 = await createWorkerProfile({ displayName: "Bùi Thị Hạnh", phone: "0972000002", cccd: "079200002222" });
@@ -1404,31 +1405,15 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       firstWorkDate: plus2Days,
       intakeStatus: "CONFIRMED",
     });
-    await assertRecruiterUnchanged(e2.entryId, "Tier2 CONFIRMED");
+    await assertRecruiterUnchanged(e2.entryId, "Step 3 no auto match");
 
-    const d2Conf = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, t2Lead.care_cycle_id], CASTS.cycleDetail);
-    assert.equal(d2Conf.contact.worker_id, w2.workerId, "Tier 2 must auto-link contact.worker_id");
-    assert.equal(d2Conf.cycle.queue_state, "CLOSED");
-    assert.equal(d2Conf.cycle.stage, "CONVERTED");
-    assert.equal(d2Conf.conversions[0].match_tier, "TIER2_HANDOFF_PHONE");
-    assert.equal(d2Conf.conversions[0].status, "CONFIRMED");
-    assert.equal(d2Conf.conversions[0].entry_id, e2.entryId);
+    const d2Check = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, t2Lead.care_cycle_id], CASTS.cycleDetail);
+    assert.equal(d2Check.contact.worker_id, null, "Step 3 must NOT auto-link contact.worker_id on entry submission");
+    assert.equal(d2Check.cycle.queue_state, "ASSIGNED");
+    assert.equal(d2Check.cycle.stage, "INTERVIEW_SCHEDULED");
+    assert.equal(d2Check.conversions.length, 0);
 
-    // Soft-delete confirmed entry -> reverts conversion & reopens care cycle
-    await db.query(
-      "update public.direct_entries set deleted_at = now(), version = version + 1 where entry_id = $1::uuid",
-      [e2.entryId],
-    );
-    await assertRecruiterUnchanged(e2.entryId, "Tier2 DELETED");
-
-    const d2Del = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, t2Lead.care_cycle_id], CASTS.cycleDetail);
-    assert.equal(d2Del.cycle.queue_state, "ASSIGNED");
-    assert.equal(d2Del.cycle.stage, "INTERVIEW_SCHEDULED");
-    assert.equal(d2Del.conversions[0].status, "WAITING_ENTRY");
-    assert.equal(d2Del.conversions[0].entry_id, null);
-    assert.equal(d2Del.conversions[0].confirmed_at, null);
-
-    // --- TIER 3A: Shared phone (is_shared_phone = true) -> PENDING_RECONCILE -> Manager APPROVE ---
+    // --- TIER 3A (Step-4 mismatch): Step-4 handoff targeting PROJ_CRM_2 vs entry on PROJ_CRM_1 -> PENDING_RECONCILE -> Manager APPROVE ---
     const { rows: [campRow] } = await db.query(
       "select campaign_id::text from public.crm_campaigns where code = 'ZALO_Q4_2026'",
     );
@@ -1437,22 +1422,18 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "crm_create_manual_lead_v1",
       [
         actors.agent1.auth, actors.agent1.app, "Hoàng Văn Chung", "0973000003",
-        "MANUAL", campRow.campaign_id, "PROJ_CRM_1", parkId, provinceId,
+        "MANUAL", campRow.campaign_id, "PROJ_CRM_2", parkId, provinceId,
         null, "Dùng chung SĐT vợ chồng", 1994, "MALE", true, true, nextIdem("t3alead"),
       ],
       CASTS.createManual,
     );
+    const w3a = await createWorkerProfile({ displayName: "Hoàng Văn Chung", phone: "0973000003", cccd: "079200003333" });
     await rpcOn(
       db,
-      "crm_upsert_appointment_v1",
-      [
-        actors.agent1.auth, actors.agent1.app, t3aLead.care_cycle_id, null, null,
-        "INTERVIEW", "SCHEDULED", new Date().toISOString(),
-        "PROJ_CRM_1", parkId, "0973000003", "Hẹn chung SĐT", nextIdem("appt3a"),
-      ],
-      CASTS.upsertAppt,
+      "crm_link_tier1_worker_conversion_v1",
+      [actors.agent1.auth, actors.agent1.app, t3aLead.care_cycle_id, w3a.workerId, "PROJ_CRM_2", "Bàn giao Step 4 vào PROJ_CRM_2", nextIdem("t3a_step4")],
+      CASTS.linkTier1,
     );
-    const w3a = await createWorkerProfile({ displayName: "Hoàng Văn Chung", phone: "0973000003", cccd: "079200003333" });
     const e3a = await createSubmittedEntry({
       projectId: "PROJ_CRM_1",
       displayName: "Hoàng Văn Chung",
@@ -1465,7 +1446,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
 
     const qBefore = await rpcOn(db, "crm_list_reconcile_queue_v1", [actors.manager.auth, actors.manager.app, "PENDING_RECONCILE", 1, 20], CASTS.listReconcile);
     const rec3a = qBefore.items.find((it) => it.care_cycle_id === t3aLead.care_cycle_id);
-    assert.ok(rec3a, "shared-phone conversion must appear in Manager PENDING_RECONCILE queue");
+    assert.ok(rec3a, "Step-4 project mismatch conversion must appear in Manager PENDING_RECONCILE queue");
     assert.equal(rec3a.match_tier, "TIER3_MANAGER_RECONCILED");
     assert.equal(rec3a.candidate_entry_id, e3a.entryId);
 
@@ -1474,7 +1455,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "crm_resolve_reconcile_conversion_v1",
       [
         actors.manager.auth, actors.manager.app, rec3a.conversion_id, rec3a.version,
-        "APPROVE", "Đối chiếu đúng ứng viên dùng chung SĐT", null, nextIdem("app3a"),
+        "APPROVE", "Đối chiếu đúng ứng viên bàn giao Step 4", null, nextIdem("app3a"),
       ],
       CASTS.resolveReconcile,
     );
@@ -1486,35 +1467,30 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.equal(d3aAfter.cycle.queue_state, "CLOSED");
     assert.equal(d3aAfter.cycle.stage, "CONVERTED");
 
-    // --- TIER 3B: Different phone + Vietnamese folded name + project + INTERVIEW appointment -> PENDING_RECONCILE -> Manager REJECT ---
+    // --- TIER 3B (Step-4 mismatch rejected): Step-4 handoff targeting PROJ_CRM_1 vs entry on PROJ_CRM_2 -> PENDING_RECONCILE -> Manager REJECT ---
     const t3bLead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
       [
         actors.agent2.auth, actors.agent2.app, "Đặng Thị Quỳnh Như", "0974000004",
-        "MANUAL", null, "PROJ_CRM_2", parkId, provinceId,
-        null, "Khác SĐT khi đi làm", 1999, "FEMALE", true, false, nextIdem("t3blead"),
+        "MANUAL", null, "PROJ_CRM_1", parkId, provinceId,
+        null, "Khác dự án khi đi làm", 1999, "FEMALE", true, false, nextIdem("t3blead"),
       ],
       CASTS.createManual,
     );
     knownPiiTokens.add("Đặng Thị Quỳnh Như");
     knownPiiTokens.add("0974000004");
+    const w3b = await createWorkerProfile({ displayName: "Đặng Thị Quỳnh Như", phone: "0974000004", cccd: "079200004444" });
     await rpcOn(
       db,
-      "crm_upsert_appointment_v1",
-      [
-        actors.agent2.auth, actors.agent2.app, t3bLead.care_cycle_id, null, null,
-        "INTERVIEW", "SCHEDULED", new Date().toISOString(),
-        "PROJ_CRM_2", parkId, null, "Hẹn phỏng vấn Goertek", nextIdem("appt3b"),
-      ],
-      CASTS.upsertAppt,
+      "crm_link_tier1_worker_conversion_v1",
+      [actors.agent2.auth, actors.agent2.app, t3bLead.care_cycle_id, w3b.workerId, "PROJ_CRM_1", "Bàn giao Step 4 vào PROJ_CRM_1", nextIdem("t3b_step4")],
+      CASTS.linkTier1,
     );
-
-    const w3b = await createWorkerProfile({ displayName: "DANG THI QUYNH NHU", phone: "0979998877", cccd: "079200004444" });
     const e3b = await createSubmittedEntry({
       projectId: "PROJ_CRM_2",
-      displayName: "DANG THI QUYNH NHU",
-      phone: "0979998877",
+      displayName: "Đặng Thị Quỳnh Như",
+      phone: "0974000004",
       cccd: w3b.cccd,
       workerId: w3b.workerId,
       firstWorkDate: todayVn,
@@ -1524,7 +1500,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
 
     const q3b = await rpcOn(db, "crm_list_reconcile_queue_v1", [actors.manager.auth, actors.manager.app, "PENDING_RECONCILE", 1, 20], CASTS.listReconcile);
     const rec3b = q3b.items.find((it) => it.care_cycle_id === t3bLead.care_cycle_id);
-    assert.ok(rec3b, "different-phone folded-name + project + appointment must appear in PENDING_RECONCILE queue");
+    assert.ok(rec3b, "Step-4 project mismatch must appear in PENDING_RECONCILE queue");
     assert.equal(rec3b.match_tier, "TIER3_MANAGER_RECONCILED");
     assert.equal(rec3b.candidate_entry_id, e3b.entryId);
 
@@ -1533,7 +1509,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "crm_resolve_reconcile_conversion_v1",
       [
         actors.manager.auth, actors.manager.app, rec3b.conversion_id, rec3b.version,
-        "REJECT", "Trùng tên nhưng khác người", null, nextIdem("rej3b"),
+        "REJECT", "Không ghi nhận chuyển đổi", null, nextIdem("rej3b"),
       ],
       CASTS.resolveReconcile,
     );
@@ -2162,6 +2138,19 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       workerId: wSharedB.workerId,
       intakeStatus: "CONFIRMED",
     });
+    const { rows: sharedConvsBeforeStep4 } = await db.query(
+      "select conversion_id from public.crm_conversions where candidate_entry_id = $1::uuid",
+      [eSharedB.entryId],
+    );
+    assert.equal(sharedConvsBeforeStep4.length, 0, "pre-Step-4 shared-phone lead must NOT trigger false PENDING_RECONCILE");
+
+    // Once Contact B reaches Step 4 handoff (mismatched project PROJ_CRM_2 vs PROJ_CRM_1), PENDING_RECONCILE attaches cleanly to Contact B
+    await rpcOn(
+      db,
+      "crm_link_tier1_worker_conversion_v1",
+      [actors.agent2.auth, actors.agent2.app, contactBLead.care_cycle_id, wSharedB.workerId, "PROJ_CRM_2", "Bàn giao Step 4 Contact B", nextIdem("shB_step4")],
+      CASTS.linkTier1,
+    );
     const { rows: sharedConvs } = await db.query(
       "select care_cycle_id::text, contact_id::text, match_tier, status, candidate_entry_id::text from public.crm_conversions where candidate_entry_id = $1::uuid",
       [eSharedB.entryId],
@@ -2169,7 +2158,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.equal(sharedConvs.length, 1);
     assert.equal(sharedConvs[0].status, "PENDING_RECONCILE");
     assert.equal(sharedConvs[0].match_tier, "TIER3_MANAGER_RECONCILED");
-    assert.equal(sharedConvs[0].care_cycle_id, contactBLead.care_cycle_id, "folded-name tiebreaker must route PENDING_RECONCILE to Contact B");
+    assert.equal(sharedConvs[0].care_cycle_id, contactBLead.care_cycle_id, "Step-4 handoff must route PENDING_RECONCILE to Contact B");
     assert.equal(sharedConvs[0].contact_id, contactBLead.contact_id);
 
     // 6.3 Post-cooldown offboarding re-care opens a NEW QUEUED cycle (not stuck on old CLOSED cycle)

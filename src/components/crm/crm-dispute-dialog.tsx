@@ -582,7 +582,7 @@ export function CrmDisputeDialog({
                 {initialCandidateName
                   ? `Hồ sơ: ${initialCandidateName} · `
                   : ""}
-                Tra cứu hồ sơ đi làm thực tế (90 ngày gần nhất) theo SĐT hoặc CCCD 12 số để gửi đồng thời tới QLDA đã nhập (nếu nhập nhầm nguồn tuyển) và bộ phận giải quyết khiếu nại.
+                Tra cứu hồ sơ đi làm thực tế (90 ngày gần nhất) theo SĐT hoặc CCCD 12 số để gửi đồng thời tới QLDA đã nhập (nếu nhập nhầm nguồn tuyển) và bộ phận giải quyết khiếu nại. Chỉ áp dụng cho hồ sơ đã lên Bước 4 (Chốt nhận việc / Bàn giao QLDA).
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>

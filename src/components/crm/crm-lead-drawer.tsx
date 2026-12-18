@@ -1116,6 +1116,17 @@ export function CrmLeadDrawer({
   };
 
   const latestConversion = detail?.conversions[0] ?? null;
+  const canOpenDisputeFromCycle = Boolean(
+    detail &&
+      (detail.cycle.stage === "PENDING_INTAKE" ||
+        detail.conversions.some(
+          (conv) =>
+            conv.match_tier !== "TIER2_HANDOFF_PHONE" &&
+            (conv.status === "WAITING_ENTRY" ||
+              conv.status === "PENDING_RECONCILE" ||
+              conv.status === "CONFIRMED"),
+        )),
+  );
   const hasWorkerBanner = Boolean(
     detail && (detail.contact.worker_id || detail.contact.worker_code || latestConversion),
   );
@@ -1902,18 +1913,27 @@ export function CrmLeadDrawer({
                         </div>
                       ) : null}
                       {access?.can_operate_leads !== false ? (
-                        <div className="border-t border-border pt-3">
+                        <div className="border-t border-border pt-3 space-y-1.5">
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             data-testid="crm-drawer-open-dispute-btn"
+                            disabled={!canOpenDisputeFromCycle}
                             onClick={() => setDisputeOpen(true)}
                             className="w-full"
                           >
                             <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Khiếu nại ghi công</span>
                           </Button>
+                          {!canOpenDisputeFromCycle ? (
+                            <p
+                              data-testid="crm-drawer-dispute-step4-note"
+                              className="text-[11px] leading-snug text-muted"
+                            >
+                              Chỉ mở khiếu nại ghi công sau khi đã Chốt nhận việc / Bàn giao QLDA (Bước 4).
+                            </p>
+                          ) : null}
                         </div>
                       ) : null}
                     </section>
