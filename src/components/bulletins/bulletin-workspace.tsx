@@ -652,20 +652,18 @@ export function BulletinWorkspace({
       </div>
 
       <PageHeader
-        eyebrow={`Lưu trữ vĩnh viễn · ${brandName}`}
         title={`Bản tin ${brandName}`}
         badge={
-          <StatusBadge
-            tone={unreadCount > 0 ? "primary" : "neutral"}
-            dot={unreadCount > 0}
-            dataTestId="bulletins-unread-badge"
-          >
-            {unreadCount > 0
-              ? `${unreadCount} chưa đọc`
-              : "Không có tin chưa đọc"}
-          </StatusBadge>
+          unreadCount > 0 ? (
+            <StatusBadge
+              tone="primary"
+              dot
+              dataTestId="bulletins-unread-badge"
+            >
+              {unreadCount} chưa đọc
+            </StatusBadge>
+          ) : null
         }
-        description="Tra cứu toàn bộ bản tin nhân sự, lịch nghỉ lễ, quy định vận hành và thông báo nội bộ đã lưu trữ lâu dài."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

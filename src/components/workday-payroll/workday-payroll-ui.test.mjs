@@ -594,7 +594,9 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
       }),
     );
 
-    assert.ok(html.includes("Chế độ tra cứu chỉ đọc theo dự án"));
+    assert.ok(html.includes('data-testid="wp-readonly-badge"'));
+    assert.ok(html.includes("Chỉ đọc"));
+    assert.equal(html.includes("Chế độ tra cứu chỉ đọc theo dự án"), false);
     assert.ok(html.includes("Dự án Alpha"));
     assert.equal(html.includes("Dự án Khác"), false);
     assert.equal(html.includes("Phát hành bảng công"), false);

@@ -584,10 +584,7 @@ export function CrmReEngagementWorkspace({
   if (bootLoading) {
     return (
       <PageShell>
-        <PageHeader
-          title="Tái chăm sóc NLĐ nghỉ"
-          description="Đang tải cấu hình chính sách lọc và danh mục dự án..."
-        />
+        <PageHeader title="Tái chăm sóc NLĐ nghỉ" />
         <Card>
           <div className="h-32 animate-pulse rounded-xl bg-surface-muted" />
         </Card>
@@ -613,7 +610,6 @@ export function CrmReEngagementWorkspace({
             {pagination.total_count} NLĐ đủ điều kiện
           </StatusBadge>
         }
-        description="Lọc động người lao động đã nghỉ việc theo số ngày nghỉ, thời gian nghỉ giữa chu kỳ tái chăm sóc và từ khóa lý do nghỉ để đưa vào Kho chờ hoặc nhận chăm sóc ngay."
         actions={
           <>
             <Link

@@ -523,9 +523,7 @@ export function ApprovalWorkflowBuilder({
   return (
     <PageShell dataTestId="approval-workflow-builder">
       <PageHeader
-        eyebrow="Quản trị quy trình"
         title="Cấu hình phê duyệt động"
-        description="Thiết kế chuỗi Node phê duyệt theo mẫu nghiệp vụ, kiểm tra rào chắn BoD và chạy thử Dry-run xem đích danh người nhận task trước khi xuất bản."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

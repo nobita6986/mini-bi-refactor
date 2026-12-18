@@ -415,7 +415,6 @@ export function ProjectHubListWorkspace({
   return (
     <PageShell dataTestId="project-hub-list-page">
       <PageHeader
-        eyebrow="Quản trị vận hành · Trung tâm Dự án 360"
         title="Danh sách dự án"
         badge={
           facets ? (
@@ -424,7 +423,6 @@ export function ProjectHubListWorkspace({
             </StatusBadge>
           ) : null
         }
-        description="Theo dõi trạng thái vận hành, tọa độ GPS chấm công, đội ngũ phụ trách và đi thẳng vào hồ sơ 360° từng dự án."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

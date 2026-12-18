@@ -975,7 +975,6 @@ export function AccountDirectoryDetailManager({
       {entry && account ? (
         <div className="space-y-5">
           <PageHeader
-            eyebrow="Quản trị hệ thống · Người dùng"
             title={entry.display_name}
             badge={
               <div className="flex flex-wrap items-center gap-2">

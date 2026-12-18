@@ -300,7 +300,7 @@ test("SalaryAdvanceWorkspace renders mandatory payment method selection, self-ow
   assert.match(workspaceSource, /2\. Chứng từ chuyển khoản \(Bill\)/);
 });
 
-test("SalaryAdvanceWorkspace places PM and Accountant queue tabs/badges in PageHeader actions with role='tablist' strictly wrapping only tab buttons and CTA buttons outside tablist, supports dismissing 'Lưu ý nghiệp vụ', exports filtered Excel for accountants, and hides OFF workers in picker", () => {
+test("SalaryAdvanceWorkspace places PM and Accountant queue tabs/badges in compact PageHeader actions with role='tablist' strictly wrapping only tab buttons and CTA buttons outside tablist, removes redundant business notice banner clutter, exports filtered Excel for accountants, and hides OFF workers in picker", () => {
   // 1. Header action groups, accessible tablist isolation, & badges
   assert.match(workspaceSource, /data-testid="salary-advance-header-actions"/);
   assert.match(workspaceSource, /data-testid="salary-advance-header-tablist"/);
@@ -370,20 +370,11 @@ test("SalaryAdvanceWorkspace places PM and Accountant queue tabs/badges in PageH
   assert.match(uiModelSource, /queryParams\.set\("include_badge",\s*"1"\)/);
   assert.match(uiModelSource, /formatTabBadgeDisplayText/);
 
-  // 2. Dismissible "Lưu ý nghiệp vụ" banner
-  assert.match(
-    workspaceSource,
-    /dataTestId="salary-advance-business-notice-banner"/
-  );
-  assert.match(
-    workspaceSource,
-    /dismissTestId="salary-advance-dismiss-business-notice-btn"/
-  );
-  assert.match(workspaceSource, /dismissLabel="Đóng lưu ý nghiệp vụ"/);
-  assert.match(
-    workspaceSource,
-    /onDismiss=\{\(\)\s*=>\s*setBusinessNoticeDismissed\(true\)\}/
-  );
+  // 2. Compact PageHeader without redundant static notice banner or description clutter
+  const readyHeader = workspaceSource.slice(workspaceSource.lastIndexOf("<PageHeader"));
+  assert.match(readyHeader, /<PageHeader\s+title="Ứng lương NLĐ"\s+actions=\{/);
+  assert.equal(workspaceSource.includes('dataTestId="salary-advance-business-notice-banner"'), false);
+  assert.equal(workspaceSource.includes("currentTabConfig.description"), false);
 
   // 3. Accountant Excel export uses active filter state and buildSalaryAdvanceExportUrl
   assert.match(workspaceSource, /buildSalaryAdvanceExportUrl/);

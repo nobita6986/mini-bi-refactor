@@ -5,6 +5,7 @@ import * as Dialog from "radix-ui/dialog";
 
 import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -414,16 +415,9 @@ export function ProvinceCatalogManager({
 
   return (
     <div data-testid="province-catalog-manager" className="space-y-4">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">
-            Danh mục Tỉnh/Thành tuyển dụng
-          </h1>
-          <p className="mt-1 text-sm text-muted">
-            Quản lý mã Tỉnh/Thành, tên hiển thị và trạng thái sử dụng cho Khu
-            công nghiệp và Tin tuyển dụng (Full Admin / BOD).
-          </p>
-        </div>
+      <PageHeader
+        title="Tỉnh/Thành"
+        actions={
         <Dialog.Root
           open={
             dialog?.kind === "create" ||
@@ -663,7 +657,8 @@ export function ProvinceCatalogManager({
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
-      </header>
+        }
+      />
 
       {pendingIntent?.retry && dialog === null ? (
         <Alert tone="warning" title="Thao tác chưa có kết quả xác nhận">

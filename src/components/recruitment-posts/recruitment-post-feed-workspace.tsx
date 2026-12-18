@@ -991,7 +991,6 @@ export function RecruitmentPostFeedWorkspace({
     <PageShell dataTestId="recruitment-posts-workspace">
       <PageHeader
         title="Tin tuyển dụng"
-        description="Tra cứu thông tin các phiếu yêu cầu tuyển dụng đang hiệu lực theo dự án, khu công nghiệp và hình thức tuyển dụng."
         actions={
           canCreatePost ? (
             <Link

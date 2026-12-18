@@ -35,7 +35,6 @@ import type {
 } from "@/lib/salary-advance/salary-advance-contract";
 import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
-  SALARY_ADVANCE_NON_ACCOUNTING_NOTICE,
   buildSalaryAdvanceExportUrl,
   canAccessSalaryAdvanceContext,
   createLatestRequestTracker,
@@ -210,7 +209,6 @@ export function SalaryAdvanceWorkspace() {
   const [tabBadgeCapped, setTabBadgeCapped] = useState<
     Partial<Record<SalaryAdvanceWorkspaceTabId, boolean>>
   >({});
-  const [businessNoticeDismissed, setBusinessNoticeDismissed] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -1841,10 +1839,7 @@ export function SalaryAdvanceWorkspace() {
   if (contextLoading) {
     return (
       <PageShell>
-        <PageHeader
-          title="Ứng lương NLĐ"
-          description="Đang tải thông tin phân quyền và dự án..."
-        />
+        <PageHeader title="Ứng lương NLĐ" />
         <Card>
           <p className="text-sm text-[var(--color-text-secondary)]">
             Đang đồng bộ phạm vi dự án QLDA / Kế toán dự án từ máy chủ...
@@ -1857,10 +1852,7 @@ export function SalaryAdvanceWorkspace() {
   if (contextError && contextErrorCode !== "SALARY_ADVANCE_ACCESS_DENIED") {
     return (
       <PageShell>
-        <PageHeader
-          title="Ứng lương NLĐ"
-          description="Trao đổi, phê duyệt nội bộ và đối chiếu ảnh NLĐ nhận tiền mặt"
-        />
+        <PageHeader title="Ứng lương NLĐ" />
         <ErrorState
           title="Không thể tải ngữ cảnh phân hệ Ứng lương"
           detail={contextError}
@@ -1880,10 +1872,7 @@ export function SalaryAdvanceWorkspace() {
   ) {
     return (
       <PageShell>
-        <PageHeader
-          title="Ứng lương NLĐ"
-          description="Trao đổi, phê duyệt nội bộ và đối chiếu ảnh NLĐ nhận tiền mặt"
-        />
+        <PageHeader title="Ứng lương NLĐ" />
         <div data-testid="salary-advance-access-denied">
           <Card>
             <EmptyState
@@ -1900,7 +1889,6 @@ export function SalaryAdvanceWorkspace() {
     <PageShell>
       <PageHeader
         title="Ứng lương NLĐ"
-        description="Luồng trao đổi, phê duyệt đề nghị ứng lương và đối chiếu ảnh NLĐ nhận tiền mặt giữa QLDA và Kế toán dự án"
         actions={
           <div
             className="flex flex-wrap items-center justify-start gap-2 sm:justify-end"
@@ -1956,19 +1944,6 @@ export function SalaryAdvanceWorkspace() {
         }
       />
 
-      {!businessNoticeDismissed ? (
-        <StatusBanner
-          tone="info"
-          title="Lưu ý nghiệp vụ"
-          dataTestId="salary-advance-business-notice-banner"
-          onDismiss={() => setBusinessNoticeDismissed(true)}
-          dismissLabel="Đóng lưu ý nghiệp vụ"
-          dismissTestId="salary-advance-dismiss-business-notice-btn"
-        >
-          {SALARY_ADVANCE_NON_ACCOUNTING_NOTICE}
-        </StatusBanner>
-      ) : null}
-
       {exportError ? (
         <div data-testid="salary-advance-export-error-banner">
           <StatusBanner
@@ -1979,19 +1954,6 @@ export function SalaryAdvanceWorkspace() {
           >
             {exportError}
           </StatusBanner>
-        </div>
-      ) : null}
-
-      {currentTabConfig ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-secondary)]">
-          <span>{currentTabConfig.description}</span>
-          <span>
-            Người dùng:{" "}
-            <strong>
-              {resolveSalaryAdvanceActorDisplayName(context?.display_name)}
-            </strong>{" "}
-            · Ngày hiệu lực: <strong>{context?.authorization_date}</strong>
-          </span>
         </div>
       ) : null}
 

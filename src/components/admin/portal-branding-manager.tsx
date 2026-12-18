@@ -1043,11 +1043,7 @@ export function PortalBrandingManager() {
   if (loadState.kind === "loading") {
     return (
       <PageShell dataTestId="portal-branding-loading">
-        <PageHeader
-          eyebrow="Quản trị · Cài đặt"
-          title="Thương hiệu cổng Việc làm"
-          description="Đang tải cấu hình thương hiệu cổng Việc làm công khai..."
-        />
+        <PageHeader title="Thương hiệu cổng Việc làm" />
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
           <Card className="h-80 animate-pulse bg-surface-muted/40 xl:col-span-7">
             <span className="sr-only">Đang tải biểu mẫu thương hiệu cổng Việc làm</span>
@@ -1063,10 +1059,7 @@ export function PortalBrandingManager() {
   if (loadState.kind === "denied") {
     return (
       <PageShell dataTestId="portal-branding-denied">
-        <PageHeader
-          eyebrow="Quản trị · Cài đặt"
-          title="Thương hiệu cổng Việc làm"
-        />
+        <PageHeader title="Thương hiệu cổng Việc làm" />
         <Alert tone="error" role="alert" title="Không có quyền truy cập">
           <p>{loadState.message}</p>
         </Alert>
@@ -1078,7 +1071,6 @@ export function PortalBrandingManager() {
     return (
       <PageShell dataTestId="portal-branding-error">
         <PageHeader
-          eyebrow="Quản trị · Cài đặt"
           title="Thương hiệu cổng Việc làm"
           actions={
             <Button type="button" variant="secondary" onClick={handleReload}>

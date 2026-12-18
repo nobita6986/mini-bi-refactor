@@ -32,6 +32,7 @@ import { Dialog } from "radix-ui";
 
 import { AccessDenied } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
@@ -552,29 +553,27 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
       data-bi-page-frame="true"
       className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-4 sm:px-6 sm:py-6"
     >
-      <header className="rounded-2xl border border-border bg-gradient-to-r from-primary/10 via-surface to-secondary/10 p-5 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-              Danh mục vận hành
-            </p>
-            <h1 className="mt-1 text-2xl font-bold text-foreground">Quản lý dự án</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted">
-              Tạo và cập nhật dự án, theo dõi phân công đang phụ trách và lịch sử quản lý.
-            </p>
-          </div>
-          {canManageProjectMaster ? (<button type="button" className={primaryClass} disabled={conflict !== null || reloadBusy}
-            onClick={() => openDialog({ kind: "create" })}>
-            <Plus aria-hidden="true" className="h-4 w-4" />
-            Tạo dự án
-          </button>) : null}
-        </div>
-        <dl className="mt-5 grid gap-3 sm:grid-cols-3">
-          <SummaryMetric label="Tổng dự án" value={projects.length} />
-          <SummaryMetric label="Đang hoạt động" value={activeCount} tone="success" />
-          <SummaryMetric label="Đã ngừng" value={projects.length - activeCount} tone="muted" />
-        </dl>
-      </header>
+      <PageHeader
+        title="Quản lý dự án"
+        actions={
+          canManageProjectMaster ? (
+            <button
+              type="button"
+              className={primaryClass}
+              disabled={conflict !== null || reloadBusy}
+              onClick={() => openDialog({ kind: "create" })}
+            >
+              <Plus aria-hidden="true" className="h-4 w-4" />
+              Tạo dự án
+            </button>
+          ) : null
+        }
+      />
+      <dl className="grid gap-3 sm:grid-cols-3">
+        <SummaryMetric label="Tổng dự án" value={projects.length} />
+        <SummaryMetric label="Đang hoạt động" value={activeCount} tone="success" />
+        <SummaryMetric label="Đã ngừng" value={projects.length - activeCount} tone="muted" />
+      </dl>
 
       {conflict ? (
         <div role="alert" className="flex flex-col gap-3 rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">

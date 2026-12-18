@@ -177,7 +177,7 @@ export function FormBuilder({ moduleNav }: { moduleNav?: ReactNode }) {
   }
 
   return <PageShell>
-    <PageHeader title="Quản lý mẫu báo cáo" description="Tạo biểu mẫu, xem trước và quản lý các phiên bản phát hành."
+    <PageHeader title="Quản lý mẫu báo cáo"
       actions={<Button variant="primary" onClick={newTemplate}>Tạo mẫu</Button>} />
     {moduleNav}
     {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}

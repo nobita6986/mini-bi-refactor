@@ -105,7 +105,7 @@ export function WorkReportsShell({
   actor = null,
   active,
   title,
-  description,
+  description: _description,
   children,
 }: {
   actor?: NavActorProjection | null;
@@ -114,9 +114,10 @@ export function WorkReportsShell({
   description?: ReactNode;
   children: ReactNode;
 }) {
+  void _description;
   return (
     <PageShell>
-      <PageHeader eyebrow="Báo cáo công việc" title={title} description={description} />
+      <PageHeader title={title} />
       <Suspense fallback={null}>
         <WorkReportsModuleNav active={active} links={buildWorkReportsNavLinks(actor)} />
       </Suspense>
