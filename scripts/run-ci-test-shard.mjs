@@ -114,6 +114,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-complaints-and-referrals-db.test.mjs",
   "scripts/approval-hub-inbox-perf-db.test.mjs",
   "scripts/branch-360-phases-2-to-5-db.test.mjs",
+  "scripts/vendor-finance-tax-ledger-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -344,6 +345,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:hrp-auto-employee-code-and-backfill": 9.4,
   "test:wp10-7-2b-drop-leave-profile-unit-kind": 9.1,
   "test:finance-v2-db": 8.9,
+  "test:vfin-tax-ledger-db": 9,
   "test:worker-identity-phase3": 8.7,
   "test:project-hub-360-db": 8.5,
   "test:bi-home-db": 8,

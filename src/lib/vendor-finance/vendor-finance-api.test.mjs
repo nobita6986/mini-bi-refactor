@@ -16,6 +16,7 @@ import {
   VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME,
   VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME,
   VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME,
+  VENDOR_FINANCE_MONTHLY_PERIOD_TAX_SHEET_NAME,
   VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME,
   VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS,
   VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME,
@@ -36,6 +37,7 @@ import {
   handleGetVendorFinanceEntriesBatchTemplate,
   handleGetVendorFinanceMonthlyReport,
   handleGetVendorFinanceSingleEntry,
+  handleGetVendorFinanceTaxLedgerItems,
   handleGetVendorFinanceVendorDetail,
   handleGetVendorFinanceVendors,
   handleGetVendorReconciliations,
@@ -56,9 +58,12 @@ import {
   handlePostReopenAccountingPeriod,
   handlePostReserveVendorFinanceEvidence,
   handlePostReverseVendorFinanceEntry,
+  handlePostReverseVendorFinanceTaxSettlement,
   handlePostReverseVendorSharedAdvanceMovement,
+  handlePostSettleVendorFinanceTaxEntries,
   handlePostUpdateAccountingPeriod,
   handlePostUpdatePartnerTaxType,
+  handlePostUpdateVendorFinanceEntryTax,
   handlePostVendorFinanceEntry,
   handlePostVendorReconciliation,
 } from "./vendor-finance-api.ts";
@@ -146,6 +151,16 @@ const EXPECTED_ROUTE_METHODS = Object.freeze({
   },
   "src/app/api/vendor-finance/entries/[entryId]/reverse/route.ts": {
     POST: "handlePostReverseVendorFinanceEntry",
+  },
+  "src/app/api/vendor-finance/entries/[entryId]/tax/route.ts": {
+    POST: "handlePostUpdateVendorFinanceEntryTax",
+  },
+  "src/app/api/vendor-finance/tax-settlements/route.ts": {
+    GET: "handleGetVendorFinanceTaxLedgerItems",
+    POST: "handlePostSettleVendorFinanceTaxEntries",
+  },
+  "src/app/api/vendor-finance/tax-settlements/[settlementId]/reverse/route.ts": {
+    POST: "handlePostReverseVendorFinanceTaxSettlement",
   },
   "src/app/api/vendor-finance/entries/batch/route.ts": {
     POST: "handlePostRecordVendorFinanceEntriesBatch",
@@ -843,7 +858,159 @@ function makeMockRepository({
             active: true,
             previous_tax_type: null,
             tax_type: input.tax_type,
+            previous_default_tax_rate_bps: 0,
+            default_tax_rate_bps: input.default_tax_rate_bps ?? 0,
             changed: input.tax_type !== null,
+            replayed: false,
+          },
+        };
+      },
+      async updateEntryTax(input) {
+        calls.push(["updateEntryTax", input]);
+        return {
+          ok: true,
+          data: {
+            entry: sampleEntry({
+              entry_id: input.entry_id,
+              tax_type: "VAT",
+              tax_rate_bps: input.tax_rate_bps ?? 800,
+              tax_amount_minor: input.tax_amount_minor ?? "1200000",
+              tax_signed_delta_minor: input.tax_amount_minor ?? "1200000",
+              tax_payee_kind: "PARTNER_VAT",
+              tax_settlement_status: input.settle_tax_immediately ? "PAID" : "UNPAID",
+              tax_paid_date: input.settle_tax_immediately ? (input.tax_paid_date ?? "2026-10-24") : null,
+              can_edit_tax: !input.settle_tax_immediately,
+              can_settle_tax: !input.settle_tax_immediately,
+            }),
+            previous_tax_type: "VAT",
+            previous_tax_rate_bps: 0,
+            previous_tax_amount_minor: "0",
+            changed: true,
+            replayed: false,
+          },
+        };
+      },
+      async listTaxLedgerItems(input) {
+        calls.push(["listTaxLedgerItems", input]);
+        return {
+          ok: true,
+          data: {
+            authorization_date: "2026-10-24",
+            summary: {
+              unpaid_vat_minor: "1200000",
+              unpaid_tncn_minor: "500000",
+              unpaid_total_minor: "1700000",
+              paid_total_minor: "0",
+              unpaid_count: 2,
+              paid_count: 0,
+            },
+            items: [],
+          },
+        };
+      },
+      async settleTaxEntries(input) {
+        calls.push(["settleTaxEntries", input]);
+        return {
+          ok: true,
+          data: {
+            settlement: {
+              settlement_id: BATCH_ID,
+              settlement_sequence: 1,
+              document_no: "VTAX-2026-000001",
+              settlement_kind: "SETTLE",
+              tax_type: input.tax_type,
+              payee_kind: input.tax_type === "TNCN" ? "STATE_PIT" : "PARTNER_VAT",
+              entry_count: input.entry_ids.length,
+              total_tax_amount_minor: "1200000",
+              paid_date: input.paid_date,
+              period_id: input.period_id ?? null,
+              period_code: null,
+              period_label: null,
+              reference_document_no: input.reference_document_no ?? null,
+              reason: input.reason,
+              reverses_settlement_id: null,
+              reverses_document_no: null,
+              reversed_by_settlement_id: null,
+              reversed_by_document_no: null,
+              can_reverse: true,
+              created_by_display_name: "Trần Thị Kế Toán A",
+              created_at: "2026-10-24T02:00:00.000Z",
+            },
+            entries: [
+              sampleEntry({
+                entry_id: input.entry_ids[0],
+                tax_type: input.tax_type,
+                tax_rate_bps: 800,
+                tax_amount_minor: "1200000",
+                tax_signed_delta_minor: "1200000",
+                tax_payee_kind: input.tax_type === "TNCN" ? "STATE_PIT" : "PARTNER_VAT",
+                tax_settlement_status: "PAID",
+                tax_paid_date: input.paid_date,
+                tax_settlement_id: BATCH_ID,
+                tax_settlement_document_no: "VTAX-2026-000001",
+                can_settle_tax: false,
+                can_reverse_tax_settlement: true,
+                can_edit_tax: false,
+              }),
+            ],
+            replayed: false,
+          },
+        };
+      },
+      async reverseTaxSettlement(input) {
+        calls.push(["reverseTaxSettlement", input]);
+        const settledObj = {
+          settlement_id: input.settlement_id,
+          settlement_sequence: 1,
+          document_no: "VTAX-2026-000001",
+          settlement_kind: "SETTLE",
+          tax_type: "VAT",
+          payee_kind: "PARTNER_VAT",
+          entry_count: 1,
+          total_tax_amount_minor: "1200000",
+          paid_date: "2026-10-24",
+          period_id: null,
+          period_code: null,
+          period_label: null,
+          reference_document_no: null,
+          reason: "Thanh toán VAT",
+          reverses_settlement_id: null,
+          reverses_document_no: null,
+          reversed_by_settlement_id: BATCH_ID,
+          reversed_by_document_no: "VTAX-2026-000002",
+          can_reverse: false,
+          created_by_display_name: "Trần Thị Kế Toán A",
+          created_at: "2026-10-24T02:00:00.000Z",
+        };
+        return {
+          ok: true,
+          data: {
+            reversal_settlement: {
+              ...settledObj,
+              settlement_id: BATCH_ID,
+              settlement_sequence: 2,
+              document_no: "VTAX-2026-000002",
+              settlement_kind: "REVERSAL",
+              paid_date: input.paid_date,
+              reason: input.reason,
+              reverses_settlement_id: input.settlement_id,
+              reverses_document_no: "VTAX-2026-000001",
+              reversed_by_settlement_id: null,
+              reversed_by_document_no: null,
+            },
+            reversed_settlement: settledObj,
+            entries: [
+              sampleEntry({
+                tax_type: "VAT",
+                tax_rate_bps: 800,
+                tax_amount_minor: "1200000",
+                tax_signed_delta_minor: "1200000",
+                tax_payee_kind: "PARTNER_VAT",
+                tax_settlement_status: "UNPAID",
+                can_settle_tax: true,
+                can_edit_tax: true,
+              }),
+            ],
             replayed: false,
           },
         };
@@ -2922,6 +3089,11 @@ test("VFIN-04 XLSX export builder & route: 8 canonical columns, exact BigInt tex
     "Nợ quá hạn (VND)",
     "Số khoản quá hạn",
     "Ngày thực hiện giao dịch gần nhất",
+    "Thuế phát sinh kỳ (VND)",
+    "Tổng chi phí kỳ (Có thuế) (VND)",
+    "VAT chưa trả ĐT (VND)",
+    "TNCN chưa nộp NN (VND)",
+    "Tổng phải trả + Thuế tồn (VND)",
   ]);
 
   // Row 2: Formula neutralized & BigInt preserved as exact string without precision loss
@@ -3062,8 +3234,8 @@ test("Monthly report XLSX builder: 2 worksheets, 18/26 columns, zero revenue col
   assert.equal(VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME.length <= 31, true);
   assert.equal(VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME.length <= 31, true);
   assert.equal(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME.length <= 31, true);
-  assert.equal(VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS.length, 18);
-  assert.equal(VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS.length, 26);
+  assert.equal(VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS.length, 23);
+  assert.equal(VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS.length, 31);
   assert.equal(vendorFinanceMonthlyReportExportFilename("2026-11"), "bao-cao-cong-no-vendor-2026-11.xlsx");
   assert.match(
     vendorFinanceMonthlyReportExportFilename("../bad"),
@@ -3539,7 +3711,7 @@ test("Monthly report XLSX builder preserves Excel 15-digit numeric precision vs 
   const boundaryDetailSheet = wb.worksheets[1];
   assert.equal(boundaryDetailSheet.getRow(1).getCell(12).value, "Mở sổ nợ trong kỳ (VND)");
   assert.equal(boundaryDetailSheet.getRow(1).getCell(13).value, "Mở sổ ứng trong kỳ (VND)");
-  assert.equal(boundaryDetailSheet.columnCount, 26);
+  assert.equal(boundaryDetailSheet.columnCount, 31);
 
   const detRow1 = boundaryDetailSheet.getRow(2);
   assert.equal(detRow1.getCell(2).value, "'=1+1");
@@ -5249,6 +5421,190 @@ test("handleGetVendorFinanceVendors & handleGetExportVendorFinanceVendors forwar
   assert.equal(ws.getRow(2).getCell(9).value, "3075036365");
   assert.equal(ws.getRow(2).getCell(10).value, "500000000");
   assert.equal(ws.getRow(2).getCell(11).value, "3075036365");
+});
+
+test("Tax Ledger API handlers & XLSX includeTax / period_tax_summaries export", async () => {
+  const mock = makeMockRepository();
+  const deps = {
+    resolveSession: async () => makeSession(),
+    repository: mock.repository,
+  };
+
+  // 1. Update entry tax in open period (Owner Decision #4)
+  const updTaxRes = await handlePostUpdateVendorFinanceEntryTax(
+    new Request(`${ORIGIN}/api/vendor-finance/entries/${ENTRY_ID}/tax`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({
+        apply_tax: true,
+        tax_rate_bps: 800,
+        settle_tax_immediately: false,
+        reason: "Nhập thuế VAT 8% cho chứng từ kỳ mở",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    ENTRY_ID,
+    "true",
+    deps,
+  );
+  assert.equal(updTaxRes.status, 200);
+  const updTaxJson = await updTaxRes.json();
+  assert.equal(updTaxJson.ok, true);
+  assert.equal(updTaxJson.data.entry.tax_amount_minor, "1200000");
+
+  // 2. List tax ledger items
+  const listTaxRes = await handleGetVendorFinanceTaxLedgerItems(
+    new Request(`${ORIGIN}/api/vendor-finance/tax-settlements?tax_type=TNCN&settlement_status=UNPAID`),
+    "true",
+    deps,
+  );
+  assert.equal(listTaxRes.status, 200);
+  const listTaxJson = await listTaxRes.json();
+  assert.equal(listTaxJson.ok, true);
+  assert.equal(listTaxJson.data.summary.unpaid_total_minor, "1700000");
+
+  // 3. Batch settle tax entries
+  const settleRes = await handlePostSettleVendorFinanceTaxEntries(
+    new Request(`${ORIGIN}/api/vendor-finance/tax-settlements`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({
+        tax_type: "VAT",
+        entry_ids: [ENTRY_ID],
+        paid_date: "2026-10-25",
+        reason: "Đã thanh toán HĐ VAT cho Vendor Alpha",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    "true",
+    deps,
+  );
+  assert.equal(settleRes.status, 201);
+  const settleJson = await settleRes.json();
+  assert.equal(settleJson.data.settlement.document_no, "VTAX-2026-000001");
+
+  // 4. Reverse tax settlement
+  const revTaxRes = await handlePostReverseVendorFinanceTaxSettlement(
+    new Request(`${ORIGIN}/api/vendor-finance/tax-settlements/${BATCH_ID}/reverse`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({
+        paid_date: "2026-10-26",
+        reason: "Hoàn tác phiếu VAT do nhập nhầm ngày",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    BATCH_ID,
+    "true",
+    deps,
+  );
+  assert.equal(revTaxRes.status, 201);
+  const revTaxJson = await revTaxRes.json();
+  assert.equal(revTaxJson.data.reversal_settlement.settlement_kind, "REVERSAL");
+
+  // 5. XLSX includeTax=true vs includeTax=false & Tồn đọng Nợ & Thuế theo Kỳ worksheet
+  const vendorRowWithTax = [
+    {
+      partner_kind: "VENDOR",
+      partner_id: "VND-TAX",
+      vendor_id: "VND-TAX",
+      display_name: "Vendor VAT 8%",
+      tax_type: "VAT",
+      default_tax_rate_bps: 800,
+      active: true,
+      sub_ledger_count: 1,
+      opening_balance_total_minor: "0",
+      period_payable_total_minor: "10000000",
+      period_tax_total_minor: "800000",
+      period_paid_total_minor: "0",
+      payable_total_minor: "10000000",
+      advance_total_minor: "0",
+      shared_advance_balance_minor: "0",
+      unpaid_tax_minor: "800000",
+      unpaid_vat_tax_minor: "800000",
+      unpaid_tncn_tax_minor: "0",
+      overdue_payable_minor: "0",
+      overdue_entry_count: 0,
+      last_effective_date: "2026-12-18",
+    },
+  ];
+  const wbWithTax = new ExcelJS.Workbook();
+  await wbWithTax.xlsx.load(Buffer.from(await buildVendorFinanceExportXlsx(vendorRowWithTax, { includeTax: true })));
+  const wsWith = wbWithTax.getWorksheet(VENDOR_FINANCE_EXPORT_WORKSHEET_NAME);
+  const wbNoTax = new ExcelJS.Workbook();
+  await wbNoTax.xlsx.load(Buffer.from(await buildVendorFinanceExportXlsx(vendorRowWithTax, { includeTax: false })));
+  const wsNo = wbNoTax.getWorksheet(VENDOR_FINANCE_EXPORT_WORKSHEET_NAME);
+  // Total cost column reflects 10,800,000 when includeTax=true and 10,000,000 when includeTax=false
+  const totalCostColIdx = VENDOR_FINANCE_EXPORT_COLUMNS.findIndex((c) => c.key === "period_total_cost_minor") + 1;
+  assert.ok(totalCostColIdx > 0);
+  assert.equal(wsWith.getRow(2).getCell(totalCostColIdx).value, "10800000");
+  assert.equal(wsNo.getRow(2).getCell(totalCostColIdx).value, "10000000");
+
+  // Monthly report workbook includes Tồn đọng Nợ & Thuế theo Kỳ sheet
+  const repBytes = await buildVendorFinanceMonthlyReportExportXlsx(
+    {
+      authorization_date: "2026-12-18",
+      allowed_actions: {
+        visibility_scope: "ALL",
+        can_view: true,
+        can_record: true,
+        can_reconcile: true,
+        can_manage_project_assignments: true,
+        can_view_shared_advance: true,
+        can_fund_vendor_advance: true,
+        can_record_vendor_refund: true,
+        can_apply_vendor_advance: true,
+      },
+      filters: { month: "2026-12", project_id: null, accountant_ref: null, vendor_id: null, contract_type: "all" },
+      totals: {
+        project_revenue_status: "MISSING_CANONICAL_SOURCE",
+        project_revenue_minor: null,
+        project_accountant_book_count: 0,
+        sub_ledger_count: 0,
+        obligations_in_month_minor: "10000000",
+        tax_in_month_minor: "800000",
+        paid_in_month_minor: "0",
+        advanced_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: "0",
+        closing_payable_minor: "10000000",
+        closing_advance_minor: "0",
+        closing_unpaid_tax_minor: "800000",
+        closing_unpaid_vat_minor: "800000",
+        closing_unpaid_tncn_minor: "0",
+      },
+      period_tax_summaries: [
+        {
+          period_key: PERIOD_ID,
+          period_id: PERIOD_ID,
+          period_code: "P2026-12",
+          period_label: "Kỳ 12/2026",
+          start_date: "2026-12-01",
+          end_date: "2026-12-31",
+          base_obligations_minor: "10000000",
+          remaining_payable_minor: "10000000",
+          tax_incurred_minor: "800000",
+          vat_tax_incurred_minor: "800000",
+          tncn_tax_incurred_minor: "0",
+          tax_paid_minor: "0",
+          vat_tax_paid_minor: "0",
+          tncn_tax_paid_minor: "0",
+          unpaid_tax_minor: "800000",
+          unpaid_vat_minor: "800000",
+          unpaid_tncn_minor: "0",
+          unpaid_tax_entry_count: 1,
+        },
+      ],
+      project_accountant_summaries: [],
+      rows: [],
+      legacy_unallocated_rows: [],
+    },
+    { includeTax: true },
+  );
+  const repWb = new ExcelJS.Workbook();
+  await repWb.xlsx.load(Buffer.from(repBytes));
+  const periodTaxWs = repWb.getWorksheet(VENDOR_FINANCE_MONTHLY_PERIOD_TAX_SHEET_NAME);
+  assert.ok(periodTaxWs);
+  assert.equal(periodTaxWs.rowCount, 2);
 });
 
 

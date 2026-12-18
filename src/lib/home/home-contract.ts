@@ -583,6 +583,13 @@ export type HomeCardBod0Pii = {
     overdue_entry_count: number;
     partners_with_overdue_count: number;
   } | null;
+  vendor_finance_tax_backlog?: {
+    unpaid_tax_total_minor: number;
+    unpaid_vat_minor: number;
+    unpaid_tncn_minor: number;
+    unpaid_entry_count: number;
+    partners_with_unpaid_tax_count: number;
+  } | null;
 };
 
 export type HomeApprovalCountsSummary = {

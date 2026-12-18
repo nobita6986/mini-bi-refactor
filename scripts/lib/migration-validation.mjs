@@ -1369,6 +1369,33 @@ export const BRANCH_360_PHASE4_AND_5_INTERNAL_SIGNATURES = Object.freeze([
   "public.branch_finance__internal_split_approval_opex_capex(jsonb, bigint)",
   "public.asset__internal_person_offboarding_guard_trg()",
 ]);
+export const VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME =
+  "20261219010000_vendor_finance_tax_ledger_and_bod_report.sql";
+export const VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_update_partner_tax_type(uuid, uuid, text, text, text, text, uuid, text)",
+  "public.vendor_finance_record_entry(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, date, text, uuid)",
+  "public.vendor_finance_get_monthly_report(uuid, uuid, text, text, uuid, text, text, text, text, text, uuid, date, date, text)",
+]);
+export const VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_update_partner_tax_type(uuid, uuid, text, text, text, text, uuid, text, integer)",
+  "public.vendor_finance_record_entry(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, date, text, uuid, boolean, integer, text, boolean)",
+  "public.vendor_finance_update_entry_tax_v1(uuid, uuid, uuid, boolean, integer, text, boolean, text, uuid, text)",
+  "public.vendor_finance_get_monthly_report(uuid, uuid, text, text, uuid, text, text, text, text, text, uuid, date, date, text, text, text)",
+  "public.vendor_finance_settle_tax_entries_v1(uuid, uuid, text, uuid[], date, text, uuid, text, uuid, text)",
+  "public.vendor_finance_reverse_tax_settlement_v1(uuid, uuid, uuid, date, text, uuid, text)",
+  "public.vendor_finance_list_tax_ledger_items_v1(uuid, uuid, text, text, text, text, text, uuid, date, date, integer)",
+  "public.vendor_finance_get_bod_tax_backlog_v1(uuid, uuid)",
+]);
+export const VENDOR_FINANCE_TAX_LEDGER_INTERNAL_SIGNATURES = Object.freeze([
+  "public.vendor_finance__internal_immutable_guard()",
+  "public.vendor_finance__internal_tax_settlement_write_guard()",
+  "public.vendor_finance__internal_entry_integrity_guard()",
+  "public.vendor_finance__internal_lock_partner(text, text)",
+  "public.vendor_finance__internal_next_tax_document_no(date)",
+  "public.vendor_finance__internal_resolve_entry_tax(text, bigint, text, integer, boolean, integer, text)",
+  "public.vendor_finance__internal_entry_projection(public.vendor_finance_entries, jsonb, jsonb)",
+  "public.vendor_finance__internal_tax_settlement_projection(public.vendor_finance_tax_settlements)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1875,6 +1902,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     branch360Phase4And5Applied: has(
       BRANCH_360_PHASE4_AND_5_MIGRATION_NAME,
     ),
+    vendorFinanceTaxLedgerApplied: has(
+      VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2007,6 +2037,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     branch360Phase1Applied = false,
     branch360Phase2And3Applied = false,
     branch360Phase4And5Applied = false,
+    vendorFinanceTaxLedgerApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2266,6 +2297,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(branch360Phase4And5Applied
       ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES
       : []),
+    ...(vendorFinanceTaxLedgerApplied
+      ? VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2322,6 +2356,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !branch360Phase2And3Applied ||
         !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !vendorFinanceTaxLedgerApplied ||
+        !VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

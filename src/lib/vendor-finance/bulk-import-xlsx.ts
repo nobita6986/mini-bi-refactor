@@ -73,6 +73,10 @@ export type ParsedBulkImportRow = {
   due_date: string | null;
   reference_document_no: string | null;
   reason: string | null;
+  tax_rate_raw?: string | null;
+  tax_rate_bps?: number | null;
+  tax_amount_raw?: string | null;
+  tax_amount_minor?: string | null;
   parse_errors: readonly string[];
 };
 
@@ -245,6 +249,131 @@ function parseExcelCellRawText(cell: ExcelJS.Cell): {
     result: null,
     value: val,
   };
+}
+
+function parseOptionalNonNegativeVndInteger(
+  cell: ExcelJS.Cell,
+):
+  | { ok: true; canonical: string | null; rawDisplay: string | null }
+  | { ok: false; reason: string; rawDisplay: string } {
+  const info = parseExcelCellRawText(cell);
+  if (info.formula !== null) {
+    return {
+      ok: false,
+      reason: "Không hỗ trợ công thức Excel trong cột Tiền thuế.",
+      rawDisplay: `=${info.formula}`,
+    };
+  }
+  if (!info.rawText) {
+    return { ok: true, canonical: null, rawDisplay: null };
+  }
+  if (typeof info.value === "number") {
+    if (!Number.isSafeInteger(info.value) || info.value < 0) {
+      return {
+        ok: false,
+        reason: "Tiền thuế phải là số nguyên VND >= 0.",
+        rawDisplay: info.rawText,
+      };
+    }
+    return {
+      ok: true,
+      canonical: BigInt(info.value).toString(),
+      rawDisplay: info.rawText,
+    };
+  }
+  const compact = info.rawText
+    .replace(/[\s₫đĐ]|vnd/gi, "")
+    .replace(/[.,](?=\d{3}(?:[.,]|$))/g, "");
+  if (!/^\d{1,18}$/.test(compact)) {
+    return {
+      ok: false,
+      reason: "Tiền thuế phải là số nguyên VND >= 0.",
+      rawDisplay: info.rawText,
+    };
+  }
+  return {
+    ok: true,
+    canonical: BigInt(compact).toString(),
+    rawDisplay: info.rawText,
+  };
+}
+
+function parseOptionalTaxRateBpsCell(
+  cell: ExcelJS.Cell,
+):
+  | { ok: true; bps: number | null; rawDisplay: string | null }
+  | { ok: false; reason: string; rawDisplay: string } {
+  const info = parseExcelCellRawText(cell);
+  if (info.formula !== null) {
+    return {
+      ok: false,
+      reason: "Không hỗ trợ công thức Excel trong cột % Thuế.",
+      rawDisplay: `=${info.formula}`,
+    };
+  }
+  if (!info.rawText) {
+    return { ok: true, bps: null, rawDisplay: null };
+  }
+
+  // Excel percentage-formatted numeric cell (e.g. 8% stored as 0.08 with '%' numFmt)
+  const isPercentFmt = typeof cell.numFmt === "string" && cell.numFmt.includes("%");
+  if (typeof info.value === "number" && isPercentFmt && Number.isFinite(info.value)) {
+    if (info.value < 0 || info.value > 1) {
+      return {
+        ok: false,
+        reason: "% Thuế phải nằm trong khoảng 0% - 100% (tối đa 2 chữ số thập phân).",
+        rawDisplay: info.rawText,
+      };
+    }
+    const decimalText = info.value.toFixed(6);
+    const decMatch = /^(-?\d+)\.(\d{6})$/.exec(decimalText);
+    if (!decMatch) {
+      return {
+        ok: false,
+        reason: "% Thuế phải nằm trong khoảng 0% - 100% (tối đa 2 chữ số thập phân).",
+        rawDisplay: info.rawText,
+      };
+    }
+    const scaledMicro = BigInt(decMatch[1]) * BigInt(1_000_000) + BigInt(decMatch[2]);
+    if (
+      scaledMicro < BigInt(0) ||
+      scaledMicro > BigInt(1_000_000) ||
+      scaledMicro % BigInt(100) !== BigInt(0)
+    ) {
+      return {
+        ok: false,
+        reason: "% Thuế phải nằm trong khoảng 0% - 100% (tối đa 2 chữ số thập phân).",
+        rawDisplay: info.rawText,
+      };
+    }
+    return {
+      ok: true,
+      bps: Number(scaledMicro / BigInt(100)),
+      rawDisplay: info.rawText,
+    };
+  }
+
+  const normalized = info.rawText.replace(/\s+/g, "").replace(/%$/, "").replace(",", ".");
+  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(normalized);
+  if (!match) {
+    return {
+      ok: false,
+      reason: "% Thuế phải nằm trong khoảng 0% - 100% (tối đa 2 chữ số thập phân).",
+      rawDisplay: info.rawText,
+    };
+  }
+  const whole = Number(match[1]);
+  const fracText = (match[2] ?? "").padEnd(2, "0");
+  const frac = fracText ? Number(fracText) : 0;
+  const bps = whole * 100 + frac;
+  if (bps < 0 || bps > 10_000) {
+    return {
+      ok: false,
+      reason: "% Thuế phải nằm trong khoảng 0% - 100%.",
+      rawDisplay: info.rawText,
+    };
+  }
+  return { ok: true, bps, rawDisplay: info.rawText };
 }
 
 function parsePositiveVndInteger(
@@ -497,6 +626,8 @@ type ColumnMap = {
   effectiveDateCol: number;
   dueDateCol: number | null;
   refDocCol: number | null;
+  taxRateCol: number | null;
+  taxAmountCol: number | null;
   reasonCol: number;
 };
 
@@ -549,6 +680,25 @@ function classifyHeaderCell(rawHeader: string): HeaderFieldKey | null {
     key.includes("loai giao dich")
   ) {
     return "entryTypeCol";
+  }
+  if (
+    key === "tax_rate_bps" ||
+    key === "tax_rate" ||
+    key === "thue suat" ||
+    key.startsWith("thue suat ") ||
+    key === "muc thue" ||
+    (rawHeader.includes("%") && key.includes("thue"))
+  ) {
+    return "taxRateCol";
+  }
+  if (
+    key === "tax_amount_minor" ||
+    key === "tax_amount" ||
+    key === "tien thue" ||
+    key.startsWith("tien thue ") ||
+    key.includes("so tien thue")
+  ) {
+    return "taxAmountCol";
   }
   if (
     key === "amount_minor" ||
@@ -629,6 +779,8 @@ function detectHeaderRow(sheet: ExcelJS.Worksheet): {
           effectiveDateCol: detected.effectiveDateCol,
           dueDateCol: detected.dueDateCol ?? null,
           refDocCol: detected.refDocCol ?? null,
+          taxRateCol: detected.taxRateCol ?? null,
+          taxAmountCol: detected.taxAmountCol ?? null,
           reasonCol: detected.reasonCol,
         },
       };
@@ -785,6 +937,8 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     "Hạn thanh toán",
     "Số chứng từ tham chiếu",
     "Kỳ công nợ",
+    "% Thuế",
+    "Tiền thuế",
   ];
 
   const headerRow = sheet.getRow(4);
@@ -815,6 +969,8 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     11: 16,
     12: 24,
     13: 22,
+    14: 14,
+    15: 20,
   };
   Object.entries(widths).forEach(([colIdx, width]) => {
     sheet.getColumn(Number(colIdx)).width = width;
@@ -992,6 +1148,8 @@ export async function parseVendorFinanceBulkWorkbook(
     const refDocInfo = columns.refDocCol
       ? parseExcelCellRawText(row.getCell(columns.refDocCol))
       : null;
+    const taxRateCell = columns.taxRateCol ? row.getCell(columns.taxRateCol) : null;
+    const taxAmountCell = columns.taxAmountCol ? row.getCell(columns.taxAmountCol) : null;
     const reasonInfo = parseExcelCellRawText(row.getCell(columns.reasonCol));
 
     // Check trailing =SUM(...) total row before checking empty row or rejecting formulas.
@@ -1103,6 +1261,41 @@ export async function parseVendorFinanceBulkWorkbook(
       errors.push("Số chứng từ tham chiếu vượt quá 128 ký tự.");
     }
 
+    let taxRateBps: number | null = null;
+    let taxRateRaw: string | null = null;
+    if (taxRateCell) {
+      const parsedTaxRate = parseOptionalTaxRateBpsCell(taxRateCell);
+      if (!parsedTaxRate.ok) {
+        errors.push(parsedTaxRate.reason);
+        taxRateRaw = parsedTaxRate.rawDisplay;
+      } else {
+        taxRateBps = parsedTaxRate.bps;
+        taxRateRaw = parsedTaxRate.rawDisplay;
+      }
+    }
+
+    let taxAmountMinor: string | null = null;
+    let taxAmountRaw: string | null = null;
+    if (taxAmountCell) {
+      const parsedTaxAmt = parseOptionalNonNegativeVndInteger(taxAmountCell);
+      if (!parsedTaxAmt.ok) {
+        errors.push(parsedTaxAmt.reason);
+        taxAmountRaw = parsedTaxAmt.rawDisplay;
+      } else {
+        taxAmountMinor = parsedTaxAmt.canonical;
+        taxAmountRaw = parsedTaxAmt.rawDisplay;
+      }
+    }
+
+    if (
+      (taxRateBps !== null && taxRateBps > 0) ||
+      (taxAmountMinor !== null && BigInt(taxAmountMinor) > BigInt(0))
+    ) {
+      if (entryResult.entry_type === "PAYMENT_RECORDED" || entryResult.entry_type === "ADVANCE_RECORDED") {
+        errors.push("Bút toán Thanh toán / Tạm ứng không áp dụng thuế phát sinh.");
+      }
+    }
+
     if (amountResult.ok && entryResult.entry_type) {
       const amtBig = BigInt(amountResult.canonical);
       if (
@@ -1140,6 +1333,10 @@ export async function parseVendorFinanceBulkWorkbook(
       due_date: dueDateIso,
       reference_document_no: refDocNo,
       reason: reasonText || null,
+      tax_rate_raw: taxRateRaw,
+      tax_rate_bps: taxRateBps,
+      tax_amount_raw: taxAmountRaw,
+      tax_amount_minor: taxAmountMinor,
       parse_errors: errors,
     });
   });
@@ -1431,6 +1628,12 @@ export function matchBulkImportRowsAgainstContext(
         due_date: row.due_date,
         reference_document_no: row.reference_document_no,
         reason: reasonText,
+        ...(row.tax_rate_bps !== undefined && row.tax_rate_bps !== null
+          ? { tax_rate_bps: row.tax_rate_bps }
+          : {}),
+        ...(row.tax_amount_minor !== undefined && row.tax_amount_minor !== null
+          ? { tax_amount_minor: row.tax_amount_minor }
+          : {}),
       };
     }
 

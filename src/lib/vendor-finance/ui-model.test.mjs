@@ -63,6 +63,20 @@ import {
   VFIN_UI_ENTRY_TYPES,
   VFIN_UI_EVIDENCE_MAX_BYTES,
   VFIN_UI_EVIDENCE_MIME_TYPES,
+  buildReverseTaxSettlementRequest,
+  buildSettleTaxEntriesRequest,
+  buildTaxSettlementsUrl,
+  buildUpdateEntryTaxRequest,
+  computeTaxMinorFromRateBps,
+  computeTotalCostMinor,
+  formatTaxPayeeLabelVi,
+  formatTaxRateBpsPercent,
+  formatTaxSettlementPresentation,
+  parseReverseTaxSettlementEnvelope,
+  parseSettleTaxEntriesEnvelope,
+  parseTaxLedgerItemsEnvelope,
+  parseTaxRatePercentToBps,
+  parseUpdateEntryTaxEnvelope,
   VFIN_UI_EVIDENCE_TARGET_KINDS,
   VFIN_UI_GLOBAL_ROLE_CODES,
   VFIN_UI_GROUP_BY_OPTIONS,
@@ -349,6 +363,7 @@ test("browser-safe UI constants stay 100% synchronized with canonical backend co
     "has_entries",
     "uninitialized",
     "overdue",
+    "unpaid_tax",
   ]);
   assert.equal(BALANCE_FILTER_LABELS_VI.has_entries, "Có bút toán");
   assert.equal(BALANCE_FILTER_LABELS_VI.uninitialized, "Chưa có bút toán phát sinh");
@@ -4310,4 +4325,148 @@ test("Vendor list & export URL builders and parseVendorListEnvelope round-trip p
     }),
     null,
   );
+});
+
+test("Tax Ledger & Total Cost UI helpers: BigInt math, % -> bps parsing, settlement presentation, request builders, and envelope parsers", () => {
+  assert.equal(computeTotalCostMinor("15000000", "1200000", true), "16200000");
+  assert.equal(computeTotalCostMinor("15000000", "1200000", false), "15000000");
+  assert.equal(computeTotalCostMinor("15000000", null, true), "15000000");
+  assert.equal(computeTaxMinorFromRateBps("15000000", 800), "1200000");
+  assert.equal(computeTaxMinorFromRateBps("15000005", 1000), "1500001"); // half-up rounding
+  assert.equal(computeTaxMinorFromRateBps("15000000", 0), "0");
+
+  assert.deepEqual(parseTaxRatePercentToBps("8"), { ok: true, bps: 800 });
+  assert.deepEqual(parseTaxRatePercentToBps("10%"), { ok: true, bps: 1000 });
+  assert.deepEqual(parseTaxRatePercentToBps("8,5"), { ok: true, bps: 850 });
+  assert.deepEqual(parseTaxRatePercentToBps(""), { ok: true, bps: 0 });
+  assert.equal(parseTaxRatePercentToBps("105").ok, false);
+  assert.equal(parseTaxRatePercentToBps("-1").ok, false);
+
+  assert.equal(formatTaxRateBpsPercent(800), "8%");
+  assert.equal(formatTaxRateBpsPercent(850), "8,5%");
+  assert.equal(formatTaxRateBpsPercent(0), "0%");
+  assert.equal(formatTaxPayeeLabelVi("VAT"), "Trả cho Đối tác");
+  assert.equal(formatTaxPayeeLabelVi("TNCN"), "Nộp Nhà nước");
+
+  assert.deepEqual(
+    formatTaxSettlementPresentation({ tax_settlement_status: "UNPAID", tax_type: "TNCN" }),
+    { label: "Chưa nộp TNCN", tone: "warning" },
+  );
+  assert.deepEqual(
+    formatTaxSettlementPresentation({
+      tax_settlement_status: "PAID",
+      tax_type: "VAT",
+      tax_paid_date: "2026-12-18",
+    }),
+    { label: "Đã TT VAT (18/12/2026)", tone: "success" },
+  );
+
+  const builtEditTax = buildUpdateEntryTaxRequest({
+    apply_tax: true,
+    tax_rate_bps: 800,
+    settle_tax_immediately: true,
+    tax_paid_date: "2026-12-18",
+    reason: "Bổ sung thuế VAT 8% cho chứng từ kỳ mở",
+    idempotency_key: "11111111-2222-4333-8444-555555555555",
+  });
+  assert.equal(builtEditTax.ok, true);
+  assert.equal(builtEditTax.request.body.tax_rate_bps, 800);
+  assert.equal(builtEditTax.request.body.settle_tax_immediately, true);
+
+  const builtSettle = buildSettleTaxEntriesRequest({
+    tax_type: "TNCN",
+    entry_ids: ["22222222-3333-4444-8555-666666666666"],
+    paid_date: "2026-12-18",
+    reference_document_no: "GNT-KBNN-Q4",
+    reason: "Nộp thuế TNCN quý 4 cho Kho bạc Nhà nước",
+    idempotency_key: "11111111-2222-4333-8444-555555555555",
+  });
+  assert.equal(builtSettle.ok, true);
+  assert.equal(builtSettle.request.body.tax_type, "TNCN");
+
+  const builtReverse = buildReverseTaxSettlementRequest({
+    paid_date: "2026-12-18",
+    reason: "Hoàn tác phiếu nộp thuế do sai kỳ",
+    idempotency_key: "11111111-2222-4333-8444-555555555555",
+  });
+  assert.equal(builtReverse.ok, true);
+
+  assert.equal(
+    buildTaxSettlementsUrl({
+      tax_type: "TNCN",
+      settlement_status: "UNPAID",
+      partner_kind: "COLLABORATOR",
+      limit: 50,
+    }),
+    "/api/vendor-finance/tax-settlements?tax_type=TNCN&settlement_status=UNPAID&partner_kind=COLLABORATOR&limit=50",
+  );
+
+  const settlementSample = {
+    settlement_id: "77777777-8888-4999-8aaa-bbbbbbbbbbbb",
+    document_no: "VTAX-2026-000001",
+    settlement_kind: "SETTLE",
+    tax_type: "TNCN",
+    tax_payee_kind: "STATE_PIT",
+    paid_date: "2026-12-18",
+    period_id: null,
+    period_code: null,
+    period_label: null,
+    entry_count: 1,
+    entry_ids: ["22222222-3333-4444-8555-666666666666"],
+    total_tax_amount_minor: "1500000",
+    signed_tax_settled_minor: "1500000",
+    reference_document_no: "GNT-01",
+    reason: "Nộp thuế TNCN",
+    reverses_settlement_id: null,
+    reverses_document_no: null,
+    reversed_by_settlement_id: null,
+    reversed_by_document_no: null,
+    created_by_display_name: "Kế toán A",
+    created_at: "2026-12-18T03:00:00.000Z",
+  };
+  assert.ok(
+    parseSettleTaxEntriesEnvelope({
+      ok: true,
+      data: {
+        settlement: settlementSample,
+        entries: [],
+        replayed: false,
+      },
+    }),
+  );
+  assert.ok(
+    parseReverseTaxSettlementEnvelope({
+      ok: true,
+      data: {
+        reversal_settlement: {
+          ...settlementSample,
+          settlement_kind: "REVERSAL",
+          signed_tax_settled_minor: "-1500000",
+        },
+        reversed_settlement: settlementSample,
+        entries: [],
+        replayed: false,
+      },
+    }),
+  );
+  assert.ok(
+    parseTaxLedgerItemsEnvelope({
+      ok: true,
+      data: {
+        authorization_date: "2026-12-18",
+        summary: {
+          unpaid_total_minor: "2300000",
+          unpaid_vat_minor: "800000",
+          unpaid_tncn_minor: "1500000",
+          paid_total_minor: "0",
+          paid_vat_minor: "0",
+          paid_tncn_minor: "0",
+          unpaid_count: 2,
+          paid_count: 0,
+        },
+        items: [],
+      },
+    }),
+  );
+  assert.equal(parseUpdateEntryTaxEnvelope({ ok: false }), null);
 });
