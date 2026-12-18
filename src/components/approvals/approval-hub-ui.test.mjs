@@ -2111,6 +2111,40 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
     assert.ok(UI_APPROVAL_ASSIGNEE_SOURCES.includes("BRANCH_MANAGER"));
     assert.equal(resolveApprovalSourceLabel("ASSET_TRANSFER"), "Luân chuyển tài sản chi nhánh");
     assert.equal(resolveApprovalSourceLabel("ASSET_DISPOSAL"), "Thanh lý / Báo hỏng tài sản");
+    assert.equal(resolveApprovalSourceLabel("BUSINESS_TRIP_REQUEST"), "Công tác & công tác phí");
+    assert.equal(resolveApprovalSourceLabel("BRANCH_RECURRING_PAYMENT"), "Thanh toán định kỳ chi nhánh");
+    assert.equal(resolveApprovalSourceLabel("ASSET_ALLOCATION_REQUEST"), "Cấp phát CCDC & thiết bị");
+    assert.equal(resolveApprovalSourceLabel("RECRUITMENT_REQUEST"), "Tuyển dụng nhân sự nội bộ");
+    assert.equal(resolveApprovalSourceLabel("CONTRACT_SIGNING_REQUEST"), "Trình ký hợp đồng / công văn");
+    for (const code of [
+      "BUSINESS_TRIP_REQUEST",
+      "BRANCH_RECURRING_PAYMENT",
+      "ASSET_ALLOCATION_REQUEST",
+      "RECRUITMENT_REQUEST",
+      "CONTRACT_SIGNING_REQUEST",
+    ]) {
+      assert.equal(isDynamicEngineInboxItem(makeSampleItem({ source_kind: code })), true);
+    }
+    assert.deepEqual(resolveTemplateBranchScopeRule("BRANCH_RECURRING_PAYMENT"), {
+      supportsBranch: true,
+      requiresBranch: true,
+    });
+    assert.deepEqual(resolveTemplateBranchScopeRule("ASSET_ALLOCATION_REQUEST"), {
+      supportsBranch: true,
+      requiresBranch: true,
+    });
+    assert.deepEqual(resolveTemplateBranchScopeRule("BUSINESS_TRIP_REQUEST"), {
+      supportsBranch: true,
+      requiresBranch: false,
+    });
+    assert.deepEqual(resolveTemplateBranchScopeRule("RECRUITMENT_REQUEST"), {
+      supportsBranch: true,
+      requiresBranch: false,
+    });
+    assert.deepEqual(resolveTemplateBranchScopeRule("CONTRACT_SIGNING_REQUEST"), {
+      supportsBranch: true,
+      requiresBranch: false,
+    });
 
     assert.equal(
       buildApprovalHubPageHref({

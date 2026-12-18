@@ -578,8 +578,24 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
       "PROCUREMENT_EXPENSE v2 must remove AI_PRECHECK",
     );
     assert.equal(pe.published_version.nodes_json[0].assignee_spec.source, "BRANCH_MANAGER");
+    assert.equal(pe.published_version.nodes_json[0].title, "Trưởng chi nhánh xác nhận");
     assert.ok(tr && tr.requires_branch_scope === true);
+    assert.equal(tr.name, "Luân chuyển tài sản giữa chi nhánh");
     assert.ok(dp && dp.requires_branch_scope === true);
+    assert.equal(dp.name, "Thanh lý / Báo hỏng / Báo mất tài sản");
+
+    for (const [code, reqBranch] of [
+      ["BUSINESS_TRIP_REQUEST", false],
+      ["BRANCH_RECURRING_PAYMENT", true],
+      ["ASSET_ALLOCATION_REQUEST", true],
+      ["RECRUITMENT_REQUEST", false],
+      ["CONTRACT_SIGNING_REQUEST", false],
+    ]) {
+      const tpl = tpls.templates.find((t) => t.code === code);
+      assert.ok(tpl, `${code} must be seeded and active`);
+      assert.equal(tpl.published_version?.version_number, 1, `${code} must have published v1`);
+      assert.equal(tpl.requires_branch_scope, reqBranch, `${code} requires_branch_scope`);
+    }
 
     // 1. Submitting PROCUREMENT_EXPENSE without branch_id or branch-linked project -> 22023 APPROVAL_BRANCH_REQUIRED
     const noBranchDraft = await svcRpc(

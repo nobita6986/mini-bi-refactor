@@ -72,6 +72,11 @@ export const APPROVAL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   HR_REWARD_DISCIPLINE: "Thưởng & Ngoại lệ nhân sự",
   ASSET_TRANSFER: "Luân chuyển tài sản chi nhánh",
   ASSET_DISPOSAL: "Thanh lý / Báo hỏng tài sản",
+  BUSINESS_TRIP_REQUEST: "Công tác & công tác phí",
+  BRANCH_RECURRING_PAYMENT: "Thanh toán định kỳ chi nhánh",
+  ASSET_ALLOCATION_REQUEST: "Cấp phát CCDC & thiết bị",
+  RECRUITMENT_REQUEST: "Tuyển dụng nhân sự nội bộ",
+  CONTRACT_SIGNING_REQUEST: "Trình ký hợp đồng / công văn",
 };
 
 export function resolveApprovalSourceLabel(
@@ -99,6 +104,11 @@ export const APPROVAL_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
   { value: "STAFF_SALARY_ADVANCE", label: APPROVAL_SOURCE_LABELS.STAFF_SALARY_ADVANCE },
   { value: "WORKDAY_RECONCILIATION", label: APPROVAL_SOURCE_LABELS.WORKDAY_RECONCILIATION },
   { value: "WORKER_DISPUTE", label: APPROVAL_SOURCE_LABELS.WORKER_DISPUTE },
+  { value: "BUSINESS_TRIP_REQUEST", label: APPROVAL_SOURCE_LABELS.BUSINESS_TRIP_REQUEST },
+  { value: "BRANCH_RECURRING_PAYMENT", label: APPROVAL_SOURCE_LABELS.BRANCH_RECURRING_PAYMENT },
+  { value: "ASSET_ALLOCATION_REQUEST", label: APPROVAL_SOURCE_LABELS.ASSET_ALLOCATION_REQUEST },
+  { value: "RECRUITMENT_REQUEST", label: APPROVAL_SOURCE_LABELS.RECRUITMENT_REQUEST },
+  { value: "CONTRACT_SIGNING_REQUEST", label: APPROVAL_SOURCE_LABELS.CONTRACT_SIGNING_REQUEST },
 ];
 
 export const APPROVAL_TAB_ITEMS: ReadonlyArray<{
@@ -1366,12 +1376,17 @@ export function resolveTemplateBranchScopeRule(
     Boolean(template?.requires_branch_scope) ||
     code === "PROCUREMENT_EXPENSE" ||
     code === "ASSET_TRANSFER" ||
-    code === "ASSET_DISPOSAL";
+    code === "ASSET_DISPOSAL" ||
+    code === "BRANCH_RECURRING_PAYMENT" ||
+    code === "ASSET_ALLOCATION_REQUEST";
   const supportsBranch =
     requiresBranch ||
     Boolean(template?.supports_branch_scope) ||
     code === "PROJECT_SMALL_EXPENSE" ||
-    code === "PROJECT_LAUNCH_ONBOARDING";
+    code === "PROJECT_LAUNCH_ONBOARDING" ||
+    code === "BUSINESS_TRIP_REQUEST" ||
+    code === "RECRUITMENT_REQUEST" ||
+    code === "CONTRACT_SIGNING_REQUEST";
   return { supportsBranch, requiresBranch };
 }
 
