@@ -10,6 +10,11 @@ import { computeScopedReportingData } from "./p2-w04a-reporting-server";
 import { parseTeamDrillDownRequest } from "./p2-w05b-team-drill-down-parser";
 import type { RequestParams } from "./p2-w05b-team-drill-down-parser";
 import { resolveReportingAudienceProjection } from "./p3-w05a-audience";
+import {
+  buildTeamMemberStats,
+  filterRosterByTeamCode,
+  parseTeamRoster,
+} from "./team-member-stats";
 import type { WorkforceOverviewResult } from "./wf01-workforce-snapshot";
 import {
   authorizeBucket,
@@ -96,6 +101,7 @@ export async function fetchCutoverTeamReport(
     const payload = (factsRes.data ?? {}) as {
       audience?: unknown;
       facts?: unknown[];
+      team_roster?: unknown;
     };
 
     // The DB-resolved audience is the sole authority. Fail closed when unusable.
@@ -114,6 +120,33 @@ export async function fetchCutoverTeamReport(
     });
     if (!built.ok) return unavailable();
 
+    let reportData: ReportingData | null = null;
+    if (cursor === null) {
+      const roster = parseTeamRoster(payload.team_roster);
+      const bucketRoster =
+        decoded.kind === "team" ? filterRosterByTeamCode(roster, decoded.code) : [];
+      const memberStats = buildTeamMemberStats({
+        facts: teamFacts,
+        roster: bucketRoster,
+        from: filters.from,
+        to: filters.to,
+        providerFilter: filters.provider,
+      });
+      reportData = {
+        ...built.data,
+        teamMembers: memberStats.members,
+        teamMemberSummary: memberStats.summary,
+        ...(audience.kind === "all"
+          ? {
+              overallRecruitedTotal: scopedFacts.reduce(
+                (acc, row) => acc + Number(row.recruited_count ?? 0),
+                0,
+              ),
+            }
+          : {}),
+      };
+    }
+
     const anchor = teamFacts[0];
     const display = decoded.kind === "unknown"
       ? "Không xác định"
@@ -122,7 +155,7 @@ export async function fetchCutoverTeamReport(
     return {
       ok: true,
       data: {
-        report: cursor === null ? built.data : null,
+        report: reportData,
         workforce: null,
         bucket: { key: bucketKey, display },
         detail: buildTeamDetail({ facts: teamFacts, cursor, limit }),

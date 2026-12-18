@@ -9,6 +9,12 @@ import {
   decodeBucket,
   selectBucketFacts,
 } from "./p3-w06d-team-report-core.ts";
+import {
+  buildTeamMemberStats,
+  computeMemberZeroStreaks,
+  filterRosterByTeamCode,
+  parseTeamRoster,
+} from "./team-member-stats.ts";
 
 const TEAM_A = "TEAM_A";
 const TEAM_B = "TEAM_B";
@@ -147,4 +153,104 @@ test("W06D-R2 core: the unknown bucket ignores non-Direct-Entry facts", () => {
   assert.equal(detail.total, 1);
   assert.equal(detail.rows.length, 1);
   assert.equal(detail.legacy_aggregate_total, null);
+});
+
+test("Team member stats: zero-hire roster members, Vietnamese folding, and consecutive 0-recruit streaks", () => {
+  // Intermittent hiring across 2026-12-01..2026-12-18:
+  // Hired on Dec 01, silent Dec 02..09 (8 days), hired Dec 10, silent Dec 11..15 (5 days),
+  // hired Dec 16, silent Dec 17..18 (2 days) -> current = 2, max = 8.
+  const streakA = computeMemberZeroStreaks(
+    new Set(["2026-12-01", "2026-12-10", "2026-12-16"]),
+    "2026-12-01",
+    "2026-12-18",
+  );
+  assert.equal(streakA.currentZeroStreakDays, 2);
+  assert.equal(streakA.maxZeroStreakDays, 8);
+  assert.equal(streakA.lastRecruitDate, "2026-12-16");
+  assert.equal(streakA.activeDays, 3);
+  assert.equal(streakA.periodDays, 18);
+
+  // Hired on the last day -> current zero streak = 0, keeps historical max
+  const streakB = computeMemberZeroStreaks(
+    new Set(["2026-12-01", "2026-12-18"]),
+    "2026-12-01",
+    "2026-12-18",
+  );
+  assert.equal(streakB.currentZeroStreakDays, 0);
+  assert.equal(streakB.maxZeroStreakDays, 16);
+
+  const roster = parseTeamRoster([
+    { team_code: TEAM_A, team_display_name: "Team 3_VP", recruiter_key: "Đỗ tuấn anh 1", recruiter_display: "Đỗ Tuấn Anh 1" },
+    { team_code: TEAM_A, team_display_name: "Team 3_VP", recruiter_key: "nguyễn văn không tuyển", recruiter_display: "Nguyễn Văn Không Tuyển" },
+    { team_code: TEAM_B, team_display_name: "Team Khác", recruiter_key: "người nhóm b", recruiter_display: "Người Nhóm B" },
+  ]);
+  const teamARoster = filterRosterByTeamCode(roster, TEAM_A);
+  assert.equal(teamARoster.length, 2);
+
+  const teamFacts = [
+    fact({
+      entry_id: uuid(11),
+      business_date: "2026-12-01",
+      recruiter_key: "Đỗ tuấn anh 1",
+      recruiter_display: "Đỗ Tuấn Anh 1",
+      team_code: TEAM_A,
+      team_display_name: "Team 3_VP",
+    }),
+    fact({
+      entry_id: uuid(12),
+      business_date: "2026-12-10",
+      recruiter_key: "đỗ tuấn anh 1",
+      recruiter_display: "Đỗ Tuấn Anh 1",
+      team_code: TEAM_A,
+      team_display_name: "Team 3_VP",
+    }),
+    fact({
+      entry_id: uuid(13),
+      business_date: "2026-12-16",
+      recruiter_key: "Đỗ tuấn anh 1",
+      recruiter_display: "Đỗ Tuấn Anh 1",
+      team_code: TEAM_A,
+      team_display_name: "Team 3_VP",
+    }),
+  ];
+
+  // Future `to` is capped at today in Asia/Ho_Chi_Minh (`2026-12-18T15:00:00Z` = `2026-12-18 22:00` HCM)
+  const { members, summary } = buildTeamMemberStats({
+    facts: teamFacts,
+    roster: teamARoster,
+    from: "2026-12-01",
+    to: "2026-12-31",
+    referenceDate: new Date("2026-12-18T15:00:00.000Z"),
+  });
+
+  assert.equal(summary.totalMembers, 2);
+  assert.equal(summary.activeHiringMembers, 1);
+  assert.equal(summary.zeroHiringMembers, 1);
+  assert.equal(summary.teamTotal, 3);
+  assert.equal(summary.windowTo, "2026-12-18");
+  assert.equal(summary.periodDays, 18);
+  assert.equal(summary.maxCurrentZeroStreakDays, 18);
+  assert.equal(summary.maxLongestZeroStreakDays, 18);
+
+  const anh1 = members.find((m) => m.key === "đỗ tuấn anh 1");
+  const zeroMember = members.find((m) => m.key === "nguyễn văn không tuyển");
+  assert.ok(anh1 && zeroMember);
+  assert.equal(anh1.count, 3);
+  assert.equal(anh1.currentZeroStreakDays, 2);
+  assert.equal(anh1.maxZeroStreakDays, 8);
+  assert.equal(zeroMember.count, 0);
+  assert.equal(zeroMember.share, 0);
+  assert.equal(zeroMember.currentZeroStreakDays, 18);
+  assert.equal(zeroMember.maxZeroStreakDays, 18);
+
+  // Vendor filter excludes HRP roster zero-fill
+  const vendorOnly = buildTeamMemberStats({
+    facts: [],
+    roster: teamARoster,
+    from: "2026-12-01",
+    to: "2026-12-18",
+    providerFilter: "vendor",
+    referenceDate: new Date("2026-12-18T15:00:00.000Z"),
+  });
+  assert.equal(vendorOnly.members.length, 0);
 });

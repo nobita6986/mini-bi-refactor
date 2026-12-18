@@ -45,6 +45,8 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   DISPUTE_NOT_FOUND: "Không tìm thấy yêu cầu khiếu nại ghi công.",
   DISPUTE_ALREADY_OPEN: "Bạn đã có một khiếu nại đang chờ duyệt cho hồ sơ này.",
   DISPUTE_NOT_OPEN: "Khiếu nại này đã được xử lý trước đó.",
+  DISPUTE_REQUIRES_STEP4_HANDOFF:
+    "Chỉ được khiếu nại ghi công khi hồ sơ đã lên Bước 4 — Chốt nhận việc / Bàn giao dự án.",
   CRM_TARGET_USER_INVALID:
     "Nhân viên phụ trách được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
   WORKER_CCCD_12_INVALID: "Số CCCD phải gồm đúng 12 chữ số.",

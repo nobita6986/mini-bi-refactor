@@ -10,15 +10,13 @@
  *      `pg_stat_user_functions` confirms `crm__internal_entry_eligible_for_cycle`
  *      is called 0 times for non-matching entries (eliminating the 2,045x per-entry
  *      Seq Scan fanout).
- *   2. 100% functional matching parity is preserved across:
- *      - TIER 1 direct `worker_id` match -> `CONFIRMED` conversion + cycle closed
- *      - TIER 1 merged `worker_id` match (contact holds old merged `worker_id`,
+ *   2. Step-4-only functional parity & blocking guarantees across:
+ *      - TIER 1 direct `worker_id` match on Step-4 handoff -> `CONFIRMED` conversion + cycle closed
+ *      - TIER 1 merged `worker_id` match on Step-4 handoff (contact holds old merged `worker_id`,
  *        entry holds canonical root `worker_id`) -> `CONFIRMED` via `worker_family`
- *      - TIER 2 active `crm_contact_phones` match -> `TIER2_HANDOFF_PHONE` /
- *        `CONFIRMED` + attaches `worker_id` onto `crm_contacts`
- *      - TIER 2 appointment `handoff_phone_normalized` match -> `TIER2_HANDOFF_PHONE`
- *      - TIER 3 fallback (different phone, matching `full_name_folded` + project +
- *        `INTERVIEW` appointment) -> `TIER3_MANAGER_RECONCILED` / `PENDING_RECONCILE`
+ *      - Non-Step-4 active `crm_contact_phones` cycle -> 0 false conversions created
+ *      - Non-Step-4 appointment `handoff_phone_normalized` cycle -> 0 false conversions created
+ *      - Non-Step-4 folded name + project + `INTERVIEW` appointment cycle -> 0 false conversions created
  *   3. ACL & SECURITY DEFINER invariants on `crm__internal_sync_entry_conversion(uuid)`.
  */
 import assert from "node:assert/strict";
@@ -234,7 +232,7 @@ describe("Hotfix: crm__internal_sync_entry_conversion index-driven lookup (PG18)
     }
   }
 
-  async function seedAssignedCycle({ fullName, phone = null, workerId = null, targetProjectId = projectId }) {
+  async function seedAssignedCycle({ fullName, phone = null, workerId = null, targetProjectId = projectId, step4Handoff = false }) {
     const contactId = nextUuid();
     const cycleId = nextUuid();
     await db.query(
@@ -260,13 +258,27 @@ describe("Hotfix: crm__internal_sync_entry_conversion index-driven lookup (PG18)
          assignment_origin, acquisition_source_channel, latest_source_channel,
          latest_source_at, target_project_id, version
        ) values (
-         $1::uuid, $2::uuid, 'ASSIGNED', 'CONTACTING',
+         $1::uuid, $2::uuid, 'ASSIGNED', $6,
          $3::uuid, $4::uuid, now() - interval '1 hour',
          'MANUAL_ASSIGN', 'MANUAL', 'MANUAL',
          now() - interval '1 hour', $5, 1
        )`,
-      [cycleId, contactId, agent.app, agent.personId, targetProjectId],
+      [cycleId, contactId, agent.app, agent.personId, targetProjectId, step4Handoff ? "PENDING_INTAKE" : "CONTACTING"],
     );
+    if (step4Handoff) {
+      await db.query(
+        `insert into public.crm_conversions (
+           care_cycle_id, contact_id, marketing_owner_app_user_id, marketing_owner_person_id,
+           match_tier, status, protection_expires_at, worker_id, target_project_id,
+           match_confidence_note, handoff_note
+         ) values (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           'TIER1_WORKER_ID', 'WAITING_ENTRY', now() + interval '30 days', $5::uuid, $6,
+           'Step-4 handoff seeded for perf test', 'Đã chốt nhận việc'
+         )`,
+        [cycleId, contactId, agent.app, agent.personId, workerId, targetProjectId],
+      );
+    }
     return { contactId, cycleId };
   }
 
@@ -507,8 +519,8 @@ describe("Hotfix: crm__internal_sync_entry_conversion index-driven lookup (PG18)
     );
   });
 
-  it("2. Preserves 100% functional matching parity across TIER 1 (direct & merged worker_id), TIER 2 (contact phone & appointment handoff phone), and TIER 3 fallback", async () => {
-    // 2A. TIER 1 direct worker_id match
+  it("2. Matches Step-4 TIER 1 handoffs (direct & merged worker_id) and creates 0 false conversions for Step 1/2/3 phone/appointment cycles", async () => {
+    // 2A. Step-4 TIER 1 direct worker_id match
     const wT1Direct = await seedWorkerProfile({
       displayName: "Trần T1 Trực Tiếp",
       phone: "0391000001",
@@ -518,9 +530,10 @@ describe("Hotfix: crm__internal_sync_entry_conversion index-driven lookup (PG18)
       fullName: wT1Direct.displayName,
       phone: "0391000099",
       workerId: wT1Direct.workerId,
+      step4Handoff: true,
     });
 
-    // 2B. TIER 1 merged worker_id match (contact points to merged child worker_id, entry uses root worker_id)
+    // 2B. Step-4 TIER 1 merged worker_id match (contact points to merged child worker_id, entry uses root worker_id)
     const wT1Root = await seedWorkerProfile({
       displayName: "Lê T1 Gộp Hồ Sơ",
       phone: "0391000002",
@@ -536,6 +549,7 @@ describe("Hotfix: crm__internal_sync_entry_conversion index-driven lookup (PG18)
       fullName: wT1Root.displayName,
       phone: "0391000088",
       workerId: wT1Child.workerId,
+      step4Handoff: true,
     });
 
     // 2C. TIER 2 contact phone match (contact has no worker_id yet -> auto-attaches worker_id)
@@ -625,21 +639,14 @@ describe("Hotfix: crm__internal_sync_entry_conversion index-driven lookup (PG18)
     assert.equal(byCycle.get(cT1Merged.cycleId)?.status, "CONFIRMED");
     assert.equal(byCycle.get(cT1Merged.cycleId)?.entry_id, entryIds[1]);
 
-    assert.equal(byCycle.get(cT2Phone.cycleId)?.match_tier, "TIER2_HANDOFF_PHONE");
-    assert.equal(byCycle.get(cT2Phone.cycleId)?.status, "CONFIRMED");
-    assert.equal(byCycle.get(cT2Phone.cycleId)?.entry_id, entryIds[2]);
+    assert.equal(byCycle.get(cT2Phone.cycleId), undefined, "Non-Step-4 phone cycle must produce 0 false conversions");
     const { rows: [t2Contact] } = await db.query(
       "select worker_id from public.crm_contacts where contact_id = $1::uuid",
       [cT2Phone.contactId],
     );
-    assert.equal(t2Contact.worker_id, wT2Phone.workerId, "TIER2 phone match must attach root worker_id to crm_contacts");
+    assert.equal(t2Contact.worker_id, null, "Non-Step-4 phone cycle must NOT auto-attach worker_id");
 
-    assert.equal(byCycle.get(cT2Appt.cycleId)?.match_tier, "TIER2_HANDOFF_PHONE");
-    assert.equal(byCycle.get(cT2Appt.cycleId)?.status, "CONFIRMED");
-    assert.equal(byCycle.get(cT2Appt.cycleId)?.entry_id, entryIds[3]);
-
-    assert.equal(byCycle.get(cT3Name.cycleId)?.match_tier, "TIER3_MANAGER_RECONCILED");
-    assert.equal(byCycle.get(cT3Name.cycleId)?.status, "PENDING_RECONCILE");
-    assert.equal(byCycle.get(cT3Name.cycleId)?.candidate_entry_id, entryIds[4]);
+    assert.equal(byCycle.get(cT2Appt.cycleId), undefined, "Non-Step-4 INTERVIEW phone cycle must produce 0 false conversions");
+    assert.equal(byCycle.get(cT3Name.cycleId), undefined, "Non-Step-4 INTERVIEW name cycle must produce 0 false conversions");
   });
 });

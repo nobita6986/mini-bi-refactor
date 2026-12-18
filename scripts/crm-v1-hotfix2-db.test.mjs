@@ -915,7 +915,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       "PT400",
     );
 
-    // 1D. INTERVIEW (SCHEDULED) consolidates handoff_phone_normalized auto-fill, INTERVIEW_SCHEDULED stage & TIER2_HANDOFF_PHONE protection
+    // 1D. INTERVIEW (SCHEDULED) consolidates handoff_phone_normalized auto-fill & INTERVIEW_SCHEDULED stage without creating crm_conversions protection
     const appt1 = await rpcOn(
       db,
       "crm_upsert_appointment_v1",
@@ -927,8 +927,8 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       CASTS.upsertAppt,
     );
     assert.equal(appt1.cycle_stage, "INTERVIEW_SCHEDULED");
-    assert.equal(appt1.conversion_status, "WAITING_ENTRY");
-    assert.ok(appt1.conversion_id);
+    assert.equal(appt1.conversion_status, null);
+    assert.equal(appt1.conversion_id, null);
 
     const { rows: [appt1Row] } = await db.query(
       "select appointment_kind, handoff_phone_normalized from public.crm_appointments where appointment_id = $1::uuid",
@@ -937,15 +937,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(appt1Row.appointment_kind, "INTERVIEW");
     assert.equal(appt1Row.handoff_phone_normalized, "0977100001");
 
-    const { rows: [conv1Row] } = await db.query(
-      "select match_tier, status, target_project_id from public.crm_conversions where conversion_id = $1::uuid",
-      [appt1.conversion_id],
-    );
-    assert.equal(conv1Row.match_tier, "TIER2_HANDOFF_PHONE");
-    assert.equal(conv1Row.status, "WAITING_ENTRY");
-    assert.equal(conv1Row.target_project_id, "PROJ_HF2_A");
-
-    // 1E. Retroactive match on INTERVIEW (COMPLETED) against pre-existing direct_entries within ±handoff_auto_match_days
+    // 1E. INTERVIEW (COMPLETED) must NOT retroactively confirm pre-existing entries; Step-4 CCCD handoff performs retroactive TIER1_WORKER_ID confirm
     const minus2Days = await addDaysVn(todayVn, -2);
     const wRetro = await createWorkerProfile({
       displayName: "Trịnh Hồi Tố PV",
@@ -979,21 +971,36 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       [
         actors.agentA.auth, actors.agentA.app, leadRetro.care_cycle_id, null, null,
         "INTERVIEW", "COMPLETED", `${todayVn}T09:00:00+07:00`,
-        "PROJ_HF2_A", parkId, null, "PV hoàn tất — khớp hồi tố", nextIdem("appt_retro"),
+        "PROJ_HF2_A", parkId, null, "PV hoàn tất — chưa lên Bước 4", nextIdem("appt_retro"),
       ],
       CASTS.upsertAppt,
     );
-    assert.equal(apptRetro.conversion_status, "CONFIRMED");
-    assert.equal(apptRetro.cycle_stage, "CONVERTED");
-    assert.equal(apptRetro.cycle_queue_state, "CLOSED");
+    assert.equal(apptRetro.conversion_id, null);
+    assert.equal(apptRetro.conversion_status, null);
+    assert.equal(apptRetro.cycle_stage, "INTERVIEW_SCHEDULED");
+    assert.equal(apptRetro.cycle_queue_state, "ASSIGNED");
+
+    const retroHandoff = await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadRetro.care_cycle_id,
+        wRetro.cccd, "Trịnh Hồi Tố PV", "1995-01-01", "MALE", "0977100002", "Bắc Ninh",
+        "PROJ_HF2_A", "Chốt Bước 4 — khớp hồi tố", nextIdem("step4_retro"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
+    assert.equal(retroHandoff.conversion.conversion_status, "CONFIRMED");
+    assert.equal(retroHandoff.conversion.cycle_stage, "CONVERTED");
+    assert.equal(retroHandoff.conversion.cycle_queue_state, "CLOSED");
 
     const { rows: [retroConv] } = await db.query(
       "select entry_id::text, status, match_tier from public.crm_conversions where conversion_id = $1::uuid",
-      [apptRetro.conversion_id],
+      [retroHandoff.conversion.conversion_id],
     );
     assert.equal(retroConv.entry_id, eRetro.entryId);
     assert.equal(retroConv.status, "CONFIRMED");
-    assert.equal(retroConv.match_tier, "TIER2_HANDOFF_PHONE");
+    assert.equal(retroConv.match_tier, "TIER1_WORKER_ID");
   });
 
   it("2. (Item 3) Offboarding only_with_phone filter (v3 default true / explicit false, v1/v2 compatibility & 3-source routing)", async () => {
@@ -1354,7 +1361,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       CASTS.upsertAppt,
     );
 
-    // Entry submitted on PROJ_HF2_B under Recruiter B (recAgentB -> agentB != agentA)
+    // Entry submitted on PROJ_HF2_B under Recruiter B while leadCross is ONLY at Step 3 -> 0 false conversions
     const wCross = await createWorkerProfile({
       displayName: "Trần Thị Chéo Dự Án",
       phone: "0977400001",
@@ -1370,6 +1377,23 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentBId,
       intakeStatus: "CONFIRMED",
     });
+    const { rows: crossBeforeStep4 } = await db.query(
+      "select conversion_id from public.crm_conversions where care_cycle_id = $1::uuid",
+      [leadCross.care_cycle_id],
+    );
+    assert.equal(crossBeforeStep4.length, 0, "Step-3 INTERVIEW alone must produce 0 PENDING_RECONCILE rows");
+
+    // Once Agent A advances leadCross to Step 4 targeting PROJ_HF2_A, dual-parameter guard puts it in PENDING_RECONCILE without recruiter mutation
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadCross.care_cycle_id,
+        wCross.cccd, "Trần Thị Chéo Dự Án", "1996-05-01", "FEMALE", "0977400001", "Bắc Ninh",
+        "PROJ_HF2_A", "Bàn giao Step 4 dự án A", nextIdem("step4_cross"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
 
     const { rows: [convCross] } = await db.query(
       `select match_tier, status, entry_id::text, candidate_entry_id::text, match_confidence_note
@@ -1425,6 +1449,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       phone: "0977400002",
       cccd: "079200044002",
     });
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadSameRec.care_cycle_id,
+        wSameRec.cccd, "Đỗ Cùng NVTD Chéo Dự Án", "1995-03-01", "MALE", "0977400002", "Bắc Ninh",
+        "PROJ_HF2_A", "Bàn giao Step 4 dự án A", nextIdem("step4_samerec"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
     const eSameRec = await createSubmittedEntry({
       projectId: "PROJ_HF2_B",
       displayName: "Đỗ Cùng NVTD Chéo Dự Án",
@@ -1495,6 +1529,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       phone: "0977500001",
       cccd: "079200055001",
     });
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentB.auth, actors.agentB.app, leadB1.care_cycle_id,
+        wDisp1.cccd, "Vũ Minh Tranh Chấp", "1994-01-01", "MALE", "0977500001", "Bắc Ninh",
+        "PROJ_HF2_B", "Agent B chốt Step 4", nextIdem("disp_step4_b1"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
     const eDisp1 = await createSubmittedEntry({
       projectId: "PROJ_HF2_B",
       displayName: "Vũ Minh Tranh Chấp",
@@ -1652,6 +1696,32 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         /CRM_FORBIDDEN/,
       );
     }
+
+    // Before Agent A reaches Step 4, dispute is blocked with PT409 DISPUTE_REQUIRES_STEP4_HANDOFF
+    await expectRpcError(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, eDisp1.entryId,
+        "Thử khiếu nại khi chưa bàn giao Bước 4.",
+        leadA1.care_cycle_id, nextIdem("disp_pre_step4"),
+      ],
+      CASTS.createDispute,
+      "PT409",
+      /DISPUTE_REQUIRES_STEP4_HANDOFF/,
+    );
+
+    // Advance Agent A's cycle to Step 4 targeting PROJ_HF2_A -> dispute now succeeds
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadA1.care_cycle_id,
+        "079200055001", "Vũ Minh Tranh Chấp", "1994-01-01", "MALE", "0977500001", "Bắc Ninh",
+        "PROJ_HF2_A", "Agent A bàn giao Step 4 dự án A", nextIdem("disp_step4_a1"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
 
     const d1Idem = nextIdem("disp_create_1");
     const d1 = await rpcOn(
@@ -1934,7 +2004,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       CASTS.createDispute,
       "PT403",
     );
-    await rpcOn(
+    const pureLead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
       [
@@ -1943,6 +2013,24 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         null, null, true, false, nextIdem("lead_pure_nexus"),
       ],
       CASTS.createManual,
+    );
+    await expectRpcError(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [mktPure.auth, mktPure.app, ePure.entryId, "Chưa lên Bước 4 đã gửi khiếu nại.", null, nextIdem("disp_pure_step3")],
+      CASTS.createDispute,
+      "PT409",
+      /DISPUTE_REQUIRES_STEP4_HANDOFF/,
+    );
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        mktPure.auth, mktPure.app, pureLead.care_cycle_id,
+        wPure.cccd, "Phạm MKT Thuần", "1996-01-01", "MALE", "0977888099", "Bắc Ninh",
+        "PROJ_HF2_B", "MKT thuần chốt Step 4", nextIdem("step4_pure_nexus"),
+      ],
+      CASTS.convertTier1Cccd,
     );
     const dPure = await rpcOn(
       db,
@@ -1976,7 +2064,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentBId,
       intakeStatus: "CONFIRMED",
     });
-    await rpcOn(
+    const disp2Lead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
       [
@@ -1985,6 +2073,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         null, null, true, false, nextIdem("lead_disp2_nexus"),
       ],
       CASTS.createManual,
+    );
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, disp2Lead.care_cycle_id,
+        wDisp2.cccd, "Bùi Từ Chối Khiếu Nại", "1995-01-01", "MALE", "0977500002", "Bắc Ninh",
+        "PROJ_HF2_B", "Agent A bàn giao Step 4", nextIdem("step4_disp2_nexus"),
+      ],
+      CASTS.convertTier1Cccd,
     );
     const d2 = await rpcOn(
       db,
@@ -2035,7 +2133,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentBId,
       intakeStatus: "CONFIRMED",
     });
-    await rpcOn(
+    const race1Lead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
       [
@@ -2044,6 +2142,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         null, null, true, false, nextIdem("lead_race1_nexus"),
       ],
       CASTS.createManual,
+    );
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, race1Lead.care_cycle_id,
+        wRace1.cccd, "Đặng Tranh Chấp Đồng Thời 1", "1995-01-01", "MALE", "0977500003", "Bắc Ninh",
+        "PROJ_HF2_B", "Agent A chốt Step 4 race1", nextIdem("step4_race1_nexus"),
+      ],
+      CASTS.convertTier1Cccd,
     );
     const dRace1 = await rpcOn(
       db,
@@ -2110,6 +2218,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         CASTS.upsertAppt,
       );
       const wRace2 = await createWorkerProfile({ displayName: `Đua Đối Soát ${iter}`, phone: phoneIter, cccd: cccdIter });
+      await rpcOn(
+        db,
+        "crm_convert_tier1_by_cccd_v1",
+        [
+          actors.agentA.auth, actors.agentA.app, leadRace.care_cycle_id,
+          cccdIter, `Đua Đối Soát ${iter}`, "1995-01-01", "MALE", phoneIter, "Bắc Ninh",
+          "PROJ_HF2_A", `Agent A bàn giao Step 4 vòng ${iter}`, nextIdem(`r2_step4_${iter}`),
+        ],
+        CASTS.convertTier1Cccd,
+      );
       const eRace2 = await createSubmittedEntry({
         projectId: "PROJ_HF2_B",
         displayName: `Đua Đối Soát ${iter}`,
@@ -2131,9 +2249,9 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
         db,
         "crm_create_attribution_dispute_v1",
         [
-          actors.agentB.auth, actors.agentB.app, eRace2.entryId,
+          actors.agentA.auth, actors.agentA.app, eRace2.entryId,
           `Khiếu nại đồng thời với đối soát chuyển đổi vòng ${iter}.`,
-          null, nextIdem(`r2_disp_${iter}`),
+          leadRace.care_cycle_id, nextIdem(`r2_disp_${iter}`),
         ],
         CASTS.createDispute,
       );
@@ -2162,13 +2280,13 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       }
       assert.ok(settledRace2.some((r) => r.status === "fulfilled"), `iter ${iter}: at least one transaction must commit`);
 
-      // Final invariant: EXACTLY ONE CONFIRMED conversion for eRace2, owned by claimant agentB (dispute always wins either directly or by reattributing)
+      // Final invariant: EXACTLY ONE CONFIRMED conversion for eRace2, owned by Agent A
       const { rows: finalConvs } = await db.query(
         "select conversion_id::text, marketing_owner_app_user_id::text, status from public.crm_conversions where entry_id = $1::uuid and status = 'CONFIRMED'",
         [eRace2.entryId],
       );
       assert.equal(finalConvs.length, 1, `iter ${iter}: exact 1 CONFIRMED conversion must exist`);
-      assert.equal(finalConvs[0].marketing_owner_app_user_id, actors.agentB.app);
+      assert.equal(finalConvs[0].marketing_owner_app_user_id, actors.agentA.app);
     }
   });
 

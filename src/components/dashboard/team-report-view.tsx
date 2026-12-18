@@ -295,6 +295,8 @@ function TeamPicker({
           ? selectedKey
           : null;
 
+  const pickerTotal = buckets.reduce((sum, bucket) => sum + bucket.recruitedCount, 0);
+
   return (
     <Card>
       <CardHeader title={view.pickerHeading} description={view.pickerDescription} />
@@ -325,7 +327,14 @@ function TeamPicker({
                       : "border-border bg-surface text-foreground hover:bg-muted/10"}`}
                 >
                   <span className="min-w-0 break-words">{bucket.display}</span>
-                  <span className="shrink-0 font-mono tabular-nums">{bucket.recruitedCount}</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    {bucket.recruitedCount}
+                    {buckets.length > 1 && pickerTotal > 0 ? (
+                      <span className="ml-1 text-xs font-normal text-muted">
+                        / {pickerTotal} ({Math.round((bucket.recruitedCount / pickerTotal) * 100)}%)
+                      </span>
+                    ) : null}
+                  </span>
                 </button>
               </li>
             );
@@ -343,10 +352,44 @@ function TeamReportBody({ data, view }: { data: ReportingData; view: TeamReportV
   const projectSlices = buildProjectDonutData(data.byProject);
   const trend = buildDailyTrend(data.byDate, data.applied.from, data.applied.to);
   const dataDays = trend.filter((p) => p.count > 0);
-  const members = buildMemberContributions(data.byRecruiter);
+  const hasDetailedMembers = Array.isArray(data.teamMembers) && data.teamMembers.length > 0;
+  const members = hasDetailedMembers
+    ? data.teamMembers!
+    : buildMemberContributions(data.byRecruiter).map((m) => ({
+        key: m.key,
+        display: m.display,
+        count: m.count,
+        share: m.share,
+        currentZeroStreakDays: 0,
+        maxZeroStreakDays: 0,
+        lastRecruitDate: null,
+        activeDays: 0,
+        periodDays: 0,
+        isRosterMember: true,
+      }));
   const noData = data.empty.noSources || data.empty.noFacts;
   const memberTotal = members.reduce((a, m) => a + m.count, 0);
-  const averagePerMember = members.length > 0 ? Math.round((memberTotal / members.length) * 10) / 10 : 0;
+  const totalMembers = members.length;
+  const activeHiringMembers = members.filter((m) => m.count > 0).length;
+  const zeroHiringMembers = members.filter((m) => m.count === 0).length;
+  const averagePerMember = totalMembers > 0 ? Math.round((memberTotal / totalMembers) * 10) / 10 : 0;
+  const averagePerActiveMember =
+    activeHiringMembers > 0 ? Math.round((memberTotal / activeHiringMembers) * 10) / 10 : 0;
+  const overallTotal =
+    typeof data.overallRecruitedTotal === "number" && data.overallRecruitedTotal > 0
+      ? data.overallRecruitedTotal
+      : null;
+  const teamShareOfOverallPct =
+    overallTotal !== null ? (memberTotal / overallTotal) * 100 : null;
+  const maxCurrentZeroStreak = members.reduce(
+    (maxVal, row) => Math.max(maxVal, row.currentZeroStreakDays),
+    0,
+  );
+  const maxLongestZeroStreak = members.reduce(
+    (maxVal, row) => Math.max(maxVal, row.maxZeroStreakDays),
+    0,
+  );
+  const memberWindowPeriodDays = data.teamMemberSummary?.periodDays ?? members[0]?.periodDays ?? 0;
 
   if (noData) {
     return <EmptyState title={view.emptyTitle} description={view.emptyDescription} />;
@@ -358,8 +401,32 @@ function TeamReportBody({ data, view }: { data: ReportingData; view: TeamReportV
   return (
     <>
       <dl aria-label={view.kpiAriaLabel} className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <KpiCard variant="compact" label={view.kpiPrimaryLabel} value={summary.recruitedTotal} hint={view.kpiPrimaryHint} accent="var(--primary)" />
-        <KpiCard variant="compact" label={view.kpiSecondaryLabel} value={summary.activeRecruiterBucketCount} hint={view.kpiSecondaryHint} accent="var(--secondary)" />
+        <KpiCard
+          variant="compact"
+          label={view.kpiPrimaryLabel}
+          value={summary.recruitedTotal}
+          hint={
+            overallTotal !== null
+              ? `${memberTotal} / ${overallTotal} toàn hệ thống (${formatSharePct(teamShareOfOverallPct)})`
+              : view.kpiPrimaryHint
+          }
+          accent="var(--primary)"
+        />
+        <KpiCard
+          variant="compact"
+          label={view.kpiSecondaryLabel}
+          value={
+            hasDetailedMembers && totalMembers > 0
+              ? `${activeHiringMembers}/${totalMembers}`
+              : summary.activeRecruiterBucketCount
+          }
+          hint={
+            hasDetailedMembers && totalMembers > 0
+              ? `${activeHiringMembers} có tuyển / ${totalMembers} thành viên`
+              : view.kpiSecondaryHint
+          }
+          accent="var(--secondary)"
+        />
         <KpiCard variant="compact" label="Dự án có tuyển" value={summary.activeProjectBucketCount} hint="dự án có phát sinh" accent="var(--primary)" />
         <KpiCard variant="compact" label="Số ngày có tuyển" value={summary.activeHiringDays} hint="trong khoảng hiển thị" accent="var(--secondary)" />
         <KpiCard variant="compact" label="Trung bình/ngày có tuyển" value={formatAvgPerActiveDay(summary.avgPerActiveDay)} hint="lượt tuyển / ngày có tuyển" accent="var(--primary)" />
@@ -370,36 +437,88 @@ function TeamReportBody({ data, view }: { data: ReportingData; view: TeamReportV
         <section aria-label={view.memberAriaLabel}>
           <Card>
             <CardHeader title={view.memberTitle} description={view.memberDescription} />
-            <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="rounded-xl border border-border bg-muted/10 px-3 py-2">
                 <p className="text-xs uppercase tracking-wide text-muted">Tổng nhóm</p>
-                <p className="mt-0.5 font-semibold text-foreground">{memberTotal}</p>
+                <p className="mt-0.5 font-semibold text-foreground">
+                  {overallTotal !== null ? `${memberTotal} / ${overallTotal}` : memberTotal}
+                </p>
+                <p className="text-[11px] text-muted">
+                  {overallTotal !== null
+                    ? `${formatSharePct(teamShareOfOverallPct)} toàn hệ thống`
+                    : "lượt tuyển trong nhóm"}
+                </p>
               </div>
               <div className="rounded-xl border border-border bg-muted/10 px-3 py-2">
                 <p className="text-xs uppercase tracking-wide text-muted">Thành viên có tuyển</p>
-                <p className="mt-0.5 font-semibold text-foreground">{members.length}</p>
+                <p className="mt-0.5 font-semibold text-foreground">
+                  {hasDetailedMembers ? `${activeHiringMembers} / ${totalMembers}` : activeHiringMembers}
+                </p>
+                <p className="text-[11px] text-muted">
+                  {zeroHiringMembers > 0
+                    ? `${zeroHiringMembers} thành viên chưa có tuyển (0)`
+                    : "100% thành viên có tuyển"}
+                </p>
               </div>
               <div className="rounded-xl border border-border bg-muted/10 px-3 py-2">
                 <p className="text-xs uppercase tracking-wide text-muted">Trung bình/người</p>
                 <p className="mt-0.5 font-semibold text-foreground">{averagePerMember}</p>
+                <p className="text-[11px] text-muted">
+                  {zeroHiringMembers > 0 && activeHiringMembers > 0
+                    ? `${averagePerActiveMember} / người có tuyển`
+                    : "lượt / thành viên"}
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-muted/10 px-3 py-2">
+                <p className="text-xs uppercase tracking-wide text-muted">Không tuyển liên tục</p>
+                <p className="mt-0.5 font-semibold text-foreground">
+                  {memberWindowPeriodDays > 0 ? `${maxLongestZeroStreak} ngày` : "—"}
+                </p>
+                <p className="text-[11px] text-muted">
+                  {memberWindowPeriodDays > 0
+                    ? `Hiện tại cao nhất: ${maxCurrentZeroStreak} ngày`
+                    : "chọn khoảng ngày cụ thể"}
+                </p>
               </div>
             </div>
             {members.length === 0 ? (
               <p className="text-sm text-muted">Chưa có thành viên nào có dữ liệu trong bộ lọc hiện tại.</p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="space-y-2.5">
                 {members.map((m) => (
-                  <li key={m.key} className="grid grid-cols-1 gap-1 md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,7rem)] md:items-center md:gap-3">
-                    <span className="min-w-0 truncate text-sm text-foreground" title={m.display}>{m.display}</span>
+                  <li key={m.key} className="grid grid-cols-1 gap-1 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_minmax(0,8.5rem)] md:items-center md:gap-3">
+                    <div className="min-w-0">
+                      <span
+                        className={m.count > 0 ? "block truncate text-sm font-medium text-foreground" : "block truncate text-sm text-muted"}
+                        title={m.display}
+                      >
+                        {m.display}
+                      </span>
+                      {m.periodDays > 0 ? (
+                        <p className="text-[11px] leading-tight text-muted">
+                          Không tuyển hiện tại:{" "}
+                          <span className={m.currentZeroStreakDays >= 5 ? "font-semibold text-amber-600 dark:text-amber-300" : "font-medium text-foreground"}>
+                            {m.currentZeroStreakDays} ngày
+                          </span>
+                          {" · "}
+                          Nhiều nhất: <span className="font-medium text-foreground">{m.maxZeroStreakDays} ngày</span>
+                        </p>
+                      ) : null}
+                    </div>
                     <span
                       role="img"
                       aria-label={m.display + ": " + m.count + " người"}
                       className="flex h-3 w-full overflow-hidden rounded-full border border-border bg-muted/15"
                     >
-                      <span className="h-full bg-primary" style={{ width: (m.share === null ? 0 : Math.round(m.share * 100)) + "%" }} />
+                      <span
+                        className={m.count > 0 ? "h-full bg-primary" : "h-full bg-muted/30"}
+                        style={{ width: (m.share === null ? 0 : Math.round(m.share * 100)) + "%" }}
+                      />
                     </span>
                     <span className="text-xs md:text-right">
-                      <span className="font-medium text-foreground">{m.count} người</span>
+                      <span className={m.count > 0 ? "font-medium text-foreground" : "font-medium text-muted"}>
+                        {m.count === 0 ? "0 người (chưa tuyển)" : `${m.count} người`}
+                      </span>
                       <span className="block text-muted">{m.share === null ? "—" : Math.round(m.share * 100) + "%"}</span>
                     </span>
                   </li>

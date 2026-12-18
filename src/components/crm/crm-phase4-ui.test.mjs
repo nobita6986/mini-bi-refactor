@@ -4333,6 +4333,8 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       assert.match(tier2DrawerHtml, /data-testid="crm-drawer-tier2-protection-banner"/);
       assert.match(tier2DrawerHtml, /Mở bảo hộ theo lịch hẹn phỏng vấn/);
       assert.doesNotMatch(tier2DrawerHtml, /Opened via INTERVIEW appointment/);
+      assert.match(tier2DrawerHtml, /<button[^>]*(?:disabled=""[^>]*data-testid="crm-drawer-open-dispute-btn"|data-testid="crm-drawer-open-dispute-btn"[^>]*disabled)/);
+      assert.match(tier2DrawerHtml, /data-testid="crm-drawer-dispute-step4-note"/);
 
       const tier1DrawerHtml = renderWithNotify(
         createElement(CrmLeadDrawer, {
@@ -4389,6 +4391,8 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       );
       assert.match(tier1DrawerHtml, /data-testid="crm-drawer-tier1-handoff-banner"/);
       assert.match(tier1DrawerHtml, /Đã gắn NLĐ/);
+      assert.doesNotMatch(tier1DrawerHtml, /<button[^>]*(?:disabled=""[^>]*data-testid="crm-drawer-open-dispute-btn"|data-testid="crm-drawer-open-dispute-btn"[^>]*disabled)/);
+      assert.doesNotMatch(tier1DrawerHtml, /data-testid="crm-drawer-dispute-step4-note"/);
     } finally {
       globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
     }

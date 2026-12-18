@@ -16,6 +16,7 @@ import type {
   ReportingFact,
 } from "./p1-reporting";
 import { resolveReportingAudienceProjection } from "./p3-w05a-audience";
+import { buildTeamMemberStats, parseTeamRoster } from "./team-member-stats";
 import type { ReportingAudience } from "./p3-w05a-audience";
 import {
   P2_W04A_CUTOVER_BLOCKER_CODE,
@@ -120,6 +121,7 @@ export async function fetchCutoverReporting(
     const payload = (factsRes.data ?? {}) as {
       audience?: unknown;
       facts?: unknown[];
+      team_roster?: unknown;
     };
     const scopedFacts = (payload.facts ?? []) as ScopedFactRow[];
 
@@ -141,12 +143,32 @@ export async function fetchCutoverReporting(
       return { ok: false, code: built.code, message: built.message, reconciliation: built.reconciliation };
     }
 
+    const reportData: ReportingData =
+      audience.kind === "team"
+        ? (() => {
+            const roster = parseTeamRoster(payload.team_roster);
+            const memberStats = buildTeamMemberStats({
+              facts: scopedFacts,
+              roster,
+              from: filters.from,
+              to: filters.to,
+              providerFilter: filters.provider,
+              referenceDate: comparisonRefDate,
+            });
+            return {
+              ...built.data,
+              teamMembers: memberStats.members,
+              teamMemberSummary: memberStats.summary,
+            };
+          })()
+        : built.data;
+
     const includeWorkforce = options?.includeWorkforce !== false;
     const [comparison, workforce] = await Promise.all([
       resolvePriorPeriodComparisonForActor({
         actor,
         filters,
-        currentTotal: built.data.recruitedTotal,
+        currentTotal: reportData.recruitedTotal,
         expectedAudienceKind: audience.kind,
         referenceDate: comparisonRefDate,
         callScopedFactsRpc: priorFactsPromise ? () => priorFactsPromise : callScopedFactsRpc,
@@ -160,7 +182,7 @@ export async function fetchCutoverReporting(
         : Promise.resolve(undefined),
     ]);
 
-    return { ok: true, data: built.data, generatedAt: new Date().toISOString(), comparison, workforce, audience };
+    return { ok: true, data: reportData, generatedAt: new Date().toISOString(), comparison, workforce, audience };
   } catch (error) {
     logSafeError("p3-w05a-scoped-reporting", error);
     return reportingQueryFailed();

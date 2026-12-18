@@ -1325,6 +1325,24 @@ describe("Security Audit AuthZ & PII Hardening (#346, PG18)", () => {
       /CRM_FORBIDDEN/,
     );
 
+    await expectRpcError(
+      "crm_create_attribution_dispute_v1",
+      [
+        CRM_AGENT_A.auth, CRM_AGENT_A.app, eX.entryId,
+        "Thử khiếu nại khi mới ở bước hẹn phỏng vấn.", leadH.care_cycle_id, nextKey("sec04_pre_step4"),
+      ],
+      ["uuid", "uuid", "uuid", "text", "uuid", "text"],
+      "PT409",
+      /DISPUTE_REQUIRES_STEP4_HANDOFF/,
+    );
+    await db.query(
+      `update public.crm_care_cycles
+          set stage = 'PENDING_INTAKE',
+              version = version + 1
+        where care_cycle_id = $1::uuid`,
+      [leadH.care_cycle_id],
+    );
+
     const dispX = await serviceRpc(
       "crm_create_attribution_dispute_v1",
       [
