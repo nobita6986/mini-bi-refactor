@@ -3080,7 +3080,6 @@ function AccountingDepartmentMembershipsSection({
   return (
     <div className="space-y-4" data-testid="accounting-department-memberships-panel">
       <PageHeader
-        eyebrow="Chi tiết Phòng ban"
         title={department.name}
         badge={
           <StatusBadge tone={department.is_active ? "success" : "neutral"} dot>

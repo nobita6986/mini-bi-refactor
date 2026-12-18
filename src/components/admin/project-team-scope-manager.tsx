@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { StatusBadge, scopeMappingStateBadgeProps } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -267,10 +268,7 @@ export function ProjectTeamScopeManager() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-bold text-foreground">Phân công Dự án ↔ Tổ đội</h1>
-        <p className="mt-1 text-sm text-muted">Cấp và thu hồi phân công giữa Dự án và Tổ đội tuyển dụng.</p>
-      </header>
+      <PageHeader title="Phân công Dự án ↔ Tổ đội" />
 
       <Card>
         <CardHeader title="Danh sách phân công" description={list ? `${list.total} phân công` : "Tìm theo mã hoặc tên dự án / tổ đội, hoặc xem lịch sử."} />

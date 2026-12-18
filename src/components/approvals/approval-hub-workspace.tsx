@@ -495,17 +495,17 @@ export function ApprovalHubWorkspace({
   return (
     <PageShell dataTestId="approval-hub-workspace">
       <PageHeader
-        eyebrow="Trung tâm Phê duyệt"
         title="Phê duyệt tập trung"
         badge={
-          <StatusBadge
-            tone={resolvedCounts.action_required_total > 0 ? "primary" : "neutral"}
-            dataTestId="approval-hub-header-badge"
-          >
-            {resolvedCounts.action_required_total.toLocaleString("vi-VN")} cần duyệt
-          </StatusBadge>
+          resolvedCounts.action_required_total > 0 ? (
+            <StatusBadge
+              tone="primary"
+              dataTestId="approval-hub-header-badge"
+            >
+              {resolvedCounts.action_required_total.toLocaleString("vi-VN")} cần duyệt
+            </StatusBadge>
+          ) : null
         }
-        description="Gom toàn bộ yêu cầu nghỉ phép, giải trình chấm công, ứng lương NLĐ, khiếu nại nguồn tuyển, chỉnh sửa hồ sơ và báo cáo công việc về một hộp thư duy nhất."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

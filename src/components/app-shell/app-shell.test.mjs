@@ -990,3 +990,38 @@ test("desktop-nav.tsx: tách biệt trạng thái active vs highlighted và có 
     "Không dùng chung màu active [var(--selected-bg)] cho data-[highlighted] của mục không active",
   );
 });
+
+test("standardized menu PageHeaders omit decorative eyebrows and redundant top-of-page info banners", () => {
+  const standardizedWorkspaces = [
+    "../salary-advances/salary-advance-workspace.tsx",
+    "../workday-payroll/workday-payroll-workspace.tsx",
+    "../bulletins/bulletin-workspace.tsx",
+    "../approvals/approval-hub-workspace.tsx",
+    "../leave/leave-management-workspace.tsx",
+    "../work-reports/work-reports-shell.tsx",
+    "../project-hub/project-hub-list-workspace.tsx",
+    "../branches/branch-list-workspace.tsx",
+    "../admin/person-list-manager.tsx",
+    "../admin/permission-groups-manager.tsx",
+    "../admin/department-list-manager.tsx",
+    "../admin/worker-edit-history-manager.tsx",
+  ];
+  const forbiddenBannerTokens = [
+    "salary-advance-business-notice-banner",
+    "wp-readonly-banner",
+    "Phạm vi dữ liệu",
+    "Nguyên tắc phân quyền theo nhóm",
+    "Quản lý tập trung trạng thái làm việc và đăng nhập",
+  ];
+  for (const rel of standardizedWorkspaces) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.match(src, /<PageHeader\b/, `${rel} must use <PageHeader`);
+    const headers = src.match(/<PageHeader\b[\s\S]*?(?:\/>|actions=\{)/g) ?? [];
+    for (const h of headers) {
+      assert.doesNotMatch(h, /\beyebrow=/, `${rel} PageHeader must omit decorative eyebrow`);
+    }
+    for (const token of forbiddenBannerTokens) {
+      assert.equal(src.includes(token), false, `${rel} must not contain static banner token ${token}`);
+    }
+  }
+});

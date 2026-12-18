@@ -8,6 +8,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { DATA_TABLE_CLASS, DATA_TABLE_HEAD_CLASS, DATA_TABLE_ROW_CLASS, DATA_TABLE_TD_CLASS, DATA_TABLE_TH_CLASS, DataTableContainer } from "@/components/ui/data-table";
 import { CatalogFilterCombobox, type CatalogFilterOption } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { PageHeader } from "@/components/ui/page-shell";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import { parseDirectEntryCatalogResponse } from "@/lib/direct-entry/catalog-response";
 import { hcmTodayDate } from "@/lib/direct-entry/change-request-proposal-builders";
@@ -545,18 +546,10 @@ export function WorkerEditHistoryManager() {
 
   return (
     <main className="space-y-5">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-wide text-primary">Quản trị nhân sự</p>
-        <h1 className="mt-1 text-2xl font-semibold text-foreground">Lịch sử chỉnh sửa NLĐ</h1>
-        <p className="mt-2 max-w-3xl text-sm text-muted">Tra cứu các lần nhập mới, rút trùng, sửa thông tin, đổi trạng thái và cập nhật hồ sơ. Mỗi dòng là một lần chỉnh sửa.</p>
-      </header>
-
-      <Alert title="Phạm vi dữ liệu">
-        <p>Hiển thị các lần chỉnh sửa của mọi NLĐ trong khoảng ngày đã chọn (mặc định 30 ngày gần nhất, tối đa 93 ngày). Có thể lọc theo mã NLĐ, dự án, người tuyển và nhóm thay đổi. CCCD, tài khoản ngân hàng và các thông tin khác hiển thị nguyên giá trị.</p>
-      </Alert>
+      <PageHeader title="Lịch sử chỉnh sửa NLĐ" />
 
       <Card>
-        <CardHeader title="Điều kiện lọc" description="Trang không tự tải lịch sử. Chọn khoảng ngày và các bộ lọc tùy chọn, sau đó bấm Tải lịch sử." />
+        <CardHeader title="Điều kiện lọc" />
         <search>
           <form onSubmit={submitSearch} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <label className="space-y-1 text-sm font-medium">Từ ngày

@@ -7,6 +7,7 @@ import * as Dialog from "radix-ui/dialog";
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -519,26 +520,41 @@ export function TeamCatalogManager({
       }}
     >
       <div className="space-y-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            {departmentId ? <h2 className="text-2xl font-semibold text-foreground">Tổ đội tuyển dụng</h2>
-              : <h1 className="text-2xl font-semibold text-foreground">Danh mục Tổ đội tuyển dụng</h1>}
-            <p className="mt-1 max-w-2xl text-sm text-muted">
-              {canManageCatalog
-                ? "Quản lý tổ đội, trưởng nhóm và phân công thành viên."
-                : "Danh sách tổ đội trực thuộc Phòng Tuyển dụng."}
-            </p>
-          </div>
-          {canWrite && <Dialog.Trigger asChild>
-            <button
-              type="button"
-              onClick={startCreate}
-              disabled={formFrozen || conflictLocks.has("create")}
-              className="inline-flex min-h-11 whitespace-nowrap shrink-0 items-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              Thêm nhóm
-            </button>
-          </Dialog.Trigger>}
+        {departmentId ? (
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <h2 className="text-2xl font-semibold text-foreground">Tổ đội tuyển dụng</h2>
+            {canWrite && (
+              <Dialog.Trigger asChild>
+                <button
+                  type="button"
+                  onClick={startCreate}
+                  disabled={formFrozen || conflictLocks.has("create")}
+                  className="inline-flex min-h-11 whitespace-nowrap shrink-0 items-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  Thêm nhóm
+                </button>
+              </Dialog.Trigger>
+            )}
+          </header>
+        ) : (
+          <PageHeader
+            title="Tổ đội tuyển dụng"
+            actions={
+              canWrite ? (
+                <Dialog.Trigger asChild>
+                  <button
+                    type="button"
+                    onClick={startCreate}
+                    disabled={formFrozen || conflictLocks.has("create")}
+                    className="inline-flex min-h-11 whitespace-nowrap shrink-0 items-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    Thêm nhóm
+                  </button>
+                </Dialog.Trigger>
+              ) : null
+            }
+          />
+        )}
           <Dialog.Portal>
             <Dialog.Overlay
               data-ui-overlay-motion="true"
@@ -655,7 +671,6 @@ export function TeamCatalogManager({
               )}
             </Dialog.Content>
           </Dialog.Portal>
-        </header>
 
         {pendingIntent?.retryState === "retry" &&
         (dialog === null || pendingIntent.lockId !== dialogLockId) ? (

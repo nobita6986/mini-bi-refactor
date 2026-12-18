@@ -39,7 +39,6 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
-import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
   BRANCH_LIFECYCLE_STATUSES,
   type BranchKind,
@@ -99,7 +98,6 @@ export function BranchListWorkspace({
 } = {}) {
   const notify = useNotify();
   const router = useOptionalAppRouter();
-  const { brandName } = useOrgBranding();
 
   const [listData, setListData] = useState<BranchListResult | null>(
     initialTestState?.listData ?? null,
@@ -302,8 +300,7 @@ export function BranchListWorkspace({
   return (
     <PageShell dataTestId="branch-360-list-page">
       <PageHeader
-        eyebrow={`Quản trị tổ chức · Hệ thống vận hành ${brandName}`}
-        title="Trung tâm Chi nhánh & HO 360°"
+        title="Chi nhánh & HO"
         badge={
           kpis ? (
             <StatusBadge tone="primary" dataTestId="branch-total-badge">
@@ -311,7 +308,6 @@ export function BranchListWorkspace({
             </StatusBadge>
           ) : null
         }
-        description="Quản lý hồ sơ 360° Trụ sở chính (HO), hệ thống chi nhánh, Trưởng chi nhánh, nhân sự chấm công, dự án và kho mặc định."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

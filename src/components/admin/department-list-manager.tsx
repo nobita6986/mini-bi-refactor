@@ -478,9 +478,7 @@ export function DepartmentListManager() {
       className="max-w-none px-0 py-0 sm:px-0 sm:py-0 lg:px-0"
     >
       <PageHeader
-        eyebrow="Tổ chức hệ thống"
         title="Phòng ban"
-        description="Quản trị Phòng ban hệ thống và phòng ban tùy chỉnh dành cho Full Admin. Đổi tên, quản lý thành viên Nhân sự nội bộ và Trưởng phòng áp dụng ngay, không đặt lịch."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

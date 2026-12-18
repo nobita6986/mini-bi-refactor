@@ -26,7 +26,6 @@ import {
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
-import { StatusBanner } from "@/components/ui/status-banner";
 import {
   classifyPersonOrgReadError,
   DEFAULT_ORG_PAGE_SIZE,
@@ -435,14 +434,12 @@ export function PersonListManager({
       className="max-w-none px-0 py-0 sm:px-0 sm:py-0 lg:px-0"
     >
       <PageHeader
-        eyebrow="Quản trị hệ thống · Người dùng"
         title="Người dùng"
         badge={
           readyList ? (
             <StatusBadge tone="primary">{readyList.total} người dùng</StatusBadge>
           ) : null
         }
-        description="Thêm người dùng, xếp phòng ban và nhóm quyền, khóa hoặc mở đăng nhập và đặt lại mật khẩu tại một nơi duy nhất."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -605,12 +602,6 @@ export function PersonListManager({
         </Alert>
       ) : null}
 
-      <StatusBanner tone="info" title="Quản lý tập trung trạng thái làm việc và đăng nhập">
-        Ngừng làm việc <strong>không tự khóa đăng nhập</strong>, và khóa đăng nhập không làm mất
-        lịch sử làm việc, chấm công hay báo cáo. Mọi tài khoản cá nhân đang có đều hiển thị và quản
-        lý trực tiếp trong danh sách này.
-      </StatusBanner>
-
       {listState.kind !== "denied" ? (
         <FilterToolbar
           dataTestId="persons-filter-toolbar"
@@ -618,10 +609,10 @@ export function PersonListManager({
             readyList ? (
               <span>
                 Hiển thị {readyList.entries.length} / {readyList.total} người dùng (ngày hiệu lực:{" "}
-                {formatOrgDate(readyList.authorization_date)})
+                {formatOrgDate(readyList.authorization_date)}) · Ngừng làm việc không tự khóa đăng nhập.
               </span>
             ) : (
-              <span>Bộ lọc máy chủ áp dụng trên toàn bộ danh sách Người dùng</span>
+              <span>Ngừng làm việc không tự khóa đăng nhập.</span>
             )
           }
           actions={

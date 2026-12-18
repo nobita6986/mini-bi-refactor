@@ -515,11 +515,7 @@ export function MaintenanceSettingsManager() {
   if (loadState.kind === "loading") {
     return (
       <PageShell dataTestId="maintenance-settings-loading">
-        <PageHeader
-          eyebrow="Quản trị · Vận hành"
-          title="Chế độ bảo trì"
-          description="Đang tải trạng thái bảo trì hệ thống..."
-        />
+        <PageHeader title="Chế độ bảo trì" />
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <Card className="h-72 animate-pulse bg-surface-muted/40">
             <span className="sr-only">Đang tải cấu hình bảo trì Web BI</span>
@@ -535,7 +531,7 @@ export function MaintenanceSettingsManager() {
   if (loadState.kind === "denied") {
     return (
       <PageShell dataTestId="maintenance-settings-denied">
-        <PageHeader eyebrow="Quản trị · Vận hành" title="Chế độ bảo trì" />
+        <PageHeader title="Chế độ bảo trì" />
         <Alert tone="error" role="alert" title="Không có quyền truy cập">
           <p>{loadState.message}</p>
         </Alert>
@@ -547,7 +543,6 @@ export function MaintenanceSettingsManager() {
     return (
       <PageShell dataTestId="maintenance-settings-error">
         <PageHeader
-          eyebrow="Quản trị · Vận hành"
           title="Chế độ bảo trì"
           actions={
             <Button type="button" variant="secondary" onClick={handleReload}>

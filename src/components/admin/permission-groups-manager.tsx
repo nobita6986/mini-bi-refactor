@@ -14,7 +14,6 @@ import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
-import { StatusBanner } from "@/components/ui/status-banner";
 import {
   classifyPermissionGroupMutationResponse,
   classifyPermissionGroupReadError,
@@ -636,14 +635,12 @@ export function PermissionGroupsManager() {
       className="max-w-none px-0 py-0 sm:px-0 sm:py-0 lg:px-0"
     >
       <PageHeader
-        eyebrow="Quản trị hệ thống · Phân quyền"
         title="Nhóm quyền"
         badge={
           state.kind === "ready" ? (
             <StatusBadge tone="primary">{state.groups.length} nhóm quyền</StatusBadge>
           ) : null
         }
-        description="Quản lý các nhóm quyền theo phòng ban và tổ đội. Thêm người dùng vào nhóm để cấp đúng quyền thao tác nghiệp vụ."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -667,12 +664,6 @@ export function PermissionGroupsManager() {
           </div>
         }
       />
-
-      <StatusBanner tone="info" title="Nguyên tắc phân quyền theo nhóm">
-        Mỗi nhóm quyền gắn với một phòng ban (và tối đa một tổ đội tuyển dụng). Quyền thao tác trên
-        từng dự án, trưởng nhóm hoặc trưởng phòng tiếp tục được quản lý theo phân công công việc
-        tương ứng.
-      </StatusBanner>
 
       {state.kind !== "denied" ? (
         <FilterToolbar

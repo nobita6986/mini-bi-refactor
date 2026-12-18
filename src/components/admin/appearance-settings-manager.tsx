@@ -1333,11 +1333,7 @@ export function AppearanceSettingsManager() {
   if (loadState.kind === "loading") {
     return (
       <PageShell dataTestId="appearance-settings-loading">
-        <PageHeader
-          eyebrow="Quản trị · Cài đặt"
-          title="Giao diện & thương hiệu"
-          description="Đang tải cấu hình nhận diện và bộ màu Web BI..."
-        />
+        <PageHeader title="Giao diện & thương hiệu" />
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
           <Card className="h-80 animate-pulse bg-surface-muted/40">
             <span className="sr-only">Đang tải cấu hình thương hiệu</span>
@@ -1353,10 +1349,7 @@ export function AppearanceSettingsManager() {
   if (loadState.kind === "denied") {
     return (
       <PageShell dataTestId="appearance-settings-denied">
-        <PageHeader
-          eyebrow="Quản trị · Cài đặt"
-          title="Giao diện & thương hiệu"
-        />
+        <PageHeader title="Giao diện & thương hiệu" />
         <Alert tone="error" role="alert" title="Không có quyền truy cập">
           <p>{loadState.message}</p>
         </Alert>
@@ -1368,7 +1361,6 @@ export function AppearanceSettingsManager() {
     return (
       <PageShell dataTestId="appearance-settings-error">
         <PageHeader
-          eyebrow="Quản trị · Cài đặt"
           title="Giao diện & thương hiệu"
           actions={
             <Button type="button" variant="secondary" onClick={handleReload}>

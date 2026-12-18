@@ -337,14 +337,8 @@ export function ChangeRequestsWorkspace({
       data-testid="change-requests-workspace"
     >
       <PageHeader
-        className="border-b border-border pb-4"
         title="Yêu cầu thay đổi"
-        badge={<StatusBadge tone="primary">{requests.length} yêu cầu</StatusBadge>}
-        description={
-          mode === "reviewer"
-            ? "Xử lý yêu cầu chờ duyệt theo thẩm quyền hiện tại và tra cứu lịch sử các quyết định bạn đã thực hiện."
-            : "Theo dõi các yêu cầu thay đổi bạn đã gửi và tra cứu lịch sử xử lý bất biến."
-        }
+        badge={requests.length > 0 ? <StatusBadge tone="primary">{requests.length} yêu cầu</StatusBadge> : null}
         actions={
           <>
             {(canReview || hasReviewerResolved) && (

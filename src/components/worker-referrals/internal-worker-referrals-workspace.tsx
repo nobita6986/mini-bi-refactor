@@ -180,9 +180,7 @@ export function InternalWorkerReferralsWorkspace({
   return (
     <PageShell dataTestId="bi-worker-referrals-workspace">
       <PageHeader
-        eyebrow="Vận hành NLĐ"
         title="Giới thiệu NLĐ"
-        description="Theo dõi các lượt giới thiệu ứng viên từ Người lao động (qua Form trực tiếp và Link gắn mã GT-...) và truy cập nhanh CRM Leads."
         badge={
           <StatusBadge tone="primary">
             <UserPlus className="h-3 w-3" aria-hidden />

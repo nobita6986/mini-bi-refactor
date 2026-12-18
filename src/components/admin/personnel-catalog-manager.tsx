@@ -8,6 +8,7 @@ import * as Dialog from "radix-ui/dialog";
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -839,35 +840,36 @@ export function PersonnelCatalogManager({
       {team && <Link href={teamReturnHref} className="inline-flex min-h-11 items-center text-sm font-medium text-primary">
         ← Quay lại danh sách tổ đội
       </Link>}
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold text-foreground">
-              {team ? `Thành viên · ${team.display_name}` : "Hồ sơ tính công tuyển dụng"}
-            </h1>
-            {team && !team.active ? <ActiveBadge active={false} /> : null}
-          </div>
-          <p className="mt-1 max-w-2xl text-sm text-muted">
-            {team
-              ? (membersOnly ? "Danh sách hồ sơ đang được phân vào tổ đội này." : "Chọn hồ sơ để phân công hoặc chuyển tổ đội.")
-              : `Quản lý hồ sơ tính công tuyển dụng và dữ liệu ${shortName} (phân biệt với hồ sơ Nhân sự nội bộ trong cơ cấu tổ chức). Vị trí trong hồ sơ chỉ là thuộc tính nghiệp vụ, không cấp quyền truy cập.`}
-          </p>
-        </div>
-        {team && <button type="button" className="min-h-11 rounded-md border border-border px-4 text-sm font-medium"
-          onClick={toggleMembersOnly}>
-          {membersOnly ? "Tìm người để phân vào tổ" : "Xem thành viên của tổ"}
-        </button>}
-        {canManageAccountLinks && !team ? (
-          <Dialog.Trigger asChild>
-            <button
-              type="button"
-              onClick={startCreate}
-              className="inline-flex min-h-11 whitespace-nowrap shrink-0 items-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              Tạo nhân sự từ tài khoản
-            </button>
-          </Dialog.Trigger>
-        ) : null}
+      <PageHeader
+        title={team ? `Thành viên · ${team.display_name}` : "Hồ sơ tính công tuyển dụng"}
+        badge={team && !team.active ? <ActiveBadge active={false} /> : null}
+        actions={
+          team || (canManageAccountLinks && !team) ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {team ? (
+                <button
+                  type="button"
+                  className="min-h-11 rounded-md border border-border px-4 text-sm font-medium"
+                  onClick={toggleMembersOnly}
+                >
+                  {membersOnly ? "Tìm người để phân vào tổ" : "Xem thành viên của tổ"}
+                </button>
+              ) : null}
+              {canManageAccountLinks && !team ? (
+                <Dialog.Trigger asChild>
+                  <button
+                    type="button"
+                    onClick={startCreate}
+                    className="inline-flex min-h-11 whitespace-nowrap shrink-0 items-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    Tạo nhân sự từ tài khoản
+                  </button>
+                </Dialog.Trigger>
+              ) : null}
+            </div>
+          ) : null
+        }
+      />
           <Dialog.Portal>
             <Dialog.Overlay
               data-ui-overlay-motion="true"
@@ -1181,8 +1183,6 @@ export function PersonnelCatalogManager({
               )}
             </Dialog.Content>
           </Dialog.Portal>
-
-      </header>
 
       {pendingIntent?.retryState === "retry" ? (
         <Alert tone="warning" title="Thao tác chưa có kết quả xác nhận">

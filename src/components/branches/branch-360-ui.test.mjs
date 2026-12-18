@@ -469,7 +469,7 @@ describe("Branch 360° Hub UI & Model (Phase 1)", () => {
       }),
     );
 
-    assert.match(execHtml, /Trung tâm Chi nhánh &amp; HO 360°/);
+    assert.match(execHtml, /Chi nhánh &amp; HO/);
     assert.match(execHtml, /data-testid="branch-kpi-total"/);
     assert.match(execHtml, /data-testid="branch-kpi-active"/);
     assert.match(execHtml, /data-testid="branch-kpi-staff"/);

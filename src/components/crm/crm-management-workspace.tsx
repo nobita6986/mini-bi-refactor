@@ -3098,13 +3098,6 @@ export function CrmManagementWorkspace({
             </StatusBadge>
           ) : null
         }
-        description={
-          isBodOnly
-            ? "Điều chỉnh trọng số chia Lead và theo dõi báo cáo hiệu suất chuyển đổi theo nhân sự nội bộ."
-            : isDelegatedResolverOnly
-              ? "Đối soát tiếp nhận lệch dự án / nguồn tuyển và xét duyệt khiếu nại ghi công CRM được ủy quyền."
-              : "Điều phối Kho Lead chung, đối soát ghi công với QLDA, báo cáo hiệu suất và cấu hình trọng số, tag màu, chính sách bảo hộ."
-        }
       />
 
       <div className={styles.workspace}>
