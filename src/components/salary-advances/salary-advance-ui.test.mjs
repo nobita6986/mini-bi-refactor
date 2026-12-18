@@ -501,3 +501,34 @@ test("SalaryAdvanceWorkspace renders work information (first work date + recruit
   assert.match(workspaceSource, /fetchSalaryAdvanceWorkerHistoryPage/);
   assert.match(workspaceSource, /historyTrackerRef/);
 });
+
+test("SalaryAdvanceWorkspace merges worker search and selection into a single searchable combobox", () => {
+  assert.equal(
+    workspaceSource.includes("salary-advance-worker-search"),
+    false,
+    "Separate worker search input must be removed once merged into the unified combobox"
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-worker"/
+  );
+  assert.match(workspaceSource, /role="combobox"/);
+  assert.match(
+    workspaceSource,
+    /aria-controls="salary-advance-create-worker-listbox"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-worker-listbox"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-worker-clear"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-worker-toggle"/
+  );
+  assert.match(workspaceSource, /moveTypeaheadIndex/);
+  assert.match(workspaceSource, /typeaheadKeyAction/);
+});

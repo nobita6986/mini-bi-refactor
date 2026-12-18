@@ -16,6 +16,7 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
+import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typeahead";
 import { formatVnDate } from "@/lib/vn-date-format";
 import type {
   SalaryAdvanceActorContext,
@@ -255,6 +256,10 @@ export function SalaryAdvanceWorkspace() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [createProjectId, setCreateProjectId] = useState<string>("");
   const [workerSearchInput, setWorkerSearchInput] = useState<string>("");
+  const [workerPickerOpen, setWorkerPickerOpen] = useState(false);
+  const [workerPickerActiveIndex, setWorkerPickerActiveIndex] = useState(-1);
+  const workerPickerContainerRef = useRef<HTMLDivElement | null>(null);
+  const workerPickerInputRef = useRef<HTMLInputElement | null>(null);
   const [workersLoading, setWorkersLoading] = useState(false);
   const [workersLoadingMore, setWorkersLoadingMore] = useState(false);
   const [workersError, setWorkersError] = useState<string | null>(null);
@@ -446,6 +451,11 @@ export function SalaryAdvanceWorkspace() {
       ) ?? null
     );
   }, [activeManagedProjects, createProjectId]);
+
+  const selectableCreateWorkers = useMemo(
+    () => filterSelectableProjectWorkers(workers),
+    [workers]
+  );
 
   const selectedCreateWorker = useMemo(() => {
     if (!createWorkerEntryId) return null;
@@ -855,13 +865,27 @@ export function SalaryAdvanceWorkspace() {
       return;
     }
     let cancelled = false;
-    queueMicrotask(() => {
+    const trimmed = workerSearchInput.trim();
+    if (trimmed.length === 0) {
+      queueMicrotask(() => {
+        if (!cancelled) {
+          void loadProjectWorkers(createProjectId, "");
+        }
+      });
+      return () => {
+        cancelled = true;
+        getRequestTracker(workersTrackerRef).cancelAll();
+      };
+    }
+
+    const timerId = window.setTimeout(() => {
       if (!cancelled) {
         void loadProjectWorkers(createProjectId, workerSearchInput);
       }
-    });
+    }, 200);
     return () => {
       cancelled = true;
+      window.clearTimeout(timerId);
       getRequestTracker(workersTrackerRef).cancelAll();
     };
   }, [
@@ -870,6 +894,23 @@ export function SalaryAdvanceWorkspace() {
     workerSearchInput,
     loadProjectWorkers,
   ]);
+
+  useEffect(() => {
+    if (!workerPickerOpen) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      if (
+        workerPickerContainerRef.current &&
+        !workerPickerContainerRef.current.contains(event.target as Node)
+      ) {
+        setWorkerPickerOpen(false);
+        setWorkerPickerActiveIndex(-1);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [workerPickerOpen]);
 
   const handleTabChange = (nextTabId: SalaryAdvanceWorkspaceTabId) => {
     if (nextTabId === activeTab) return;
@@ -1153,6 +1194,50 @@ export function SalaryAdvanceWorkspace() {
     loadWorkerHistory,
   ]);
 
+  const handleSelectCreateWorker = (workerEntryId: string) => {
+    if (historyDialogTarget?.kind === "project_worker") {
+      resetHistoryDialogState();
+    }
+    setCreateWorkerEntryId(workerEntryId);
+    setWorkerPickerOpen(false);
+    setWorkerPickerActiveIndex(-1);
+  };
+
+  const handleWorkerPickerKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    if (!createProjectId || createSubmitting) return;
+    const action = typeaheadKeyAction(event.key, event.nativeEvent.isComposing);
+    if (action === null || action === "ignore") return;
+    if (action === "down" || action === "up") {
+      event.preventDefault();
+      setWorkerPickerOpen(true);
+      setWorkerPickerActiveIndex((idx) =>
+        moveTypeaheadIndex(idx, selectableCreateWorkers.length, action)
+      );
+    } else if (action === "commit") {
+      const activeWorker =
+        workerPickerActiveIndex >= 0 &&
+        workerPickerActiveIndex < selectableCreateWorkers.length
+          ? selectableCreateWorkers[workerPickerActiveIndex]
+          : null;
+      if (activeWorker) {
+        event.preventDefault();
+        handleSelectCreateWorker(activeWorker.worker_entry_id);
+      }
+    } else if (action === "close") {
+      if (workerPickerOpen) {
+        event.preventDefault();
+        event.stopPropagation?.();
+        setWorkerPickerOpen(false);
+        setWorkerPickerActiveIndex(-1);
+      }
+    } else if (action === "tab") {
+      setWorkerPickerOpen(false);
+      setWorkerPickerActiveIndex(-1);
+    }
+  };
+
   const handleOpenCreateDialog = () => {
     const defaultProject =
       activeManagedProjects.find((p) => p.has_active_accountant) ??
@@ -1160,6 +1245,8 @@ export function SalaryAdvanceWorkspace() {
       null;
     setCreateProjectId(defaultProject?.project_id ?? "");
     setWorkerSearchInput("");
+    setWorkerPickerOpen(false);
+    setWorkerPickerActiveIndex(-1);
     setCreateWorkerEntryId("");
     setCreatePaymentMethod("");
     setCreateAmountRaw("");
@@ -3435,6 +3522,8 @@ export function SalaryAdvanceWorkspace() {
             if (historyDialogTarget?.kind === "project_worker") {
               resetHistoryDialogState();
             }
+            setWorkerPickerOpen(false);
+            setWorkerPickerActiveIndex(-1);
             setCreateDialogOpen(false);
           }
         }}
@@ -3466,6 +3555,9 @@ export function SalaryAdvanceWorkspace() {
                 }
                 setCreateProjectId(nextProjectId);
                 setCreateWorkerEntryId("");
+                setWorkerSearchInput("");
+                setWorkerPickerOpen(false);
+                setWorkerPickerActiveIndex(-1);
                 setWorkers([]);
                 setWorkersHasMore(false);
                 setWorkersNextCursor(null);
@@ -3502,26 +3594,11 @@ export function SalaryAdvanceWorkspace() {
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-1">
-            <label
-              htmlFor="salary-advance-worker-search"
-              className="text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Tìm người lao động trong dự án
-            </label>
-            <input
-              id="salary-advance-worker-search"
-              data-testid="salary-advance-worker-search"
-              type="search"
-              value={workerSearchInput}
-              onChange={(event) => setWorkerSearchInput(event.target.value)}
-              disabled={!createProjectId || createSubmitting}
-              placeholder="Tìm theo mã nhân viên hoặc họ tên NLĐ..."
-              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
+          <div
+            ref={workerPickerContainerRef}
+            className="flex flex-col gap-1"
+            data-testid="salary-advance-create-worker-combobox"
+          >
             <label
               htmlFor="salary-advance-create-worker"
               className="text-xs font-medium text-[var(--color-text-secondary)]"
@@ -3531,59 +3608,235 @@ export function SalaryAdvanceWorkspace() {
             {workersError ? (
               <StatusBanner tone="error">{workersError}</StatusBanner>
             ) : null}
-            <select
-              id="salary-advance-create-worker"
-              data-testid="salary-advance-create-worker"
-              value={createWorkerEntryId}
-              onChange={(event) => {
-                if (historyDialogTarget?.kind === "project_worker") {
-                  resetHistoryDialogState();
+            <div className="relative flex items-center">
+              <input
+                ref={workerPickerInputRef}
+                id="salary-advance-create-worker"
+                data-testid="salary-advance-create-worker"
+                data-selected-value={createWorkerEntryId}
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls="salary-advance-create-worker-listbox"
+                aria-expanded={workerPickerOpen}
+                aria-activedescendant={
+                  workerPickerOpen &&
+                  workerPickerActiveIndex >= 0 &&
+                  workerPickerActiveIndex < selectableCreateWorkers.length
+                    ? `salary-advance-create-worker-option-${selectableCreateWorkers[workerPickerActiveIndex].worker_entry_id}`
+                    : undefined
                 }
-                setCreateWorkerEntryId(event.target.value);
-              }}
-              disabled={
-                !createProjectId || workersLoading || createSubmitting
-              }
-              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
-            >
-              <option value="">
-                {workersLoading
-                  ? "Đang tải danh sách NLĐ..."
-                  : workers.length === 0
-                    ? "-- Không tìm thấy NLĐ phù hợp --"
-                    : "-- Chọn người lao động --"}
-              </option>
-              {filterSelectableProjectWorkers(workers).map((worker) => {
-                const eligibility = describeWorkerEligibility(worker);
-                return (
-                  <option
-                    key={worker.worker_entry_id}
-                    value={worker.worker_entry_id}
-                  >
-                    {worker.display_name} ({worker.employee_code}) · Ngày công
-                    đầu: {formatVnDate(worker.first_work_date)} ·{" "}
-                    {eligibility.isEligible
-                      ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? "Có TK chính chủ" : "Chưa đủ TK chính chủ"}`
-                      : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}
-                  </option>
-                );
-              })}
-            </select>
-            {workersHasMore ? (
-              <div className="mt-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  loading={workersLoadingMore}
-                  onClick={() =>
-                    void loadProjectWorkers(createProjectId, workerSearchInput, {
-                      cursor: workersNextCursor,
-                      append: true,
-                    })
+                value={
+                  workerPickerOpen
+                    ? workerSearchInput
+                    : selectedCreateWorker
+                      ? `${selectedCreateWorker.display_name} (${selectedCreateWorker.employee_code})`
+                      : workerSearchInput
+                }
+                onFocus={(event) => {
+                  if (!createProjectId || createSubmitting) return;
+                  setWorkerPickerOpen(true);
+                  setWorkerPickerActiveIndex(-1);
+                  if (workerSearchInput.length > 0) {
+                    event.currentTarget.select();
                   }
+                }}
+                onClick={() => {
+                  if (!createProjectId || createSubmitting) return;
+                  setWorkerPickerOpen(true);
+                }}
+                onChange={(event) => {
+                  setWorkerSearchInput(event.target.value);
+                  setWorkerPickerOpen(true);
+                  setWorkerPickerActiveIndex(-1);
+                }}
+                onKeyDown={handleWorkerPickerKeyDown}
+                disabled={!createProjectId || createSubmitting}
+                placeholder={
+                  !createProjectId
+                    ? "Chọn dự án trước..."
+                    : workersLoading && selectableCreateWorkers.length === 0
+                      ? "Đang tải danh sách NLĐ..."
+                      : "Gõ tên, mã NV để tìm hoặc chọn từ danh sách..."
+                }
+                className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] pl-3 pr-16 text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-65"
+              />
+              <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+                {(createWorkerEntryId !== "" || workerSearchInput !== "") &&
+                !createSubmitting &&
+                Boolean(createProjectId) ? (
+                  <button
+                    type="button"
+                    aria-label="Xóa lựa chọn người lao động"
+                    data-testid="salary-advance-create-worker-clear"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      if (historyDialogTarget?.kind === "project_worker") {
+                        resetHistoryDialogState();
+                      }
+                      setCreateWorkerEntryId("");
+                      setWorkerSearchInput("");
+                      setWorkerPickerActiveIndex(-1);
+                      setWorkerPickerOpen(true);
+                      workerPickerInputRef.current?.focus();
+                    }}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-sm font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label={
+                    workerPickerOpen
+                      ? "Thu gọn danh sách người lao động"
+                      : "Mở danh sách người lao động"
+                  }
+                  data-testid="salary-advance-create-worker-toggle"
+                  disabled={!createProjectId || createSubmitting}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    if (!createProjectId || createSubmitting) return;
+                    setWorkerPickerOpen((prev) => !prev);
+                    setWorkerPickerActiveIndex(-1);
+                    workerPickerInputRef.current?.focus();
+                  }}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Tải thêm người lao động
-                </Button>
+                  <svg
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                    className={`h-3.5 w-3.5 ${workerPickerOpen ? "rotate-180" : ""}`}
+                  >
+                    <path
+                      d="M4 6l4 4 4-4"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {workerPickerOpen && Boolean(createProjectId) ? (
+              <div className="mt-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] shadow-md">
+                <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-secondary)]">
+                  <span>
+                    {workersLoading && selectableCreateWorkers.length === 0
+                      ? "Đang tải danh sách NLĐ..."
+                      : `${selectableCreateWorkers.length} NLĐ${workersHasMore ? "+" : ""}${workerSearchInput.trim() ? ` khớp "${workerSearchInput.trim()}"` : " trong dự án"}`}
+                  </span>
+                  {workersLoading && selectableCreateWorkers.length > 0 ? (
+                    <span>Đang lọc...</span>
+                  ) : null}
+                </div>
+                <ul
+                  id="salary-advance-create-worker-listbox"
+                  data-testid="salary-advance-create-worker-listbox"
+                  role="listbox"
+                  aria-label="Danh sách người lao động trong dự án"
+                  className="max-h-64 overflow-y-auto py-1"
+                >
+                  {workersLoading && selectableCreateWorkers.length === 0 ? (
+                    <li
+                      role="presentation"
+                      className="px-3 py-2.5 text-xs text-[var(--color-text-secondary)]"
+                    >
+                      Đang tải danh sách NLĐ...
+                    </li>
+                  ) : selectableCreateWorkers.length === 0 ? (
+                    <li
+                      role="presentation"
+                      className="px-3 py-2.5 text-xs text-[var(--color-text-secondary)]"
+                    >
+                      -- Không tìm thấy NLĐ phù hợp --
+                    </li>
+                  ) : (
+                    selectableCreateWorkers.map((worker, index) => {
+                      const eligibility = describeWorkerEligibility(worker);
+                      const isSelected =
+                        worker.worker_entry_id === createWorkerEntryId;
+                      const isActive = index === workerPickerActiveIndex;
+                      return (
+                        <li
+                          key={worker.worker_entry_id}
+                          id={`salary-advance-create-worker-option-${worker.worker_entry_id}`}
+                          data-option-value={worker.worker_entry_id}
+                          role="option"
+                          aria-selected={isSelected}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onMouseEnter={() =>
+                            setWorkerPickerActiveIndex(index)
+                          }
+                          onClick={() =>
+                            handleSelectCreateWorker(worker.worker_entry_id)
+                          }
+                          className={`cursor-pointer border-b border-[var(--color-border)]/40 px-3 py-2 text-sm last:border-b-0 ${
+                            isSelected
+                              ? "bg-[var(--color-primary)]/10"
+                              : isActive
+                                ? "bg-[var(--color-surface-subtle)]"
+                                : "hover:bg-[var(--color-surface-subtle)]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0 truncate">
+                              <span className="font-medium text-[var(--color-text-primary)]">
+                                {worker.display_name}
+                              </span>{" "}
+                              <span className="font-mono text-xs text-[var(--color-text-secondary)]">
+                                ({worker.employee_code})
+                              </span>
+                            </div>
+                            <StatusBadge
+                              tone={eligibility.isEligible ? "success" : "danger"}
+                            >
+                              {eligibility.isEligible ? "Đủ ĐK" : "Không đủ ĐK"}
+                            </StatusBadge>
+                          </div>
+                          <div
+                            className={`mt-0.5 text-xs leading-snug ${
+                              eligibility.isEligible
+                                ? "text-[var(--color-text-secondary)]"
+                                : "text-[var(--color-danger)]"
+                            }`}
+                          >
+                            Ngày công đầu: {formatVnDate(worker.first_work_date)} ·{" "}
+                            {eligibility.isEligible
+                              ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? "Có TK chính chủ" : "Chưa đủ TK chính chủ"}`
+                              : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}
+                          </div>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+                {workersHasMore ? (
+                  <div className="border-t border-[var(--color-border)] px-3 py-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-testid="salary-advance-load-more-workers-btn"
+                      loading={workersLoadingMore}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        void loadProjectWorkers(
+                          createProjectId,
+                          workerSearchInput,
+                          {
+                            cursor: workersNextCursor,
+                            append: true,
+                          }
+                        )
+                      }
+                    >
+                      Tải thêm người lao động
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
