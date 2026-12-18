@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -440,13 +441,9 @@ export function CollaboratorCatalogManager() {
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Danh mục cộng tác viên</h1>
-          <p className="mt-1 text-sm text-muted">
-            Quản lý thông tin hiển thị và trạng thái cộng tác viên (CTV).
-          </p>
-        </div>
+      <PageHeader
+        title="Danh mục cộng tác viên"
+        actions={
         <FormDialog
           open={dialog?.kind === "create" || dialog?.kind === "edit" || dialog?.kind === "active"}
           onOpenChange={(open) => {
@@ -634,7 +631,8 @@ export function CollaboratorCatalogManager() {
             </form>
           )}
         </FormDialog>
-      </header>
+        }
+      />
 
       {pendingIntent?.retry && dialog === null ? (
         <Alert tone="warning" title="Thao tác chưa có kết quả xác nhận">

@@ -189,7 +189,6 @@ export function VendorFinanceGovernanceView() {
 
       <PageHeader
         title="Phân công Kế toán Dự án"
-        description="Quản trị nguyên tắc 1 dự án = 1 kế toán phụ trách sổ đang hiệu lực. Các vai trò xem, đối soát hoặc cầm tiền toàn công ty được quản lý tập trung tại Nhóm quyền."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link
@@ -225,17 +224,6 @@ export function VendorFinanceGovernanceView() {
           </div>
         }
       />
-
-      <Alert tone="info" title="Nguyên tắc tách biệt sổ dự án và quyền tài chính toàn công ty">
-        Mỗi dự án chỉ có <strong>một kế toán phụ trách chính</strong> đang hiệu lực tại một thời điểm
-        theo chuỗi <strong>Công ty → Kế toán phụ trách → Dự án → Vendor / CTV</strong>. Khi bàn giao dự án,
-        các giao dịch lịch sử vẫn giữ nguyên sổ kế toán cũ. Các vai trò toàn công ty (Xem công nợ, Đối
-        soát, Kế toán cầm tiền, Ghi nhận hộ) được cấp/thu hồi tại{" "}
-        <Link href="/admin/access/groups" className="font-medium underline">
-          Quản trị → Nhóm quyền
-        </Link>
-        .
-      </Alert>
 
       {/* PROJECT ACCOUNTANT ASSIGNMENTS */}
       <section

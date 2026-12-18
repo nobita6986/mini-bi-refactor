@@ -1699,7 +1699,6 @@ export function CrmInboxWorkspace({
               </span>
             ) : null
           }
-          description="Trực chat Zalo OA & Facebook Fanpage tập trung, bàn giao Bot ↔ Nhân viên, gắn SĐT và chốt nhận việc tại chỗ."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Button

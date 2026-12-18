@@ -5,6 +5,7 @@ import * as Dialog from "radix-ui/dialog";
 
 import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -355,20 +356,18 @@ export function LaborTypeCatalogManager() {
 
   return (
     <>
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Danh mục loại hình lao động</h1>
-          <p className="mt-1 text-sm text-muted">Quản lý tên hiển thị, thứ tự và trạng thái loại hình lao động.</p>
-        </div>
-        <Dialog.Root open={dialog?.kind === "create" || dialog?.kind === "edit" || dialog?.kind === "active"}
-          onOpenChange={(open) => { if (!open && !busy && !conflictIntent) setDialog(null); }}>
-          <Dialog.Trigger asChild>
-            <button type="button" onClick={startCreate}
-              disabled={busy || conflictIntent !== null || pendingIntent !== null}
-              className={primaryButton}>
-              Thêm loại hình lao động
-            </button>
-          </Dialog.Trigger>
+      <PageHeader
+        title="Loại hình lao động"
+        actions={
+          <Dialog.Root open={dialog?.kind === "create" || dialog?.kind === "edit" || dialog?.kind === "active"}
+            onOpenChange={(open) => { if (!open && !busy && !conflictIntent) setDialog(null); }}>
+            <Dialog.Trigger asChild>
+              <button type="button" onClick={startCreate}
+                disabled={busy || conflictIntent !== null || pendingIntent !== null}
+                className={primaryButton}>
+                Thêm loại hình lao động
+              </button>
+            </Dialog.Trigger>
           <Dialog.Portal>
             <Dialog.Overlay
               data-ui-overlay-motion="true"
@@ -473,7 +472,8 @@ export function LaborTypeCatalogManager() {
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
-      </header>
+        }
+      />
 
       {pendingIntent?.retry && dialog === null ? (
         <Alert tone="warning" title="Thao tác chưa có kết quả xác nhận">

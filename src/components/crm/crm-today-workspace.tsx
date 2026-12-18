@@ -141,11 +141,6 @@ export function CrmTodayWorkspace({
       <div className={styles.crmShell}>
         <PageHeader
           title="Việc cần xử lý hôm nay"
-          description={
-            today
-              ? `Ngày làm việc ${today.today_vn} · Bạn đang phụ trách ${today.counts.my_assigned_open} hồ sơ đang mở.`
-              : "Tổng hợp cuộc gọi quá hạn và lịch hẹn chăm sóc trong ngày."
-          }
           actions={
             <>
               <Button

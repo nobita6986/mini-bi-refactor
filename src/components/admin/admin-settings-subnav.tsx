@@ -50,7 +50,7 @@ export function AdminSettingsSubnav({
   return (
     <div
       className={cn(
-        "mx-auto w-full max-w-[1440px] px-4 pt-1 pb-4 sm:px-6",
+        "pb-3",
         className,
       )}
     >

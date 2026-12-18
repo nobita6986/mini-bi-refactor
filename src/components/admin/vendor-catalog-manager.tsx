@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { VnDateField } from "@/components/ui/vn-date-field";
@@ -406,11 +407,9 @@ export function VendorCatalogManager() {
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Danh mục nhà cung cấp</h1>
-          <p className="mt-1 text-sm text-muted">Quản lý thông tin hiển thị và trạng thái nhà cung cấp.</p>
-        </div>
+      <PageHeader
+        title="Danh mục nhà cung cấp"
+        actions={
         <FormDialog
           open={dialog?.kind === "create" || dialog?.kind === "edit" || dialog?.kind === "active"}
           onOpenChange={(open) => { if (!open && !busy && !conflictIntent) setDialog(null); }}
@@ -525,7 +524,8 @@ export function VendorCatalogManager() {
             </form>
           )}
         </FormDialog>
-      </header>
+        }
+      />
 
       {pendingIntent?.retry && dialog === null ? (
         <Alert tone="warning" title="Thao tác chưa có kết quả xác nhận">

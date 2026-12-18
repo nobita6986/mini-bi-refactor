@@ -1,11 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BarChart3,
+  Boxes,
   CheckCircle2,
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   MessageSquare,
   Paperclip,
   RotateCcw,
@@ -22,23 +29,42 @@ import {
   type ApprovalTaskAction,
 } from "@/lib/approvals/contract";
 import { useOrgBranding } from "@/lib/appearance/branding-context";
-import { formatVnDateTime } from "@/lib/vn-date-format";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
+import { ApprovalAssetIntakeDialog } from "@/components/assets/approval-asset-intake-dialog";
+import { normalizePendingIntakesResponse } from "@/components/assets/assets-ui-model";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
+  formatFinancePct,
+  formatFinanceVnd,
+  formatPeriodMonthLabel,
+  hcmCurrentPeriodMonth,
+  isValidPeriodMonth,
+  shiftPeriodMonth,
+} from "../branch-finance/branch-finance-ui-model";
+import {
   AI_PRECHECK_VERDICT_META,
   APPROVAL_NODE_TYPE_LABELS,
   APPROVAL_REQUEST_STATUS_LABELS,
+  ASSET_DISPOSAL_KIND_LABELS,
+  PROCUREMENT_ITEM_KIND_LABELS,
   computeSettlementDelta,
   extractAiPrecheckCardData,
   extractDynamicBlueprintSteps,
+  extractPendingAssetIntakeLines,
   formatApprovalAmountVnd,
   isWorkdayReconTemplate,
+  normalizeApprovalBranchSpendContext,
+  resolveApprovalCostCategoryLabel,
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
+  type ApprovalBranchSpendContextView,
+  type ApprovalPendingAssetIntakeLine,
+  type AssetDisposalKind,
+  type ProcurementItemKind,
   type WorkdayReconDetailPayload,
 } from "./approval-hub-ui-model";
 import { ApprovalReconComparisonSection } from "./approval-recon-comparison-section";
@@ -48,9 +74,18 @@ function newUuidKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  const hex = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0");
+  const hex = () =>
+    Math.floor(Math.random() * 0xffffffff)
+      .toString(16)
+      .padStart(8, "0");
   return `${hex().slice(0, 8)}-${hex().slice(0, 4)}-4${hex().slice(0, 3)}-a${hex().slice(0, 3)}-${hex()}${hex().slice(0, 4)}`;
 }
+
+type RequestWithBranchFields = ApprovalRequestRecord & {
+  branch_id?: string | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
+};
 
 export function ApprovalDynamicDetailDrawer({
   requestId,
@@ -58,18 +93,31 @@ export function ApprovalDynamicDetailDrawer({
   onOpenChange,
   initialDetail = null,
   initialReconData = null,
+  initialSpendContext = null,
   onMutated,
-  onEditRequest,
+  onEditRequest = () => undefined,
   onOpenRelatedRequest,
+  onOpenAssetIntake,
+  renderAssetIntakeSlot,
+  initialAssetIntakeOpenForTest = false,
 }: {
   requestId: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialDetail?: ApprovalRequestDetailResult | null;
   initialReconData?: WorkdayReconDetailPayload | null;
+  initialSpendContext?: ApprovalBranchSpendContextView | null;
   onMutated: () => void;
-  onEditRequest: (request: ApprovalRequestRecord) => void;
+  onEditRequest?: (request: ApprovalRequestRecord) => void;
   onOpenRelatedRequest?: (relatedRequestId: string) => void;
+  onOpenAssetIntake?: (line: ApprovalPendingAssetIntakeLine) => void;
+  renderAssetIntakeSlot?: (ctx: {
+    requestId: string;
+    branchId: string | null;
+    lines: ApprovalPendingAssetIntakeLine[];
+    onCompleted: () => void;
+  }) => ReactNode;
+  initialAssetIntakeOpenForTest?: boolean;
 }) {
   const branding = useOrgBranding();
   const notify = useNotify();
@@ -81,6 +129,16 @@ export function ApprovalDynamicDetailDrawer({
   );
   const [reconLoading, setReconLoading] = useState<boolean>(false);
   const [reconError, setReconError] = useState<string | null>(null);
+
+  // Phase 4 Branch Spend Context & Duplicate Detector state
+  const [spendContext, setSpendContext] =
+    useState<ApprovalBranchSpendContextView | null>(initialSpendContext);
+  const [spendPeriodMonth, setSpendPeriodMonth] = useState<string>(
+    () => initialSpendContext?.period_month || hcmCurrentPeriodMonth(),
+  );
+  const [spendLoading, setSpendLoading] = useState<boolean>(false);
+  const spendSeqRef = useRef(0);
+
   const [busy, setBusy] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -97,6 +155,13 @@ export function ApprovalDynamicDetailDrawer({
     text: string;
   } | null>(null);
   const [copiedPartnerDraft, setCopiedPartnerDraft] = useState<boolean>(false);
+  const [intakeReloadTick, setIntakeReloadTick] = useState<number>(0);
+  const [intakeModalState, setIntakeModalState] = useState<{
+    open: boolean;
+    selectedLine: ApprovalPendingAssetIntakeLine | null;
+  }>(() => ({ open: initialAssetIntakeOpenForTest, selectedLine: null }));
+  const [serverPendingLineIndexes, setServerPendingLineIndexes] =
+    useState<ReadonlySet<number> | null>(null);
   const seqRef = useRef(0);
 
   const syncFormDefaults = useCallback((next: ApprovalRequestDetailResult) => {
@@ -113,6 +178,44 @@ export function ApprovalDynamicDetailDrawer({
     setDecisionNote("");
     setActionError(null);
   }, []);
+
+  const loadSpendContext = useCallback(
+    async (targetRequestId: string, targetPeriod?: string) => {
+      const sSeq = ++spendSeqRef.current;
+      setSpendLoading(true);
+      try {
+        const qs =
+          targetPeriod && isValidPeriodMonth(targetPeriod)
+            ? `?period_month=${encodeURIComponent(targetPeriod)}`
+            : "";
+        const res = await fetch(
+          `/api/approvals/requests/${encodeURIComponent(targetRequestId)}/spend-context${qs}`,
+          { method: "GET", credentials: "same-origin", cache: "no-store" },
+        );
+        if (sSeq !== spendSeqRef.current) return;
+        if (!res.ok) {
+          // Regular staff without finance/branch-manager authority receive 403 -> fail-silent per Plan §3.3
+          setSpendContext(null);
+          return;
+        }
+        const json: unknown = await res.json().catch(() => null);
+        const normalized = normalizeApprovalBranchSpendContext(json);
+        setSpendContext(normalized);
+        if (normalized && isValidPeriodMonth(normalized.period_month)) {
+          setSpendPeriodMonth(normalized.period_month);
+        }
+      } catch {
+        if (sSeq === spendSeqRef.current) {
+          setSpendContext(null);
+        }
+      } finally {
+        if (sSeq === spendSeqRef.current) {
+          setSpendLoading(false);
+        }
+      }
+    },
+    [],
+  );
 
   const loadReconItems = useCallback(async (targetId: string) => {
     setReconLoading(true);
@@ -139,6 +242,50 @@ export function ApprovalDynamicDetailDrawer({
     }
   }, []);
 
+  const resolveRequestBranchId = (r: RequestWithBranchFields | null): string | null => {
+    if (!r) return null;
+    if (typeof r.branch_id === "string" && r.branch_id.trim()) return r.branch_id.trim();
+    const fd = r.form_data;
+    if (fd && typeof fd.branch_id === "string" && fd.branch_id.trim()) {
+      return fd.branch_id.trim();
+    }
+    if (fd && typeof fd.from_branch_id === "string" && fd.from_branch_id.trim()) {
+      return fd.from_branch_id.trim();
+    }
+    return null;
+  };
+
+  const loadPendingIntakeStatus = useCallback(
+    async (targetRequestId: string, branchId: string | null) => {
+      try {
+        const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : "";
+        const res = await fetch(`/api/assets/pending-intakes${qs}`, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (res.status === 403 || res.status === 401) {
+          setServerPendingLineIndexes(new Set());
+          return;
+        }
+        if (!res.ok) return;
+        const payload: unknown = await res.json().catch(() => null);
+        const parsed = normalizePendingIntakesResponse(payload);
+        if (!parsed) return;
+        const remaining = new Set<number>();
+        for (const entry of parsed) {
+          if (entry.request_id === targetRequestId) {
+            remaining.add(entry.line_index);
+          }
+        }
+        setServerPendingLineIndexes(remaining);
+      } catch {
+        // Fail open to extracted lines when helper endpoint is temporarily unreachable
+      }
+    },
+    [],
+  );
+
   const loadDetail = useCallback(
     async (targetId: string) => {
       const seq = ++seqRef.current;
@@ -164,12 +311,46 @@ export function ApprovalDynamicDetailDrawer({
           setLoadError("Dữ liệu chi tiết phiếu không hợp lệ.");
           return;
         }
+        // Preserve branch_id/branch_code/branch_name if returned on raw request payload
+        const rawData =
+          json.data && typeof json.data === "object"
+            ? (json.data as Record<string, unknown>)
+            : {};
+        const rawReq =
+          rawData.request && typeof rawData.request === "object"
+            ? (rawData.request as Record<string, unknown>)
+            : {};
+        const enrichedReq = projected.request as RequestWithBranchFields;
+        if (typeof rawReq.branch_id === "string" && rawReq.branch_id.trim()) {
+          enrichedReq.branch_id = rawReq.branch_id.trim();
+        }
+        if (typeof rawReq.branch_code === "string" && rawReq.branch_code.trim()) {
+          enrichedReq.branch_code = rawReq.branch_code.trim();
+        }
+        if (typeof rawReq.branch_name === "string" && rawReq.branch_name.trim()) {
+          enrichedReq.branch_name = rawReq.branch_name.trim();
+        }
+
         setDetail(projected);
         syncFormDefaults(projected);
+
         if (isWorkdayReconTemplate(projected.request.template_code)) {
           void loadReconItems(targetId);
         } else {
           setReconData(null);
+        }
+
+        const resolvedBranch = resolveRequestBranchId(enrichedReq);
+        if (resolvedBranch) {
+          void loadSpendContext(targetId);
+        } else {
+          setSpendContext(null);
+        }
+
+        if (extractPendingAssetIntakeLines(enrichedReq).length > 0) {
+          void loadPendingIntakeStatus(targetId, resolvedBranch);
+        } else {
+          setServerPendingLineIndexes(null);
         }
       } catch {
         if (seq === seqRef.current) {
@@ -179,7 +360,7 @@ export function ApprovalDynamicDetailDrawer({
         if (seq === seqRef.current) setLoading(false);
       }
     },
-    [syncFormDefaults, loadReconItems],
+    [syncFormDefaults, loadReconItems, loadSpendContext, loadPendingIntakeStatus],
   );
 
   useEffect(() => {
@@ -189,7 +370,11 @@ export function ApprovalDynamicDetailDrawer({
       if (cancelled) return;
       if (initialDetail && initialDetail.request.request_id === requestId) {
         setDetail(initialDetail);
+        setServerPendingLineIndexes(null);
         syncFormDefaults(initialDetail);
+        if (initialSpendContext) {
+          setSpendContext(initialSpendContext);
+        }
         return;
       }
       void loadDetail(requestId);
@@ -197,7 +382,18 @@ export function ApprovalDynamicDetailDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, requestId, initialDetail, loadDetail, syncFormDefaults]);
+  }, [open, requestId, initialDetail, initialSpendContext, loadDetail, syncFormDefaults]);
+
+  useEffect(() => {
+    if (intakeReloadTick === 0 || !open || !requestId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadDetail(requestId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [intakeReloadTick, loadDetail, open, requestId]);
 
   const stepperNodes = useMemo(
     () =>
@@ -460,7 +656,7 @@ export function ApprovalDynamicDetailDrawer({
         tone: json.data?.dispatched === false ? "warning" : "info",
         text:
           json.data?.message ??
-          "Đã gửi yêu cầu phân tích lại tới hrp-n8n. Kết quả sẽ tự cập nhật khi hoàn tất.",
+          "Đã gửi yêu cầu phân tích lại. Kết quả sẽ tự cập nhật khi hoàn tất.",
       });
       await loadDetail(detail.request.request_id);
     } catch {
@@ -488,16 +684,33 @@ export function ApprovalDynamicDetailDrawer({
     }
   };
 
-  const req = detail?.request ?? null;
+  const req = (detail?.request ?? null) as RequestWithBranchFields | null;
+  const reqBranchId = resolveRequestBranchId(req);
   const aiPrecheck = useMemo(
     () => (detail ? extractAiPrecheckCardData(detail, reconData, branding) : null),
     [detail, reconData, branding],
   );
+  const pendingIntakeLines = useMemo(() => {
+    if (!req) return [];
+    const extracted = extractPendingAssetIntakeLines(req);
+    if (serverPendingLineIndexes === null) return extracted;
+    return extracted.filter((line) => serverPendingLineIndexes.has(line.line_index));
+  }, [req, serverPendingLineIndexes]);
+
   const pendingTask = detail?.my_pending_task ?? null;
   const allowed = new Set(detail?.allowed_actions ?? []);
   const lineItems = Array.isArray(req?.form_data?.items)
     ? (req.form_data.items as Array<Record<string, unknown>>)
     : [];
+
+  const sixMonthMax = useMemo(() => {
+    let max = 1;
+    for (const pt of spendContext?.six_month_spend ?? []) {
+      const sum = pt.opex_vnd + pt.capex_vnd;
+      if (sum > max) max = sum;
+    }
+    return max;
+  }, [spendContext?.six_month_spend]);
 
   return (
     <FormDialog
@@ -507,7 +720,7 @@ export function ApprovalDynamicDetailDrawer({
       }}
       closeDisabled={busy}
       dataTestId="approval-dynamic-detail-dialog"
-      contentClassName="sm:w-[min(52rem,calc(100vw-2rem))]"
+      contentClassName="sm:w-[min(56rem,calc(100vw-2rem))]"
       title={req ? `${req.request_code} · ${req.title}` : "Chi tiết phiếu phê duyệt"}
       description={
         req
@@ -533,6 +746,11 @@ export function ApprovalDynamicDetailDrawer({
             <StatusBadge tone="primary">
               {formatApprovalAmountVnd(req.amount_vnd) ?? "0\u00A0₫"}
             </StatusBadge>
+            {req.branch_name || spendContext?.branch_name ? (
+              <StatusBadge tone="info">
+                Đơn vị: {req.branch_name || spendContext?.branch_name}
+              </StatusBadge>
+            ) : null}
             {req.current_iteration > 1 ? (
               <StatusBadge tone="info">Vòng nộp #{req.current_iteration}</StatusBadge>
             ) : null}
@@ -551,9 +769,15 @@ export function ApprovalDynamicDetailDrawer({
               </span>
             </div>
             <div className={styles.metaPair}>
-              <span className={styles.metaLabel}>Dự án / Phòng ban</span>
+              <span className={styles.metaLabel}>Chi nhánh / Dự án / Phòng ban</span>
               <span className={styles.metaValue}>
-                {req.project_name || req.project_id || req.department_name || "—"}
+                {[
+                  req.branch_name || spendContext?.branch_name,
+                  req.project_name || req.project_id,
+                  req.department_name,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
               </span>
             </div>
             {req.disbursed_amount_vnd !== null ? (
@@ -579,6 +803,177 @@ export function ApprovalDynamicDetailDrawer({
               </span>
             </div>
           </div>
+
+          {/* ASSET_TRANSFER & ASSET_DISPOSAL summary blocks */}
+          {req.template_code === "ASSET_TRANSFER" ? (
+            <div
+              className="rounded-xl border border-border bg-surface-muted p-3 text-xs space-y-1"
+              data-testid="approval-detail-asset-transfer-summary"
+            >
+              <p className="font-semibold text-[var(--navy)]">
+                Chi tiết luân chuyển tài sản
+              </p>
+              <p className="text-foreground">
+                Mã tài sản:{" "}
+                <strong className="font-mono">
+                  {String(req.form_data?.asset_code ?? req.form_data?.asset_id ?? "—")}
+                </strong>
+              </p>
+              {typeof req.form_data?.reason === "string" && req.form_data.reason ? (
+                <p className="text-muted">Lý do: {req.form_data.reason}</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {req.template_code === "ASSET_DISPOSAL" ? (
+            <div
+              className="rounded-xl border border-border bg-surface-muted p-3 text-xs space-y-1"
+              data-testid="approval-detail-asset-disposal-summary"
+            >
+              <p className="font-semibold text-[var(--navy)]">
+                Chi tiết thanh lý / ghi giảm tài sản
+              </p>
+              <p className="text-foreground">
+                Mã tài sản:{" "}
+                <strong className="font-mono">
+                  {String(req.form_data?.asset_code ?? req.form_data?.asset_id ?? "—")}
+                </strong>{" "}
+                · Hình thức:{" "}
+                <strong>
+                  {ASSET_DISPOSAL_KIND_LABELS[
+                    String(req.form_data?.disposal_kind ?? "LIQUIDATE") as AssetDisposalKind
+                  ] ?? String(req.form_data?.disposal_kind ?? "—")}
+                </strong>
+              </p>
+              {typeof req.form_data?.reason === "string" && req.form_data.reason ? (
+                <p className="text-muted">Hiện trạng &amp; lý do: {req.form_data.reason}</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Phase 3/4: 1-Click Asset Warehouse Intake & Person Handover CTA on Disbursed / Completed Procurement */}
+          {pendingIntakeLines.length > 0 ? (
+            <section
+              data-testid="approval-asset-intake-cta"
+              className="space-y-2.5 rounded-xl border border-primary/35 bg-[var(--selected-bg)] p-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Boxes className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--navy)]">
+                      Tài sản chờ nhập Kho Chi nhánh / Bàn giao Cá nhân ({pendingIntakeLines.length} dòng)
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      Phiếu mua sắm đã duyệt chi — bấm ghi nhận thẻ tài sản vào kho đơn vị hoặc bàn giao thẳng cho nhân sự trong 1 bước.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    data-testid="approval-open-intake-modal-btn"
+                    onClick={() => {
+                      const firstLine = pendingIntakeLines[0] ?? null;
+                      setIntakeModalState({ open: true, selectedLine: firstLine });
+                      if (firstLine && onOpenAssetIntake) {
+                        onOpenAssetIntake(firstLine);
+                      }
+                    }}
+                  >
+                    <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ghi nhận vào Kho Chi nhánh / Giao cá nhân</span>
+                  </Button>
+                  <Link
+                    href={`/assets?tab=pending-intakes${reqBranchId ? `&branch_id=${encodeURIComponent(reqBranchId)}` : ""}`}
+                    className={buttonClasses({ variant: "soft", size: "sm" })}
+                    data-testid="approval-asset-intake-link"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Mở Kho &amp; Tài sản</span>
+                  </Link>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {pendingIntakeLines.map((line) => (
+                  <div
+                    key={line.line_index}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface px-3 py-1.5 text-xs"
+                  >
+                    <div className="space-y-0.5">
+                      <span className="font-semibold text-foreground">
+                        {line.item_name} × {line.quantity}
+                      </span>
+                      <div className="text-[11px] text-muted">
+                        {PROCUREMENT_ITEM_KIND_LABELS[line.item_kind]} ·{" "}
+                        {resolveApprovalCostCategoryLabel(line.cost_category_code)}
+                        {line.intended_recipient_name
+                          ? ` · Dự kiến giao: ${line.intended_recipient_name}`
+                          : ""}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="sm"
+                      data-testid={`approval-open-intake-modal-btn-${line.line_index}`}
+                      onClick={() => {
+                        setIntakeModalState({ open: true, selectedLine: line });
+                        onOpenAssetIntake?.(line);
+                      }}
+                    >
+                      <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Ghi nhận vào Kho Chi nhánh / Giao cá nhân</span>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+
+              <ApprovalAssetIntakeDialog
+                open={intakeModalState.open}
+                onClose={() => setIntakeModalState({ open: false, selectedLine: null })}
+                item={
+                  intakeModalState.selectedLine ??
+                  pendingIntakeLines[0] ??
+                  null
+                }
+                items={pendingIntakeLines}
+                requestId={req.request_id}
+                branchId={reqBranchId}
+                onCompleted={() => {
+                  const completedLine =
+                    intakeModalState.selectedLine ?? pendingIntakeLines[0] ?? null;
+                  if (completedLine) {
+                    setServerPendingLineIndexes((prev) => {
+                      const base =
+                        prev ??
+                        new Set(pendingIntakeLines.map((entry) => entry.line_index));
+                      const next = new Set(base);
+                      next.delete(completedLine.line_index);
+                      return next;
+                    });
+                  }
+                  setIntakeReloadTick((n) => n + 1);
+                  onMutated();
+                }}
+              />
+
+              {renderAssetIntakeSlot
+                ? renderAssetIntakeSlot({
+                    requestId: req.request_id,
+                    branchId: reqBranchId,
+                    lines: pendingIntakeLines,
+                    onCompleted: () => {
+                      setIntakeReloadTick((n) => n + 1);
+                      onMutated();
+                    },
+                  })
+                : null}
+            </section>
+          ) : null}
 
           {req.parent_request_id ? (
             <StatusBanner tone="info" title="Phiếu chi bù từ quyết toán">
@@ -630,18 +1025,49 @@ export function ApprovalDynamicDetailDrawer({
               <p className="text-xs font-semibold text-[var(--navy)]">
                 Chi tiết hạng mục ({lineItems.length})
               </p>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {lineItems.map((item, idx) => {
-                  const qty = Number(item.qty ?? 1);
+                  const qty = Number(item.quantity ?? item.qty ?? 1);
                   const unitPrice = Number(item.unit_price_vnd ?? 0);
+                  const label = String(item.name ?? item.title ?? `Hạng mục #${idx + 1}`);
+                  const rawKind =
+                    typeof item.item_kind === "string"
+                      ? (item.item_kind as ProcurementItemKind)
+                      : null;
+                  const rawCat =
+                    typeof item.cost_category_code === "string"
+                      ? item.cost_category_code
+                      : null;
+                  const recipientLabel =
+                    typeof item.intended_recipient_name === "string" &&
+                    item.intended_recipient_name
+                      ? item.intended_recipient_name
+                      : null;
                   return (
                     <div
                       key={idx}
-                      className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-1 text-xs last:border-b-0"
+                      className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-1.5 text-xs last:border-b-0"
                     >
-                      <span className="font-medium text-foreground">
-                        {String(item.title ?? `Hạng mục #${idx + 1}`)} × {qty}
-                      </span>
+                      <div className="space-y-0.5">
+                        <span className="font-medium text-foreground">
+                          {label} × {qty}
+                        </span>
+                        {rawKind || rawCat || recipientLabel ? (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                            {rawKind && PROCUREMENT_ITEM_KIND_LABELS[rawKind] ? (
+                              <span>{PROCUREMENT_ITEM_KIND_LABELS[rawKind]}</span>
+                            ) : null}
+                            {rawCat ? (
+                              <span>· {resolveApprovalCostCategoryLabel(rawCat)}</span>
+                            ) : null}
+                            {recipientLabel ? (
+                              <span className="text-primary">
+                                · Dự kiến cấp: {recipientLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
                       <span className="font-semibold tabular-nums">
                         {formatApprovalAmountVnd(qty * unitPrice) ?? "—"}
                       </span>
@@ -650,6 +1076,388 @@ export function ApprovalDynamicDetailDrawer({
                 })}
               </div>
             </div>
+          ) : null}
+
+          {/* Phase 4: Branch Spend Context, Warehouse Stock Availability & 12-Month SQL Duplicate Detector */}
+          {spendContext || (reqBranchId && spendLoading) ? (
+            <section
+              data-testid="approval-branch-spend-context-panel"
+              className="space-y-3 rounded-xl border border-border bg-surface-muted p-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--navy)]">
+                    Bối cảnh chi phí &amp; Cảnh báo tồn kho / mua trùng
+                  </h3>
+                  {spendContext ? (
+                    <p className="text-[11px] text-muted">
+                      Đơn vị: <strong>{spendContext.branch_name}</strong> (
+                      {spendContext.branch_code}) ·{" "}
+                      {formatPeriodMonthLabel(spendContext.period_month)}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface p-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Kỳ trước"
+                    disabled={spendLoading}
+                    onClick={() => {
+                      const nextP = shiftPeriodMonth(spendPeriodMonth, -1);
+                      setSpendPeriodMonth(nextP);
+                      void loadSpendContext(req.request_id, nextP);
+                    }}
+                  >
+                    <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                  <input
+                    type="month"
+                    aria-label="Chọn kỳ đối chiếu chi phí"
+                    data-testid="spend-context-period-input"
+                    className="h-7 rounded border border-transparent bg-transparent px-1.5 font-mono text-xs font-semibold text-[var(--navy)] focus:border-primary focus:outline-none"
+                    value={spendPeriodMonth}
+                    onChange={(e) => {
+                      if (isValidPeriodMonth(e.target.value)) {
+                        setSpendPeriodMonth(e.target.value);
+                        void loadSpendContext(req.request_id, e.target.value);
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Kỳ sau"
+                    disabled={spendLoading}
+                    onClick={() => {
+                      const nextP = shiftPeriodMonth(spendPeriodMonth, 1);
+                      setSpendPeriodMonth(nextP);
+                      void loadSpendContext(req.request_id, nextP);
+                    }}
+                  >
+                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+
+              {spendLoading && !spendContext ? (
+                <p className="py-3 text-center text-xs text-muted">
+                  Đang đối chiếu hạn mức kỳ, tồn kho và lịch sử đề xuất 12 tháng…
+                </p>
+              ) : spendContext ? (
+                <div className="space-y-3">
+                  {/* 1. What-If Projection Card (FULL_FINANCE vs BRANCH_OPS strict gating) */}
+                  <div
+                    className="space-y-2 rounded-lg border border-border bg-surface p-3"
+                    data-testid="spend-context-what-if-card"
+                  >
+                    {spendContext.access_tier === "FULL_FINANCE" ? (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[var(--navy)]">
+                            Chiếu thử Thu – Chi kỳ nếu duyệt phiếu này
+                          </span>
+                          <StatusBadge
+                            tone={
+                              spendContext.what_if.band === "RED"
+                                ? "danger"
+                                : spendContext.what_if.band === "AMBER"
+                                  ? "warning"
+                                  : "success"
+                            }
+                            dataTestId="spend-context-band-badge"
+                          >
+                            {spendContext.what_if.band} ·{" "}
+                            {formatFinancePct(spendContext.what_if.ratio_pct)}
+                          </StatusBadge>
+                        </div>
+
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+                          <div
+                            className={
+                              spendContext.what_if.band === "RED"
+                                ? "h-full rounded-full bg-rose-600"
+                                : spendContext.what_if.band === "AMBER"
+                                  ? "h-full rounded-full bg-amber-500"
+                                  : "h-full rounded-full bg-emerald-600"
+                            }
+                            style={{
+                              width: `${Math.min(100, Math.max(4, spendContext.what_if.ratio_pct ?? 0))}%`,
+                            }}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+                          <div>
+                            <div className="text-[11px] text-muted">
+                              {spendContext.what_if.baseline_label}
+                            </div>
+                            <div className="font-mono font-semibold text-foreground tabular-nums">
+                              {formatFinanceVnd(spendContext.what_if.baseline_ceiling_vnd)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] text-muted">Đã chi trong kỳ</div>
+                            <div className="font-mono text-foreground tabular-nums">
+                              {formatFinanceVnd(spendContext.what_if.spent_in_period_vnd)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] text-muted">Chờ duyệt khác</div>
+                            <div className="font-mono text-foreground tabular-nums">
+                              {formatFinanceVnd(spendContext.what_if.other_pending_vnd)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] text-muted">Phiếu hiện tại</div>
+                            <div className="font-mono font-semibold text-primary tabular-nums">
+                              {formatFinanceVnd(spendContext.what_if.current_request_vnd)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] text-muted">Dự kiến sau duyệt</div>
+                            <div className="font-mono font-bold text-[var(--navy)] tabular-nums">
+                              {formatFinanceVnd(spendContext.what_if.projected_total_vnd)}
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      /* BRANCH_OPS: ONLY OPEX + CAPEX totals, zero Revenue / Ceiling / Profit-Loss leaked */
+                      <div
+                        className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"
+                        data-testid="spend-context-branch-ops-summary"
+                      >
+                        <div>
+                          <div className="text-[11px] text-muted">
+                            OPEX + CAPEX đã chi kỳ
+                          </div>
+                          <div className="font-mono font-semibold text-foreground tabular-nums">
+                            {formatFinanceVnd(spendContext.what_if.spent_in_period_vnd)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted">Phiếu chờ duyệt khác</div>
+                          <div className="font-mono text-foreground tabular-nums">
+                            {formatFinanceVnd(spendContext.what_if.other_pending_vnd)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted">Phiếu hiện tại</div>
+                          <div className="font-mono font-semibold text-primary tabular-nums">
+                            {formatFinanceVnd(spendContext.what_if.current_request_vnd)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted">
+                            Tổng chi dự kiến sau duyệt
+                          </div>
+                          <div className="font-mono font-bold text-[var(--navy)] tabular-nums">
+                            {formatFinanceVnd(spendContext.what_if.projected_total_vnd)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Warehouse Stock Availability Matches (Branch & HO) */}
+                  {spendContext.stock_matches.length > 0 ? (
+                    <div
+                      className="space-y-1.5 rounded-lg border border-border bg-surface p-3"
+                      data-testid="spend-context-stock-matches"
+                    >
+                      <p className="text-xs font-semibold text-[var(--navy)]">
+                        Đối chiếu Tồn kho thực tế tại Chi nhánh &amp; Kho HO ({spendContext.stock_matches.length})
+                      </p>
+                      <div className="space-y-1.5">
+                        {spendContext.stock_matches.map((st, idx) => (
+                          <div
+                            key={`${st.asset_code}-${idx}`}
+                            className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-mono font-semibold text-foreground">
+                                {st.asset_code}
+                              </span>{" "}
+                              <span>· {st.display_name}</span>{" "}
+                              <span className="text-[11px] text-muted">
+                                ({resolveApprovalCostCategoryLabel(st.cost_category_code)})
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusBadge
+                                tone={st.branch_in_stock_qty > 0 ? "warning" : "neutral"}
+                              >
+                                Kho CN trống: {st.branch_in_stock_qty}
+                              </StatusBadge>
+                              <StatusBadge tone="neutral">
+                                Đang dùng tại CN: {st.branch_in_use_qty}
+                              </StatusBadge>
+                              {st.ho_in_stock_qty > 0 ? (
+                                <StatusBadge tone="info">
+                                  Kho HO trống: {st.ho_in_stock_qty} (có thể điều chuyển)
+                                </StatusBadge>
+                              ) : null}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* 3. 12-Month SQL Duplicate / Similar Purchase Alerts */}
+                  {spendContext.duplicate_alerts.length > 0 ? (
+                    <div
+                      className="space-y-1.5 rounded-lg border border-amber-500/40 bg-surface p-3"
+                      data-testid="spend-context-duplicate-alerts"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--navy)]">
+                        <AlertTriangle
+                          className="h-3.5 w-3.5 text-amber-600"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          Cảnh báo mua trùng / cùng nhóm chức năng 12 tháng gần nhất ({spendContext.duplicate_alerts.length})
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {spendContext.duplicate_alerts.map((dup, idx) => (
+                          <div
+                            key={`${dup.prior_request_id}-${idx}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusBadge
+                                tone={
+                                  dup.severity === "HIGH_MATCH" ? "danger" : "warning"
+                                }
+                              >
+                                {dup.severity === "HIGH_MATCH"
+                                  ? "Trùng từ khóa cao"
+                                  : "Cùng danh mục"}
+                              </StatusBadge>
+                              <span className="font-semibold text-foreground">
+                                {dup.prior_item_name || dup.prior_title}
+                              </span>
+                              <span className="text-muted">
+                                ({dup.prior_request_code} ·{" "}
+                                {formatFinanceVnd(dup.amount_vnd)}
+                                {dup.submitted_at
+                                  ? ` · ${formatVnDate(dup.submitted_at)}`
+                                  : ""}
+                                )
+                              </span>
+                            </div>
+                            {onOpenRelatedRequest && dup.prior_request_id ? (
+                              <button
+                                type="button"
+                                className="font-semibold text-primary hover:underline"
+                                onClick={() => onOpenRelatedRequest(dup.prior_request_id)}
+                              >
+                                Xem phiếu cũ →
+                              </button>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* 4. Other Proposals in Same Period + 6-Month Mini Spend Bars */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div
+                      className="space-y-1.5 rounded-lg border border-border bg-surface p-3"
+                      data-testid="spend-context-period-requests"
+                    >
+                      <p className="text-xs font-semibold text-[var(--navy)]">
+                        Đề xuất khác của đơn vị trong kỳ ({spendContext.period_requests.length})
+                      </p>
+                      {spendContext.period_requests.length === 0 ? (
+                        <p className="text-[11px] text-muted">
+                          Không có phiếu đề xuất nào khác của đơn vị trong kỳ này.
+                        </p>
+                      ) : (
+                        <div className="max-h-36 space-y-1 overflow-y-auto">
+                          {spendContext.period_requests.map((pr) => (
+                            <div
+                              key={pr.request_id}
+                              className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/50 py-1 text-xs last:border-b-0"
+                            >
+                              <div className="min-w-0 truncate">
+                                {onOpenRelatedRequest ? (
+                                  <button
+                                    type="button"
+                                    className="font-semibold text-primary hover:underline"
+                                    onClick={() => onOpenRelatedRequest(pr.request_id)}
+                                  >
+                                    {pr.request_code}
+                                  </button>
+                                ) : (
+                                  <strong>{pr.request_code}</strong>
+                                )}{" "}
+                                <span className="text-foreground">· {pr.title}</span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums">
+                                {formatFinanceVnd(pr.amount_vnd)} ({pr.status})
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className="space-y-2 rounded-lg border border-border bg-surface p-3"
+                      data-testid="spend-context-six-month-bars"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--navy)]">
+                          <BarChart3 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                          Chi OPEX + CAPEX 6 tháng
+                        </span>
+                        <Link
+                          href={`/branches/${encodeURIComponent(spendContext.branch_id)}?tab=finance`}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          Mở chi nhánh
+                        </Link>
+                      </div>
+                      {spendContext.six_month_spend.length === 0 ? (
+                        <p className="text-[11px] text-muted">Chưa có dữ liệu 6 tháng.</p>
+                      ) : (
+                        <div className="grid grid-cols-6 items-end gap-1.5 pt-1">
+                          {spendContext.six_month_spend.map((pt) => {
+                            const sum = pt.opex_vnd + pt.capex_vnd;
+                            const h = Math.max(4, Math.round((sum / sixMonthMax) * 48));
+                            return (
+                              <div
+                                key={pt.period_month}
+                                className="flex flex-col items-center gap-1"
+                              >
+                                <div className="flex h-13 w-full items-end justify-center border-b border-border/70">
+                                  <div
+                                    className="w-3 rounded-t bg-primary/85"
+                                    style={{ height: `${sum > 0 ? h : 2}px` }}
+                                    title={`${pt.period_month}: OPEX ${formatFinanceVnd(pt.opex_vnd)} + CAPEX ${formatFinanceVnd(pt.capex_vnd)}`}
+                                  />
+                                </div>
+                                <span className="font-mono text-[10px] text-muted">
+                                  {pt.period_month.slice(5)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </section>
           ) : null}
 
           {aiPrecheck ? (
@@ -898,7 +1706,7 @@ export function ApprovalDynamicDetailDrawer({
                       />
                     </div>
                   </div>
-                  <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
                     <input
                       type="checkbox"
                       data-testid="approval-early-close-checkbox"
@@ -906,7 +1714,9 @@ export function ApprovalDynamicDetailDrawer({
                       disabled={busy}
                       onChange={(e) => setEarlyCloseOnDisburse(e.target.checked)}
                     />
-                    <span>Đủ chứng từ gốc — đóng việc luôn sau khi chi (bỏ qua bước hoàn hóa đơn)</span>
+                    <span>
+                      Đủ chứng từ gốc — đóng việc luôn sau khi chi (bỏ qua bước hoàn hóa đơn)
+                    </span>
                   </label>
                 </div>
               ) : null}
@@ -1176,7 +1986,7 @@ export function ApprovalDynamicDetailDrawer({
 
           <section className="space-y-2 rounded-xl border border-border bg-surface p-3">
             <p className="text-xs font-semibold text-[var(--navy)]">
-              Nhật ký & Bình luận ({detail.events.length})
+              Nhật ký &amp; Bình luận ({detail.events.length})
             </p>
             <div className="max-h-44 space-y-1.5 overflow-y-auto">
               {detail.events.map((ev) => (

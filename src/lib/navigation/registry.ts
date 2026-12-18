@@ -18,6 +18,7 @@ import {
   ArrowLeftRight,
   Banknote,
   BarChart3,
+  Boxes,
   Briefcase,
   Building2,
   CalendarDays,
@@ -32,6 +33,7 @@ import {
   GitCompareArrows,
   History,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   LayoutTemplate,
   ListChecks,
@@ -112,6 +114,8 @@ export type NavCapability =
   | "approvals"
   | "admin_approvals"
   | "branches"
+  | "assets"
+  | "branch_finance"
   | "workforce_offboarding"
   | "crm_operate"
   | "crm_manage"
@@ -641,9 +645,10 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
   {
     id: "approvals",
-    label: "Phê duyệt",
+    label: "Đề xuất & Phê duyệt",
     path: "/approvals",
-    description: "Trung tâm phê duyệt tập trung cho nghỉ phép, giải trình công, ứng lương, khiếu nại và báo cáo.",
+    description:
+      "Tạo đề xuất mới (mua sắm, công tác, thanh toán, cấp phát...) và phê duyệt tập trung cho nghỉ phép, giải trình công, ứng lương, khiếu nại và báo cáo.",
     icon: ClipboardCheck,
     status: "current",
     capability: "approvals",
@@ -706,6 +711,19 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     group: "finance",
     visibility: { desktop: true, mobile: true },
   },
+  {
+    id: "branch-finance",
+    label: "Tài chính chi nhánh",
+    path: "/finance/branches",
+    matchPaths: ["/finance/branches"],
+    description:
+      "So sánh thu – chi, P&L theo kỳ, chi phí vận hành và hiệu quả giữa Trụ sở chính (HO) và các chi nhánh.",
+    icon: Landmark,
+    status: "current",
+    capability: "branch_finance",
+    group: "finance",
+    visibility: { desktop: true, mobile: true },
+  },
 
   // 6. Quản trị
   {
@@ -752,6 +770,19 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Building2,
     status: "current",
     capability: "branches",
+    group: "admin",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "assets",
+    label: "Kho & Tài sản",
+    path: "/assets",
+    matchPaths: ["/assets"],
+    description:
+      "Quản lý kho chi nhánh, tài sản vật lý, SIM công vụ, bản quyền phần mềm và CCDC đang bàn giao cho cá nhân.",
+    icon: Boxes,
+    status: "current",
+    capability: "assets",
     group: "admin",
     visibility: { desktop: true, mobile: true },
   },

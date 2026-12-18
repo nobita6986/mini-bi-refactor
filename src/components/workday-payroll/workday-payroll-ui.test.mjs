@@ -140,12 +140,16 @@ export const AlertTriangle = makeIcon("AlertTriangle");
 export const ArrowLeftRight = makeIcon("ArrowLeftRight");
 export const Banknote = makeIcon("Banknote");
 export const BarChart3 = makeIcon("BarChart3");
+export const Boxes = makeIcon("Boxes");
 export const Briefcase = makeIcon("Briefcase");
 export const Building2 = makeIcon("Building2");
 export const Calendar = makeIcon("Calendar");
 export const CalendarClock = makeIcon("CalendarClock");
 export const CalendarDays = makeIcon("CalendarDays");
 export const CheckCircle2 = makeIcon("CheckCircle2");
+export const ChevronDown = makeIcon("ChevronDown");
+export const ChevronLeft = makeIcon("ChevronLeft");
+export const ChevronRight = makeIcon("ChevronRight");
 export const ClipboardCheck = makeIcon("ClipboardCheck");
 export const ClipboardList = makeIcon("ClipboardList");
 export const Clock = makeIcon("Clock");
@@ -594,7 +598,9 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
       }),
     );
 
-    assert.ok(html.includes("Chế độ tra cứu chỉ đọc theo dự án"));
+    assert.ok(html.includes('data-testid="wp-readonly-badge"'));
+    assert.ok(html.includes("Chỉ đọc"));
+    assert.equal(html.includes("Chế độ tra cứu chỉ đọc theo dự án"), false);
     assert.ok(html.includes("Dự án Alpha"));
     assert.equal(html.includes("Dự án Khác"), false);
     assert.equal(html.includes("Phát hành bảng công"), false);

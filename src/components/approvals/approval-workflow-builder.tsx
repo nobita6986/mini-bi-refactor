@@ -19,7 +19,6 @@ import type {
   ApprovalWorkflowVersion,
 } from "@/lib/approvals/contract";
 import {
-  APPROVAL_ASSIGNEE_SOURCES,
   APPROVAL_CONSENSUS_MODES,
   APPROVAL_NODE_TYPES,
   APPROVAL_RESUBMIT_MODES,
@@ -31,6 +30,7 @@ import {
   type ApprovalResubmitMode,
   type ApprovalWorkflowNode,
 } from "@/lib/approvals/workflow-validator";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
@@ -43,10 +43,12 @@ import {
   APPROVAL_RESUBMIT_LABELS,
   RUN_IF_FIELD_OPTIONS,
   RUN_IF_OP_OPTIONS,
+  UI_APPROVAL_ASSIGNEE_SOURCES,
   buildRunIfExpression,
   createEmptyWorkflowNode,
   parseSimpleRunIfExpression,
   unwrapSavedWorkflowVersion,
+  type UiApprovalAssigneeSource,
 } from "./approval-hub-ui-model";
 import styles from "./approval-hub.module.css";
 
@@ -65,7 +67,8 @@ function AssigneePolicyEditor({
   directory: ApprovalAssigneeDirectory;
   onChange: (next: ApprovalAssigneePolicy | null) => void;
 }) {
-  const source = policy?.source ?? "";
+  const { shortName } = useOrgBranding();
+  const source = (policy?.source ?? "") as UiApprovalAssigneeSource | "";
   const [userSearch, setUserSearch] = useState("");
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -84,7 +87,7 @@ function AssigneePolicyEditor({
       onChange(null);
       return;
     }
-    const typed = nextSource as ApprovalAssigneeSource;
+    const typed = nextSource as UiApprovalAssigneeSource;
     if (typed === "SPECIFIC_USERS") {
       onChange({ source: "SPECIFIC_USERS", user_ids: policy?.user_ids ?? [] });
     } else if (typed === "USER_GROUP") {
@@ -102,7 +105,7 @@ function AssigneePolicyEditor({
         role_code: firstRole?.role_code ?? "APPROVAL_FINANCE_REVIEWER",
       });
     } else {
-      onChange({ source: typed });
+      onChange({ source: typed as ApprovalAssigneeSource });
     }
   };
 
@@ -119,7 +122,7 @@ function AssigneePolicyEditor({
           onChange={(e) => handleSourceChange(e.target.value)}
         >
           {allowNone ? <option value="">Không cấu hình</option> : null}
-          {APPROVAL_ASSIGNEE_SOURCES.map((src) => (
+          {UI_APPROVAL_ASSIGNEE_SOURCES.map((src) => (
             <option key={src} value={src}>
               {APPROVAL_ASSIGNEE_SOURCE_LABELS[src]}
             </option>
@@ -132,7 +135,7 @@ function AssigneePolicyEditor({
           <input
             type="search"
             className={styles.filterControl}
-            placeholder="Tìm nhân sự theo tên hoặc mã HRP..."
+            placeholder={`Tìm nhân sự theo tên hoặc mã ${shortName}...`}
             value={userSearch}
             onChange={(e) => setUserSearch(e.target.value)}
           />
@@ -523,9 +526,7 @@ export function ApprovalWorkflowBuilder({
   return (
     <PageShell dataTestId="approval-workflow-builder">
       <PageHeader
-        eyebrow="Quản trị quy trình"
         title="Cấu hình phê duyệt động"
-        description="Thiết kế chuỗi Node phê duyệt theo mẫu nghiệp vụ, kiểm tra rào chắn BoD và chạy thử Dry-run xem đích danh người nhận task trước khi xuất bản."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -696,7 +697,9 @@ export function ApprovalWorkflowBuilder({
                       <p className="mt-1 text-xs text-muted">
                         {APPROVAL_NODE_TYPE_LABELS[node.node_type]} ·{" "}
                         {node.assignee_policy
-                          ? APPROVAL_ASSIGNEE_SOURCE_LABELS[node.assignee_policy.source]
+                          ? (APPROVAL_ASSIGNEE_SOURCE_LABELS[
+                              node.assignee_policy.source as UiApprovalAssigneeSource
+                            ] ?? node.assignee_policy.source)
                           : "Hệ thống AI"}
                       </p>
                     </button>

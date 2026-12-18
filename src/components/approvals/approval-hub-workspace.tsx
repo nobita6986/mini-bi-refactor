@@ -32,6 +32,10 @@ import { formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import {
+  CatalogFilterCombobox,
+  type CatalogFilterOption,
+} from "@/components/ui/catalog-filter-combobox";
+import {
   DATA_TABLE_CLASS,
   DATA_TABLE_HEAD_CLASS,
   DATA_TABLE_ROW_CLASS,
@@ -60,6 +64,7 @@ import {
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
   resolveAvailableQuickActions,
+  type ApprovalBranchCatalogItem,
   type QuickActionIntent,
 } from "./approval-hub-ui-model";
 import { ApprovalCreateDialog } from "./approval-create-dialog";
@@ -72,11 +77,13 @@ export type ApprovalHubWorkspaceProps = {
   initialTab?: ApprovalInboxTab;
   initialSourceKind?: string | null;
   initialProjectId?: string | null;
+  initialBranchId?: string | null;
   initialSearch?: string | null;
   initialRequestId?: string | null;
   initialInbox?: ApprovalInboxResult | null;
   initialCounts?: ApprovalCountsResult | null;
   initialTemplates?: ApprovalTemplate[] | null;
+  initialBranchesForTest?: readonly ApprovalBranchCatalogItem[] | null;
   initialError?: string | null;
 };
 
@@ -107,11 +114,13 @@ export function ApprovalHubWorkspace({
   initialTab = "ACTION_REQUIRED",
   initialSourceKind = null,
   initialProjectId = null,
+  initialBranchId = null,
   initialSearch = null,
   initialRequestId = null,
   initialInbox = null,
   initialCounts = null,
   initialTemplates = null,
+  initialBranchesForTest = null,
   initialError = null,
 }: ApprovalHubWorkspaceProps) {
   const router = useRouter();
@@ -124,6 +133,12 @@ export function ApprovalHubWorkspace({
   const tab = urlTabParam ? parseApprovalHubTabParam(urlTabParam) : tabState;
   const [sourceKind, setSourceKind] = useState<string>(initialSourceKind ?? "");
   const [projectId, setProjectId] = useState<string>(initialProjectId ?? "");
+  const [branchId, setBranchId] = useState<string>(
+    () => searchParams.get("branch_id") ?? initialBranchId ?? "",
+  );
+  const [branchOptions, setBranchOptions] = useState<ApprovalBranchCatalogItem[]>(() =>
+    initialBranchesForTest ? [...initialBranchesForTest] : [],
+  );
   const [searchInput, setSearchInput] = useState<string>(initialSearch ?? "");
   const [appliedSearch, setAppliedSearch] = useState<string>(initialSearch ?? "");
   const [offset, setOffset] = useState<number>(initialInbox?.offset ?? 0);
@@ -156,7 +171,9 @@ export function ApprovalHubWorkspace({
     }
   }, [urlRequestIdParam]);
 
-  const [createOpen, setCreateOpen] = useState<boolean>(false);
+  const [createOpen, setCreateOpen] = useState<boolean>(
+    () => searchParams.get("create") === "1",
+  );
   const [reconCreateOpen, setReconCreateOpen] = useState<boolean>(false);
   const [editingRequest, setEditingRequest] =
     useState<ApprovalRequestRecord | null>(null);
@@ -189,11 +206,50 @@ export function ApprovalHubWorkspace({
     };
   }, [templates.length]);
 
+  useEffect(() => {
+    if (initialBranchesForTest !== null || branchOptions.length > 0) return;
+    let cancelled = false;
+    void fetch("/api/branches", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: unknown) => {
+        if (cancelled || !payload || typeof payload !== "object") return;
+        const rec = payload as Record<string, unknown>;
+        const data =
+          rec.ok === true && rec.data && typeof rec.data === "object"
+            ? (rec.data as Record<string, unknown>)
+            : rec;
+        const rawItems = Array.isArray(data.items) ? data.items : [];
+        const loaded: ApprovalBranchCatalogItem[] = rawItems
+          .filter(
+            (b): b is Record<string, unknown> => Boolean(b && typeof b === "object"),
+          )
+          .map((b) => ({
+            branch_id: String(b.branch_id ?? ""),
+            branch_code: String(b.branch_code ?? ""),
+            display_name: String(b.display_name ?? ""),
+            branch_kind: b.branch_kind === "HO" ? ("HO" as const) : ("BRANCH" as const),
+            active: b.active !== false,
+          }))
+          .filter((b) => b.branch_id.length > 0);
+        setBranchOptions(loaded);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [branchOptions.length, initialBranchesForTest]);
+
   const fetchHubData = useCallback(
     async (opts: {
       targetTab: ApprovalInboxTab;
       targetSourceKind: string;
       targetProjectId: string;
+      targetBranchId: string;
       targetSearch: string;
       targetOffset: number;
     }) => {
@@ -205,6 +261,7 @@ export function ApprovalHubWorkspace({
         tab: opts.targetTab,
         source_kind: opts.targetSourceKind || null,
         project_id: opts.targetProjectId || null,
+        branch_id: opts.targetBranchId || null,
         search: opts.targetSearch || null,
         limit: APPROVAL_DEFAULT_LIMIT,
         offset: opts.targetOffset,
@@ -281,10 +338,11 @@ export function ApprovalHubWorkspace({
       targetTab: tab,
       targetSourceKind: sourceKind,
       targetProjectId: projectId,
+      targetBranchId: branchId,
       targetSearch: appliedSearch,
       targetOffset: offset,
     });
-  }, [tab, sourceKind, projectId, appliedSearch, offset, fetchHubData]);
+  }, [tab, sourceKind, projectId, branchId, appliedSearch, offset, fetchHubData]);
 
   const handleSelectTab = (nextTab: ApprovalInboxTab) => {
     if (nextTab === tab) return;
@@ -296,6 +354,7 @@ export function ApprovalHubWorkspace({
         tab: nextTab,
         source_kind: sourceKind || null,
         project_id: projectId || null,
+        branch_id: branchId || null,
         search: appliedSearch || null,
       }),
       { scroll: false },
@@ -307,6 +366,7 @@ export function ApprovalHubWorkspace({
       targetTab: tab,
       targetSourceKind: sourceKind,
       targetProjectId: projectId,
+      targetBranchId: branchId,
       targetSearch: appliedSearch,
       targetOffset: offset,
     });
@@ -388,6 +448,7 @@ export function ApprovalHubWorkspace({
         targetTab: tab,
         targetSourceKind: sourceKind,
         targetProjectId: projectId,
+        targetBranchId: branchId,
         targetSearch: appliedSearch,
         targetOffset: offset,
       });
@@ -406,6 +467,18 @@ export function ApprovalHubWorkspace({
     () => collectProjectFilterOptions(items, projectId),
     [items, projectId],
   );
+  const branchComboboxOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      branchOptions.map((b) => ({
+        id: b.branch_id,
+        label:
+          b.branch_kind === "HO"
+            ? `${b.display_name} (${b.branch_code} · HO)`
+            : `${b.display_name} (${b.branch_code})`,
+        keywords: `${b.branch_code} ${b.branch_kind}`,
+      })),
+    [branchOptions],
+  );
   const currentPage = Math.floor(offset / APPROVAL_DEFAULT_LIMIT) + 1;
   const totalCount = inbox?.total_count ?? 0;
   const pageCount = Math.max(1, Math.ceil(totalCount / APPROVAL_DEFAULT_LIMIT));
@@ -422,17 +495,17 @@ export function ApprovalHubWorkspace({
   return (
     <PageShell dataTestId="approval-hub-workspace">
       <PageHeader
-        eyebrow="Trung tâm Phê duyệt"
         title="Phê duyệt tập trung"
         badge={
-          <StatusBadge
-            tone={resolvedCounts.action_required_total > 0 ? "primary" : "neutral"}
-            dataTestId="approval-hub-header-badge"
-          >
-            {resolvedCounts.action_required_total.toLocaleString("vi-VN")} cần duyệt
-          </StatusBadge>
+          resolvedCounts.action_required_total > 0 ? (
+            <StatusBadge
+              tone="primary"
+              dataTestId="approval-hub-header-badge"
+            >
+              {resolvedCounts.action_required_total.toLocaleString("vi-VN")} cần duyệt
+            </StatusBadge>
+          ) : null
         }
-        description="Gom toàn bộ yêu cầu nghỉ phép, giải trình chấm công, ứng lương NLĐ, khiếu nại nguồn tuyển, chỉnh sửa hồ sơ và báo cáo công việc về một hộp thư duy nhất."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -546,7 +619,7 @@ export function ApprovalHubWorkspace({
               </strong>{" "}
               / {totalCount.toLocaleString("vi-VN")} phiếu
             </span>
-            {(sourceKind || projectId || appliedSearch) && (
+            {(sourceKind || projectId || branchId || appliedSearch) && (
               <button
                 type="button"
                 className="text-xs font-medium text-primary hover:underline"
@@ -554,6 +627,7 @@ export function ApprovalHubWorkspace({
                   didHydrateRef.current = false;
                   setSourceKind("");
                   setProjectId("");
+                  setBranchId("");
                   setSearchInput("");
                   setAppliedSearch("");
                   setOffset(0);
@@ -614,6 +688,24 @@ export function ApprovalHubWorkspace({
                 ))}
             </select>
           </div>
+
+          <CatalogFilterCombobox
+            id="approval-filter-branch"
+            dataTestId="approval-hub-filter-branch"
+            label="Chi nhánh / HO"
+            allLabel="Tất cả chi nhánh & HO"
+            allowClear
+            placeholder="Gõ tìm chi nhánh…"
+            labelClassName={styles.filterLabel}
+            inputClassName={styles.filterControl}
+            options={branchComboboxOptions}
+            value={branchId}
+            onChange={(nextBranchId) => {
+              didHydrateRef.current = false;
+              setBranchId(nextBranchId);
+              setOffset(0);
+            }}
+          />
 
           <div className={styles.filterField}>
             <label htmlFor="approval-filter-project" className={styles.filterLabel}>
@@ -961,6 +1053,8 @@ export function ApprovalHubWorkspace({
         onOpenChange={setCreateOpen}
         templates={templates}
         editingRequest={editingRequest}
+        initialBranchId={branchId || null}
+        initialBranchesForTest={initialBranchesForTest ?? undefined}
         onCompleted={(reqId) => {
           if (typeof window !== "undefined") {
             window.dispatchEvent(new Event(APPROVAL_NOTIFICATIONS_CHANGED_EVENT));

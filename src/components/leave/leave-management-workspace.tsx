@@ -1349,15 +1349,6 @@ export function LeaveManagementWorkspace({
           ? "Giải trình chấm công"
           : "Nghỉ phép của tôi";
 
-  const headerDescription =
-    viewMode === "admin"
-      ? "Cấu hình chính sách, hồ sơ, người duyệt và số dư phép; theo dõi báo cáo chốt công & phép theo quyền được cấp."
-      : effectiveTab === "approvals"
-        ? "Xem xét và phê duyệt, từ chối hoặc hủy sau duyệt các đơn xin nghỉ phép trong phạm vi phụ trách."
-        : effectiveTab === "explanations"
-          ? "Gửi giải trình các mốc chấm công thiếu hoặc lệch khung giờ và xử lý giải trình được phân công duyệt."
-          : "Theo dõi quỹ phép cá nhân, tạo đơn xin nghỉ sáng/chiều/cả ngày và lịch sử đơn nghỉ phép.";
-
   const headerBadge =
     viewMode === "personal" && effectiveTab === "personal" && summary ? (
       <StatusBadge
@@ -1377,10 +1368,8 @@ export function LeaveManagementWorkspace({
   return (
     <PageShell dataTestId="leave-management-workspace">
       <PageHeader
-        eyebrow="Công & Phép"
         title={headerTitle}
         badge={headerBadge}
-        description={headerDescription}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={yearSelectId} className="text-xs font-medium text-muted">

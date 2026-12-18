@@ -277,12 +277,16 @@ export function WorkdayPayrollWorkspace({
   return (
     <PageShell dataTestId="workday-payroll-workspace">
       <PageHeader
-        eyebrow="Tài chính & Đối soát công"
-        title="Kho Bảng công & Chuẩn hóa Định danh"
-        description={
-          canManage
-            ? "Tiếp nhận bảng công Excel 13 cột (0 CCCD), ánh xạ công ty & nhân sự, cảnh báo PA 1A (>450h / *3) và phát hành dữ liệu sạch."
-            : "Tra cứu bảng công gốc theo phạm vi dự án được phân công (chế độ chỉ đọc)."
+        title="Bảng công & Đối soát"
+        badge={
+          !canManage ? (
+            <StatusBadge tone="neutral" dataTestId="wp-readonly-badge">
+              Chỉ đọc ·{" "}
+              {access.can_read_all_projects
+                ? "Tất cả dự án"
+                : `${scopedProjects.length} dự án`}
+            </StatusBadge>
+          ) : null
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -312,22 +316,6 @@ export function WorkdayPayrollWorkspace({
           </div>
         }
       />
-
-      {!canManage ? (
-        <StatusBanner
-          tone="info"
-          title="Chế độ tra cứu chỉ đọc theo dự án"
-          dataTestId="wp-readonly-banner"
-        >
-          <p className="text-xs">
-            Tài khoản của bạn xem được dữ liệu bảng công gốc của{" "}
-            {access.can_read_all_projects
-              ? "tất cả dự án"
-              : `${scopedProjects.length} dự án được phân công`}
-            . Thao tác tải file, ánh xạ và phát hành do Bộ phận Kế toán / Đối soát thực hiện.
-          </p>
-        </StatusBanner>
-      ) : null}
 
       {/* Navigation Tabs */}
       <nav aria-label="Phân hệ Bảng công" className={styles.tabRow}>

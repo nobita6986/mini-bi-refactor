@@ -1131,7 +1131,6 @@ export function CrmLeadsWorkspace({
               {pagination.total_count} hồ sơ
             </StatusBadge>
           }
-          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chốt nhận việc cho NLĐ."
           actions={
             <>
               <div

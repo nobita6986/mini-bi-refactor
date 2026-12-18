@@ -68,6 +68,7 @@ export type NavActorProjection = {
   hasWorkerComplaintsAccess?: boolean;
   hasWorkerReferralsAccess?: boolean;
   hasBranchHubAccess?: boolean;
+  hasBranchFinanceAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -709,6 +710,16 @@ export const branchesNavPredicate: NavCapabilityPredicate = (actor) =>
     attendanceFullAdminOrBodNavPredicate(actor) ||
     actor.hasBranchHubAccess === true);
 
+export const branchFinanceNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    attendanceFullAdminOrBodNavPredicate(actor) ||
+    actor.hasBranchFinanceAccess === true);
+
+/** Assets & Warehouses (`/assets`) in Admin nav: visible only to actors with branch/warehouse/finance hub access (regular staff view/acknowledge their own CCDC in `/profile`). */
+export const assetsNavPredicate: NavCapabilityPredicate = (actor) =>
+  branchesNavPredicate(actor) || branchFinanceNavPredicate(actor);
+
 export const workdayPayrollNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasWorkdayPayrollAccess === true);
@@ -801,6 +812,8 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   approvals: approvalsNavPredicate,
   admin_approvals: adminApprovalConfigNavPredicate,
   branches: branchesNavPredicate,
+  assets: assetsNavPredicate,
+  branch_finance: branchFinanceNavPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   crm_operate: crmOperateNavPredicate,
   crm_manage: crmManageNavPredicate,

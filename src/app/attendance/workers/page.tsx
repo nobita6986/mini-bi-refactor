@@ -57,11 +57,7 @@ export default async function WorkerAttendanceReportPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        eyebrow="Quản trị vận hành · Dự án"
-        title="Chấm công NLĐ"
-        description="Theo dõi và đối soát lượt chấm công ca làm việc của Người lao động theo phạm vi dự án được giao."
-      />
+      <PageHeader title="Chấm công NLĐ" />
       <WorkerAttendanceReconciliationPanel loginRedirectPath="/attendance/workers" />
     </PageShell>
   );

@@ -91,6 +91,7 @@ export const ORGANIZATION_ERROR_CODES = [
   "PERSON_IS_ACTIVE_DEPARTMENT_HEAD",
   "PERSON_NOT_ACTIVE_MEMBER_OF_DEPARTMENT",
   "PERSON_HAS_ACTIVE_TEAM_ASSIGNMENT",
+  "PERSON_HAS_UNRETURNED_ASSETS",
   "PERSON_INACTIVE",
   "DEPARTMENT_INACTIVE",
   "RECRUITER_IDENTITY_CONFLICT",
@@ -133,6 +134,7 @@ export const ORGANIZATION_ERROR_HTTP_STATUS: Record<OrganizationErrorCode, numbe
   PERSON_IS_ACTIVE_DEPARTMENT_HEAD: 409,
   PERSON_NOT_ACTIVE_MEMBER_OF_DEPARTMENT: 409,
   PERSON_HAS_ACTIVE_TEAM_ASSIGNMENT: 409,
+  PERSON_HAS_UNRETURNED_ASSETS: 409,
   PERSON_INACTIVE: 409,
   DEPARTMENT_INACTIVE: 409,
   RECRUITER_IDENTITY_CONFLICT: 409,
@@ -812,6 +814,7 @@ export type UpdatePersonBody = {
   status: PersonStatus;
   reason: string;
   idempotency_key: string;
+  offboarding_asset_override_reason?: string | null;
 };
 
 export function parseUpdatePersonBody(
@@ -823,15 +826,19 @@ export function parseUpdatePersonBody(
   }
   const forbidden = checkNoForbiddenClientFields(body);
   if (!forbidden.ok) return forbidden;
-  const keyCheck = validateAllowedKeys(body, [
-    "expected_person_version",
-    "employee_code",
-    "full_name",
-    "joined_on",
-    "status",
-    "reason",
-    "idempotency_key",
-  ]);
+  const keyCheck = validateAllowedKeys(
+    body,
+    [
+      "expected_person_version",
+      "employee_code",
+      "full_name",
+      "joined_on",
+      "status",
+      "reason",
+      "idempotency_key",
+    ],
+    ["offboarding_asset_override_reason"],
+  );
   if (!keyCheck.ok) return { ok: false, code: "ORG_VALIDATION_ERROR", message: keyCheck.message };
 
   const idem = parseMatchedIdempotencyKey(idempotencyHeader, body.idempotency_key);
@@ -860,6 +867,25 @@ export function parseUpdatePersonBody(
     return { ok: false, code: "ORG_VALIDATION_ERROR", message: "status phải là ACTIVE hoặc INACTIVE." };
   }
 
+  let offboardingOverrideReason: string | null | undefined = undefined;
+  if (body.offboarding_asset_override_reason !== undefined) {
+    if (body.offboarding_asset_override_reason === null || body.offboarding_asset_override_reason === "") {
+      offboardingOverrideReason = null;
+    } else if (
+      typeof body.offboarding_asset_override_reason !== "string" ||
+      CONTROL_CHAR_PATTERN.test(body.offboarding_asset_override_reason) ||
+      body.offboarding_asset_override_reason.trim().length > REASON_MAX_LENGTH
+    ) {
+      return {
+        ok: false,
+        code: "ORG_VALIDATION_ERROR",
+        message: "offboarding_asset_override_reason không hợp lệ.",
+      };
+    } else {
+      offboardingOverrideReason = body.offboarding_asset_override_reason.trim() || null;
+    }
+  }
+
   return {
     ok: true,
     value: {
@@ -870,6 +896,9 @@ export function parseUpdatePersonBody(
       status: body.status as PersonStatus,
       reason: reason.value,
       idempotency_key: idem.value,
+      ...(offboardingOverrideReason !== undefined
+        ? { offboarding_asset_override_reason: offboardingOverrideReason }
+        : {}),
     },
   };
 }

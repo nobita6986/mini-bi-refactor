@@ -192,9 +192,6 @@ export function DelegationManager() {
 
   return (
     <div className="space-y-5">
-      <StatusBanner tone="info" title="Ủy quyền hiệu lực ngay theo thời gian máy chủ">
-        Danh sách người nhận, mẫu và phạm vi do máy chủ cung cấp. Ủy quyền có hiệu lực ngay khi tạo và kết thúc ngay khi thu hồi; quyền được kiểm tra lại ở mọi thao tác, ủy quyền không thể được ủy quyền tiếp từ giao diện này.
-      </StatusBanner>
       {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}
       <div className="flex justify-end">
         <Button variant="secondary" disabled={loading || busy} onClick={() => void refresh()}>
@@ -216,7 +213,12 @@ export function DelegationManager() {
               onSubmit={(event) => void create(event)}
               className="w-full space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6 shadow-[var(--shadow-card)]"
             >
-              <h2 className="font-semibold">Tạo ủy quyền</h2>
+              <div>
+                <h2 className="font-semibold">Tạo ủy quyền</h2>
+                <p className="mt-0.5 text-xs text-muted">
+                  Hiệu lực ngay khi tạo và không thể ủy quyền tiếp từ giao diện này.
+                </p>
+              </div>
               <label className="block space-y-1.5 text-sm font-medium">
                 Quyền được ủy quyền
                 <select

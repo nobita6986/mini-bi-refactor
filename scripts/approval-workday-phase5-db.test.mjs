@@ -463,6 +463,27 @@ describe("Approval Hub & Workday Phase 5 (PostgreSQL 18)", () => {
 
     const tpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid", [ADMIN.sub, ADMIN.uid]);
     procurementTplId = tpls.templates.find((t) => t.code === "PROCUREMENT_EXPENSE").template_id;
+
+    // Seed branch on PRJ_A & activate legacy v1 blueprint with AI_PRECHECK node for Phase 5 outbox regression
+    const p5BranchId = nextUuid();
+    await client.query(
+      `insert into public.attendance_branches (branch_id, branch_code, display_name, branch_kind, active, updated_by_user_id)
+       values ($1::uuid, 'CN-P5-AI', 'Chi nhanh P5 AI Test', 'BRANCH', true, $2::uuid)`,
+      [p5BranchId, ADMIN.uid],
+    );
+    await client.query(`update public.direct_entry_projects set branch_id = $1::uuid where project_id = $2`, [p5BranchId, PRJ_A]);
+    await client.query(
+      `update public.approval_workflow_versions
+          set status = 'ARCHIVED'
+        where template_id = $1::uuid and status = 'PUBLISHED'`,
+      [procurementTplId],
+    );
+    await client.query(
+      `update public.approval_workflow_versions
+          set status = 'PUBLISHED'
+        where template_id = $1::uuid and version_number = 1`,
+      [procurementTplId],
+    );
   });
 
   after(async () => {

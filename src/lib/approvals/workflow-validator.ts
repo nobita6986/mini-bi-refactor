@@ -40,6 +40,13 @@ export const APPROVAL_ASSIGNEE_SOURCES = [
 ] as const;
 export type ApprovalAssigneeSource = (typeof APPROVAL_ASSIGNEE_SOURCES)[number];
 
+export const APPROVAL_EXTENDED_ASSIGNEE_SOURCES = [
+  ...APPROVAL_ASSIGNEE_SOURCES,
+  "BRANCH_MANAGER",
+] as const;
+export type ApprovalExtendedAssigneeSource =
+  (typeof APPROVAL_EXTENDED_ASSIGNEE_SOURCES)[number];
+
 export const APPROVAL_RUN_IF_OPERATORS = [
   "and",
   "or",
@@ -260,10 +267,11 @@ export function validateAssigneePolicy(
   if (!isRecord(policy)) {
     return { ok: false, message: "Chính sách người xử lý phải là object hợp lệ." };
   }
-  const source = policy.source;
-  if (!isOneOf(source, APPROVAL_ASSIGNEE_SOURCES)) {
+  const rawSource = policy.source;
+  if (!isOneOf(rawSource, APPROVAL_EXTENDED_ASSIGNEE_SOURCES)) {
     return { ok: false, message: "Loại chỉ định người xử lý không hợp lệ." };
   }
+  const source = rawSource as ApprovalAssigneeSource;
 
   if (source === "SPECIFIC_USERS") {
     if (
