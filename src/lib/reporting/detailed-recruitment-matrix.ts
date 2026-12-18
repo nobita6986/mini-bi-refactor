@@ -500,7 +500,8 @@ export function buildDetailedRecruitmentMatrix(input: {
     const fbAdsIncrement =
       isHrpAds && row.ads_source_channel === "FACEBOOK" ? row.recruited_count : 0;
 
-    const rKey = row.recruiter_key;
+    const rKey = normalizeKey(row.recruiter_key || row.recruiter_display);
+    if (!rKey) continue;
     let dispMap = displayCountsByRecruiterKey.get(rKey);
     if (!dispMap) {
       dispMap = new Map<string, number>();

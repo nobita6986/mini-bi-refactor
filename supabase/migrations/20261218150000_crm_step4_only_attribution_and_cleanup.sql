@@ -1714,4 +1714,274 @@ begin
 end;
 $cleanup$;
 
+-- =============================================================================
+-- 5. public.direct_entry_reporting_dim_key: locale-independent Vietnamese lowercase
+--    (Fixes PostgreSQL C-locale lower() leaving uppercase Vietnamese diacritics like Đ/Á/Ô/Ư
+--    unchanged, which caused split/zero rows and broken project/recruiter filters.)
+-- =============================================================================
+create or replace function public.direct_entry_reporting_dim_key(p_value text)
+returns text
+language sql
+immutable
+set search_path = pg_catalog
+as $$
+  select case
+    when p_value is null then null
+    when pg_catalog.btrim(pg_catalog.regexp_replace(normalize(p_value, NFC), '\s+', ' ', 'g')) = '' then null
+    else pg_catalog.translate(
+      pg_catalog.lower(
+        pg_catalog.btrim(pg_catalog.regexp_replace(normalize(p_value, NFC), '\s+', ' ', 'g'))
+      ),
+      'ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐĨŨƠƯẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴỶỸ',
+      'àáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ'
+    )
+  end
+$$;
+
+revoke all on function public.direct_entry_reporting_dim_key(text)
+  from public, anon, authenticated, service_role;
+
+-- =============================================================================
+-- 6. public.direct_entry_reporting_scoped_facts: additive team_roster field
+--    so Team reports include active team members with 0 hires and zero-streak metrics.
+-- =============================================================================
+create or replace function public.direct_entry_reporting_scoped_facts(
+  p_auth_subject uuid,
+  p_app_user_id uuid,
+  p_filters jsonb
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_audience jsonb := public.direct_entry_reporting_resolve_audience(
+    p_auth_subject, p_app_user_id
+  );
+  v_from date;
+  v_to date;
+  v_project text;
+  v_recruiter text;
+  v_provider text;
+  v_collaborator text;
+  v_employment text;
+  v_status text;
+  v_ads_source text;
+  v_status_as_of date;
+  v_source_id text := public.direct_entry_reporting_source_id()::text;
+  v_facts jsonb;
+  v_team_roster jsonb := '[]'::jsonb;
+begin
+  v_from := nullif(p_filters->>'from', '')::date;
+  v_to := nullif(p_filters->>'to', '')::date;
+  v_project := nullif(p_filters->>'project', '');
+  v_recruiter := nullif(p_filters->>'recruiter', '');
+  v_provider := nullif(p_filters->>'provider', '');
+  v_collaborator := nullif(p_filters->>'collaborator', '');
+  v_employment := nullif(p_filters->>'employment', '');
+  v_status := nullif(p_filters->>'status', '');
+  if v_status is not null and v_status not in ('ON', 'OFF', 'UNCONFIRMED') then
+    raise exception 'invalid work status filter' using errcode = '22023';
+  end if;
+  v_ads_source := nullif(pg_catalog.lower(pg_catalog.btrim(p_filters->>'ads_source')), '');
+  if v_ads_source = 'all' then
+    v_ads_source := null;
+  end if;
+  if v_ads_source is not null and v_ads_source not in ('non_ads', 'ads', 'zalo_ads', 'fb_ads') then
+    raise exception 'invalid ads source filter' using errcode = '22023';
+  end if;
+  v_status_as_of := coalesce(v_to, public.direct_entry_authorization_date());
+
+  with proj as materialized (
+    select p.project_id,
+           p.display_name,
+           public.direct_entry_reporting_dim_key(p.display_name) as project_key
+      from public.direct_entry_projects p
+  ),
+  rec as materialized (
+    select r.recruiter_id,
+           r.display_name,
+           public.direct_entry_reporting_dim_key(r.display_name) as recruiter_key
+      from public.recruiters r
+  ),
+  lt as materialized (
+    select l.labor_type_key,
+           l.reporting_key,
+           l.display_name
+      from public.direct_entry_labor_types l
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'source_id', v_source_id,
+           'business_date', to_char(eff.effective_recruitment_date, 'YYYY-MM-DD'),
+           'project_key', p.project_key,
+           'project_display', p.display_name,
+           'recruiter_key', r.recruiter_key,
+           'recruiter_display', r.display_name,
+           'provider_type_key', e.provider_type,
+           'provider_type_display', case e.provider_type
+             when 'hrp' then 'HRP'
+             when 'vendor' then 'Vendor'
+             else 'Không xác định'
+           end,
+           'employment_type_key', coalesce(l.reporting_key, '__unknown__'),
+           'employment_type_display', coalesce(l.display_name, 'Không xác định'),
+           'recruited_count', 1::integer,
+           'first_work_date', to_char(e.first_work_date, 'YYYY-MM-DD'),
+           'entry_id', e.entry_id,
+           'submission_id', e.submission_id,
+           'cutoff_date', null,
+           'team_id', t.team_id,
+           'team_code', t.code,
+           'team_display_name', t.display_name,
+           'team_active', t.active,
+           'collaborator_id', e.collaborator_id,
+           'collaborator_display', c.display_name,
+           'recruitment_channel', case
+             when e.provider_type = 'vendor' then 'vendor'
+             when e.collaborator_id is not null then 'hrp_ctv'
+             else 'hrp_direct'
+           end,
+           'is_ads_lead', coalesce(e.is_ads_lead, false),
+           'ads_source_channel', e.ads_source_channel
+         ) order by eff.effective_recruitment_date, p.project_key, r.recruiter_key,
+                    e.provider_type, coalesce(l.reporting_key, '__unknown__'), e.entry_id), '[]'::jsonb)
+    into v_facts
+    from public.direct_entry_reporting__internal_scoped_facts_entries(
+           v_audience, v_from, v_to, v_provider, v_collaborator
+         ) e
+    join public.direct_entries de_conf
+      on de_conf.entry_id = e.entry_id
+    cross join lateral (
+      select coalesce((de_conf.intake_confirmed_at at time zone 'Asia/Ho_Chi_Minh')::date, e.first_work_date) as effective_recruitment_date
+    ) eff
+    join proj p
+      on p.project_id = e.project_id
+    join rec r
+      on r.recruiter_id = e.recruiter_id
+    left join lt l
+      on l.labor_type_key = e.labor_type
+    left join public.teams t
+      on t.team_id = e.team_id
+    left join public.collaborators c
+      on c.collaborator_id = e.collaborator_id
+   where (v_project is null or p.project_key = v_project)
+     and (v_recruiter is null or r.recruiter_key = v_recruiter)
+     and (v_employment is null or coalesce(l.reporting_key, '__unknown__') = v_employment)
+     and (
+       v_ads_source is null
+       or (v_ads_source = 'non_ads' and e.provider_type = 'hrp' and e.collaborator_id is null and not coalesce(e.is_ads_lead, false))
+       or (v_ads_source = 'ads' and e.provider_type = 'hrp' and e.collaborator_id is null and coalesce(e.is_ads_lead, false))
+       or (v_ads_source = 'zalo_ads' and e.provider_type = 'hrp' and e.collaborator_id is null and coalesce(e.is_ads_lead, false) and e.ads_source_channel = 'ZALO_OA')
+       or (v_ads_source = 'fb_ads' and e.provider_type = 'hrp' and e.collaborator_id is null and coalesce(e.is_ads_lead, false) and e.ads_source_channel = 'FACEBOOK')
+     )
+     and (
+       v_status is null
+       or (
+         e.first_work_date <= v_status_as_of
+         and coalesce((
+           select ev.status
+             from public.direct_entry_employment_status_events ev
+            where ev.entry_id = e.entry_id
+              and ev.effective_date <= v_status_as_of
+              and not exists (
+                select 1
+                  from public.direct_entry_employment_status_events replacement
+                 where replacement.supersedes_event_id = ev.event_id
+              )
+            order by ev.effective_date desc, ev.version desc
+            limit 1
+         ), 'UNKNOWN') = v_status
+       )
+     );
+
+  if coalesce(v_audience->>'audience', '') in ('all', 'team') then
+    select coalesce(
+             pg_catalog.jsonb_agg(
+               pg_catalog.jsonb_build_object(
+                 'team_code', t.code,
+                 'team_display_name', t.display_name,
+                 'recruiter_key', public.direct_entry_reporting_dim_key(r.display_name),
+                 'recruiter_display', pg_catalog.btrim(r.display_name)
+               )
+               order by t.display_name asc, r.display_name asc, r.recruiter_id asc
+             ),
+             '[]'::jsonb
+           )
+      into v_team_roster
+      from public.teams t
+      join public.recruiter_team_memberships rtm
+        on rtm.team_id = t.team_id
+       and rtm.is_current = true
+      join public.recruiters r
+        on r.recruiter_id = rtm.recruiter_id
+       and r.active = true
+     where t.active = true
+       and t.code <> '__system_vendor__'
+       and (
+         coalesce(v_audience->>'audience', '') = 'all'
+         or exists (
+           select 1
+             from pg_catalog.jsonb_array_elements_text(coalesce(v_audience->'team_ids', '[]'::jsonb)) tid(val)
+            where tid.val = t.team_id::text
+         )
+       )
+       and (
+         v_recruiter is null
+         or public.direct_entry_reporting_dim_key(r.display_name) = v_recruiter
+       );
+  end if;
+
+  return jsonb_build_object(
+    'audience', v_audience,
+    'facts', v_facts,
+    'sources', '[]'::jsonb,
+    'latest_runs', '[]'::jsonb,
+    'presence', '[]'::jsonb,
+    'team_roster', v_team_roster
+  );
+end;
+$function$;
+
+revoke all on function public.direct_entry_reporting_scoped_facts(uuid, uuid, jsonb)
+  from public, anon, authenticated, service_role;
+grant execute on function public.direct_entry_reporting_scoped_facts(uuid, uuid, jsonb)
+  to service_role;
+
+do $owner_align$
+declare
+  v_target_owner name;
+  v_target_owner_oid oid;
+  v_current_owner_oid oid;
+  v_sig text;
+  v_oid oid;
+begin
+  select c.relowner, pg_catalog.pg_get_userbyid(c.relowner)
+    into v_target_owner_oid, v_target_owner
+    from pg_catalog.pg_class c
+   where c.oid = 'public.direct_entry_projects'::pg_catalog.regclass;
+
+  foreach v_sig in array array[
+    'public.direct_entry_reporting_dim_key(text)',
+    'public.direct_entry_reporting_scoped_facts(uuid, uuid, jsonb)',
+    'public.crm__internal_sync_entry_conversion(uuid)'
+  ] loop
+    v_oid := pg_catalog.to_regprocedure(v_sig);
+    if v_oid is not null then
+      select p.proowner
+        into v_current_owner_oid
+        from pg_catalog.pg_proc p
+       where p.oid = v_oid;
+
+      if v_target_owner_oid is not null
+         and v_current_owner_oid is distinct from v_target_owner_oid
+         and pg_catalog.pg_has_role(current_user, v_target_owner_oid, 'SET') then
+        execute pg_catalog.format('alter function %s owner to %I', v_sig, v_target_owner);
+      end if;
+    end if;
+  end loop;
+end;
+$owner_align$;
+
 commit;

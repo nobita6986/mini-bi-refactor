@@ -1166,7 +1166,32 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     });
 
     const { rows: [offContactRow] } = await db.query(
-      `select worker_id::text from public.crm_contacts where full_name = 'Võ Văn Tái Quay Lại'`,
+      `select ct.worker_id::text as worker_id, c.care_cycle_id::text as care_cycle_id
+         from public.crm_contacts ct
+         join public.crm_care_cycles c on c.contact_id = ct.contact_id
+        where ct.full_name = 'Võ Văn Tái Quay Lại'
+          and c.queue_state = 'ASSIGNED'
+        order by c.created_at desc
+        limit 1`,
+    );
+    await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agent1.auth,
+        actors.agent1.app,
+        offContactRow.care_cycle_id,
+        "079200020001",
+        "Võ Văn Tái Quay Lại",
+        null,
+        null,
+        null,
+        null,
+        "PROJ_P2_B",
+        "Chốt tái quay lại Bước 4",
+        nextIdem("t1_recare_off"),
+      ],
+      CASTS.convertTier1Cccd,
     );
     await createSubmittedEntry({
       projectId: "PROJ_P2_B",

@@ -753,6 +753,16 @@ test("Detailed Matrix (5): Ephemeral PGlite DB integration for direct_entry_repo
     assert.equal(recNam.personnelCode, null);
     assert.equal(recNam.workStartDate, null);
     assert.deepEqual(recNam.currentTeamIds, [TEAM_B]);
+
+    // Verify locale-independent Vietnamese lowercase folding in SQL dim_key helper
+    const dimRes = await db.query(
+      `select public.direct_entry_reporting_dim_key('Đỗ Tuấn Anh 1') as k1,
+              public.direct_entry_reporting_dim_key('Nguyễn Ngọc Ánh') as k2,
+              public.direct_entry_reporting_dim_key('CÔNG TY TNHH ĐIỆN TỬ BYD (VIỆT NAM)') as k3`,
+    );
+    assert.equal(dimRes.rows[0].k1, "đỗ tuấn anh 1");
+    assert.equal(dimRes.rows[0].k2, "nguyễn ngọc ánh");
+    assert.equal(dimRes.rows[0].k3, "công ty tnhh điện tử byd (việt nam)");
   } finally {
     await db.close();
   }
@@ -1315,4 +1325,89 @@ test("Detailed Matrix (8): ads_source filter strictly isolates hrp_direct (Count
   assert.equal(countHrpDirect, 10);
   assert.equal(countNonAds + countAds, countHrpDirect);
   assert.equal(countZalo + countFb, countAds);
+});
+
+test("Detailed Matrix (9): Vietnamese uppercase diacritic names merge into single catalog row even with unlowered fact keys", () => {
+  const catalog = {
+    teams: [{ teamId: "team-3", teamCode: "TEAM_3_VP", displayName: "Team 3_VP" }],
+    recruiters: [
+      {
+        recruiterId: "rec-anh1",
+        recruiterKey: "Đỗ tuấn anh 1",
+        displayName: "Đỗ Tuấn Anh 1",
+        personnelCode: "anh1dt.td",
+        active: true,
+        isActiveHrp: true,
+        currentTeamIds: ["team-3"],
+        workStartDate: "2023-03-24",
+      },
+      {
+        recruiterId: "rec-ngocanh",
+        recruiterKey: "nguyễn ngọc Ánh",
+        displayName: "Nguyễn Ngọc Ánh",
+        personnelCode: "anhnn.td",
+        active: true,
+        isActiveHrp: true,
+        currentTeamIds: ["team-3"],
+        workStartDate: "2026-09-23",
+      },
+    ],
+  };
+
+  const facts = [
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-12-18",
+      project_key: "công ty tnhh Điện tử byd (việt nam)",
+      project_display: "CÔNG TY TNHH ĐIỆN TỬ BYD (VIỆT NAM)",
+      recruiter_key: "Đỗ tuấn anh 1",
+      recruiter_display: "Đỗ Tuấn Anh 1",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "chính thức",
+      employment_type_display: "Chính thức",
+      recruited_count: 5,
+    },
+    {
+      source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+      business_date: "2026-12-17",
+      project_key: "công ty tnhh Điện tử byd (việt nam)",
+      project_display: "CÔNG TY TNHH ĐIỆN TỬ BYD (VIỆT NAM)",
+      recruiter_key: "nguyễn ngọc Ánh",
+      recruiter_display: "Nguyễn Ngọc Ánh",
+      provider_type_key: "hrp",
+      provider_type_display: "HRP",
+      employment_type_key: "thời vụ",
+      employment_type_display: "Thời vụ",
+      recruited_count: 2,
+    },
+  ];
+
+  const matrix = buildDetailedRecruitmentMatrix({
+    facts,
+    catalog,
+    filters: { from: "2026-12-01", to: "2026-12-18" },
+    resolution: "day",
+    teamId: ALL_RECRUITERS_TEAM_FILTER,
+  });
+
+  assert.equal(matrix.rows.length, 2, "must not split into duplicate 0-count + fallback rows");
+  assert.equal(matrix.grandTotal, 7);
+  const anh1 = matrix.rows.find((r) => r.recruiterId === "rec-anh1");
+  const ngocAnh = matrix.rows.find((r) => r.recruiterId === "rec-ngocanh");
+  assert.equal(anh1?.total, 5);
+  assert.equal(anh1?.workMonths, 44);
+  assert.equal(ngocAnh?.total, 2);
+  assert.equal(ngocAnh?.workMonths, 2);
+
+  // Team filter must preserve exact counts for Vietnamese uppercase names too
+  const teamMatrix = buildDetailedRecruitmentMatrix({
+    facts,
+    catalog,
+    filters: { from: "2026-12-01", to: "2026-12-18" },
+    resolution: "day",
+    teamId: "team-3",
+  });
+  assert.equal(teamMatrix.rows.length, 2);
+  assert.equal(teamMatrix.grandTotal, 7);
 });

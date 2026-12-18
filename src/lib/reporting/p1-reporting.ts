@@ -1,4 +1,5 @@
 import type { ReportingFilters } from "./p1-filter";
+import type { TeamMemberStat, TeamMemberSummary } from "./team-member-stats";
 
 export type RunStatus = "running" | "succeeded" | "partial" | "failed";
 
@@ -127,6 +128,9 @@ export interface ReportingData {
   /** Extent của RESULT sau mọi filter (min/max business_date của facts đã lọc). */
   dateExtent: { min: string | null; max: string | null };
   empty: { noSources: boolean; noFacts: boolean; noMatches: boolean };
+  teamMembers?: TeamMemberStat[];
+  teamMemberSummary?: TeamMemberSummary;
+  overallRecruitedTotal?: number;
 }
 
 /** Mô tả fact query sẽ được áp dụng xuống DB (để server query + test kiểm chứng). */
