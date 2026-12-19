@@ -28,6 +28,7 @@ const periodsControls = read("./finance-accounting-periods-controls.tsx");
 const entryDialogs = read("./vendor-finance-entry-dialogs.tsx");
 const bulkImportDialog = read("./vendor-finance-bulk-import-dialog.tsx");
 const evidenceDialogs = read("./vendor-finance-evidence-dialog.tsx");
+const taxSettlementDialog = read("./vendor-finance-tax-settlement-dialog.tsx");
 const documentView = read("./vendor-finance-document-view.tsx");
 const monthlyReportView = read("./vendor-finance-monthly-report-view.tsx");
 const governanceView = read("./vendor-finance-governance-view.tsx");
@@ -257,6 +258,7 @@ test("Entry, Reversal, Reconciliation, Evidence, and Opening Balance Wizard hono
   for (const [label, src] of [
     ["entryDialogs", entryDialogs],
     ["bulkImportDialog", bulkImportDialog],
+    ["taxSettlementDialog", taxSettlementDialog],
     ["detailView", detailView],
     ["documentView", documentView],
     ["monthlyReportView", monthlyReportView],
@@ -308,6 +310,7 @@ test("Client Vendor Finance modules contain zero browser Supabase calls, zero pe
     ["vendor-finance-detail-view.tsx", detailView],
     ["finance-accounting-periods-controls.tsx", periodsControls],
     ["vendor-finance-entry-dialogs.tsx", entryDialogs],
+    ["vendor-finance-tax-settlement-dialog.tsx", taxSettlementDialog],
     ["vendor-finance-evidence-dialog.tsx", evidenceDialogs],
     ["vendor-finance-document-view.tsx", documentView],
     ["vendor-finance-monthly-report-view.tsx", monthlyReportView],
@@ -448,8 +451,28 @@ test("Compact Vendor Finance UI: streamlined PageHeaders, aligned filter grids w
   assert.match(listView, /data-label="Dư ứng"/);
   assert.match(listView, /<th scope="col"[^>]*>\s*Công nợ\s*<\/th>/);
   assert.match(listView, /data-label="Công nợ"/);
-  assert.match(listView, /<th scope="col"[^>]*>\s*GD gần nhất\s*<\/th>/);
-  assert.match(listView, /data-label="GD gần nhất"/);
+  assert.doesNotMatch(listView, /<th scope="col"[^>]*>\s*Bút toán\s*<\/th>/);
+  assert.doesNotMatch(listView, /data-label="Bút toán"/);
+  assert.doesNotMatch(listView, /<th scope="col"[^>]*>\s*GD gần nhất\s*<\/th>/);
+  assert.doesNotMatch(listView, /data-label="GD gần nhất"/);
+  assert.doesNotMatch(listView, /GD gần nhất:/);
+  assert.match(listView, /vfin-th-total-cost/);
+  assert.match(listView, /vfin-include-tax-checkbox/);
+  assert.match(listView, /vfin-vendor-total-cost/);
+  assert.match(listView, /vfin-open-tax-settlement-btn/);
+  assert.match(listView, /vfin-edit-tax-rate-input/);
+  assert.match(detailView, /EditEntryTaxDialog/);
+  assert.match(detailView, /vfin-edit-entry-tax-btn/);
+  assert.match(detailView, /vfin-settle-entry-tax-btn/);
+  assert.match(detailView, /vfin-detail-open-tax-settlement-btn/);
+  assert.match(documentView, /vfin-voucher-tax-amount/);
+  assert.match(documentView, /vfin-voucher-total-cost/);
+  assert.match(monthlyReportView, /vfin-monthly-tax-kpis/);
+  assert.match(monthlyReportView, /vfin-report-include-tax-checkbox/);
+  assert.match(monthlyReportView, /vfin-monthly-period-tax-table/);
+  assert.match(monthlyReportView, /vfin-monthly-tax-status-filter/);
+  assert.match(monthlyReportView, /vfin-report-open-tax-settlement-btn/);
+  assert.match(taxSettlementDialog, /vfin-tax-settlement-dialog/);
   assert.match(listView, /whitespace-nowrap/);
   assert.match(listView, /LIST_TD_CLASS\s*=\s*`\$\{DATA_TABLE_TD_CLASS\}[^`]*align-middle`/);
   assert.doesNotMatch(listView, /align-top/);

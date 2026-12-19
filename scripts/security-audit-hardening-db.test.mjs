@@ -754,7 +754,7 @@ describe("Security Audit AuthZ & PII Hardening (#346, PG18)", () => {
       "public.partner_account_verify_session(uuid,uuid)",
       "public.worker_account_verify_session(uuid,uuid)",
       "public.direct_entry_lookup_worker_episodes(uuid,uuid,text,text,text,integer,integer)",
-      "public.vendor_finance_get_monthly_report(uuid,uuid,text,text,uuid,text,text,text,text,text,uuid,date,date,text)",
+      "public.vendor_finance_get_monthly_report(uuid,uuid,text,text,uuid,text,text,text,text,text,uuid,date,date,text,text,text)",
       "public.vendor_finance_list_shared_advance_movements(uuid,uuid,text,bigint,text,integer,text,text)",
       "public.direct_entry_offboarding_report_export(uuid,uuid)",
       "public.work_report_update_group(uuid,uuid,uuid,integer,text,text,uuid[],text)",

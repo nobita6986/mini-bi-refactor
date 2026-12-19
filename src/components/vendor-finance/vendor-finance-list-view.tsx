@@ -49,6 +49,7 @@ import {
   type FinancePeriodFilterSelection,
 } from "@/components/vendor-finance/finance-accounting-periods-controls";
 import { VendorFinanceBulkImportDialog } from "@/components/vendor-finance/vendor-finance-bulk-import-dialog";
+import { VendorFinanceTaxSettlementDialog } from "@/components/vendor-finance/vendor-finance-tax-settlement-dialog";
 import { filterCatalogSearchOptions } from "@/lib/direct-entry/catalog-search";
 import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typeahead";
 import type {
@@ -75,12 +76,17 @@ import {
   buildVendorFinanceContextUrl,
   buildVendorListUrl,
   classifyVendorFinanceError,
+  computeTotalCostMinor,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_FILTER_LABELS_VI,
   CONTRACT_TYPE_LABELS_VI,
   createClientIdempotencyKey,
+  formatAggregatedVndMinor,
   formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxPayeeLabelVi,
+  formatTaxRateBpsInputString,
+  formatTaxRateBpsPercent,
   formatTaxTypeLabelVi,
   formatVendorBalancePresentation,
   formatVietnamDateLabel,
@@ -89,6 +95,7 @@ import {
   isUsableVendorFinanceExportBlob,
   LEDGER_SCOPE_FILTER_LABELS_VI,
   parsePeriodSelectionFromSearch,
+  parseTaxRatePercentToBps,
   parseUpdatePartnerTaxTypeEnvelope,
   parseVendorFinanceContextEnvelope,
   parseVendorListEnvelope,
@@ -164,6 +171,8 @@ export function isDormantSettledSubLedger(sub: {
   opening_balance_minor?: string;
   period_payable_minor?: string;
   period_paid_minor?: string;
+  period_tax_minor?: string;
+  unpaid_tax_minor?: string;
   current_balance_minor: string;
   overdue_payable_minor?: string;
   overdue_entry_count?: number;
@@ -172,6 +181,8 @@ export function isDormantSettledSubLedger(sub: {
     BigInt(sub.opening_balance_minor ?? "0") === ZERO_BIGINT &&
     BigInt(sub.period_payable_minor ?? "0") === ZERO_BIGINT &&
     BigInt(sub.period_paid_minor ?? "0") === ZERO_BIGINT &&
+    BigInt(sub.period_tax_minor ?? "0") === ZERO_BIGINT &&
+    BigInt(sub.unpaid_tax_minor ?? "0") === ZERO_BIGINT &&
     BigInt(sub.current_balance_minor) === ZERO_BIGINT &&
     BigInt(sub.overdue_payable_minor ?? "0") === ZERO_BIGINT &&
     (sub.overdue_entry_count ?? 0) === 0
@@ -183,6 +194,8 @@ export function partitionSubLedgersByActivity<
     opening_balance_minor?: string;
     period_payable_minor?: string;
     period_paid_minor?: string;
+    period_tax_minor?: string;
+    unpaid_tax_minor?: string;
     current_balance_minor: string;
     overdue_payable_minor?: string;
     overdue_entry_count?: number;
@@ -297,6 +310,7 @@ export function VendorFinanceListView({
   const balanceSelectId = useId();
   const taxDialogDescId = useId();
   const taxDialogSelectId = useId();
+  const taxDialogRateId = useId();
   const taxDialogReasonId = useId();
 
   const [searchInput, setSearchInput] = useState("");
@@ -312,6 +326,11 @@ export function VendorFinanceListView({
     const sp = new URLSearchParams(initialSearchString);
     const raw = sp.get("groupBy") ?? sp.get("group_by");
     return raw === "project" ? "project" : "partner";
+  });
+  const [includeTax, setIncludeTax] = useState<boolean>(() => {
+    const sp = new URLSearchParams(initialSearchString);
+    const raw = sp.get("includeTax") ?? sp.get("include_tax");
+    return raw !== "0" && raw !== "false";
   });
   const [periodRequest, setPeriodRequest] = useState<VendorListPeriodRequest>(() =>
     parseInitialVendorListPeriodFromSearch(initialSearchString),
@@ -332,6 +351,16 @@ export function VendorFinanceListView({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [periodManagerOpen, setPeriodManagerOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [taxSettlementOpen, setTaxSettlementOpen] = useState(false);
+  const [taxSettlementPreset, setTaxSettlementPreset] = useState<{
+    taxType: VendorFinanceTaxType;
+    partnerKind: VendorFinancePartnerKindFilter;
+    partnerId: string;
+  }>({
+    taxType: "VAT",
+    partnerKind: "ALL",
+    partnerId: "",
+  });
 
   const [editingTaxTarget, setEditingTaxTarget] = useState<{
     partnerId: string;
@@ -341,6 +370,7 @@ export function VendorFinanceListView({
   const [taxTypeDraft, setTaxTypeDraft] = useState<"UNCLASSIFIED" | VendorFinanceTaxType>(
     "UNCLASSIFIED",
   );
+  const [taxRateInputDraft, setTaxRateInputDraft] = useState("0");
   const [taxReasonDraft, setTaxReasonDraft] = useState("");
   const [taxIdempotencyKey, setTaxIdempotencyKey] = useState(() =>
     createClientIdempotencyKey(),
@@ -444,8 +474,13 @@ export function VendorFinanceListView({
     sp.delete("to_date");
     sp.delete("groupBy");
     sp.delete("group_by");
+    sp.delete("includeTax");
+    sp.delete("include_tax");
     if (groupBy !== "partner") {
       sp.set("groupBy", groupBy);
+    }
+    if (!includeTax) {
+      sp.set("includeTax", "0");
     }
     if (periodRequest.mode === "all") {
       sp.set("periodMode", "all");
@@ -463,7 +498,7 @@ export function VendorFinanceListView({
     if (nextUrl !== curUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [periodRequest, groupBy]);
+  }, [periodRequest, groupBy, includeTax]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -755,6 +790,7 @@ export function VendorFinanceListView({
     partner_kind?: VendorFinancePartnerKind;
     display_name: string;
     tax_type?: VendorFinanceTaxType | null;
+    default_tax_rate_bps?: number;
   }) => {
     const partnerId = vendor.partner_id ?? vendor.vendor_id;
     const partnerKind = vendor.partner_kind ?? "VENDOR";
@@ -764,9 +800,23 @@ export function VendorFinanceListView({
       displayName: vendor.display_name,
     });
     setTaxTypeDraft(vendor.tax_type ?? "UNCLASSIFIED");
+    setTaxRateInputDraft(formatTaxRateBpsInputString(vendor.default_tax_rate_bps ?? 0));
     setTaxReasonDraft("");
     setTaxIdempotencyKey(createClientIdempotencyKey());
     setTaxError(null);
+  };
+
+  const openTaxSettlementDialogFor = (preset?: {
+    taxType?: VendorFinanceTaxType;
+    partnerKind?: VendorFinancePartnerKindFilter;
+    partnerId?: string;
+  }) => {
+    setTaxSettlementPreset({
+      taxType: preset?.taxType ?? (taxTypeFilter === "TNCN" ? "TNCN" : "VAT"),
+      partnerKind: preset?.partnerKind ?? partnerKindFilter,
+      partnerId: preset?.partnerId ?? "",
+    });
+    setTaxSettlementOpen(true);
   };
 
   const handleSubmitTaxType = async (event: FormEvent<HTMLFormElement>) => {
@@ -776,9 +826,19 @@ export function VendorFinanceListView({
 
     const nextTaxType: VendorFinanceTaxType | null =
       taxTypeDraft === "UNCLASSIFIED" ? null : taxTypeDraft;
+    let parsedRateBps = 0;
+    if (nextTaxType !== null) {
+      const rateRes = parseTaxRatePercentToBps(taxRateInputDraft);
+      if (!rateRes.ok) {
+        setTaxError(rateRes.message);
+        return;
+      }
+      parsedRateBps = rateRes.bps;
+    }
     const built = buildUpdatePartnerTaxTypeRequest({
       partner_kind: editingTaxTarget.partnerKind,
       tax_type: nextTaxType,
+      default_tax_rate_bps: parsedRateBps,
       reason: taxReasonDraft,
       idempotency_key: taxIdempotencyKey,
     });
@@ -813,7 +873,11 @@ export function VendorFinanceListView({
       setTaxSubmitting(false);
       setEditingTaxTarget(null);
       notify.success({
-        title: `Đã cập nhật loại thuế: ${formatTaxTypeLabelVi(parsed.tax_type)}`,
+        title: `Đã cập nhật loại thuế: ${formatTaxTypeLabelVi(parsed.tax_type)}${
+          parsed.tax_type && (parsed.default_tax_rate_bps ?? 0) > 0
+            ? ` (${formatTaxRateBpsPercent(parsed.default_tax_rate_bps)})`
+            : ""
+        }`,
         description: `${parsed.display_name} (${parsed.partner_id})`,
       });
       setReloadNonce((n) => n + 1);
@@ -852,6 +916,7 @@ export function VendorFinanceListView({
         contract_type: contractTypeFilter,
         active: activeFilter,
         balance_filter: balanceFilter,
+        include_tax: includeTax,
         ...toPeriodUrlApiParams(periodRequest),
       });
 
@@ -1202,6 +1267,15 @@ export function VendorFinanceListView({
                 Quản lý kỳ công nợ
               </Button>
             ) : null}
+            <Button
+              variant="secondary"
+              data-testid="vfin-open-tax-settlement-btn"
+              disabled={loading}
+              onClick={() => openTaxSettlementDialogFor()}
+            >
+              <Receipt className="h-4 w-4" aria-hidden />
+              Quản lý nộp / TT Thuế
+            </Button>
             {canRecord ? (
               <Button
                 variant="secondary"
@@ -1867,6 +1941,14 @@ export function VendorFinanceListView({
                 const settledExpanded = expandedSettledKeys.has(projGroupKey);
                 const projOpeningBig = BigInt(proj.opening_balance_total_minor ?? "0");
                 const projAdvanceBig = BigInt(proj.advance_total_minor);
+                const projBaseCostMinor = proj.period_payable_total_minor ?? proj.payable_total_minor;
+                const projPeriodTaxMinor = proj.period_tax_total_minor ?? "0";
+                const projTotalCostMinor = computeTotalCostMinor(
+                  projBaseCostMinor,
+                  projPeriodTaxMinor,
+                  includeTax,
+                );
+                const projUnpaidTaxMinor = proj.unpaid_tax_minor ?? "0";
 
                 return (
                   <Card key={proj.project_id} className="overflow-hidden border-border/80">
@@ -1884,9 +1966,14 @@ export function VendorFinanceListView({
                               Quá hạn: {formatVndMinor(proj.overdue_payable_minor)} ({proj.overdue_entry_count})
                             </StatusBadge>
                           ) : null}
+                          {BigInt(projUnpaidTaxMinor) > ZERO_BIGINT ? (
+                            <StatusBadge tone="warning">
+                              Thuế tồn: {formatAggregatedVndMinor(projUnpaidTaxMinor)}
+                            </StatusBadge>
+                          ) : null}
                         </div>
                         <p className="font-mono text-xs text-muted">
-                          {proj.project_id} · {proj.partner_count} đối tác · {proj.sub_ledger_count} sổ · GD gần nhất: {formatVietnamDateLabel(proj.last_effective_date)}
+                          {proj.project_id} · {proj.partner_count} đối tác · {proj.sub_ledger_count} sổ
                         </p>
                       </div>
 
@@ -1907,6 +1994,14 @@ export function VendorFinanceListView({
                           </span>
                           <strong className="text-[var(--navy)]">
                             {formatVndMinor(proj.period_payable_total_minor ?? "0")}
+                          </strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="block font-sans text-[10px] font-medium text-muted">
+                            Tổng chi phí DA ({includeTax ? "Có thuế" : "Chưa thuế"})
+                          </span>
+                          <strong className="text-primary">
+                            {formatAggregatedVndMinor(projTotalCostMinor)}
                           </strong>
                         </div>
                         <div className="text-right">
@@ -2112,6 +2207,25 @@ export function VendorFinanceListView({
                 >
                   Số dư theo sổ
                 </th>
+                <th
+                  scope="col"
+                  data-testid="vfin-th-total-cost"
+                  className={`${LIST_TH_CLASS} md:min-w-[9.5rem] whitespace-nowrap`}
+                >
+                  <div className="flex flex-col items-center gap-0.5">
+                    <span>Tổng chi phí</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 font-normal text-[10px] text-muted select-none">
+                      <input
+                        type="checkbox"
+                        data-testid="vfin-include-tax-checkbox"
+                        checked={includeTax}
+                        onChange={(e) => setIncludeTax(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-border accent-primary"
+                      />
+                      <span>Tính thuế</span>
+                    </label>
+                  </div>
+                </th>
                 {canViewSharedAdvance ? (
                   <th
                     scope="col"
@@ -2123,12 +2237,6 @@ export function VendorFinanceListView({
                 ) : null}
                 <th scope="col" className={`${LIST_TH_CLASS} md:max-w-[8.5rem] !whitespace-normal`}>
                   Công nợ
-                </th>
-                <th scope="col" className={`${LIST_TH_CLASS} whitespace-nowrap`}>
-                  Bút toán
-                </th>
-                <th scope="col" className={`${LIST_TH_CLASS} whitespace-nowrap`}>
-                  GD gần nhất
                 </th>
                 <th scope="col" className={`${LIST_TH_CLASS} whitespace-nowrap`}>
                   Thao tác
@@ -2214,8 +2322,35 @@ export function VendorFinanceListView({
                           className="shrink-0 whitespace-nowrap"
                           dataTestId="vfin-vendor-tax-type-badge"
                         >
-                          {formatTaxTypeLabelVi(vendor.tax_type)}
+                          {vendor.tax_type
+                            ? `${formatTaxTypeLabelVi(vendor.tax_type)}${
+                                (vendor.default_tax_rate_bps ?? 0) > 0
+                                  ? ` ${formatTaxRateBpsPercent(vendor.default_tax_rate_bps)}`
+                                  : ""
+                              }`
+                            : formatTaxTypeLabelVi(null)}
                         </StatusBadge>
+                        {vendor.tax_type ? (
+                          <span className="text-[10px] text-muted whitespace-nowrap">
+                            {formatTaxPayeeLabelVi(vendor.tax_type)}
+                          </span>
+                        ) : null}
+                        {BigInt(vendor.unpaid_tax_minor ?? "0") > ZERO_BIGINT ? (
+                          <button
+                            type="button"
+                            data-testid="vfin-vendor-unpaid-tax-badge"
+                            onClick={() =>
+                              openTaxSettlementDialogFor({
+                                taxType: vendor.tax_type ?? "VAT",
+                                partnerKind,
+                                partnerId,
+                              })
+                            }
+                            className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap hover:bg-amber-500/20"
+                          >
+                            Thuế tồn: {formatAggregatedVndMinor(vendor.unpaid_tax_minor ?? "0")}
+                          </button>
+                        ) : null}
                         {canManagePartnerTaxType ? (
                           <Button
                             type="button"
@@ -2323,6 +2458,46 @@ export function VendorFinanceListView({
                       </div>
                     </td>
 
+                    <td
+                      data-label="Tổng chi phí"
+                      data-testid="vfin-vendor-total-cost"
+                      className={`${LIST_TD_CLASS} md:min-w-[9.5rem] md:text-right font-mono tabular-nums`}
+                    >
+                      {(() => {
+                        const baseCostMinor =
+                          vendor.period_payable_total_minor ?? vendor.payable_total_minor;
+                        const periodTaxMinor = vendor.period_tax_total_minor ?? "0";
+                        const totalCostMinor = computeTotalCostMinor(
+                          baseCostMinor,
+                          periodTaxMinor,
+                          includeTax,
+                        );
+                        const hasTaxInPeriod = BigInt(periodTaxMinor) !== ZERO_BIGINT;
+                        return (
+                          <div className="space-y-0.5 text-xs md:text-right">
+                            <p className="whitespace-nowrap font-semibold text-[var(--navy)]">
+                              {formatAggregatedVndMinor(totalCostMinor)}
+                            </p>
+                            {hasTaxInPeriod ? (
+                              <div className="text-[11px] leading-snug text-muted space-y-0.5">
+                                <p className="whitespace-nowrap">
+                                  Gốc: {formatAggregatedVndMinor(baseCostMinor)}
+                                </p>
+                                <p className="whitespace-nowrap">
+                                  Thuế: {formatAggregatedVndMinor(periodTaxMinor)}
+                                  {!includeTax ? " (bỏ tính)" : ""}
+                                </p>
+                              </div>
+                            ) : (
+                              <p className="font-sans text-[10px] text-muted whitespace-nowrap">
+                                {includeTax ? "Gồm thuế kỳ" : "Chưa gồm thuế"}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </td>
+
                     {canViewSharedAdvance ? (
                       <td
                         data-label="Dư ứng"
@@ -2348,30 +2523,6 @@ export function VendorFinanceListView({
                       >
                         {balanceInfo.statusLabel}
                       </StatusBadge>
-                    </td>
-
-                    <td
-                      data-label="Bút toán"
-                      className={`${LIST_TD_CLASS} md:text-center font-mono tabular-nums whitespace-nowrap`}
-                    >
-                      {vendor.entry_count}
-                    </td>
-
-                    <td data-label="GD gần nhất" className={`${LIST_TD_CLASS} md:text-center`}>
-                      <div className="text-xs space-y-0.5 whitespace-nowrap">
-                        <p>
-                          <span className="text-muted">GD: </span>
-                          <span className="font-mono text-foreground">
-                            {formatVietnamDateLabel(vendor.last_effective_date)}
-                          </span>
-                        </p>
-                        <p>
-                          <span className="text-muted">Đối soát: </span>
-                          <span className="font-mono text-foreground">
-                            {formatVietnamDateLabel(vendor.last_reconciled_as_of_date)}
-                          </span>
-                        </p>
-                      </div>
                     </td>
 
                     <td data-card-actions="true" className={`${LIST_TD_CLASS} md:text-center`}>
@@ -2410,6 +2561,19 @@ export function VendorFinanceListView({
         onOpenChange={setBulkImportOpen}
         contextData={contextData}
         onImported={() => setReloadNonce((n) => n + 1)}
+      />
+
+      <VendorFinanceTaxSettlementDialog
+        open={taxSettlementOpen}
+        onOpenChange={setTaxSettlementOpen}
+        contextData={contextData}
+        defaultToday={todayIso}
+        canRecord={canRecord}
+        initialTaxType={taxSettlementPreset.taxType}
+        initialPartnerKind={taxSettlementPreset.partnerKind}
+        initialPartnerId={taxSettlementPreset.partnerId}
+        initialProjectId={projectFilter}
+        onChanged={() => setReloadNonce((n) => n + 1)}
       />
 
       <FormDialog
@@ -2458,17 +2622,72 @@ export function VendorFinanceListView({
               value={taxTypeDraft}
               disabled={taxSubmitting}
               onChange={(e) => {
-                setTaxTypeDraft(e.target.value as "UNCLASSIFIED" | VendorFinanceTaxType);
+                const next = e.target.value as "UNCLASSIFIED" | VendorFinanceTaxType;
+                setTaxTypeDraft(next);
+                if (next === "UNCLASSIFIED") {
+                  setTaxRateInputDraft("0");
+                } else if (taxRateInputDraft.trim() === "" || taxRateInputDraft.trim() === "0") {
+                  setTaxRateInputDraft(next === "TNCN" ? "10" : "8");
+                }
                 setTaxError(null);
                 setTaxIdempotencyKey(createClientIdempotencyKey());
               }}
               className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <option value="UNCLASSIFIED">Chưa phân loại</option>
-              <option value="VAT">VAT</option>
-              <option value="TNCN">TNCN</option>
+              <option value="VAT">VAT (Trả cho Đối tác)</option>
+              <option value="TNCN">TNCN (Nộp Nhà nước)</option>
             </select>
           </div>
+
+          {taxTypeDraft !== "UNCLASSIFIED" ? (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor={taxDialogRateId}
+                  className="block text-xs sm:text-sm font-semibold text-foreground"
+                >
+                  % thuế mặc định ({formatTaxPayeeLabelVi(taxTypeDraft)})
+                </label>
+                <div className="flex items-center gap-1">
+                  {(taxTypeDraft === "VAT" ? ["8", "10", "0"] : ["10", "0"]).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={taxSubmitting}
+                      onClick={() => {
+                        setTaxRateInputDraft(preset);
+                        setTaxError(null);
+                        setTaxIdempotencyKey(createClientIdempotencyKey());
+                      }}
+                      className="rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-xs font-medium text-foreground hover:border-primary/50"
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                id={taxDialogRateId}
+                data-testid="vfin-edit-tax-rate-input"
+                type="text"
+                inputMode="decimal"
+                maxLength={6}
+                disabled={taxSubmitting}
+                value={taxRateInputDraft}
+                onChange={(e) => {
+                  setTaxRateInputDraft(e.target.value);
+                  setTaxError(null);
+                  setTaxIdempotencyKey(createClientIdempotencyKey());
+                }}
+                placeholder="Ví dụ: 8 hoặc 10"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+              <p className="text-xs text-muted">
+                Tự động gợi ý khi kế toán lập chứng từ mới cho đối tác này (vẫn có thể chỉnh hoặc bỏ chọn trên từng chứng từ).
+              </p>
+            </div>
+          ) : null}
 
           <div className="space-y-1.5">
             <label

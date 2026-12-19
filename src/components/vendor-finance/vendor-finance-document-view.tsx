@@ -18,6 +18,7 @@ import type {
 import {
   buildSingleEntryUrl,
   classifyVendorFinanceError,
+  computeTotalCostMinor,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_LABELS_VI,
   ENTRY_TYPE_LABELS_VI,
@@ -25,6 +26,9 @@ import {
   formatFileSizeVi,
   formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxPayeeLabelVi,
+  formatTaxRateBpsPercent,
+  formatTaxSettlementPresentation,
   formatTaxTypeLabelVi,
   formatTimestampVi,
   formatVietnamDateLabel,
@@ -383,7 +387,7 @@ export function VendorFinanceDocumentView({
               <tbody>
                 <tr className="border-b border-border">
                   <td className="px-4 py-2.5 font-medium text-foreground">
-                    Số tiền ghi nhận trên chứng từ
+                    Số tiền ghi nhận trên chứng từ (Chi phí / Công nợ gốc đối tác)
                   </td>
                   <td
                     data-testid="vfin-voucher-amount"
@@ -392,6 +396,53 @@ export function VendorFinanceDocumentView({
                     {formatVndMinor(entry.amount_minor)}
                   </td>
                 </tr>
+                {BigInt(entry.tax_amount_minor ?? "0") > BigInt(0) ? (
+                  <>
+                    <tr className="border-b border-border">
+                      <td className="px-4 py-2.5 text-foreground">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>
+                            Tiền thuế {formatTaxTypeLabelVi(entry.tax_type ?? null)} (
+                            {formatTaxRateBpsPercent(entry.tax_rate_bps)} ·{" "}
+                            {formatTaxPayeeLabelVi(entry.tax_type ?? null)})
+                          </span>
+                          {(() => {
+                            const taxPres = formatTaxSettlementPresentation({
+                              tax_settlement_status: entry.tax_settlement_status,
+                              tax_type: entry.tax_type,
+                              tax_paid_date: entry.tax_paid_date,
+                            });
+                            return <StatusBadge tone={taxPres.tone}>{taxPres.label}</StatusBadge>;
+                          })()}
+                          {entry.tax_settlement_document_no ? (
+                            <span className="font-mono text-xs text-muted">
+                              ({entry.tax_settlement_document_no})
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td
+                        data-testid="vfin-voucher-tax-amount"
+                        className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-300"
+                      >
+                        {formatVndMinor(entry.tax_amount_minor ?? "0")}
+                      </td>
+                    </tr>
+                    <tr className="border-b border-border bg-surface-muted/40">
+                      <td className="px-4 py-2.5 font-semibold text-foreground">
+                        Tổng chi phí chứng từ (Chi phí gốc + Tiền thuế)
+                      </td>
+                      <td
+                        data-testid="vfin-voucher-total-cost"
+                        className="px-4 py-2.5 text-right font-mono text-base font-bold tabular-nums text-foreground"
+                      >
+                        {formatVndMinor(
+                          computeTotalCostMinor(entry.amount_minor, entry.tax_amount_minor, true),
+                        )}
+                      </td>
+                    </tr>
+                  </>
+                ) : null}
                 <tr className="border-b border-border">
                   <td className="px-4 py-2.5 text-muted">Số dư sổ chi tiết trước bút toán</td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-foreground">

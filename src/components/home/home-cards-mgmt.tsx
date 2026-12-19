@@ -933,6 +933,7 @@ export function Bod0PiiCard({
   const crm = data.crm_30d_and_omnichannel;
   const adv = data.salary_advance_supervisory;
   const vfin = data.vendor_finance_overdue;
+  const taxBacklog = data.vendor_finance_tax_backlog ?? null;
 
   return (
     <section
@@ -1128,25 +1129,45 @@ export function Bod0PiiCard({
             <div className="space-y-2 rounded-2xl border border-border bg-surface-muted p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--navy)]">
-                  Công nợ Đối tác quá hạn
+                  Công nợ Đối tác quá hạn & Thuế tồn đọng
                 </span>
                 <StatusBadge tone={vfin.overdue_entry_count > 0 ? "danger" : "success"}>
-                  {vfin.overdue_entry_count} khoản
+                  {vfin.overdue_entry_count} khoản quá hạn
                 </StatusBadge>
               </div>
               <p className="text-base font-bold text-[var(--navy)] tabular-nums">
                 {formatVnd(vfin.total_overdue_payable_minor)}
               </p>
+              {taxBacklog ? (
+                <div
+                  data-testid="bod-0pii-tax-backlog"
+                  className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs tabular-nums"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-muted">Thuế tồn chưa nộp/trả:</span>
+                    <strong className="text-[var(--navy)]">
+                      {formatVnd(taxBacklog.unpaid_tax_total_minor)}
+                    </strong>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted">
+                    <span>
+                      TNCN nộp NN: {formatVnd(taxBacklog.unpaid_tncn_minor)} · VAT trả ĐT:{" "}
+                      {formatVnd(taxBacklog.unpaid_vat_minor)}
+                    </span>
+                    <span>{taxBacklog.unpaid_entry_count} chứng từ</span>
+                  </div>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-muted tabular-nums">
                   {vfin.partners_with_overdue_count} đối tác có khoản quá hạn
                 </span>
                 <Link
-                  href="/finance/reports"
+                  href="/finance/reports?period_mode=all"
                   data-home-touch="true"
                   className="font-medium text-primary hover:underline"
                 >
-                  Báo cáo công nợ
+                  Báo cáo công nợ & thuế
                 </Link>
               </div>
             </div>

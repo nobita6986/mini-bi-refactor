@@ -23,6 +23,11 @@ export const VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME = "Tổng hợp t
 export const VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME = "Tổng hợp theo Đối tác";
 export const VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME = "Chi tiết Dự án × KT × Đối tác";
 export const VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME = "Ứng dùng chung & Sổ cũ";
+export const VENDOR_FINANCE_MONTHLY_PERIOD_TAX_SHEET_NAME = "Tồn đọng Nợ & Thuế theo Kỳ";
+
+export type VendorFinanceXlsxTaxOptions = {
+  includeTax?: boolean;
+};
 
 export const VENDOR_FINANCE_EXPORT_COLUMNS = [
   { key: "stt", header: "STT", width: 8 },
@@ -42,6 +47,11 @@ export const VENDOR_FINANCE_EXPORT_COLUMNS = [
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "last_effective_date", header: "Ngày thực hiện giao dịch gần nhất", width: 28 },
+  { key: "period_tax_incurred_total_minor", header: "Thuế phát sinh kỳ (VND)", width: 22 },
+  { key: "period_total_cost_minor", header: "Tổng chi phí kỳ (Có thuế) (VND)", width: 26 },
+  { key: "unpaid_vat_total_minor", header: "VAT chưa trả ĐT (VND)", width: 22 },
+  { key: "unpaid_tncn_total_minor", header: "TNCN chưa nộp NN (VND)", width: 22 },
+  { key: "total_payable_with_unpaid_tax_minor", header: "Tổng phải trả + Thuế tồn (VND)", width: 26 },
 ] as const;
 
 export const VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS = [
@@ -61,6 +71,11 @@ export const VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS = [
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "entry_count", header: "Số bút toán", width: 14 },
   { key: "last_effective_date", header: "Ngày thực hiện giao dịch gần nhất", width: 28 },
+  { key: "period_tax_incurred_total_minor", header: "Thuế phát sinh kỳ (VND)", width: 22 },
+  { key: "period_total_cost_minor", header: "Tổng chi phí kỳ (Có thuế) (VND)", width: 26 },
+  { key: "unpaid_vat_total_minor", header: "VAT chưa trả ĐT (VND)", width: 22 },
+  { key: "unpaid_tncn_total_minor", header: "TNCN chưa nộp NN (VND)", width: 22 },
+  { key: "total_payable_with_unpaid_tax_minor", header: "Tổng phải trả + Thuế tồn (VND)", width: 26 },
 ] as const;
 
 export const VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS = [
@@ -82,6 +97,11 @@ export const VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS = [
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "in_month_entry_count", header: "Số GD trong kỳ", width: 18 },
+  { key: "tax_incurred_in_month_minor", header: "Thuế phát sinh kỳ (VND)", width: 22 },
+  { key: "total_cost_in_month_minor", header: "Tổng chi phí kỳ (Có thuế) (VND)", width: 26 },
+  { key: "tax_paid_in_month_minor", header: "Thuế đã TT trong kỳ (VND)", width: 22 },
+  { key: "closing_unpaid_vat_minor", header: "VAT chưa trả ĐT cuối kỳ (VND)", width: 24 },
+  { key: "closing_unpaid_tncn_minor", header: "TNCN chưa nộp NN cuối kỳ (VND)", width: 24 },
 ] as const;
 
 export const VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_EXPORT_COLUMNS = [
@@ -101,6 +121,11 @@ export const VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_EXPORT_COLUMNS = [
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "in_month_entry_count", header: "Số GD trong kỳ", width: 18 },
+  { key: "tax_incurred_in_month_minor", header: "Thuế phát sinh kỳ (VND)", width: 22 },
+  { key: "total_cost_in_month_minor", header: "Tổng chi phí kỳ (Có thuế) (VND)", width: 26 },
+  { key: "tax_paid_in_month_minor", header: "Thuế đã TT trong kỳ (VND)", width: 22 },
+  { key: "closing_unpaid_vat_minor", header: "VAT chưa trả ĐT cuối kỳ (VND)", width: 24 },
+  { key: "closing_unpaid_tncn_minor", header: "TNCN chưa nộp NN cuối kỳ (VND)", width: 24 },
 ] as const;
 
 export const VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_EXPORT_COLUMNS = [
@@ -122,6 +147,11 @@ export const VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_EXPORT_COLUMNS = [
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "in_month_entry_count", header: "Số GD trong kỳ", width: 18 },
+  { key: "tax_incurred_in_month_minor", header: "Thuế phát sinh kỳ (VND)", width: 22 },
+  { key: "total_cost_in_month_minor", header: "Tổng chi phí kỳ (Có thuế) (VND)", width: 26 },
+  { key: "tax_paid_in_month_minor", header: "Thuế đã TT trong kỳ (VND)", width: 22 },
+  { key: "closing_unpaid_vat_minor", header: "VAT chưa trả ĐT cuối kỳ (VND)", width: 24 },
+  { key: "closing_unpaid_tncn_minor", header: "TNCN chưa nộp NN cuối kỳ (VND)", width: 24 },
 ] as const;
 
 export const VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS = [
@@ -151,6 +181,28 @@ export const VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS = [
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
   { key: "in_month_entry_count", header: "Số GD trong kỳ", width: 18 },
+  { key: "tax_incurred_in_month_minor", header: "Thuế phát sinh kỳ (VND)", width: 22 },
+  { key: "total_cost_in_month_minor", header: "Tổng chi phí kỳ (Có thuế) (VND)", width: 26 },
+  { key: "tax_paid_in_month_minor", header: "Thuế đã TT trong kỳ (VND)", width: 22 },
+  { key: "closing_unpaid_vat_minor", header: "VAT chưa trả ĐT cuối kỳ (VND)", width: 24 },
+  { key: "closing_unpaid_tncn_minor", header: "TNCN chưa nộp NN cuối kỳ (VND)", width: 24 },
+] as const;
+
+export const VENDOR_FINANCE_MONTHLY_PERIOD_TAX_EXPORT_COLUMNS = [
+  { key: "stt", header: "STT", width: 8 },
+  { key: "period_code", header: "Mã kỳ", width: 14 },
+  { key: "period_label", header: "Tên kỳ công nợ", width: 26 },
+  { key: "start_date", header: "Từ ngày", width: 14 },
+  { key: "end_date", header: "Đến ngày", width: 14 },
+  { key: "base_obligations_minor", header: "Phát sinh gốc (VND)", width: 22 },
+  { key: "tax_incurred_minor", header: "Thuế phát sinh (VND)", width: 22 },
+  { key: "total_cost_minor", header: "Tổng chi phí (Có thuế) (VND)", width: 26 },
+  { key: "tax_paid_minor", header: "Thuế đã TT/nộp (VND)", width: 22 },
+  { key: "remaining_payable_minor", header: "Công nợ gốc còn nợ (VND)", width: 24 },
+  { key: "unpaid_vat_minor", header: "VAT chưa trả ĐT (VND)", width: 24 },
+  { key: "unpaid_tncn_minor", header: "TNCN chưa nộp NN (VND)", width: 24 },
+  { key: "unpaid_tax_minor", header: "Tổng thuế tồn (VND)", width: 24 },
+  { key: "unpaid_tax_entry_count", header: "Số CT còn thuế tồn", width: 18 },
 ] as const;
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
@@ -207,6 +259,40 @@ function sanitizeCanonicalMinorString(value: string | null | undefined): string 
     return "0";
   }
   return BigInt(cleaned).toString();
+}
+
+function computeExportTotalCostString(
+  baseMinor: string | null | undefined,
+  taxMinor: string | null | undefined,
+  includeTax: boolean,
+): string {
+  const base = BigInt(sanitizeCanonicalMinorString(baseMinor));
+  const tax = includeTax ? BigInt(sanitizeCanonicalMinorString(taxMinor)) : BigInt(0);
+  return (base + tax).toString();
+}
+
+function computeExportSumMinorString(
+  leftMinor: string | null | undefined,
+  rightMinor: string | null | undefined,
+): string {
+  return (
+    BigInt(sanitizeCanonicalMinorString(leftMinor)) +
+    BigInt(sanitizeCanonicalMinorString(rightMinor))
+  ).toString();
+}
+
+function withTotalCostHeader<T extends { key: string; header: string; width: number }>(
+  columns: readonly T[],
+  includeTax: boolean,
+  totalCostKey: string,
+  excludedLabel: string,
+): { key: string; header: string; width: number }[] {
+  if (includeTax) {
+    return columns.map((col) => ({ ...col }));
+  }
+  return columns.map((col) =>
+    col.key === totalCostKey ? { ...col, header: excludedLabel } : { ...col },
+  );
 }
 
 type ExportCellSpec =
@@ -417,13 +503,26 @@ async function buildSingleSheetTextExportXlsx(
 
 export async function buildVendorFinanceExportXlsx(
   vendors: readonly VendorFinanceExportVendorItem[],
+  options?: VendorFinanceXlsxTaxOptions,
 ): Promise<Uint8Array> {
+  const includeTax = options?.includeTax ?? true;
+  const columns = withTotalCostHeader(
+    VENDOR_FINANCE_EXPORT_COLUMNS,
+    includeTax,
+    "period_total_cost_minor",
+    "Tổng chi phí kỳ (Chưa thuế) (VND)",
+  );
   return buildSingleSheetTextExportXlsx(
     VENDOR_FINANCE_EXPORT_WORKSHEET_NAME,
-    VENDOR_FINANCE_EXPORT_COLUMNS,
+    columns,
     vendors.map((vendor, rowIndex) => {
       const overdueCount = vendor.overdue_entry_count ?? 0;
       const overduePayable = vendor.overdue_payable_minor ?? "0";
+      const periodPayable = vendor.period_payable_total_minor ?? vendor.payable_total_minor;
+      const periodTax = vendor.period_tax_total_minor ?? "0";
+      const unpaidTax =
+        vendor.unpaid_tax_minor ??
+        computeExportSumMinorString(vendor.unpaid_vat_tax_minor, vendor.unpaid_tncn_tax_minor);
       return [
         String(rowIndex + 1),
         partnerKindLabel(vendor.partner_kind),
@@ -442,6 +541,11 @@ export async function buildVendorFinanceExportXlsx(
         sanitizeCanonicalMinorString(overduePayable),
         String(overdueCount),
         sanitizeExportText(vendor.last_effective_date),
+        sanitizeCanonicalMinorString(periodTax),
+        computeExportTotalCostString(periodPayable, periodTax, includeTax),
+        sanitizeCanonicalMinorString(vendor.unpaid_vat_tax_minor ?? "0"),
+        sanitizeCanonicalMinorString(vendor.unpaid_tncn_tax_minor ?? "0"),
+        computeExportSumMinorString(vendor.payable_total_minor, unpaidTax),
       ];
     }),
   );
@@ -449,28 +553,51 @@ export async function buildVendorFinanceExportXlsx(
 
 export async function buildVendorFinanceProjectExportXlsx(
   projects: readonly VendorFinanceExportProjectItem[],
+  options?: VendorFinanceXlsxTaxOptions,
 ): Promise<Uint8Array> {
+  const includeTax = options?.includeTax ?? true;
+  const columns = withTotalCostHeader(
+    VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS,
+    includeTax,
+    "period_total_cost_minor",
+    "Tổng chi phí kỳ (Chưa thuế) (VND)",
+  );
   return buildSingleSheetTextExportXlsx(
     VENDOR_FINANCE_EXPORT_PROJECTS_WORKSHEET_NAME,
-    VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS,
-    projects.map((project, rowIndex) => [
-      String(rowIndex + 1),
-      sanitizeExportText(project.project_id),
-      sanitizeExportText(project.project_display_name),
-      project.project_active ? "Đang hoạt động" : "Ngừng hoạt động",
-      String(project.partner_count),
-      String(project.sub_ledger_count),
-      sanitizeCanonicalMinorString(project.opening_balance_total_minor ?? "0"),
-      sanitizeCanonicalMinorString(project.period_payable_total_minor ?? "0"),
-      sanitizeCanonicalMinorString(project.period_paid_total_minor ?? "0"),
-      sanitizeCanonicalMinorString(project.payable_total_minor),
-      sanitizeCanonicalMinorString(project.advance_total_minor),
-      overdueAlertLabel(project.overdue_entry_count, project.overdue_payable_minor),
-      sanitizeCanonicalMinorString(project.overdue_payable_minor),
-      String(project.overdue_entry_count),
-      String(project.entry_count),
-      sanitizeExportText(project.last_effective_date),
-    ]),
+    columns,
+    projects.map((project, rowIndex) => {
+      const periodPayable = project.period_payable_total_minor ?? project.payable_total_minor;
+      const periodTax = project.period_tax_total_minor ?? "0";
+      const unpaidTax =
+        project.unpaid_tax_minor ??
+        computeExportSumMinorString(
+          project.unpaid_vat_tax_minor,
+          project.unpaid_tncn_tax_minor,
+        );
+      return [
+        String(rowIndex + 1),
+        sanitizeExportText(project.project_id),
+        sanitizeExportText(project.project_display_name),
+        project.project_active ? "Đang hoạt động" : "Ngừng hoạt động",
+        String(project.partner_count),
+        String(project.sub_ledger_count),
+        sanitizeCanonicalMinorString(project.opening_balance_total_minor ?? "0"),
+        sanitizeCanonicalMinorString(project.period_payable_total_minor ?? "0"),
+        sanitizeCanonicalMinorString(project.period_paid_total_minor ?? "0"),
+        sanitizeCanonicalMinorString(project.payable_total_minor),
+        sanitizeCanonicalMinorString(project.advance_total_minor),
+        overdueAlertLabel(project.overdue_entry_count, project.overdue_payable_minor),
+        sanitizeCanonicalMinorString(project.overdue_payable_minor),
+        String(project.overdue_entry_count),
+        String(project.entry_count),
+        sanitizeExportText(project.last_effective_date),
+        sanitizeCanonicalMinorString(periodTax),
+        computeExportTotalCostString(periodPayable, periodTax, includeTax),
+        sanitizeCanonicalMinorString(project.unpaid_vat_tax_minor ?? "0"),
+        sanitizeCanonicalMinorString(project.unpaid_tncn_tax_minor ?? "0"),
+        computeExportSumMinorString(project.payable_total_minor, unpaidTax),
+      ];
+    }),
   );
 }
 
@@ -482,7 +609,9 @@ export async function buildVendorFinanceProjectExportXlsx(
  */
 export async function buildVendorFinanceMonthlyReportExportXlsx(
   report: VendorFinanceMonthlyReportResponse,
+  options?: VendorFinanceXlsxTaxOptions,
 ): Promise<Uint8Array> {
+  const includeTax = options?.includeTax ?? true;
   const imported = await import("exceljs");
   const excel = imported.default;
   const workbook = new excel.Workbook();
@@ -496,7 +625,12 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
     );
     configureFrozenHeader(
       partnerSheet,
-      VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_EXPORT_COLUMNS,
+      withTotalCostHeader(
+        VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_EXPORT_COLUMNS,
+        includeTax,
+        "total_cost_in_month_minor",
+        "Tổng chi phí kỳ (Chưa thuế) (VND)",
+      ),
     );
     appendSpecRows(
       partnerSheet,
@@ -519,6 +653,17 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
         numericCell(item.overdue_payable_minor),
         numericCell(item.overdue_entry_count),
         numericCell(item.in_month_entry_count),
+        numericCell(item.tax_in_month_minor ?? "0"),
+        numericCell(
+          computeExportTotalCostString(
+            item.obligations_in_month_minor,
+            item.tax_in_month_minor,
+            includeTax,
+          ),
+        ),
+        numericCell(item.tax_paid_in_month_minor ?? "0"),
+        numericCell(item.closing_unpaid_vat_minor ?? "0"),
+        numericCell(item.closing_unpaid_tncn_minor ?? "0"),
       ]),
     );
   } else {
@@ -528,7 +673,12 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
       );
       configureFrozenHeader(
         projectSheet,
-        VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_EXPORT_COLUMNS,
+        withTotalCostHeader(
+          VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_EXPORT_COLUMNS,
+          includeTax,
+          "total_cost_in_month_minor",
+          "Tổng chi phí kỳ (Chưa thuế) (VND)",
+        ),
       );
       appendSpecRows(
         projectSheet,
@@ -549,12 +699,31 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
           numericCell(item.overdue_payable_minor),
           numericCell(item.overdue_entry_count),
           numericCell(item.in_month_entry_count),
+          numericCell(item.tax_in_month_minor ?? "0"),
+          numericCell(
+            computeExportTotalCostString(
+              item.obligations_in_month_minor,
+              item.tax_in_month_minor,
+              includeTax,
+            ),
+          ),
+          numericCell(item.tax_paid_in_month_minor ?? "0"),
+          numericCell(item.closing_unpaid_vat_minor ?? "0"),
+          numericCell(item.closing_unpaid_tncn_minor ?? "0"),
         ]),
       );
     }
 
     const summarySheet = workbook.addWorksheet(VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME);
-    configureFrozenHeader(summarySheet, VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS);
+    configureFrozenHeader(
+      summarySheet,
+      withTotalCostHeader(
+        VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS,
+        includeTax,
+        "total_cost_in_month_minor",
+        "Tổng chi phí kỳ (Chưa thuế) (VND)",
+      ),
+    );
     appendSpecRows(
       summarySheet,
       report.project_accountant_summaries.map((item, idx) => [
@@ -576,12 +745,31 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
         numericCell(item.overdue_payable_minor ?? "0"),
         numericCell(item.overdue_entry_count ?? 0),
         numericCell(item.in_month_entry_count),
+        numericCell(item.tax_in_month_minor ?? "0"),
+        numericCell(
+          computeExportTotalCostString(
+            item.obligations_in_month_minor,
+            item.tax_in_month_minor,
+            includeTax,
+          ),
+        ),
+        numericCell(item.tax_paid_in_month_minor ?? "0"),
+        numericCell(item.closing_unpaid_vat_minor ?? "0"),
+        numericCell(item.closing_unpaid_tncn_minor ?? "0"),
       ]),
     );
   }
 
   const detailSheet = workbook.addWorksheet(VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME);
-  configureFrozenHeader(detailSheet, VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS);
+  configureFrozenHeader(
+    detailSheet,
+    withTotalCostHeader(
+      VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS,
+      includeTax,
+      "total_cost_in_month_minor",
+      "Tổng chi phí kỳ (Chưa thuế) (VND)",
+    ),
+  );
   appendSpecRows(
     detailSheet,
     report.rows.map((row, idx) => [
@@ -611,8 +799,57 @@ export async function buildVendorFinanceMonthlyReportExportXlsx(
       numericCell(row.overdue_payable_minor ?? "0"),
       numericCell(row.overdue_entry_count ?? 0),
       numericCell(row.in_month_entry_count),
+      numericCell(row.tax_in_month_minor ?? "0"),
+      numericCell(
+        computeExportTotalCostString(
+          row.obligations_in_month_minor,
+          row.tax_in_month_minor,
+          includeTax,
+        ),
+      ),
+      numericCell(row.tax_paid_in_month_minor ?? "0"),
+      numericCell(row.closing_unpaid_vat_minor ?? "0"),
+      numericCell(row.closing_unpaid_tncn_minor ?? "0"),
     ]),
   );
+
+  if ((report.period_tax_summaries?.length ?? 0) > 0) {
+    const periodTaxSheet = workbook.addWorksheet(VENDOR_FINANCE_MONTHLY_PERIOD_TAX_SHEET_NAME);
+    configureFrozenHeader(
+      periodTaxSheet,
+      withTotalCostHeader(
+        VENDOR_FINANCE_MONTHLY_PERIOD_TAX_EXPORT_COLUMNS,
+        includeTax,
+        "total_cost_minor",
+        "Tổng chi phí (Chưa thuế) (VND)",
+      ),
+    );
+    appendSpecRows(
+      periodTaxSheet,
+      (report.period_tax_summaries ?? []).map((item, idx) => [
+        numericCell(idx + 1),
+        textCell(item.period_code ?? "—"),
+        textCell(item.period_label),
+        textCell(item.start_date),
+        textCell(item.end_date),
+        numericCell(item.base_obligations_minor),
+        numericCell(item.tax_incurred_minor),
+        numericCell(
+          computeExportTotalCostString(
+            item.base_obligations_minor,
+            item.tax_incurred_minor,
+            includeTax,
+          ),
+        ),
+        numericCell(item.tax_paid_minor),
+        numericCell(item.remaining_payable_minor),
+        numericCell(item.unpaid_vat_minor),
+        numericCell(item.unpaid_tncn_minor),
+        numericCell(item.unpaid_tax_minor),
+        numericCell(item.unpaid_tax_entry_count),
+      ]),
+    );
+  }
 
   const hasNonProjectRows =
     (report.shared_advance_rows?.length ?? 0) > 0 ||

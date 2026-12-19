@@ -7,6 +7,7 @@ import { evaluateProxyMaintenance } from "../maintenance/maintenance-guard.ts";
 import { getServerMaintenanceState } from "../maintenance/server-maintenance.ts";
 import { createApprovalRepository } from "../approvals/repository.ts";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
+import { createVendorFinanceRepository } from "../vendor-finance/vendor-finance-repository.ts";
 import type {
   HomeApprovalCountsSummary,
   HomeCardBod0Pii,
@@ -162,16 +163,40 @@ async function fetchApprovalCountsFailOpen(
   }
 }
 
+async function fetchBodTaxBacklogFailOpen(
+  actor: HomeActorRef,
+): Promise<NonNullable<HomeCardBod0Pii["vendor_finance_tax_backlog"]> | null> {
+  try {
+    const outcome = await createVendorFinanceRepository().getBodTaxBacklog(actor);
+    if (!outcome.ok || !outcome.data) return null;
+    return {
+      unpaid_tax_total_minor: outcome.data.unpaid_tax_total_minor,
+      unpaid_vat_minor: outcome.data.unpaid_vat_minor,
+      unpaid_tncn_minor: outcome.data.unpaid_tncn_minor,
+      unpaid_entry_count: outcome.data.unpaid_entry_count,
+      partners_with_unpaid_tax_count: outcome.data.partners_with_unpaid_tax_count,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createHomeRepository(options?: {
   rpc?: HomeRpcCaller;
   now?: () => number;
   getApprovalCounts?: (actor: HomeActorRef) => Promise<HomeApprovalCountsSummary | null>;
+  getBodTaxBacklog?: (
+    actor: HomeActorRef,
+  ) => Promise<NonNullable<HomeCardBod0Pii["vendor_finance_tax_backlog"]> | null>;
 }): HomeRepository {
   const rpc = options?.rpc ?? defaultServiceRpc();
   const now = options?.now ?? Date.now;
   const resolveApprovalCounts =
     options?.getApprovalCounts ??
     (options?.rpc ? null : fetchApprovalCountsFailOpen);
+  const resolveBodTaxBacklog =
+    options?.getBodTaxBacklog ??
+    (options?.rpc ? null : fetchBodTaxBacklogFailOpen);
 
   return {
     async getSummary(actor, callOptions) {
@@ -235,7 +260,30 @@ export function createHomeRepository(options?: {
       }
 
       if (bodStatus === "ok" && payload.card_bod_0pii != null) {
-        writeBodCacheEntry(cache, cacheKey, payload.card_bod_0pii, currentTime);
+        let enrichedBod = payload.card_bod_0pii;
+        if (
+          enrichedBod.vendor_finance_tax_backlog === undefined &&
+          enrichedBod.vendor_finance_overdue != null &&
+          resolveBodTaxBacklog
+        ) {
+          const taxBacklog = await resolveBodTaxBacklog(actor).catch(() => null);
+          if (taxBacklog !== null) {
+            enrichedBod = {
+              ...enrichedBod,
+              vendor_finance_tax_backlog: taxBacklog,
+            };
+          }
+        }
+        writeBodCacheEntry(cache, cacheKey, enrichedBod, currentTime);
+        if (enrichedBod !== payload.card_bod_0pii) {
+          return {
+            ok: true,
+            data: {
+              ...payload,
+              card_bod_0pii: enrichedBod,
+            },
+          };
+        }
       }
 
       return { ok: true, data: payload };
