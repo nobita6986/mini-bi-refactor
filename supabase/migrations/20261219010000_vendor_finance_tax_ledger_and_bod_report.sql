@@ -4037,6 +4037,16 @@ begin
   v_authority_source := v_auth->>'authority_source';
   v_actor_name := public.vendor_finance__internal_actor_display_name(p_app_user_id);
 
+  -- Lock DAG: partner locks (sorted) BEFORE entry-tax locks, matching update_entry_tax_v1 /
+  -- reverse_entry ordering so audit-event FK checks on partner rows can never deadlock.
+  perform public.vendor_finance__internal_lock_partner(lp.partner_kind, lp.partner_id)
+     from (
+       select distinct e.partner_kind, coalesce(e.vendor_id, e.collaborator_id) as partner_id
+         from public.vendor_finance_entries e
+        where e.entry_id = any(v_sorted_ids)
+     ) lp
+    order by lp.partner_kind, lp.partner_id;
+
   -- Acquire deterministic sorted advisory locks on every target tax entry
   for v_idx in 1 .. v_count loop
     v_eid := v_sorted_ids[v_idx];
@@ -4355,6 +4365,15 @@ begin
      order by tsi.entry_id asc
   );
   v_count := coalesce(pg_catalog.array_length(v_sorted_ids, 1), 0);
+
+  -- Lock DAG: partner locks (sorted) BEFORE entry-tax locks (same order as settle / edit / reverse_entry)
+  perform public.vendor_finance__internal_lock_partner(lp.partner_kind, lp.partner_id)
+     from (
+       select distinct e.partner_kind, coalesce(e.vendor_id, e.collaborator_id) as partner_id
+         from public.vendor_finance_entries e
+        where e.entry_id = any(v_sorted_ids)
+     ) lp
+    order by lp.partner_kind, lp.partner_id;
 
   for v_idx in 1 .. v_count loop
     perform pg_catalog.pg_advisory_xact_lock(
