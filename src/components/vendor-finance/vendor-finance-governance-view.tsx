@@ -9,9 +9,7 @@ import {
 } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
   Building2,
-  FileBarChart2,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -38,6 +36,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { VendorFinanceSubnav } from "@/components/vendor-finance/vendor-finance-subnav";
 import type {
   VendorFinanceAccountSummary,
   VendorFinanceListProjectAccountantsAdminResponse,
@@ -177,53 +176,39 @@ export function VendorFinanceGovernanceView() {
   return (
     <PageShell>
       {/* Breadcrumb */}
-      <nav aria-label="Đường dẫn điều hướng" className="text-xs sm:text-sm text-muted">
-        <Link
-          href="/finance/vendors"
-          className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Quay lại Công nợ &amp; Tài chính Vendor / CTV
-        </Link>
-      </nav>
-
       <PageHeader
         title="Phân công Kế toán Dự án"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             <Link
               href="/admin/access/groups"
-              className={buttonClasses({ variant: "secondary", size: "md" })}
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
             >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              Quản lý nhóm quyền tài chính
-            </Link>
-            <Link
-              href="/finance/reports"
-              className={buttonClasses({ variant: "secondary", size: "md" })}
-            >
-              <FileBarChart2 className="h-4 w-4" aria-hidden="true" />
-              Báo cáo công nợ tháng
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Nhóm quyền tài chính
             </Link>
             <Link
               href="/admin/departments"
-              className={buttonClasses({ variant: "secondary", size: "md" })}
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
             >
-              <Building2 className="h-4 w-4" aria-hidden="true" />
+              <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
               Phòng ban
             </Link>
             <Button
               type="button"
               variant="secondary"
+              size="sm"
               onClick={refreshAllGovernanceData}
               aria-label="Làm mới dữ liệu phân công kế toán dự án"
             >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Làm mới
             </Button>
-          </div>
+          </>
         }
       />
+
+      <VendorFinanceSubnav active="governance" canManageProjectAssignments />
 
       {/* PROJECT ACCOUNTANT ASSIGNMENTS */}
       <section

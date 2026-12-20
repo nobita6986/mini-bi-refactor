@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
-  ArrowLeft,
   CalendarRange,
   ChevronDown,
   ChevronUp,
@@ -14,7 +13,6 @@ import {
   Printer,
   Receipt,
   RefreshCw,
-  Settings2,
   X,
 } from "lucide-react";
 
@@ -35,6 +33,7 @@ import {
 } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { VendorFinanceSubnav } from "@/components/vendor-finance/vendor-finance-subnav";
 import type {
   VendorFinanceActorContextOptionsResponse,
   VendorFinanceContractTypeFilter,
@@ -730,67 +729,57 @@ export function VendorFinanceMonthlyReportView({
 
   return (
     <PageShell dataTestId="vfin-monthly-report-page">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link
-          href="/finance/vendors"
-          className="inline-flex min-h-11 sm:min-h-8 items-center gap-1.5 text-xs font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-          Quay về danh sách Công nợ & Tạm ứng Vendor / CTV
-        </Link>
-        {canManage ? (
-          <Link
-            href="/finance/project-assignments"
-            className={buttonClasses({ variant: "ghost", size: "sm" })}
-          >
-            <Settings2 className="h-3.5 w-3.5" aria-hidden />
-            Phân công kế toán dự án & vai trò
-          </Link>
-        ) : null}
-      </div>
-
       <PageHeader
         title="Báo cáo công nợ Vendor / CTV theo Kỳ & Dự án"
         actions={
           <>
             <Button
               variant="secondary"
+              size="sm"
               data-testid="vfin-report-open-tax-settlement-btn"
               onClick={() => setTaxSettlementOpen(true)}
             >
-              <Receipt className="h-4 w-4" aria-hidden />
+              <Receipt className="h-3.5 w-3.5" aria-hidden />
               {canRecord ? "Quản lý nộp / TT Thuế" : "Sổ đối chiếu Thuế"}
             </Button>
             {canManagePeriods ? (
               <Button
                 variant="secondary"
+                size="sm"
                 data-testid="vfin-report-manage-periods-btn"
                 onClick={() => setPeriodManagerOpen(true)}
               >
-                <CalendarRange className="h-4 w-4" aria-hidden />
+                <CalendarRange className="h-3.5 w-3.5" aria-hidden />
                 Quản lý kỳ công nợ
               </Button>
             ) : null}
             <Button
               variant="secondary"
+              size="sm"
               disabled={loading}
               onClick={() => setReloadNonce((n) => n + 1)}
             >
-              <RefreshCw className="h-4 w-4" aria-hidden />
-              Làm mới báo cáo
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              Làm mới
             </Button>
             <Button
               variant="secondary"
+              size="sm"
               data-testid="vfin-monthly-export-excel-btn"
               disabled={loading || exporting || !reportData}
               loading={exporting}
               onClick={() => void handleExportExcel()}
             >
-              <Download className="h-4 w-4" aria-hidden />
+              <Download className="h-3.5 w-3.5" aria-hidden />
               {exporting ? "Đang xuất Excel…" : "Xuất Excel"}
             </Button>
           </>
         }
+      />
+
+      <VendorFinanceSubnav
+        active="reports"
+        canManageProjectAssignments={canManage}
       />
 
       {exportBanner ? (

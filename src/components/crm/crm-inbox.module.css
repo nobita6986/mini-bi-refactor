@@ -73,16 +73,15 @@
 
 @media (min-width: 1024px) {
   .inboxGrid {
-    grid-template-columns: 310px minmax(0, 1fr);
-    height: calc(100dvh - 11.75rem);
+    grid-template-columns: 320px minmax(0, 1fr);
+    height: calc(100dvh - 9.5rem);
     min-height: 580px;
-    max-height: 860px;
   }
 }
 
 @media (min-width: 1280px) {
   .inboxGrid {
-    grid-template-columns: 320px minmax(0, 1fr) 340px;
+    grid-template-columns: 332px minmax(0, 1fr) 340px;
   }
 }
 
@@ -137,53 +136,80 @@
 .colHeader {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem;
+  gap: 0.4rem;
+  padding: 0.55rem 0.625rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface-elevated);
   min-width: 0;
 }
 
-.bucketTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
+.bucketTabs[role="tablist"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.2rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  box-shadow: none;
   min-width: 0;
 }
 
-.bucketTab {
+.bucketTabs[role="tablist"][data-single="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bucketTab[role="tab"] {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  min-height: 2.75rem;
-  padding: 0.3rem 0.65rem;
-  border-radius: 0.75rem;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--foreground);
-  font-size: 0.74rem;
+  justify-content: space-between;
+  gap: 0.3rem;
+  width: 100%;
+  min-height: 2.35rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
   min-width: 0;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 @media (min-width: 768px) {
-  .bucketTab {
-    min-height: 2rem;
-    padding: 0.25rem 0.6rem;
+  .bucketTab[role="tab"] {
+    min-height: 1.9rem;
+    padding: 0.2rem 0.48rem;
   }
 }
 
-.bucketTab:hover:not([aria-selected="true"]) {
-  border-color: var(--primary-soft-border);
-  background: var(--surface-hover);
+.bucketTab[role="tab"]:hover:not([aria-selected="true"]) {
+  background: var(--surface);
+  color: var(--navy);
 }
 
-.bucketTab[aria-selected="true"] {
-  border-color: var(--primary);
+.bucketTab[role="tab"][aria-selected="true"] {
   background: var(--primary);
   color: var(--on-primary);
+  border-radius: 0.65rem;
+  box-shadow: 0 3px 10px -4px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.slaDot {
+  display: inline-block;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 9999px;
+  background: #e11d48;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #e11d48 25%, transparent);
+}
+
+.bucketTab[role="tab"][aria-selected="true"] .slaDot {
+  background: #fecdd3;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #ffffff 30%, transparent);
 }
 
 .countPill {
@@ -537,14 +563,16 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .convItem {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.2rem;
   width: 100%;
-  padding: 0.75rem;
+  padding: 0.5rem 0.65rem;
   border: 0;
   border-bottom: 1px solid var(--border);
   background: transparent;

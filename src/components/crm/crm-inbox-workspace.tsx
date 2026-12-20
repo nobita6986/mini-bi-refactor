@@ -626,8 +626,12 @@ export function CrmReleaseToQueueControl({
 export type InboxTabDefinition = {
   bucket: CrmInboxBucket;
   label: string;
+  shortLabel?: string;
   countKey: keyof CrmInboxBucketCounts;
 };
+
+const SLA_BREACHED_TOOLTIP =
+  "Ứng viên nhắn tin quá 10 phút chưa có nhân viên tư vấn phản hồi (tin trả lời tự động của Bot không tính là nhân viên đã trả lời).";
 
 export function getInboxTabsForRole(
   canManageCrm: boolean,
@@ -637,21 +641,25 @@ export function getInboxTabsForRole(
       {
         bucket: "NEEDS_ASSIGNMENT",
         label: "Chưa gán / Cần hỗ trợ",
+        shortLabel: "Chờ gán",
         countKey: "needs_assignment",
       },
       {
         bucket: "BOT_ACTIVE",
         label: "Bot đang trả lời",
+        shortLabel: "Bot trả lời",
         countKey: "bot_active",
       },
       {
         bucket: "HUMAN_ACTIVE",
         label: "Đang tư vấn",
+        shortLabel: "Đang tư vấn",
         countKey: "human_active",
       },
       {
         bucket: "CAPTURED_OR_CONVERTED",
         label: "Đã có SĐT / Chốt việc",
+        shortLabel: "Đã chốt SĐT",
         countKey: "captured_or_converted",
       },
     ];
@@ -660,6 +668,7 @@ export function getInboxTabsForRole(
     {
       bucket: "MY_ASSIGNED",
       label: "Hội thoại của tôi",
+      shortLabel: "Hội thoại của tôi",
       countKey: "my_assigned",
     },
   ];
@@ -1692,8 +1701,30 @@ export function CrmInboxWorkspace({
         <PageHeader
           title="Hộp thư OA & Fanpage"
           badge={
-            slaBreachedTotal > 0 ? (
-              <span className={styles.slaBadge} data-testid="inbox-header-sla-badge">
+            canManage ? (
+              <button
+                type="button"
+                aria-pressed={onlySlaBreached}
+                data-testid="inbox-sla-toggle"
+                title={SLA_BREACHED_TOOLTIP}
+                className={styles.slaToggleBtn}
+                onClick={() => {
+                  const next = !onlySlaBreached;
+                  setOnlySlaBreached(next);
+                  if (next && bucket !== "HUMAN_ACTIVE") {
+                    setBucket("HUMAN_ACTIVE");
+                  }
+                }}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Quá hạn &gt; 10p ({slaBreachedTotal})</span>
+              </button>
+            ) : slaBreachedTotal > 0 ? (
+              <span
+                className={styles.slaBadge}
+                data-testid="inbox-header-sla-badge"
+                title={SLA_BREACHED_TOOLTIP}
+              >
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                 Quá hạn &gt; 10p: {slaBreachedTotal}
               </span>
@@ -1784,9 +1815,10 @@ export function CrmInboxWorkspace({
             data-testid="inbox-col-list"
           >
             <div className={styles.colHeader}>
-              {/* Role-scoped Bucket Tabs */}
+              {/* Role-scoped Bucket Tabs (compact 2x2 grid for Managers) */}
               <div
                 className={styles.bucketTabs}
+                data-single={tabs.length === 1 ? "true" : "false"}
                 role="tablist"
                 aria-label="Nhóm hội thoại"
                 data-testid="inbox-bucket-tabs"
@@ -1794,11 +1826,18 @@ export function CrmInboxWorkspace({
                 {tabs.map((tab) => {
                   const selected = effectiveBucket === tab.bucket;
                   const count = bucketCounts[tab.countKey] ?? 0;
+                  const hasSlaAlert =
+                    tab.bucket === "HUMAN_ACTIVE" && slaBreachedTotal > 0;
                   return (
                     <button
                       key={tab.bucket}
                       type="button"
                       role="tab"
+                      title={
+                        hasSlaAlert
+                          ? `${tab.label} · ${slaBreachedTotal} hội thoại quá hạn > 10p`
+                          : tab.label
+                      }
                       aria-selected={selected}
                       data-testid={`inbox-bucket-tab-${tab.bucket}`}
                       className={styles.bucketTab}
@@ -1809,42 +1848,20 @@ export function CrmInboxWorkspace({
                         }
                       }}
                     >
-                      <span className="truncate">{tab.label}</span>
-                      <span className={styles.countPill}>{count}</span>
-                      {tab.bucket === "HUMAN_ACTIVE" && slaBreachedTotal > 0 ? (
-                        <span
-                          className={styles.slaBadge}
-                          data-testid="inbox-human-tab-sla-badge"
-                        >
-                          Quá hạn &gt; 10p: {slaBreachedTotal}
-                        </span>
-                      ) : null}
+                      <span className="truncate">{tab.shortLabel ?? tab.label}</span>
+                      <span className="inline-flex shrink-0 items-center gap-1">
+                        {hasSlaAlert ? (
+                          <span
+                            className={styles.slaDot}
+                            aria-label={`${slaBreachedTotal} hội thoại quá hạn hơn 10 phút`}
+                          />
+                        ) : null}
+                        <span className={styles.countPill}>{count}</span>
+                      </span>
                     </button>
                   );
                 })}
               </div>
-
-              {/* SLA Toggle (Manager only) */}
-              {canManage ? (
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={onlySlaBreached}
-                    data-testid="inbox-sla-toggle"
-                    className={styles.slaToggleBtn}
-                    onClick={() => {
-                      const next = !onlySlaBreached;
-                      setOnlySlaBreached(next);
-                      if (next && bucket !== "HUMAN_ACTIVE") {
-                        setBucket("HUMAN_ACTIVE");
-                      }
-                    }}
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Quá hạn &gt; 10p ({slaBreachedTotal})</span>
-                  </button>
-                </div>
-              ) : null}
 
               {/* Filters: Channel, Assignee (Manager), Search */}
               <div className={styles.filterRow}>
@@ -1989,25 +2006,35 @@ export function CrmInboxWorkspace({
                       </div>
 
                       {item.last_message_preview ? (
-                        <p className="line-clamp-2 text-xs text-muted">
+                        <p className="line-clamp-1 text-xs text-muted">
                           {item.last_message_preview}
                         </p>
                       ) : null}
 
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {item.sla_breached ? (
-                            <span className={styles.slaBadge}>Quá hạn &gt; 10p</span>
-                          ) : null}
-                          {item.effective_handover_mode === "BOT_ACTIVE" &&
-                          !item.assigned_app_user_id ? (
-                            <StatusBadge tone="info">Bot</StatusBadge>
-                          ) : null}
-                          {item.tags.slice(0, 2).map((tag) => (
-                            <CrmTagBadge key={tag.tag_id} tag={tag} compact />
-                          ))}
+                      {item.sla_breached ||
+                      (item.effective_handover_mode === "BOT_ACTIVE" &&
+                        !item.assigned_app_user_id) ||
+                      item.tags.length > 0 ? (
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {item.sla_breached ? (
+                              <span
+                                className={styles.slaBadge}
+                                title={SLA_BREACHED_TOOLTIP}
+                              >
+                                Quá hạn &gt; 10p
+                              </span>
+                            ) : null}
+                            {item.effective_handover_mode === "BOT_ACTIVE" &&
+                            !item.assigned_app_user_id ? (
+                              <StatusBadge tone="info">Bot</StatusBadge>
+                            ) : null}
+                            {item.tags.slice(0, 2).map((tag) => (
+                              <CrmTagBadge key={tag.tag_id} tag={tag} compact />
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      ) : null}
                     </div>
                   );
                 })
