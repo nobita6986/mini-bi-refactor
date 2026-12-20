@@ -167,7 +167,7 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   WORKER_IDENTITY_DUPLICATE_CCCD: DUPLICATE_CCCD_MESSAGE,
   WORKER_DUPLICATE_EPISODE: "Người lao động đã có đợt làm việc tại dự án và ngày này.",
   WORKER_CLOSED_EPISODE_OVERLAP:
-    "Khoảng thời gian làm việc bị trùng với một đợt đã nghỉ việc trước đó của người lao động.",
+    "Khoảng thời gian làm việc bị chồng lấn với đợt khác của người lao động (ngày nghỉ không được vượt quá ngày vào làm ở dự án mới, và ngày vào mới không được trùng đợt đã nghỉ).",
   ATTACH_PAYLOAD_INVALID: "Thông tin gắn dự án chưa đầy đủ hoặc không hợp lệ.",
   WORKER_PROFILE_PAYLOAD_INVALID: "Dữ liệu hồ sơ chưa hợp lệ.",
   ASSIGNMENT_KIND_INVALID: "Hình thức điều động không hợp lệ.",

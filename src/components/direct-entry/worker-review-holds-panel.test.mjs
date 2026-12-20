@@ -564,19 +564,18 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   });
   await handle.flush();
 
-  // Renders SOURCE_ENTRY_VOIDED label and candidate source entries with Đã hủy / Đang làm / Đã nghỉ badges
+  // Renders SOURCE_ENTRY_VOIDED label, voided & active ON sources, and HIDES already-OFF source B!
   const text = textOf(handle.tree);
   assert.match(text, /Đợt nguồn đã hủy — cần quyết định/);
   assert.match(text, /· Mã đợt: hrp-2026-000555/);
   assert.match(text, /Mã đợt: hrp-2026-000099/);
   assert.match(text, /Mã đợt: hrp-2026-000101/);
-  assert.match(text, /Mã đợt: hrp-2026-000202/);
+  assert.doesNotMatch(text, /Mã đợt: hrp-2026-000202/);
   assert.match(text, /Dự án Cũ/);
   assert.match(text, /Đã hủy/);
   assert.match(text, /Dự án A/);
   assert.match(text, /Đang làm/);
-  assert.match(text, /Dự án B/);
-  assert.match(text, /Đã nghỉ/);
+  assert.doesNotMatch(text, /Dự án B/);
 
   // Open dialog -> defaults to ASSIGN_SOURCE; CONFIRMED_TARGET option is disabled with clear helper text
   const openBtn = collectNodes(handle.tree).find(
@@ -617,7 +616,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   assert.match(textOf(handle.tree), /01\/11\/2026/);
   assert.doesNotMatch(textOf(handle.tree), /2026-11-01/);
 
-  // Source dropdown excludes voided entry (only SOURCE_A and SOURCE_B)
+  // Source dropdown shows only active ON source (SOURCE_A), hiding voided and already-OFF entries
   const sourceSelect = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === "worker-review-hold-source-select",
   );
@@ -625,7 +624,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   const sourceOptions = collectNodes(sourceSelect).filter((n) => n.type === "option");
   assert.deepEqual(
     sourceOptions.map((o) => o.props.value),
-    [SOURCE_A, SOURCE_B],
+    [SOURCE_A],
   );
 
   // Action 3: KEPT_PENDING hides disabled confirm checkbox, shows plain guidance, saves note and keeps item visible in OPEN list!
@@ -867,8 +866,8 @@ test("WorkerReviewHoldsPanel disables would_create_cycle source options, skips t
   let resolvedCount = 0;
   const hold = makeHold({
     source_entries: [
-      { ...makeHold().source_entries[0], would_create_cycle: true },
-      { ...makeHold().source_entries[1], would_create_cycle: false },
+      { ...makeHold().source_entries[0], latest_status: "ON", would_create_cycle: true },
+      { ...makeHold().source_entries[1], latest_status: "ON", would_create_cycle: false },
     ],
   });
   globalThis.fetch = async (_url, init) => {
@@ -2094,37 +2093,11 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   assert.equal(readySit.key, "READY_TO_CONFIRM");
   assert.equal(readySit.primaryActionLabel, "Xác nhận tiếp nhận ngay");
 
-  const sameDayHold = makeHold({
-    hold_id: "11111111-1111-4111-8111-000000000101",
-    target_project_name: "Jahwa Vina",
-    target_first_work_date: "2026-12-16",
-    target_created_by_display_name: "Nguyễn Thị Bích Thủy",
-    active_cross_project_on_count: 1,
-    can_confirm_target_now: false,
-    source_entries: [
-      {
-        entry_id: SOURCE_A,
-        employee_code: "hrp-2026-005281",
-        project_id: "PRJ_SOLUM",
-        project_name: "Solum Vina",
-        first_work_date: "2026-12-16",
-        created_by_display_name: "Nguyễn Quang Hải",
-        latest_status: "ON",
-        voided: false,
-        display_name: "Chu Thị Mị",
-        phone: "0347439644",
-      },
-    ],
-  });
-  const sameDaySit = classifyReviewHoldSituation(sameDayHold);
-  assert.equal(sameDaySit.key, "SAME_DAY_DUPLICATE_CHECK");
-  assert.match(sameDaySit.guidanceText, /Solum Vina \(nhập bởi Nguyễn Quang Hải\)/);
-  assert.match(sameDaySit.guidanceText, /Jahwa Vina \(nhập bởi Nguyễn Thị Bích Thủy\)/);
-
   const singleActiveHold = makeHold({
     hold_id: "11111111-1111-4111-8111-000000000102",
     target_project_name: "Actro Vina",
     target_first_work_date: "2026-12-17",
+    target_created_by_display_name: "Nguyễn Quang Hải",
     active_cross_project_on_count: 1,
     can_confirm_target_now: false,
     source_entries: [
@@ -2137,12 +2110,25 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
         created_by_display_name: "Hoàng Văn Khánh",
         latest_status: "ON",
         voided: false,
+        display_name: "Hoàng Thị In",
+        phone: "0347439644",
+      },
+      {
+        entry_id: SOURCE_B,
+        employee_code: "hrp-2026-002280",
+        project_id: "PRJ_COMPAL",
+        project_name: "Compal (Việt Nam)",
+        first_work_date: "2026-09-12",
+        leave_date: "2026-10-27",
+        latest_status: "OFF",
+        voided: false,
       },
     ],
   });
   const singleSit = classifyReviewHoldSituation(singleActiveHold);
   assert.equal(singleSit.key, "SINGLE_ACTIVE_SOURCE");
   assert.equal(singleSit.primaryActionLabel, "Nhắc QLDA cũ báo nghỉ");
+  assert.equal(formatReviewHoldSourcesSummary(singleActiveHold), "Còn 1 dự án khác đang làm");
 
   const multiHold = makeHold({
     hold_id: "11111111-1111-4111-8111-000000000103",
@@ -2170,16 +2156,27 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
         latest_status: "ON",
         voided: false,
       },
+      {
+        entry_id: SOURCE_VOIDED,
+        employee_code: "hrp-2026-001051",
+        project_id: "PRJ_AAC",
+        project_name: "AAC Technologies",
+        first_work_date: "2026-09-24",
+        leave_date: "2026-12-18",
+        latest_status: "OFF",
+        voided: false,
+      },
     ],
   });
   const multiSit = classifyReviewHoldSituation(multiHold);
   assert.equal(multiSit.key, "MULTI_ACTIVE_SOURCES");
   assert.match(multiSit.guidanceText, /còn 1 phiếu đối chiếu khác đang mở/);
+  assert.equal(formatReviewHoldSourcesSummary(multiHold), "Còn 2 dự án khác đang làm");
 
   assert.equal(isAutoResolvedNote("[AUTO_CONFIRMED_ALL_SOURCES_OFF] Tự động"), true);
   assert.equal(isAutoResolvedNote("Ghi chú thường"), false);
 
-  // Mount panel with 3 distinct open situations -> filter chips appear, personal-info noise is hidden on transfer cards, quick guide exists
+  // Mount panel with 2 distinct open situations -> filter chips appear, OFF projects & personal-info noise are hidden on transfer cards
   globalThis.fetch = async (url) => {
     if (String(url).includes("status=RESOLVED")) {
       return Response.json(
@@ -2202,7 +2199,7 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
       );
     }
     return Response.json(
-      { ok: true, total_count: 3, limit: 50, offset: 0, items: [sameDayHold, singleActiveHold, multiHold] },
+      { ok: true, total_count: 2, limit: 50, offset: 0, items: [singleActiveHold, multiHold] },
       { status: 200 },
     );
   };
@@ -2220,15 +2217,21 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   );
   assert.ok(filterBar, "Situation filter chips must render when >=2 distinct open situations exist");
 
-  // Transfer card hides redundant personal info (SĐT / Ngày sinh) from source row while showing operator context
-  const sameDayCard = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === `worker-review-hold-item-${sameDayHold.hold_id}`,
+  // Transfer card hides redundant personal info (SĐT / Ngày sinh) AND already-OFF projects (Compal / AAC)
+  const singleCard = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-item-${singleActiveHold.hold_id}`,
   );
-  assert.ok(sameDayCard);
-  const sameDayText = textOf(sameDayCard);
-  assert.doesNotMatch(sameDayText, /0347439644/);
-  assert.match(sameDayText, /Người nhập: Nguyễn Quang Hải/);
-  assert.match(sameDayText, /Nghi trùng ngày vào làm/);
+  assert.ok(singleCard);
+  const singleText = textOf(singleCard);
+  assert.doesNotMatch(singleText, /0347439644/);
+  assert.doesNotMatch(singleText, /Compal/);
+  assert.match(singleText, /Người nhập: Hoàng Văn Khánh/);
+
+  const multiCard = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-item-${multiHold.hold_id}`,
+  );
+  assert.ok(multiCard);
+  assert.doesNotMatch(textOf(multiCard), /AAC Technologies/);
 
   // Multi-hold badge renders on multiHold
   const multiBadge = collectNodes(handle.tree).find(
@@ -2237,17 +2240,17 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   assert.ok(multiBadge);
   assert.match(textOf(multiBadge), /\+1 phiếu khác cùng NLĐ/);
 
-  // Clicking SAME_DAY_DUPLICATE_CHECK chip filters down to 1 card
-  const sameDayChip = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-holds-situation-chip-SAME_DAY_DUPLICATE_CHECK",
+  // Clicking SINGLE_ACTIVE_SOURCE chip filters down to 1 card
+  const singleChip = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-situation-chip-SINGLE_ACTIVE_SOURCE",
   );
-  sameDayChip.props.onClick();
+  singleChip.props.onClick();
   await handle.flush();
   const visibleCards = collectNodes(handle.tree).filter(
     (n) => typeof n.props["data-testid"] === "string" && n.props["data-testid"].startsWith("worker-review-hold-item-"),
   );
   assert.equal(visibleCards.length, 1);
-  assert.equal(visibleCards[0].props["data-testid"], `worker-review-hold-item-${sameDayHold.hold_id}`);
+  assert.equal(visibleCards[0].props["data-testid"], `worker-review-hold-item-${singleActiveHold.hold_id}`);
 
   // Switching to RESOLVED shows "Hệ thống tự động xử lý" for auto-resolved holds
   const statusSelect = collectNodes(handle.tree).find(

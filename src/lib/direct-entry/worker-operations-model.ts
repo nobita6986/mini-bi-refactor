@@ -1035,7 +1035,7 @@ export function privilegedEditErrorMessage(status: number, code?: string | null)
     return "Đợt làm việc đang chờ xác nhận — nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.";
   }
   if (code === "WORKER_CLOSED_EPISODE_OVERLAP") {
-    return "Khoảng thời gian làm việc bị trùng với một đợt đã nghỉ việc trước đó của người lao động.";
+    return "Khoảng thời gian làm việc bị chồng lấn với đợt khác của người lao động (ngày nghỉ không được vượt quá ngày vào làm ở dự án mới, và ngày vào mới không được trùng đợt đã nghỉ).";
   }
   if (code === "WORKER_EDIT_REASON_REQUIRED") {
     return "Vui lòng nhập lý do khi khôi phục hoặc chỉnh sửa trạng thái nghỉ việc.";

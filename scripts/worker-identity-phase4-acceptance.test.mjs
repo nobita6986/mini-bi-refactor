@@ -1812,8 +1812,8 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(prevBefore.body.data.kpi.working_count, 2);
     assert.equal(curBefore.body.data.kpi.hired_in_period_count, 0);
 
-    // Offboard A today (current month) -> B auto-confirms -> prev month stays 1, current month becomes +1!
-    assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: aCross.entry_id })).status, 200);
+    // Offboard A today (current month, leave_date = PREV_MONTH_TRANSFER_DATE <= B.first_work_date) -> B auto-confirms today -> prev month stays 1, current month becomes +1!
+    assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: aCross.entry_id, effectiveDate: PREV_MONTH_TRANSFER_DATE })).status, 200);
     const stBCross = await readEntryState(bCross.entry_id);
     assert.equal(stBCross.intake_confirmation_status, "CONFIRMED");
     assert.ok(stBCross.intake_confirmed_at);
@@ -2107,7 +2107,10 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.ok(autoHoldC2, "Auto-resolved hold must appear in RESOLVED list");
     assert.equal(autoHoldC2.hold_status, "RESOLVED");
     assert.equal(autoHoldC2.resolved_by_user_id, null);
-    assert.match(autoHoldC2.resolution_note ?? "", /^\[AUTO_CONFIRMED_ALL_SOURCES_OFF\]/);
+    assert.match(
+      autoHoldC2.resolution_note ?? "",
+      /^\[(AUTO_CONFIRMED_ALL_SOURCES_OFF|AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE)\]/,
+    );
 
     const stC2Confirmed = await readEntryState(epC2.entry_id);
     assert.equal(stC2Confirmed.intake_confirmation_status, "CONFIRMED");
@@ -3219,29 +3222,33 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       [extraHoldIds],
     );
 
-    // 11d. Transfer hold: picking OFF source while another cross-project ON source exists -> HTTP 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
+    // 11d. Transfer hold: picking OFF source (cross-project) while other cross-project ON sources remain -> HTTP 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
     const wBypass = await httpCreateProfile({ displayName: "Bùi Chặn Lách OFF" });
     const bA = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
-    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
-    const bC = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
-    assert.ok(bC.reconciliation_hold_id);
-    await httpOffboardEntry({ entryId: bA.entry_id, leaveReason: "Nghỉ A" });
+    const bB = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    await httpOffboardEntry({ entryId: bA.entry_id, effectiveDate: YESTERDAY_VN, leaveReason: "Nghỉ A" });
+    await httpOffboardEntry({ entryId: bB.entry_id, effectiveDate: TODAY_VN, leaveReason: "Nghỉ B" });
+    // Now PRJ_C is CONFIRMED ON, bA (PRJ_A) is OFF; attach PRJ_A (PENDING ON) + PRJ_B (OPEN AMBIGUOUS hold blocked by PRJ_C & PRJ_A)
+    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_A, firstWorkDate: TODAY_VN, recruiterId: REC_PM_A });
+    const bB2 = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    assert.ok(bB2.reconciliation_hold_id);
 
     const blockedOff = await readJsonResponse(
       await postResolveWorkerReviewHold(
-        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${bC.reconciliation_hold_id}/resolve`, {
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${bB2.reconciliation_hold_id}/resolve`, {
           resolution: "ASSIGN_SOURCE",
           source_entry_id: bA.entry_id,
-          note: "Thử chọn A đã OFF khi B đang ON",
+          note: "Thử chọn A đã OFF khi C & A2 đang ON",
         }),
-        bC.reconciliation_hold_id,
+        bB2.reconciliation_hold_id,
         "true",
         holdDeps(ADMIN),
       ),
     );
     assert.equal(blockedOff.status, 409);
     assert.equal(blockedOff.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
-    assert.equal((await readEntryState(bC.entry_id)).intake_confirmation_status, "PENDING");
+    assert.equal((await readEntryState(bB2.entry_id)).intake_confirmation_status, "PENDING");
 
     // 11e. Accent-insensitive Vietnamese search + offboarded counts + pre-pagination only_unattached=true
     const unattached = await httpCreateProfile({ displayName: "Đỗ Chưa Gắn Dự Án" });

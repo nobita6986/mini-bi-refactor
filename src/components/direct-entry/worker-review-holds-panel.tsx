@@ -227,7 +227,6 @@ function hasUnlinkedLegacySourceEntries(
 
 export type ReviewHoldSituationKey =
   | "READY_TO_CONFIRM"
-  | "SAME_DAY_DUPLICATE_CHECK"
   | "SINGLE_ACTIVE_SOURCE"
   | "MULTI_ACTIVE_SOURCES"
   | "LEGACY_PROFILE_MERGE";
@@ -244,11 +243,28 @@ export type ReviewHoldSituation = {
 
 const REVIEW_HOLD_SITUATION_ORDER: readonly ReviewHoldSituationKey[] = [
   "READY_TO_CONFIRM",
-  "SAME_DAY_DUPLICATE_CHECK",
   "SINGLE_ACTIVE_SOURCE",
   "MULTI_ACTIVE_SOURCES",
   "LEGACY_PROFILE_MERGE",
 ];
+
+/** Filter displayed source entries: on transfer holds, hide already-OFF projects so operators only see active/relevant items. */
+export function getDisplayedReviewHoldSources(
+  item: Pick<ReviewHoldItem, "hold_reason" | "source_entries">,
+): ReviewHoldSourceEntry[] {
+  if (!isTransferReviewHoldReason(item.hold_reason)) {
+    return item.source_entries;
+  }
+  const activeOnly = item.source_entries.filter(
+    (entry) => !entry.voided && entry.latest_status?.trim().toUpperCase() === "ON",
+  );
+  if (item.hold_reason === "SOURCE_ENTRY_VOIDED") {
+    return item.source_entries.filter(
+      (entry) => entry.voided || entry.latest_status?.trim().toUpperCase() === "ON",
+    );
+  }
+  return activeOnly;
+}
 
 function formatProjectActorLabel(
   projectName: string | null | undefined,
@@ -308,31 +324,6 @@ export function classifyReviewHoldSituation(
     };
   }
 
-  const sameDayActiveSource =
-    item.target_first_work_date
-      ? activeSources.find(
-          (entry) =>
-            entry.first_work_date !== null &&
-            entry.first_work_date === item.target_first_work_date,
-        )
-      : undefined;
-
-  if (sameDayActiveSource) {
-    const srcLabel = formatProjectActorLabel(
-      sameDayActiveSource.project_name ?? sameDayActiveSource.project_id,
-      sameDayActiveSource.created_by_display_name,
-    );
-    return {
-      key: "SAME_DAY_DUPLICATE_CHECK",
-      filterLabel: "Nghi trùng ngày",
-      badgeLabel: "Nghi trùng ngày vào làm",
-      badgeTone: "danger",
-      guidanceTitle: "Việc cần làm — Kiểm tra nhập trùng cùng ngày",
-      guidanceText: `Cả ${srcLabel} và ${targetProjLabel} đều có ngày vào làm ${formatVnDate(item.target_first_work_date)}. Liên hệ 2 người nhập để xác nhận NLĐ thực tế đi làm ở dự án nào, sau đó hủy đợt nhập nhầm hoặc bấm Cho nghỉ ở dự án cũ.`,
-      primaryActionLabel: "Kiểm tra & xử lý",
-    };
-  }
-
   const activeCount = Math.max(item.active_cross_project_on_count, activeSources.length);
   if (activeCount <= 1 && activeSources.length === 1) {
     const onlySource = activeSources[0];
@@ -342,11 +333,11 @@ export function classifyReviewHoldSituation(
     );
     return {
       key: "SINGLE_ACTIVE_SOURCE",
-      filterLabel: "Còn 1 DA cũ",
-      badgeLabel: "Còn 1 dự án cũ đang làm",
+      filterLabel: "Còn 1 DA đang làm",
+      badgeLabel: "Còn 1 dự án khác đang làm",
       badgeTone: "warning",
       guidanceTitle: "Việc cần làm — Nhắc QLDA dự án cũ báo nghỉ",
-      guidanceText: `Chỉ còn 1 dự án cũ đang làm là ${srcLabel}. Bấm Nhắc QLDA cũ báo nghỉ để gửi thông báo cho QLDA bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
+      guidanceText: `Chỉ còn 1 dự án khác đang làm là ${srcLabel}. Bấm Nhắc QLDA cũ báo nghỉ để gửi thông báo cho QLDA bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
       primaryActionLabel: "Nhắc QLDA cũ báo nghỉ",
     };
   }
@@ -361,11 +352,11 @@ export function classifyReviewHoldSituation(
       : "";
   return {
     key: "MULTI_ACTIVE_SOURCES",
-    filterLabel: "Nhiều DA cũ",
-    badgeLabel: `Còn ${activeCount} dự án cũ đang làm`,
+    filterLabel: "Nhiều DA đang làm",
+    badgeLabel: `Còn ${activeCount} dự án khác đang làm`,
     badgeTone: "warning",
     guidanceTitle: "Việc cần làm — Xác minh nhiều dự án đang làm",
-    guidanceText: `NLĐ đang có ${activeCount} đợt còn trạng thái Đang làm (${activeProjectNames || "nhiều dự án"}). Xác nhận với các QLDA liên quan để cho nghỉ hoặc hủy các đợt không còn làm; khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
+    guidanceText: `NLĐ đang có ${activeCount} dự án khác còn trạng thái Đang làm (${activeProjectNames || "nhiều dự án"}). Xác nhận với các QLDA liên quan để cho nghỉ hoặc hủy các đợt không còn làm; khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
     primaryActionLabel: "Xử lý đối chiếu",
   };
 }
@@ -469,6 +460,18 @@ export function formatReviewHoldSourcesSummary(
     | "unconfirmed_source_count"
   >,
 ): string {
+  if (isTransferReviewHoldReason(item.hold_reason)) {
+    const activeBlocking = item.active_cross_project_on_count;
+    const voidedTransferCount = item.source_entries.filter((entry) => entry.voided).length;
+    if (activeBlocking > 0) {
+      return `Còn ${activeBlocking} dự án khác đang làm`;
+    }
+    if (voidedTransferCount > 0) {
+      return "Dự án cũ đã hủy · Không còn dự án nào đang làm";
+    }
+    return "Không còn dự án nào đang làm";
+  }
+
   const total =
     item.source_entries.length > 0 ? item.source_entries.length : item.source_entry_ids.length;
   if (total === 0) {
@@ -507,9 +510,6 @@ export function formatReviewHoldSourcesSummary(
   }
   if (voidedCount > 0) parts.push(`${voidedCount} đã hủy`);
 
-  if (isTransferReviewHoldReason(item.hold_reason) && item.active_cross_project_on_count > 0) {
-    parts.push(`Còn ${item.active_cross_project_on_count} đợt đang làm ở dự án khác`);
-  }
   return parts.join(" · ");
 }
 
@@ -1933,9 +1933,15 @@ export function WorkerReviewHoldsPanel({
       : null;
   const activeHasUnlinkedLegacyEntries =
     activeHold !== null && hasUnlinkedLegacySourceEntries(activeHold);
-  const assignableSources = activeHold
+  const allNonVoidedSources = activeHold
     ? activeHold.source_entries.filter((entry) => !entry.voided)
     : [];
+  const activeOnSources = allNonVoidedSources.filter(
+    (entry) => entry.latest_status?.trim().toUpperCase() === "ON",
+  );
+  const assignableSources =
+    activeIsTransferHold && activeOnSources.length > 0 ? activeOnSources : allNonVoidedSources;
+  const activeDialogSources = activeHold ? getDisplayedReviewHoldSources(activeHold) : [];
   const selectedSourceEntry =
     assignableSources.find(
       (entry) => entry.entry_id === selectedSourceEntryId && !entry.would_create_cycle,
@@ -2129,22 +2135,22 @@ export function WorkerReviewHoldsPanel({
             <div className={styles.guideContent}>
               <ul className={styles.guideList}>
                 <li>
-                  <strong>Tự động xử lý:</strong> Khi toàn bộ dự án cũ đã chuyển sang{" "}
+                  <strong>Tự động xử lý:</strong> Khi toàn bộ dự án khác đã chuyển sang{" "}
                   <strong>Đã nghỉ</strong> (hoặc bị hủy), hệ thống sẽ{" "}
                   <strong>tự động xác nhận dự án mới và đóng phiếu</strong>. Nếu chỉ còn đúng{" "}
-                  <strong>1 dự án cũ đang làm</strong> (ngày vào làm cũ hơn dự án mới), hệ thống
-                  cũng <strong>tự động gửi nhắc QLDA dự án cũ báo nghỉ</strong> mà không cần thao
-                  tác tay.
+                  <strong>1 dự án cũ đang làm</strong> (ngày vào làm cũ hơn hoặc cùng ngày), hệ
+                  thống cũng <strong>tự động gửi nhắc QLDA dự án cũ báo nghỉ</strong> mà không cần
+                  thao tác tay.
                 </li>
                 <li>
-                  <strong>Nghi trùng ngày vào làm:</strong> Khi 2 dự án cùng ghi nhận 1 ngày vào
-                  làm, hệ thống giữ lại để bạn gọi xác nhận với 2 QLDA và hủy đợt nhập nhầm (hoặc
-                  bấm Cho nghỉ ở dự án cũ).
+                  <strong>Quy tắc ngày nghỉ khi chuyển dự án:</strong> NLĐ được phép vào làm dự án
+                  mới ngay tại ngày nghỉ của dự án cũ; khi QLDA dự án cũ báo nghỉ, ngày nghỉ không
+                  được vượt quá ngày vào làm của đợt mới.
                 </li>
                 <li>
-                  <strong>Còn từ 2 dự án cũ đang làm:</strong> Chọn dự án cũ cần nhắc QLDA bấm Cho
-                  nghỉ hoặc hủy đợt nhập trùng. Nếu 1 NLĐ có nhiều phiếu cùng mở, xử lý từ đợt cũ
-                  nhất đến mới nhất.
+                  <strong>Còn từ 2 dự án khác đang làm:</strong> Chỉ hiển thị các dự án đang làm
+                  thực sự chặn việc xác nhận (ẩn các dự án đã nghỉ). Xác nhận với các QLDA liên quan
+                  để cho nghỉ hoặc hủy đợt không còn làm.
                 </li>
                 <li>
                   <strong>Hồ sơ cũ thiếu/trùng CCCD:</strong> Dùng <strong>Hợp nhất tự động</strong>{" "}
@@ -2303,6 +2309,7 @@ export function WorkerReviewHoldsPanel({
                     (isAutoResolvedNote(item.resolution_note)
                       ? "Hệ thống tự động xử lý"
                       : "Không xác định");
+                  const displayedSources = getDisplayedReviewHoldSources(item);
                   return (
                     <li
                       key={item.hold_id}
@@ -2413,7 +2420,7 @@ export function WorkerReviewHoldsPanel({
                           </div>
                         ) : null}
                         <div>
-                          <dt>{isLegacy ? "Các đợt liên quan" : "Các dự án cũ liên quan"}</dt>
+                          <dt>{isLegacy ? "Các đợt liên quan" : "Dự án khác đang làm"}</dt>
                           <dd data-testid={`worker-review-hold-summary-${item.hold_id}`}>
                             {formatReviewHoldSourcesSummary(item)}
                           </dd>
@@ -2426,12 +2433,12 @@ export function WorkerReviewHoldsPanel({
                         </div>
                       </dl>
 
-                      {item.source_entries.length > 0 ? (
+                      {displayedSources.length > 0 ? (
                         <ul
                           className={styles.sourceList}
                           data-testid={`worker-review-hold-sources-${item.hold_id}`}
                         >
-                          {item.source_entries.map((source) => {
+                          {displayedSources.map((source) => {
                             const badge = reviewHoldSourceBadge(source);
                             const hasPersonalDetails =
                               isLegacy &&
@@ -2615,16 +2622,16 @@ export function WorkerReviewHoldsPanel({
                     </div>
                   ) : null}
 
-                  {!activeIsLegacyHold && activeHold.source_entries.length > 0 ? (
+                  {!activeIsLegacyHold && activeDialogSources.length > 0 ? (
                     <div className="flex flex-col gap-1.5">
                       <span className="text-xs font-medium text-muted">
-                        Các dự án trước đó của NLĐ ({activeHold.source_entries.length})
+                        Các dự án khác đang làm ({activeDialogSources.length})
                       </span>
                       <ul
                         className={styles.sourceList}
                         data-testid="worker-review-hold-dialog-sources"
                       >
-                        {activeHold.source_entries.map((source) => {
+                        {activeDialogSources.map((source) => {
                           const badge = reviewHoldSourceBadge(source);
                           return (
                             <li key={source.entry_id} className={styles.sourceRow}>

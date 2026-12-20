@@ -1,10 +1,13 @@
 -- PR #133 (Migration #375):
 --   1. Auto-resolve OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds when:
 --      - active_cross_project_on_count = 0 -> auto-confirm target & resolve hold ([AUTO_CONFIRMED_ALL_SOURCES_OFF]), OR
---      - active_cross_project_on_count = 1 (sole CONFIRMED ON source with strictly earlier first_work_date and no cycle)
---        -> auto-link transfer_source_entry_id, notify that project's QLDA to mark OFF, and resolve hold
+--      - active_cross_project_on_count = 1 (sole CONFIRMED ON source with first_work_date <= target.first_work_date
+--        and no cycle) -> auto-link transfer_source_entry_id, notify that project's QLDA to mark OFF, and resolve hold
 --        ([AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE]) while keeping target PENDING until source goes OFF.
---      Preserves PR #87 Fix #1 (SOURCE_ENTRY_VOIDED stays manual) and keeps same-day duplicate conflicts OPEN for Ops.
+--      Preserves PR #87 Fix #1 (SOURCE_ENTRY_VOIDED stays manual).
+--   2. Enforce leave_date <= next active cross-project episode's first_work_date in
+--      worker_identity__internal_assert_no_closed_episode_overlap (allows same-day transfer leave_date = first_work_date,
+--      blocks leave_date > next_entry.first_work_date).
 --   2. Enrich worker_identity_list_review_holds_paged with backward-compatible additive operator
 --      context fields (target_first_work_date, target_created_by_display_name,
 --      target_recruiter_display_name, other_open_holds_for_worker_count, and per-source
@@ -185,7 +188,7 @@ begin
            and v_sole_source_id is not null
            and v_sole_source_intake = 'CONFIRMED'
            and v_sole_source_fwd is not null
-           and v_target.first_work_date > v_sole_source_fwd
+           and v_target.first_work_date >= v_sole_source_fwd
            and not public.worker_identity__internal_would_create_transfer_cycle(v_target.entry_id, v_sole_source_id) then
           v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_target.entry_id::text, '-', '');
           v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
@@ -301,6 +304,353 @@ $function$;
 
 revoke all on function public.worker_identity__internal_auto_resolve_clear_transfer_holds(uuid, text)
   from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 1b. Guard: when closing/offboarding an episode (p_candidate_end IS NOT NULL),
+--     leave_date cannot exceed a subsequent active (ON) non-loan episode's
+--     first_work_date (same-day leave_date = next.first_work_date is allowed).
+-- ---------------------------------------------------------------------------
+create or replace function public.worker_identity__internal_assert_no_closed_episode_overlap(
+  p_worker_id uuid,
+  p_national_id_12 text,
+  p_candidate_start date,
+  p_candidate_end date default null,
+  p_exclude_entry_id uuid default null,
+  p_same_submission_id uuid default null,
+  p_exclude_entry_ids uuid[] default null,
+  p_candidate_temp_loan_project_id text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_worker_id uuid;
+  v_cccd_12 text;
+  v_conflict record;
+  v_self_is_temp_loan boolean := false;
+begin
+  if p_candidate_start is null then
+    return;
+  end if;
+
+  if p_candidate_end is not null and p_candidate_end < p_candidate_start then
+    raise exception 'PROFILE_DATE_INVALID' using errcode = '22023';
+  end if;
+
+  v_worker_id := case
+    when p_worker_id is not null then coalesce(
+      public.worker_identity__internal_resolve_canonical_worker_id(p_worker_id),
+      p_worker_id
+    )
+    else null
+  end;
+
+  v_cccd_12 := public.worker_identity_normalize_cccd_12(p_national_id_12);
+  if v_cccd_12 is null and v_worker_id is not null then
+    select wp.national_id_normalized
+      into v_cccd_12
+      from public.worker_profiles wp
+     where wp.worker_id = v_worker_id
+       and wp.national_id_kind = 'CCCD_12'
+       and wp.voided_at is null;
+  elsif v_worker_id is null and v_cccd_12 is not null then
+    select wp.worker_id
+      into v_worker_id
+      from public.worker_profiles wp
+     where wp.national_id_kind = 'CCCD_12'
+       and wp.national_id_normalized = v_cccd_12
+       and wp.merged_into_worker_id is null
+       and wp.voided_at is null
+     limit 1;
+  end if;
+
+  if v_worker_id is null and v_cccd_12 is null then
+    return;
+  end if;
+
+  -- Check 1: half-open [first_work_date, closed_end_date) overlap with any existing OFF episode
+  select e.entry_id,
+         e.project_id,
+         coalesce(prj.display_name, e.project_id) as project_name,
+         e.first_work_date,
+         st.closed_end_date
+    into v_conflict
+    from public.direct_entries e
+    join public.direct_entry_submissions s
+      on s.submission_id = e.submission_id
+    left join public.direct_entry_projects prj
+      on prj.project_id = e.project_id
+    cross join lateral (
+      select ev.status,
+             coalesce(ev.leave_date, ev.effective_date) as closed_end_date
+        from public.direct_entry_employment_status_events ev
+       where ev.entry_id = e.entry_id
+         and not exists (
+           select 1
+             from public.direct_entry_employment_status_events sup
+            where sup.supersedes_event_id = ev.event_id
+         )
+       order by ev.version desc
+       limit 1
+    ) st
+   where e.deleted_at is null
+     and e.voided_at is null
+     and e.loan_rejected_at is null
+     and (
+       s.state in ('SUBMITTED', 'REVIEW')
+       or (p_same_submission_id is not null and e.submission_id = p_same_submission_id)
+     )
+     and (p_exclude_entry_id is null or e.entry_id <> p_exclude_entry_id)
+     and (p_exclude_entry_id is null or e.loan_home_entry_id is distinct from p_exclude_entry_id)
+     and (p_exclude_entry_ids is null or not (e.entry_id = any(p_exclude_entry_ids)))
+     and (
+       p_candidate_temp_loan_project_id is null
+       or not (
+         e.assignment_kind = 'TEMPORARY_LOAN'
+         and e.project_id is distinct from p_candidate_temp_loan_project_id
+         and e.first_work_date = st.closed_end_date
+         and p_candidate_start = st.closed_end_date
+       )
+     )
+     and (
+       (
+         v_worker_id is not null
+         and (
+           e.worker_id = v_worker_id
+           or exists (
+             select 1
+               from public.worker_profiles wp_alias
+              where wp_alias.worker_id = e.worker_id
+                and wp_alias.merged_into_worker_id = v_worker_id
+           )
+         )
+       )
+       or (
+         v_cccd_12 is not null
+         and coalesce(e.worker_details->'national_id'->>'state', 'omitted') = 'provided'
+         and public.worker_identity_normalize_cccd_12(e.worker_details->'national_id'->>'value') = v_cccd_12
+       )
+     )
+     and st.status = 'OFF'
+     and st.closed_end_date is not null
+     and p_candidate_start < st.closed_end_date
+     and (p_candidate_end is null or e.first_work_date < p_candidate_end)
+   order by e.first_work_date asc, e.entry_id asc
+   limit 1;
+
+  if found then
+    raise exception 'worker_closed_episode_overlap'
+      using errcode = '23P01',
+            detail = pg_catalog.jsonb_build_object(
+              'code', 'WORKER_CLOSED_EPISODE_OVERLAP',
+              'conflicting_entry_id', v_conflict.entry_id,
+              'conflicting_project_id', v_conflict.project_id,
+              'conflicting_project_name', v_conflict.project_name,
+              'closed_start_date', pg_catalog.to_char(v_conflict.first_work_date, 'YYYY-MM-DD'),
+              'closed_end_date', pg_catalog.to_char(v_conflict.closed_end_date, 'YYYY-MM-DD')
+            )::text;
+  end if;
+
+  -- Check 2: when offboarding (p_candidate_end IS NOT NULL) a non-loan episode, leave_date cannot
+  -- exceed the first_work_date of a subsequent active (ON) non-loan episode for the same worker.
+  if p_candidate_end is not null and p_candidate_temp_loan_project_id is null then
+    if p_exclude_entry_id is not null then
+      select coalesce(self_e.assignment_kind = 'TEMPORARY_LOAN', false)
+        into v_self_is_temp_loan
+        from public.direct_entries self_e
+       where self_e.entry_id = p_exclude_entry_id;
+    end if;
+
+    if not coalesce(v_self_is_temp_loan, false) then
+      select e.entry_id,
+             e.project_id,
+             coalesce(prj.display_name, e.project_id) as project_name,
+             e.first_work_date
+        into v_conflict
+        from public.direct_entries e
+        join public.direct_entry_submissions s
+          on s.submission_id = e.submission_id
+        left join public.direct_entry_projects prj
+          on prj.project_id = e.project_id
+        cross join lateral (
+          select ev.status
+            from public.direct_entry_employment_status_events ev
+           where ev.entry_id = e.entry_id
+             and not exists (
+               select 1
+                 from public.direct_entry_employment_status_events sup
+                where sup.supersedes_event_id = ev.event_id
+             )
+           order by ev.version desc
+           limit 1
+        ) st
+       where e.deleted_at is null
+         and e.voided_at is null
+         and e.loan_rejected_at is null
+         and e.assignment_kind <> 'TEMPORARY_LOAN'
+         and (
+           s.state in ('SUBMITTED', 'REVIEW')
+           or (p_same_submission_id is not null and e.submission_id = p_same_submission_id)
+         )
+         and (p_exclude_entry_id is null or e.entry_id <> p_exclude_entry_id)
+         and (p_exclude_entry_ids is null or not (e.entry_id = any(p_exclude_entry_ids)))
+         and (
+           (
+             v_worker_id is not null
+             and (
+               e.worker_id = v_worker_id
+               or exists (
+                 select 1
+                   from public.worker_profiles wp_alias
+                  where wp_alias.worker_id = e.worker_id
+                    and wp_alias.merged_into_worker_id = v_worker_id
+               )
+             )
+           )
+           or (
+             v_cccd_12 is not null
+             and coalesce(e.worker_details->'national_id'->>'state', 'omitted') = 'provided'
+             and public.worker_identity_normalize_cccd_12(e.worker_details->'national_id'->>'value') = v_cccd_12
+           )
+         )
+         and st.status = 'ON'
+         and e.first_work_date >= p_candidate_start
+         and e.first_work_date < p_candidate_end
+       order by e.first_work_date asc, e.entry_id asc
+       limit 1;
+
+      if found then
+        raise exception 'worker_closed_episode_overlap'
+          using errcode = '23P01',
+                detail = pg_catalog.jsonb_build_object(
+                  'code', 'WORKER_CLOSED_EPISODE_OVERLAP',
+                  'conflicting_entry_id', v_conflict.entry_id,
+                  'conflicting_project_id', v_conflict.project_id,
+                  'conflicting_project_name', v_conflict.project_name,
+                  'next_start_date', pg_catalog.to_char(v_conflict.first_work_date, 'YYYY-MM-DD')
+                )::text;
+      end if;
+    end if;
+  end if;
+end;
+$function$;
+
+revoke all on function public.worker_identity__internal_assert_no_closed_episode_overlap(
+  uuid, text, date, date, uuid, uuid, uuid[], text
+) from public, anon, authenticated, service_role;
+
+create or replace function public.worker_identity__trg_assert_off_leave_date_not_after_next_on()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_self record;
+  v_leave_date date;
+  v_canonical_worker_id uuid;
+  v_conflict record;
+begin
+  if new.status <> 'OFF' or new.entry_id is null then
+    return new;
+  end if;
+
+  v_leave_date := coalesce(new.leave_date, new.effective_date);
+  if v_leave_date is null then
+    return new;
+  end if;
+
+  select e.entry_id,
+         e.worker_id,
+         e.project_id,
+         e.first_work_date,
+         e.assignment_kind,
+         e.deleted_at,
+         e.voided_at
+    into v_self
+    from public.direct_entries e
+   where e.entry_id = new.entry_id;
+
+  if not found
+     or v_self.deleted_at is not null
+     or v_self.voided_at is not null
+     or v_self.assignment_kind = 'TEMPORARY_LOAN'
+     or v_self.worker_id is null
+     or v_self.first_work_date is null then
+    return new;
+  end if;
+
+  v_canonical_worker_id := coalesce(
+    public.worker_identity__internal_resolve_canonical_worker_id(v_self.worker_id),
+    v_self.worker_id
+  );
+
+  select e.entry_id,
+         e.project_id,
+         coalesce(prj.display_name, e.project_id) as project_name,
+         e.first_work_date
+    into v_conflict
+    from public.direct_entries e
+    join public.direct_entry_submissions s
+      on s.submission_id = e.submission_id
+     and s.state in ('SUBMITTED', 'REVIEW')
+    left join public.direct_entry_projects prj
+      on prj.project_id = e.project_id
+    cross join lateral (
+      select ev.status
+        from public.direct_entry_employment_status_events ev
+       where ev.entry_id = e.entry_id
+         and not exists (
+           select 1
+             from public.direct_entry_employment_status_events sup
+            where sup.supersedes_event_id = ev.event_id
+         )
+       order by ev.version desc
+       limit 1
+    ) st
+   where e.deleted_at is null
+     and e.voided_at is null
+     and e.loan_rejected_at is null
+     and e.assignment_kind <> 'TEMPORARY_LOAN'
+     and e.entry_id <> v_self.entry_id
+     and coalesce(
+           public.worker_identity__internal_resolve_canonical_worker_id(e.worker_id),
+           e.worker_id
+         ) = v_canonical_worker_id
+     and st.status = 'ON'
+     and e.first_work_date >= v_self.first_work_date
+     and e.first_work_date < v_leave_date
+   order by e.first_work_date asc, e.entry_id asc
+   limit 1;
+
+  if found then
+    raise exception 'worker_closed_episode_overlap'
+      using errcode = '23P01',
+            detail = pg_catalog.jsonb_build_object(
+              'code', 'WORKER_CLOSED_EPISODE_OVERLAP',
+              'conflicting_entry_id', v_conflict.entry_id,
+              'conflicting_project_id', v_conflict.project_id,
+              'conflicting_project_name', v_conflict.project_name,
+              'next_start_date', pg_catalog.to_char(v_conflict.first_work_date, 'YYYY-MM-DD')
+            )::text;
+  end if;
+
+  return new;
+end;
+$function$;
+
+revoke all on function public.worker_identity__trg_assert_off_leave_date_not_after_next_on()
+  from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_direct_entry_off_leave_date_not_after_next_on
+  on public.direct_entry_employment_status_events;
+create trigger trg_direct_entry_off_leave_date_not_after_next_on
+  before insert on public.direct_entry_employment_status_events
+  for each row
+  when (new.status = 'OFF')
+  execute function public.worker_identity__trg_assert_off_leave_date_not_after_next_on();
 
 -- ---------------------------------------------------------------------------
 -- 2. Hook auto-resolve into source-OFF & source-VOIDED internal handlers
