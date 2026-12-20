@@ -224,14 +224,13 @@ describe("R2.2 — Direct Entry Grid No-Touch & CSS Isolation Guard", () => {
       return source.slice(startIdx);
     }
 
-    it("locks the two-cluster contextualActionBar and consolidated Grid toolbarActions inside .gridSection", () => {
+    it("locks contextualActionBar and consolidated Grid toolbarActions inside .gridSection (with legacy Biểu mẫu switch retired)", () => {
       const currentSource = readWorkingFile(relPath);
       const gridSlice = extractGridSectionSlice(currentSource);
 
       assert.match(gridSlice, /data-testid="contextual-action-left"/);
-      assert.match(gridSlice, /data-testid="contextual-action-right"/);
-      assert.match(gridSlice, /data-testid="input-mode-form"/);
-      assert.match(gridSlice, /data-testid="input-mode-grid"/);
+      assert.doesNotMatch(gridSlice, /data-testid="input-mode-form"/);
+      assert.doesNotMatch(gridSlice, /data-testid="input-mode-grid"/);
       assert.match(gridSlice, /data-testid="spreadsheet-paste-rejected"/);
       assert.match(gridSlice, /data-testid="spreadsheet-labor-types-notice"/);
       assert.match(gridSlice, /data-testid="spreadsheet-first-error"/);
