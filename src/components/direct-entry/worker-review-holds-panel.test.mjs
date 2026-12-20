@@ -590,7 +590,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   assert.match(text, /Đang làm/);
   assert.doesNotMatch(text, /Dự án B/);
 
-  // Open dialog -> defaults to ASSIGN_SOURCE; CONFIRMED_TARGET option is disabled with clear helper text
+  // Open dialog -> simplified 1-click transfer modal: NO 3-option resolution dropdown, NO note textarea, NO redundant 1-item source select!
   const openBtn = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`,
   );
@@ -598,25 +598,34 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   openBtn.props.onClick({ currentTarget: null });
   await handle.flush();
 
-  const resSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+    ),
+    undefined,
+    "Transfer modal must NOT show the redundant 3-option resolution dropdown",
   );
-  assert.ok(resSelect);
-  assert.equal(resSelect.props.value, "ASSIGN_SOURCE");
-  const confirmOption = collectNodes(resSelect).find(
-    (n) => n.type === "option" && n.props.value === "CONFIRMED_TARGET",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-note",
+    ),
+    undefined,
+    "Transfer modal must NOT show the note textarea",
   );
-  assert.ok(confirmOption);
-  assert.equal(confirmOption.props.disabled, true);
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+    ),
+    undefined,
+    "Single confirmed active source auto-selects without a redundant 1-item dropdown",
+  );
 
-  const disabledHint = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-confirm-disabled-hint",
+  const actionHint = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-transfer-action-hint",
   );
-  assert.ok(disabledHint);
-  assert.match(
-    textOf(disabledHint),
-    /Chưa thể xác nhận vào Dự án C vì NLĐ vẫn đang làm chính thức ở dự án cũ/,
-  );
+  assert.ok(actionHint);
+  assert.match(textOf(actionHint), /Gửi nhắc QLDA báo nghỉ/);
+  assert.match(textOf(actionHint), /Dự án A/);
   assert.doesNotMatch(textOf(handle.tree), /đang ON|\(ON\)/);
   // Target context box renders clearly inside transfer modal
   const dialogTarget = collectNodes(handle.tree).find(
@@ -629,62 +638,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   assert.match(textOf(handle.tree), /01\/11\/2026/);
   assert.doesNotMatch(textOf(handle.tree), /2026-11-01/);
 
-  // Source dropdown shows only active ON source (SOURCE_A), hiding voided and already-OFF entries
-  const sourceSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-source-select",
-  );
-  assert.ok(sourceSelect);
-  const sourceOptions = collectNodes(sourceSelect).filter((n) => n.type === "option");
-  assert.deepEqual(
-    sourceOptions.map((o) => o.props.value),
-    [SOURCE_A],
-  );
-
-  // Action 3: KEPT_PENDING hides disabled confirm checkbox, shows plain guidance, saves note and keeps item visible in OPEN list!
-  resSelect.props.onChange({ target: { value: "KEPT_PENDING" } });
-  await handle.flush();
-  assert.equal(
-    collectNodes(handle.tree).find(
-      (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
-    ),
-    undefined,
-    "KEPT_PENDING must NOT show a disabled confirm-target checkbox",
-  );
-  assert.ok(
-    collectNodes(handle.tree).find(
-      (n) => n.props["data-testid"] === "worker-review-hold-kept-pending-hint",
-    ),
-  );
-  const noteInput = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-note",
-  );
-  noteInput.props.onChange({ target: { value: "Chờ PM xác minh thêm" } });
-  await handle.flush();
-  collectNodes(handle.tree)
-    .find((n) => n.type === "form")
-    .props.onSubmit({ preventDefault() {} });
-  await handle.flush();
-
-  const keptReq = requests.filter((r) => r.method === "POST").at(-1);
-  assert.deepEqual(keptReq.body, {
-    resolution: "KEPT_PENDING",
-    confirm_target_entry: false,
-    note: "Chờ PM xác minh thêm",
-  });
-  assert.equal(resolvedCount, 0);
-  // Item remains visible in OPEN list with saved note!
-  assert.ok(
-    collectNodes(handle.tree).find(
-      (n) => n.props["data-testid"] === `worker-review-hold-item-${HOLD_ID}`,
-    ),
-  );
-  assert.match(textOf(handle.tree), /Chờ PM xác minh thêm/);
-
-  // Action 1: ASSIGN_SOURCE with ON source A -> sends ASSIGN_SOURCE without confirm_target_entry and notifies PM
-  collectNodes(handle.tree)
-    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
-    .props.onClick({ currentTarget: null });
-  await handle.flush();
+  // 1-click submit sends ASSIGN_SOURCE with SOURCE_A without confirm_target_entry and notifies PM!
   collectNodes(handle.tree)
     .find((n) => n.type === "form")
     .props.onSubmit({ preventDefault() {} });
@@ -768,20 +722,17 @@ test("WorkerReviewHoldsPanel enables CONFIRMED_TARGET when can_confirm_target_no
   openBtn.props.onClick({ currentTarget: null });
   await handle.flush();
 
-  const resSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+    ),
+    undefined,
   );
-  assert.equal(resSelect.props.value, "CONFIRMED_TARGET");
-  const confirmOption = collectNodes(resSelect).find(
-    (n) => n.type === "option" && n.props.value === "CONFIRMED_TARGET",
-  );
-  assert.equal(confirmOption.props.disabled, false);
-
   const confirmSummary = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-summary",
   );
   assert.ok(confirmSummary, "CONFIRMED_TARGET renders a clear confirmation summary instead of a disabled checkbox");
-  assert.match(textOf(confirmSummary), /Xác nhận tiếp nhận tại Dự án C/);
+  assert.match(textOf(confirmSummary), /Xác nhận đợt mới hợp lệ tại Dự án C/);
   assert.equal(
     collectNodes(handle.tree).find(
       (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
@@ -810,9 +761,17 @@ test("WorkerReviewHoldsPanel enables CONFIRMED_TARGET when can_confirm_target_no
   handle.unmount();
 });
 
-test("WorkerReviewHoldsPanel shows immediate confirmation feedback when ASSIGN_SOURCE targets an OFF source", async () => {
+test("WorkerReviewHoldsPanel shows source selector when >=2 confirmed active sources exist and submits chosen source", async () => {
   const requests = [];
-  let holds = [makeHold()];
+  let holds = [
+    makeHold({
+      active_cross_project_on_count: 2,
+      source_entries: [
+        { ...makeHold().source_entries[0], latest_status: "ON", intake_confirmation_status: "CONFIRMED" },
+        { ...makeHold().source_entries[1], latest_status: "ON", intake_confirmation_status: "CONFIRMED" },
+      ],
+    }),
+  ];
   globalThis.fetch = async (url, init) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -857,6 +816,7 @@ test("WorkerReviewHoldsPanel shows immediate confirmation feedback when ASSIGN_S
   const sourceSelect = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === "worker-review-hold-source-select",
   );
+  assert.ok(sourceSelect, "Source select must render when >=2 confirmed active sources exist");
   sourceSelect.props.onChange({ target: { value: SOURCE_B } });
   await handle.flush();
 
@@ -2250,23 +2210,37 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   assert.doesNotMatch(textOf(multiCard), /AAC Technologies/);
   assert.match(textOf(multiCard), /Đợt chờ xác nhận/);
 
-  // Opening multiHold dialog: ONLY confirmed active Vina Union (SOURCE_B) is in the offboard-reminder dropdown;
-  // PENDING Vitalink (SOURCE_A) is NOT selectable for "báo nghỉ"!
+  // Opening multiHold dialog: 1 confirmed active Vina Union (SOURCE_B) -> auto-selected (no redundant 1-item select!),
+  // PENDING Vitalink (SOURCE_A) shows "Mở đợt chờ" link, NO 3-option select, NO note textarea!
   collectNodes(handle.tree)
     .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${multiHold.hold_id}`)
     .props.onClick({ currentTarget: null });
   await handle.flush();
-  const multiSourceSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+    ),
+    undefined,
+    "Only 1 confirmed active source (Vina Union) -> no redundant dropdown needed",
   );
-  assert.ok(multiSourceSelect);
-  assert.equal(multiSourceSelect.props.value, SOURCE_B);
-  const multiSourceOptions = collectNodes(multiSourceSelect).filter((n) => n.type === "option");
-  assert.deepEqual(
-    multiSourceOptions.map((o) => o.props.value),
-    [SOURCE_B],
-    "PENDING Vitalink must be excluded from offboard-reminder dropdown",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+    ),
+    undefined,
   );
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-note",
+    ),
+    undefined,
+  );
+  const dialogNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-resolve-dialog",
+  );
+  assert.match(textOf(dialogNode), /Vina Union/);
+  assert.match(textOf(dialogNode), /Mở đợt chờ/);
+  assert.match(textOf(dialogNode), /Gửi nhắc QLDA báo nghỉ/);
 
   // Multi-hold badge renders on multiHold
   const multiBadge = collectNodes(handle.tree).find(
