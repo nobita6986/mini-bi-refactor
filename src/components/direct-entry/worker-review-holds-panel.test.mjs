@@ -581,7 +581,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   // Renders SOURCE_ENTRY_VOIDED label, voided & active ON sources, and HIDES already-OFF source B!
   const text = textOf(handle.tree);
   assert.match(text, /Đợt nguồn đã hủy — cần quyết định/);
-  assert.match(text, /· Mã đợt: hrp-2026-000555/);
+  assert.match(text, /Dự án mới.*Dự án C.*Mã đợt: hrp-2026-000555/);
   assert.match(text, /Mã đợt: hrp-2026-000099/);
   assert.match(text, /Mã đợt: hrp-2026-000101/);
   assert.doesNotMatch(text, /Mã đợt: hrp-2026-000202/);
@@ -2320,6 +2320,7 @@ test("PR #133 BoD direct actions: inline Cho nghỉ ngay calls privileged-edit a
   const SUB_PENDING = "99999999-9999-4999-8999-999999999999";
   const bodHold = makeHold({
     hold_id: "11111111-1111-4111-8111-000000000201",
+    target_submission_id: "77777777-7777-4777-8777-777777777777",
     target_project_name: "Solum Vina",
     target_first_work_date: "2026-12-18",
     target_transfer_source_entry_id: SOURCE_B,
@@ -2383,12 +2384,24 @@ test("PR #133 BoD direct actions: inline Cho nghỉ ngay calls privileged-edit a
   const handle = mount(WorkerReviewHoldsPanel, { embeddedInTab: true });
   await handle.flush();
 
-  // Open dialog -> footer shows "Gửi nhắc lại QLDA" because SOURCE_B is already target_transfer_source_entry_id
+  // Card itself explicitly displays BOTH old active project row AND highlighted new target project row!
+  const targetCardRow = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-target-row-${bodHold.hold_id}`,
+  );
+  assert.ok(targetCardRow, "Transfer card must render dedicated highlighted Dự án mới row");
+  assert.match(textOf(targetCardRow), /Dự án mới.*Solum Vina.*Chờ xác nhận/);
+
+  // Open dialog -> footer shows "Gửi nhắc lại QLDA" and target box includes "Hủy đợt mới này"
   const openBtn = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${bodHold.hold_id}`,
   );
   openBtn.props.onClick({ currentTarget: null });
   await handle.flush();
+
+  const cancelTargetBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-cancel-target-btn",
+  );
+  assert.ok(cancelTargetBtn, "Dialog target box must offer Hủy đợt mới này button for BoD");
 
   const submitBtn = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === "worker-review-hold-submit",

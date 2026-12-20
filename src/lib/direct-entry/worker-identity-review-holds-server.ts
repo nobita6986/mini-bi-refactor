@@ -96,6 +96,7 @@ export type WorkerReviewHoldItem = {
   existing_canonical_worker_id?: string | null;
   existing_canonical_worker_code?: string | null;
   target_entry_id: string | null;
+  target_submission_id?: string | null;
   target_employee_code: string | null;
   target_project_id: string | null;
   target_project_name: string | null;
@@ -579,6 +580,7 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
       (typeof raw.existing_canonical_worker_code !== "string" ||
         !WORKER_CODE_RE.test(raw.existing_canonical_worker_code))) ||
     !isNullableUuid(raw.target_entry_id ?? null) ||
+    (raw.target_submission_id !== undefined && !isNullableUuid(raw.target_submission_id)) ||
     !isNullableString(raw.target_employee_code ?? null) ||
     !isNullableString(raw.target_project_id ?? null) ||
     !isNullableString(raw.target_project_name ?? null) ||
@@ -630,6 +632,9 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
       ? { existing_canonical_worker_code: raw.existing_canonical_worker_code }
       : {}),
     target_entry_id: (raw.target_entry_id ?? null) as string | null,
+    ...(raw.target_submission_id !== undefined
+      ? { target_submission_id: (raw.target_submission_id ?? null) as string | null }
+      : {}),
     target_employee_code: (raw.target_employee_code ?? null) as string | null,
     target_project_id: (raw.target_project_id ?? null) as string | null,
     target_project_name: (raw.target_project_name ?? null) as string | null,
