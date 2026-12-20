@@ -24,6 +24,7 @@ import {
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
 import { RootWorkerProfileDetailDialog } from "@/components/direct-entry/root-worker-profile-detail-dialog";
+import { formatBorrowedCccdBadge } from "./borrowed-cccd-helpers";
 import {
   CRM_HANDOFFS_ENDPOINT,
   CrmPendingHandoffsPanel,
@@ -388,6 +389,7 @@ export function WorkerOperations({
   const [intakeConfirmationStatus, setIntakeConfirmationStatus] = useState<
     "" | WorkerDirectoryIntakeConfirmationStatus
   >(() => initialIntakeConfirmationStatus ?? "");
+  const [borrowedIdOnly, setBorrowedIdOnly] = useState(false);
   const [reviewHoldsAccessDenied, setReviewHoldsAccessDenied] = useState(false);
   const [crmHandoffAccessDenied, setCrmHandoffAccessDenied] = useState(false);
   const [crmHandoffCount, setCrmHandoffCount] = useState<number | null>(null);
@@ -458,6 +460,7 @@ export function WorkerOperations({
   const pageTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const intakeConfirmationFilterId = useId();
   const onlyUnattachedFilterId = useId();
+  const borrowedIdOnlyFilterId = useId();
   const [filterCatalogState, setFilterCatalogState] =
     useState<"loading" | "ready" | "denied" | "unavailable">(
       () => (mayReadCatalog ? "loading" : "denied"),
@@ -725,6 +728,7 @@ export function WorkerOperations({
     workerFilters: WorkerDirectoryFilters,
     cursor: string | null,
     confirmationStatus: "" | WorkerDirectoryIntakeConfirmationStatus = "",
+    borrowedOnly = false,
   ): Promise<FetchOutcome<WorkerDirectoryRow>> => {
     const dateError = validateWorkerDirectoryDateRange(workerFilters);
     if (dateError !== null) {
@@ -735,6 +739,9 @@ export function WorkerOperations({
     });
     if (confirmationStatus === "PENDING" || confirmationStatus === "CONFIRMED") {
       queryString += "&intake_confirmation_status=" + encodeURIComponent(confirmationStatus);
+    }
+    if (borrowedOnly && !queryString.includes("borrowed_id_only=")) {
+      queryString += "&borrowed_id_only=true";
     }
     const response = await fetch(API + "/workers" + queryString,
       { headers: { accept: "application/json" } });
@@ -1222,13 +1229,13 @@ export function WorkerOperations({
         return () => { active = false; };
       }
       const scope = tab as WorkerScopeTab;
-      fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus).then(
+      fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly).then(
         (outcome) => { if (active) applyWorkerPage(scope, outcome, false); },
         () => { if (active) applyWorkerPage(scope, { ok: false, state: "unavailable", message: WORKER_LOAD_FAILED_MESSAGE }, false); },
       );
     }
     return () => { active = false; };
-  }, [activePageTab, onlyUnattached, tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
+  }, [activePageTab, onlyUnattached, tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, borrowedIdOnly, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
 
   /* ---------- load more ---------- */
 
@@ -1266,6 +1273,7 @@ export function WorkerOperations({
     setUnattachedTotal(null);
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
+    setBorrowedIdOnly(false);
     setDateFilterResetSeq((seq) => seq + 1);
     setDateFilterValidity({ from: true, to: true });
     if (next === "uploader") {
@@ -1294,6 +1302,17 @@ export function WorkerOperations({
       }
     }
     setOnlyUnattached(nextChecked);
+  }
+
+  function toggleBorrowedIdOnly(nextChecked: boolean) {
+    if (quickOffboardingBusy || tab === null) return;
+    const scope = tabScope(tab);
+    if (scope === null) return;
+    workerQueryGeneration.current += 1;
+    cancelQuickOffboarding();
+    setWorkerSummary(null);
+    setBorrowedIdOnly(nextChecked);
+    setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
   }
 
   function changeIntakeConfirmationFilter(value: string) {
@@ -1348,6 +1367,7 @@ export function WorkerOperations({
     setUnattachedTotal(null);
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
+    setBorrowedIdOnly(false);
     setDateFilterResetSeq((seq) => seq + 1);
     setDateFilterValidity({ from: true, to: true });
     if (scope !== null) {
@@ -1389,7 +1409,7 @@ export function WorkerOperations({
       const generation = workerQueryGeneration.current;
       setWorkerSummary(null);
       setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
-      const outcome = await fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus).catch(
+      const outcome = await fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly).catch(
         () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE }));
       if (generation === workerQueryGeneration.current) applyWorkerPage(scope, outcome, false);
     }
@@ -1491,6 +1511,7 @@ export function WorkerOperations({
       setTab(directoryTargetTab);
     }
     setIntakeConfirmationStatus("");
+    setBorrowedIdOnly(false);
     setFilters(nextFilters);
     setWorkerPages((pages) => ({ ...pages, [targetScope]: resetTabPage() }));
     setPageTab("workers");
@@ -1524,7 +1545,7 @@ export function WorkerOperations({
       const currentScope = tab as WorkerScopeTab;
       workerQueryGeneration.current += 1;
       const generation = workerQueryGeneration.current;
-      void fetchWorkers(currentScope, effectiveDirectoryFilters, null, intakeConfirmationStatus).then(
+      void fetchWorkers(currentScope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly).then(
         (outcome) => {
           if (workerQueryGeneration.current === generation) {
             applyWorkerPage(currentScope, outcome, false);
@@ -2394,6 +2415,7 @@ export function WorkerOperations({
                             {(filters.firstWorkDateTo ?? "") !== "" ? formatVnDate(filters.firstWorkDateTo) : "…"}.
                           </>
                         ) : null}
+                        {borrowedIdOnly ? <> Đang lọc: Mượn CCCD.</> : null}
                         {isSensitiveMainSearch
                           ? selectedCccdProfile
                             ? <> Hồ sơ: {selectedCccdProfile.worker_code}.</>
@@ -2411,6 +2433,7 @@ export function WorkerOperations({
                       className={buttonClass + " whitespace-nowrap shrink-0"}
                       disabled={
                         !onlyUnattached &&
+                        !borrowedIdOnly &&
                         !hasActiveWorkerDirectoryFilters(filters) &&
                         intakeConfirmationStatus === "" &&
                         dateFilterValidity.from &&
@@ -2462,7 +2485,7 @@ export function WorkerOperations({
                   <label htmlFor={searchId} className="text-xs font-medium text-muted">Tìm kiếm người lao động</label>
                   <div className="flex items-center gap-2 min-w-0">
                     <input id={searchId} type="search" className={inputClass + " min-w-0 flex-1"}
-                      placeholder="Tìm theo tên, mã NLĐ (NLD-), mã đợt (hrp-), SĐT hoặc CCCD..."
+                      placeholder="Tìm theo tên NLĐ, tên/CCCD người cho mượn, mã NLD-/hrp-, SĐT hoặc CCCD..."
                       maxLength={100} value={filters.search}
                       onChange={(event) => changeFilter("search", event.target.value)} />
                     <button type="button" className={buttonClass + " whitespace-nowrap shrink-0"} disabled={filters.search === ""}
@@ -2621,6 +2644,23 @@ export function WorkerOperations({
                       onChange={(event) => toggleOnlyUnattached(event.target.checked)}
                     />
                     <span>Chưa vào dự án (hồ sơ gốc)</span>
+                  </label>
+                </div>
+                <div className="min-w-0 flex items-end sm:col-span-2 lg:col-span-3">
+                  <label
+                    htmlFor={borrowedIdOnlyFilterId}
+                    className="inline-flex min-h-11 sm:min-h-10 w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-foreground transition-colors hover:border-primary/50"
+                  >
+                    <input
+                      id={borrowedIdOnlyFilterId}
+                      type="checkbox"
+                      data-testid="worker-filter-borrowed-id-only"
+                      className="size-4 shrink-0 accent-primary"
+                      disabled={onlyUnattached}
+                      checked={borrowedIdOnly}
+                      onChange={(event) => toggleBorrowedIdOnly(event.currentTarget.checked)}
+                    />
+                    <span>Đang mượn CCCD</span>
                   </label>
                 </div>
               </div>
@@ -2961,7 +3001,7 @@ export function WorkerOperations({
             <LoadMore state={workerPage.state} hasMore={workerPage.hasMore}
               busy={busyRequestId === "more"}
               onLoadMore={() => void loadMore(workerPage, (cursor) =>
-                fetchWorkers(tab as WorkerScopeTab, effectiveDirectoryFilters, cursor, intakeConfirmationStatus), (outcome, append) =>
+                fetchWorkers(tab as WorkerScopeTab, effectiveDirectoryFilters, cursor, intakeConfirmationStatus, borrowedIdOnly), (outcome, append) =>
                 applyWorkerPage(tab as WorkerScopeTab, outcome, append),
               () => workerQueryGeneration.current === workerPageGeneration)} />
           </>
@@ -3486,6 +3526,11 @@ function WorkerTable({
               row.can_cancel_pending_intake === true &&
               Boolean(row.submission_id) &&
               Boolean(onCancelPendingIntake);
+            const rowWithBorrowed = row as WorkerDirectoryDisplayRow & {
+              is_borrowed_id?: boolean;
+              borrowed_holder_full_name?: string | null;
+              borrowed_holder_cccd_masked?: string | null;
+            };
             const isFocused = focusedEntryId !== "" && row.entry_id === focusedEntryId;
             const statusTone = row.employment_status === "ON"
               ? "success"
@@ -3539,6 +3584,18 @@ function WorkerTable({
                         </span>
                       )}
                     </div>
+                    {rowWithBorrowed.is_borrowed_id === true ? (
+                      <StatusBadge
+                        tone="warning"
+                        className="!h-auto max-w-full !whitespace-normal text-left leading-snug w-fit"
+                        data-testid="worker-row-borrowed-cccd-badge"
+                      >
+                        {formatBorrowedCccdBadge(
+                          rowWithBorrowed.borrowed_holder_full_name,
+                          rowWithBorrowed.borrowed_holder_cccd_masked,
+                        )}
+                      </StatusBadge>
+                    ) : null}
                   </div>
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " md:!px-2.5 md:!py-2.5 align-top font-medium text-foreground"} data-label="Dự án & Đợt làm việc">

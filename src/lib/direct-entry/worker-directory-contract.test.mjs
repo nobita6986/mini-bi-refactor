@@ -369,3 +369,39 @@ test("Temporary Loan: directory projects all 7 additive loan fields and fails cl
   });
   assert.equal(noKpiLoanRow?.loan_counts_for_recruitment_kpi, false);
 });
+
+test("PR #132 Borrowed CCCD: query parses borrowed_id_only and row projects borrowed fields strictly", () => {
+  const parsedTrue = query("scope=managed&borrowed_id_only=true");
+  assert.equal(parsedTrue.ok, true);
+  assert.equal(parsedTrue.value.borrowed_id_only, true);
+
+  const parsedFalse = query("scope=managed&borrowed_id_only=false");
+  assert.equal(parsedFalse.ok, true);
+  assert.equal(parsedFalse.value.borrowed_id_only, false);
+
+  assert.deepEqual(query("scope=managed&borrowed_id_only=yes"), { ok: false, code: "WORKER_QUERY_INVALID" });
+
+  const borrowedRow = projectWorkerDirectoryRow({
+    ...row,
+    is_borrowed_id: true,
+    borrowed_holder_full_name: "Nguyễn Văn A",
+    borrowed_holder_cccd_masked: "***1122",
+  });
+  assert.equal(borrowedRow?.is_borrowed_id, true);
+  assert.equal(borrowedRow?.borrowed_holder_full_name, "Nguyễn Văn A");
+  assert.equal(borrowedRow?.borrowed_holder_cccd_masked, "***1122");
+
+  const normalRow = projectWorkerDirectoryRow({
+    ...row,
+    is_borrowed_id: false,
+    borrowed_holder_full_name: null,
+    borrowed_holder_cccd_masked: null,
+  });
+  assert.equal(normalRow?.is_borrowed_id, false);
+  assert.equal(normalRow?.borrowed_holder_full_name, null);
+  assert.equal(normalRow?.borrowed_holder_cccd_masked, null);
+
+  assert.equal(projectWorkerDirectoryRow({ ...row, is_borrowed_id: "true" }), null);
+  assert.equal(projectWorkerDirectoryRow({ ...row, borrowed_holder_full_name: 123 }), null);
+  assert.equal(projectWorkerDirectoryRow({ ...row, borrowed_holder_cccd_masked: 456 }), null);
+});

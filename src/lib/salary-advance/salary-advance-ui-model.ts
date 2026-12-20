@@ -302,6 +302,31 @@ export type SalaryAdvanceAttentionIndicator = {
   tone: SalaryAdvanceBadgeTone;
 };
 
+export type SalaryAdvanceBorrowedIdInfo = {
+  is_borrowed_id?: boolean | null;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
+};
+
+export function formatSalaryAdvanceBorrowedIdBadge(
+  info: SalaryAdvanceBorrowedIdInfo | null | undefined,
+): string | null {
+  if (!info?.is_borrowed_id) return null;
+  const holderName = info.borrowed_holder_full_name?.trim() || "Chủ CCCD";
+  const masked = info.borrowed_holder_cccd_masked?.trim();
+  return masked
+    ? `Mượn CCCD: ${holderName} (${masked})`
+    : `Mượn CCCD: ${holderName}`;
+}
+
+export function formatSalaryAdvanceBorrowedIdReminder(
+  info: SalaryAdvanceBorrowedIdInfo | null | undefined,
+): string | null {
+  const badge = formatSalaryAdvanceBorrowedIdBadge(info);
+  if (!badge) return null;
+  return `${badge} — cho phép CK qua STK người thân/chủ CCCD; QLDA cần tải kèm ảnh chứng minh mối quan hệ (tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh)`;
+}
+
 export type SalaryAdvanceComparisonPanelModel = {
   requestId: string;
   paymentMethod: SalaryAdvancePaymentMethod;
@@ -311,6 +336,9 @@ export type SalaryAdvanceComparisonPanelModel = {
   workerEntryId: string;
   workerEmployeeCode: string;
   workerDisplayName: string;
+  isBorrowedId: boolean;
+  borrowedIdBadge: string | null;
+  borrowedIdReminder: string | null;
   hasWorkerPortrait: boolean;
   workerPortrait: {
     documentId: string;
@@ -837,6 +865,7 @@ export function describeWorkerBankTransferEligibility(
         | "bank_transfer_eligible"
         | "bank_ineligible_reason"
         | "bank_account"
+        | "is_borrowed_id"
       >
     | null
     | undefined
@@ -871,6 +900,7 @@ export function describeWorkerBankTransferEligibility(
   const hasBankAccount = Boolean(
     bankAccount?.has_bank_account ?? (accountNumber && accountHolderName)
   );
+  const isBorrowedId = Boolean(worker?.is_borrowed_id);
   const nameMatches = Boolean(
     hasBankAccount &&
       worker?.display_name &&
@@ -882,18 +912,25 @@ export function describeWorkerBankTransferEligibility(
       ? bankAccount.is_self_owned && nameMatches
       : nameMatches;
 
+  // Owner-locked decision: for borrowed-ID episodes, relax BANK_ACCOUNT_NOT_SELF_OWNED
+  // when a valid bank account is on file; keep strict self-owned check for normal episodes.
+  const allowsBorrowedBank = isBorrowedId && hasBankAccount;
   const canUseBankTransfer =
     typeof worker?.bank_transfer_eligible === "boolean"
-      ? worker.bank_transfer_eligible && hasBankAccount && isSelfOwned
-      : hasBankAccount && isSelfOwned;
+      ? worker.bank_transfer_eligible &&
+        hasBankAccount &&
+        (isSelfOwned || allowsBorrowedBank)
+      : hasBankAccount && (isSelfOwned || allowsBorrowedBank);
 
   if (canUseBankTransfer) {
     return {
       canUseBankTransfer: true,
       hasBankAccount: true,
-      isSelfOwned: true,
-      statusLabel: "Tài khoản chính chủ hợp lệ",
-      tone: "success",
+      isSelfOwned,
+      statusLabel: isSelfOwned
+        ? "Tài khoản chính chủ hợp lệ"
+        : "Hợp lệ (Mượn CCCD · STK người thân/chủ CCCD)",
+      tone: isSelfOwned ? "success" : "info",
       reasonCode: null,
       blockingMessage: null,
       bankId,
@@ -906,7 +943,7 @@ export function describeWorkerBankTransferEligibility(
 
   const reasonCode: SalaryAdvanceBankIneligibleReason =
     worker?.bank_ineligible_reason === "BANK_ACCOUNT_NOT_SELF_OWNED" ||
-    (hasBankAccount && !isSelfOwned)
+    (hasBankAccount && !isSelfOwned && !isBorrowedId)
       ? "BANK_ACCOUNT_NOT_SELF_OWNED"
       : "BANK_ACCOUNT_MISSING";
 
@@ -1447,6 +1484,9 @@ export function evaluateEvidenceComparisonPanel(
     workerEntryId: request.worker_entry_id,
     workerEmployeeCode: request.worker_employee_code,
     workerDisplayName: request.worker_display_name,
+    isBorrowedId: Boolean(request.is_borrowed_id),
+    borrowedIdBadge: formatSalaryAdvanceBorrowedIdBadge(request),
+    borrowedIdReminder: formatSalaryAdvanceBorrowedIdReminder(request),
     hasWorkerPortrait,
     workerPortrait: workerPortrait
       ? {

@@ -1848,6 +1848,302 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
     assert.ok(
       getRestoreNodes().find((n) => n.props?.["data-testid"] === "intake-step2-loan-locked-recruiter-hint"),
     );
+
+    // 2g. PR #132 Borrowed CCCD: zero borrowed_reason, Step 1 no-own-CCCD create, Step 2 checkbox + 2 mandatory inputs + validation + clear on uncheck
+    assert.doesNotMatch(component, /borrowed_reason/);
+    const borrowedHelpersSrc = readFileSync(new URL("./borrowed-cccd-helpers.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(borrowedHelpersSrc, /borrowed_reason/);
+    assert.match(component, /data-testid="intake-step2-borrowed-checkbox"/);
+    assert.match(component, /data-testid="intake-step2-borrowed-name"/);
+    assert.match(component, /data-testid="intake-step2-borrowed-cccd"/);
+    assert.match(
+      component,
+      /aria-describedby="intake-step2-borrowed-note"/,
+    );
+
+    const {
+      BORROWED_CCCD_HELPER_NOTE,
+      formatBorrowedCccdBadge,
+      validateBorrowedCccdFields,
+    } = req(path.join(repoRoot, "src/components/direct-entry/borrowed-cccd-helpers.ts"));
+    assert.equal(
+      BORROWED_CCCD_HELPER_NOTE,
+      "Giữ nguyên tên thật của NLĐ ở mục trên; nhập họ tên & số CCCD 12 số của người cho mượn để hệ thống tự khớp công/lương dự án.",
+    );
+    assert.equal(
+      formatBorrowedCccdBadge("Nguyễn Văn A", "***7890"),
+      "Mượn CCCD: Nguyễn Văn A (***7890)",
+    );
+    assert.equal(
+      formatBorrowedCccdBadge("Nguyễn Văn A", null, "001234567890"),
+      "Mượn CCCD: Nguyễn Văn A (***7890)",
+    );
+    assert.deepEqual(
+      validateBorrowedCccdFields({
+        isBorrowedId: false,
+        holderFullName: "Stale Name",
+        holderCccd: "001234567890",
+      }),
+      {
+        ok: true,
+        is_borrowed_id: false,
+        borrowed_holder_full_name: null,
+        borrowed_holder_cccd: null,
+      },
+    );
+    assert.equal(
+      validateBorrowedCccdFields({
+        isBorrowedId: true,
+        holderFullName: "   ",
+        holderCccd: "001234567890",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateBorrowedCccdFields({
+        isBorrowedId: true,
+        holderFullName: "Nguyễn Văn A",
+        holderCccd: "12345",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateBorrowedCccdFields({
+        isBorrowedId: true,
+        holderFullName: "Nguyễn Văn A",
+        holderCccd: "000000000000",
+      }).ok,
+      false,
+    );
+    assert.deepEqual(
+      validateBorrowedCccdFields({
+        isBorrowedId: true,
+        holderFullName: "  Nguyễn   Văn A ",
+        holderCccd: "0012 3456 7890",
+      }),
+      {
+        ok: true,
+        is_borrowed_id: true,
+        borrowed_holder_full_name: "Nguyễn Văn A",
+        borrowed_holder_cccd: "001234567890",
+      },
+    );
+
+    // Behavioral: Step 1 create without own CCCD -> Step 2 borrowed checkbox pre-checked -> validation -> valid submit -> uncheck clears fields
+    storageMap.clear();
+    const BORROWED_WORKER_B_ID = "12121212-3434-4567-8901-232323232323";
+    const createdPayloads = [];
+    const borrowedAttachPayloads = [];
+    const prevFetchBorrowed = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === "/api/direct-entry/worker-profiles" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        createdPayloads.push(body);
+        return Response.json(
+          {
+            ok: true,
+            outcome: "CREATED",
+            created: true,
+            replayed: false,
+            worker_id: BORROWED_WORKER_B_ID,
+            worker_code: "NLD-0009001",
+            profile: {
+              worker_id: BORROWED_WORKER_B_ID,
+              worker_code: "NLD-0009001",
+              identity_status: "LEGACY_UNVERIFIED",
+              display_name: body.display_name,
+              date_of_birth: null,
+              gender: null,
+              phone: null,
+              address: null,
+              national_id_kind: null,
+              national_id: null,
+              national_id_masked: null,
+              cccd_ref: null,
+              national_id_issued_at: null,
+              national_id_issued_place: null,
+              version: 1,
+              cccd_locked: false,
+              created_at: "2026-12-20T00:00:00.000Z",
+              updated_at: "2026-12-20T00:00:00.000Z",
+              allowed_actions: {
+                can_intake_edit: true,
+                can_privileged_edit: false,
+                can_privileged_edit_cccd: false,
+                can_attach_project: true,
+              },
+              episode_count: 0,
+              active_episodes: [],
+              loan_home_candidates: [],
+            },
+          },
+          { status: 201 },
+        );
+      }
+      if (
+        u === `/api/direct-entry/worker-profiles/${BORROWED_WORKER_B_ID}/projects` &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body));
+        borrowedAttachPayloads.push(body);
+        return Response.json(
+          {
+            ok: true,
+            outcome: "CREATED",
+            created: true,
+            replayed: false,
+            worker_id: BORROWED_WORKER_B_ID,
+            worker_code: "NLD-0009001",
+            entry_id: "34343434-5656-4789-8901-454545454545",
+            employee_code: "hrp-2026-009001",
+            submission_id: "56565656-7878-4901-8234-676767676767",
+            submission_state: "SUBMITTED",
+            project_id: body.project_id,
+            first_work_date: body.first_work_date,
+            visible: true,
+            intake_confirmation_status: "CONFIRMED",
+            is_borrowed_id: body.is_borrowed_id === true,
+            borrowed_holder_full_name: body.borrowed_holder_full_name ?? null,
+            borrowed_holder_cccd_masked: body.borrowed_holder_cccd
+              ? `***${String(body.borrowed_holder_cccd).slice(-4)}`
+              : null,
+          },
+          { status: 200 },
+        );
+      }
+      return prevFetchBorrowed(url, init);
+    };
+
+    const borrowedMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-20",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialProjectId: PROJECT_B,
+    });
+    const getBorrowedNodes = () => collectNodes(borrowedMount.inst.tree);
+
+    // Toggle Step 1 "Mượn CCCD (NLĐ chưa có CCCD riêng)" -> form opens without requiring own CCCD
+    const noOwnToggle = getBorrowedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-step1-no-own-cccd-checkbox",
+    );
+    assert.ok(noOwnToggle);
+    assert.equal(noOwnToggle.props.checked, false);
+    noOwnToggle.props.onChange({ currentTarget: { checked: true } });
+    await borrowedMount.flush();
+
+    const noOwnForm = getBorrowedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-create-without-cccd-form",
+    );
+    assert.ok(noOwnForm, "Step 1 create-without-own-CCCD form must render when toggled");
+    const noOwnNameInput = getBorrowedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-create-no-cccd-name-input",
+    );
+    noOwnNameInput.props.onChange({ currentTarget: { value: "Trần Thị B" } });
+    await borrowedMount.flush();
+    await getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-create-without-cccd-form")
+      .props.onSubmit({ preventDefault() {} });
+    await borrowedMount.flush();
+
+    assert.equal(createdPayloads.length, 1);
+    assert.equal(createdPayloads[0].national_id, null);
+    assert.equal(createdPayloads[0].allow_without_national_id, true);
+    assert.equal(createdPayloads[0].display_name, "Trần Thị B");
+
+    // Continue to Step 2 -> Mượn CCCD checkbox is pre-checked with 2 mandatory inputs & zero reason fields
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-continue-step2-btn")
+      .props.onClick();
+    await borrowedMount.flush();
+
+    const step2BorrowedCheckbox = () =>
+      getBorrowedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-checkbox");
+    assert.equal(step2BorrowedCheckbox().props.checked, true);
+    assert.ok(
+      getBorrowedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-name"),
+    );
+    assert.ok(
+      getBorrowedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-cccd"),
+    );
+    assert.ok(textOf(borrowedMount.inst.tree).includes(BORROWED_CCCD_HELPER_NOTE));
+
+    // Fill Step 2 required provider + recruiter
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-provider")
+      .props.onChange({ currentTarget: { value: "hrp" } });
+    await borrowedMount.flush();
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-recruiter")
+      .props.onFocus();
+    await borrowedMount.flush();
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-option-value"] === REC_HRP_ID)
+      .props.onClick();
+    await borrowedMount.flush();
+
+    // Missing borrowed holder name -> blocked client-side
+    await getBorrowedNodes().find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+    await borrowedMount.flush();
+    assert.equal(borrowedAttachPayloads.length, 0);
+    assert.ok(textOf(borrowedMount.inst.tree).includes("Vui lòng nhập Họ tên người cho mượn CCCD."));
+
+    // Invalid 5-digit borrowed CCCD -> blocked client-side
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-name")
+      .props.onChange({ currentTarget: { value: "Nguyễn Văn A" } });
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-cccd")
+      .props.onChange({ currentTarget: { value: "12345" } });
+    await borrowedMount.flush();
+    await getBorrowedNodes().find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+    await borrowedMount.flush();
+    assert.equal(borrowedAttachPayloads.length, 0);
+    assert.ok(
+      textOf(borrowedMount.inst.tree).includes(
+        "Số CCCD người cho mượn phải gồm đúng 12 chữ số hợp lệ",
+      ),
+    );
+
+    // Unchecking clears both inputs; re-checking starts empty
+    step2BorrowedCheckbox().props.onChange({ currentTarget: { checked: false } });
+    await borrowedMount.flush();
+    assert.equal(
+      getBorrowedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-name"),
+      undefined,
+    );
+    step2BorrowedCheckbox().props.onChange({ currentTarget: { checked: true } });
+    await borrowedMount.flush();
+    assert.equal(
+      getBorrowedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-name").props.value,
+      "",
+    );
+    assert.equal(
+      getBorrowedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-cccd").props.value,
+      "",
+    );
+
+    // Fill valid holder name + 12-digit CCCD with leading zero -> submits cleanly & renders badge
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-name")
+      .props.onChange({ currentTarget: { value: "Nguyễn Văn A" } });
+    getBorrowedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-cccd")
+      .props.onChange({ currentTarget: { value: "001234567890" } });
+    await borrowedMount.flush();
+    await getBorrowedNodes().find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+    await borrowedMount.flush();
+
+    assert.equal(borrowedAttachPayloads.length, 1);
+    assert.equal(borrowedAttachPayloads[0].is_borrowed_id, true);
+    assert.equal(borrowedAttachPayloads[0].borrowed_holder_full_name, "Nguyễn Văn A");
+    assert.equal(borrowedAttachPayloads[0].borrowed_holder_cccd, "001234567890");
+    assert.equal("borrowed_reason" in borrowedAttachPayloads[0], false);
+    const successBadge = getBorrowedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-step2-success-borrowed-badge",
+    );
+    assert.ok(successBadge);
+    assert.equal(textOf(successBadge), "Mượn CCCD: Nguyễn Văn A (***7890)");
   } finally {
     for (const inst of mounts) {
       inst.unmounted = true;

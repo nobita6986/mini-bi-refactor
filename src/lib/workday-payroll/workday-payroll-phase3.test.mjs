@@ -449,3 +449,151 @@ test("matcher-tier1 disambiguates identical names via recruiter, matches TEMPORA
   assert.equal(bigRes.length, 1000);
   assert.ok(elapsedMs < 1000, `Tier-1 matching took ${elapsedMs.toFixed(1)}ms (must be < 1000ms)`);
 });
+
+test("matcher-tier1 matches borrowed CCCD episodes via BORROWED_ID_MATCH without CCCD_NAME_MISMATCH or cross-project collision", async () => {
+  const holderACccd = "036095001111";
+  const holderACccdHash = createHash("sha256").update(holderACccd).digest("hex");
+
+  const bytes = await buildSyntheticXlsx((wb) => {
+    const ws = wb.addWorksheet(WORKDAY_TEMPLATE_SHEET_NAME);
+    ws.addRow(CANONICAL_HEADERS);
+    // 1. Factory row in PRJ-GLITTER carries Holder A's name + Holder A's embedded 12-digit CCCD
+    ws.addRow([
+      1,
+      "Glitter",
+      `Nguyễn Văn A (${holderACccd})`,
+      "01/10/2026",
+      "ON",
+      0,
+      24,
+      0,
+      0,
+      24,
+      192,
+      "Hải HR1",
+      "",
+    ]);
+    // 2. Factory row in PRJ-GLITTER carries Holder A's exact name WITHOUT CCCD (standard 13-col Excel)
+    ws.addRow([2, "Glitter", "Nguyễn Văn A", "01/10/2026", "ON", 0, 22, 0, 0, 22, 176, "Hải HR1", ""]);
+    // 3. Factory row in PRJ-WESUM carries Holder A's name + CCCD (Holder A's own real project)
+    ws.addRow([
+      3,
+      "WESUM TV",
+      `Nguyễn Văn A (${holderACccd})`,
+      "01/10/2026",
+      "ON",
+      0,
+      20,
+      0,
+      0,
+      20,
+      160,
+      "HR-HÀ",
+      "",
+    ]);
+    // 4. Factory row in PRJ-GLITTER carries unrelated name + Holder A's CCCD -> must still block ID-03
+    ws.addRow([
+      4,
+      "Glitter",
+      `Người Lạ Không Liên Quan (${holderACccd})`,
+      "01/10/2026",
+      "ON",
+      0,
+      18,
+      0,
+      0,
+      18,
+      144,
+      "HR",
+      "",
+    ]);
+  });
+
+  const parsed = await parseWorkdayPayrollWorkbook(bytes, {
+    companyAliases: COMPANY_ALIASES,
+    recruiterAliases: RECRUITER_ALIASES,
+  });
+  assert.equal(parsed.ok, true);
+
+  const candidates = [
+    {
+      // Worker B works at PRJ-GLITTER borrowing Holder A's CCCD
+      worker_id: "w-worker-b",
+      worker_code: "NLD-B01",
+      full_name: "Trần Thị B",
+      national_id_hash: null,
+      masked_cccd: null,
+      episodes: [
+        {
+          episode_id: "ep-b-glitter",
+          project_id: "PRJ-GLITTER",
+          join_date: "2026-10-01",
+          leave_date: null,
+          recruiter_user_id: "user-hai-1",
+          is_borrowed_id: true,
+          borrowed_holder_full_name: "Nguyễn Văn A",
+          borrowed_holder_cccd_hash: holderACccdHash,
+          borrowed_holder_cccd_masked: "***1111",
+        },
+      ],
+      attendance_dates: ["2026-10-01", "2026-10-02"],
+    },
+    {
+      // Holder A works independently at PRJ-WESUM using their own CCCD
+      worker_id: "w-holder-a",
+      worker_code: "NLD-A01",
+      full_name: "Nguyễn Văn A",
+      national_id_hash: holderACccdHash,
+      masked_cccd: "***1111",
+      episodes: [
+        {
+          episode_id: "ep-a-wesum",
+          project_id: "PRJ-WESUM",
+          join_date: "2026-10-01",
+          leave_date: null,
+          recruiter_user_id: "user-ha-2",
+          is_borrowed_id: false,
+        },
+      ],
+      attendance_dates: ["2026-10-01"],
+    },
+  ];
+
+  const results = matchPayrollRowsTier1(parsed.rows, candidates);
+  assert.equal(results.length, 4);
+
+  // Row 1: Holder A name + CCCD hash in PRJ-GLITTER -> matches Worker B cleanly via BORROWED_ID_MATCH
+  assert.equal(results[0].match_tier, "AUTO_DETERMINISTIC");
+  assert.equal(results[0].resolved_worker_id, "w-worker-b");
+  assert.equal(results[0].has_cccd_name_mismatch, false);
+  assert.equal(results[0].matched_via_borrowed_id, true);
+  assert.ok(results[0].candidates[0].signals.includes("BORROWED_ID_MATCH"));
+  assert.ok(results[0].candidates[0].signals.includes("CCCD_HASH_MATCH"));
+  assert.equal(results[0].candidates[0].signals.includes("CCCD_NAME_MISMATCH"), false);
+  assert.equal(results[0].candidates[0].is_borrowed_id, true);
+  assert.equal(results[0].candidates[0].borrowed_holder_full_name, "Nguyễn Văn A");
+  assert.equal(results[0].candidates[0].borrowed_holder_cccd_masked, "***1111");
+  assert.equal(JSON.stringify(results[0]).includes(holderACccd), false);
+  assert.equal(JSON.stringify(results[0]).includes(holderACccdHash), false);
+
+  // Row 2: Holder A name without CCCD in PRJ-GLITTER -> matches Worker B cleanly via BORROWED_ID_MATCH
+  assert.equal(results[1].match_tier, "AUTO_DETERMINISTIC");
+  assert.equal(results[1].resolved_worker_id, "w-worker-b");
+  assert.equal(results[1].has_cccd_name_mismatch, false);
+  assert.equal(results[1].matched_via_borrowed_id, true);
+  assert.ok(results[1].candidates[0].signals.includes("BORROWED_ID_MATCH"));
+  assert.ok(results[1].candidates[0].signals.includes("NAME_EXACT"));
+
+  // Row 3: Holder A in PRJ-WESUM -> matches Holder A's own episode with ZERO cross-project collision
+  assert.equal(results[2].match_tier, "AUTO_DETERMINISTIC");
+  assert.equal(results[2].resolved_worker_id, "w-holder-a");
+  assert.equal(results[2].has_cccd_name_mismatch, false);
+  assert.equal(results[2].matched_via_borrowed_id, false);
+  assert.equal(results[2].candidates[0].signals.includes("BORROWED_ID_MATCH"), false);
+
+  // Row 4: Unrelated name + Holder A's CCCD in PRJ-GLITTER -> still flags CCCD_NAME_MISMATCH (AMBIGUOUS)
+  assert.equal(results[3].match_tier, "AMBIGUOUS");
+  assert.equal(results[3].resolved_worker_id, null);
+  assert.equal(results[3].has_cccd_name_mismatch, true);
+  assert.ok(results[3].candidates[0].signals.includes("CCCD_NAME_MISMATCH"));
+});

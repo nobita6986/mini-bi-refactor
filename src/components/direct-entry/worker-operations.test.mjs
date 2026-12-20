@@ -647,7 +647,7 @@ test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap conf
   assert.doesNotMatch(source, /Mã đợt cũ/);
   assert.match(source, /data-label=\{row\.worker_code \? "Mã NLĐ" : "Mã đợt"\}/);
   assert.match(source, /title="Mã đợt"/);
-  assert.match(source, /Tìm theo tên, mã NLĐ \(NLD-\), mã đợt \(hrp-\), SĐT hoặc CCCD\.\.\./);
+  assert.match(source, /Tìm theo tên NLĐ, tên\/CCCD người cho mượn, mã NLD-\/hrp-, SĐT hoặc CCCD\.\.\./);
 
   // Compact THAO TÁC (Item 2 removed offboard/reopen/already-off row buttons & dead dialogs; keeps cancel-pending + attach)
   assert.doesNotMatch(source, /data-testid="worker-row-offboard-btn"/);
@@ -4878,4 +4878,20 @@ test("PR104 Item 1.2 & 5.2 runtime: CancelPendingIntakeDialog hides batch option
     globalThis.fetch = origFetch;
     globalThis.window = origWindow;
   }
+});
+
+test("PR #132 Borrowed CCCD: WorkerOperations renders Mượn CCCD badge on worker rows, wires single Đang mượn CCCD filter toggle, and has zero borrowed_reason", () => {
+  assert.doesNotMatch(source, /borrowed_reason/);
+  assert.match(source, /data-testid="worker-row-borrowed-cccd-badge"/);
+  assert.match(source, /formatBorrowedCccdBadge\(/);
+  assert.match(source, /data-testid="worker-filter-borrowed-id-only"/);
+  assert.match(source, /<span>Đang mượn CCCD<\/span>/);
+  assert.match(source, /borrowed_id_only=true/);
+  assert.match(source, /toggleBorrowedIdOnly/);
+  assert.match(source, /setBorrowedIdOnly\(false\)/);
+  assert.match(source, /!borrowedIdOnly &&/);
+  assert.match(
+    source,
+    /Tìm theo tên NLĐ, tên\/CCCD người cho mượn, mã NLD-\/hrp-, SĐT hoặc CCCD\.\.\./,
+  );
 });

@@ -102,6 +102,9 @@ export type WorkerIntakeStep2Form = {
   bank_name: string;
   account_number: string;
   account_holder_name: string;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string;
+  borrowed_holder_cccd?: string;
 };
 
 export type WorkerIntakeDraftState = {
@@ -185,6 +188,10 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
     "Đợt điều động tăng cường không tính công tuyển dụng (0 công) bắt buộc giữ nguyên người tuyển gốc từ dự án chính.",
   INTAKE_PENDING_CANNOT_OFFBOARD:
     "Đợt làm việc đang chờ xác nhận — không thể cho nghỉ việc. Nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.",
+  BORROWED_HOLDER_NAME_REQUIRED:
+    "Vui lòng nhập họ tên người cho mượn CCCD.",
+  BORROWED_HOLDER_CCCD_INVALID:
+    "Số CCCD người cho mượn phải gồm đúng 12 chữ số hợp lệ (giữ nguyên số 0 ở đầu).",
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1027,6 +1034,9 @@ export function createEmptyStep2Form(
     bank_name: "",
     account_number: "",
     account_holder_name: "",
+    is_borrowed_id: false,
+    borrowed_holder_full_name: "",
+    borrowed_holder_cccd: "",
   };
 }
 
@@ -1145,6 +1155,13 @@ export function loadWorkerIntakeDraft(
         bank_name: asString(rawStep2.bank_name),
         account_number: asString(rawStep2.account_number),
         account_holder_name: asString(rawStep2.account_holder_name),
+        is_borrowed_id: rawStep2.is_borrowed_id === true,
+        borrowed_holder_full_name:
+          rawStep2.is_borrowed_id === true ? asString(rawStep2.borrowed_holder_full_name) : "",
+        borrowed_holder_cccd:
+          rawStep2.is_borrowed_id === true
+            ? extractCccdDigits(asString(rawStep2.borrowed_holder_cccd))
+            : "",
       },
       step2IdempotencyKey: asNullableString(parsed.step2IdempotencyKey),
       step2PayloadDigest: asNullableString(parsed.step2PayloadDigest),
@@ -1202,7 +1219,8 @@ export function hasUnsavedWorkerIntakeDraft(draft: WorkerIntakeDraftState): bool
       f2.recruiter_id !== "" ||
       f2.collaborator_id !== "" ||
       f2.general_note.trim() !== "" ||
-      f2.account_number.trim() !== ""
+      f2.account_number.trim() !== "" ||
+      f2.is_borrowed_id === true
     ) {
       return true;
     }

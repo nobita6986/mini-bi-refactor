@@ -287,6 +287,7 @@ const ENTRY_KEYS = new Set([
   "assignment_kind", "loan_home_entry_id", "loan_home_project_name",
   "counts_for_recruitment_kpi", "active_loan_out_project_name",
   "pending_loan_target_entry_id", "pending_loan_target_project_name",
+  "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd_masked", "borrowed_holder_cccd",
   "allowed_actions",
 ]);
 const WORKER_PROJECTION_KEYS = new Set([
@@ -419,6 +420,13 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
         (typeof value.pending_loan_target_entry_id !== "string" || !ENTRY_UUID.test(value.pending_loan_target_entry_id))) ||
       (Object.hasOwn(value, "pending_loan_target_project_name") && value.pending_loan_target_project_name !== null &&
         typeof value.pending_loan_target_project_name !== "string") ||
+      (Object.hasOwn(value, "is_borrowed_id") && typeof value.is_borrowed_id !== "boolean") ||
+      (Object.hasOwn(value, "borrowed_holder_full_name") && value.borrowed_holder_full_name !== null &&
+        typeof value.borrowed_holder_full_name !== "string") ||
+      (Object.hasOwn(value, "borrowed_holder_cccd_masked") && value.borrowed_holder_cccd_masked !== null &&
+        typeof value.borrowed_holder_cccd_masked !== "string") ||
+      (Object.hasOwn(value, "borrowed_holder_cccd") && value.borrowed_holder_cccd !== null &&
+        typeof value.borrowed_holder_cccd !== "string") ||
       (Object.hasOwn(value, "allowed_actions") &&
         !isEntryAllowedActionsProjection(value.allowed_actions)) ||
       typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||

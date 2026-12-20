@@ -51,6 +51,7 @@ export type WorkerDirectoryListInput = ActorRef &
     | "entry_id"
     | "worker_id"
     | "intake_confirmation_status"
+    | "borrowed_id_only"
   > & {
     first_work_date_from?: string | null;
     first_work_date_to?: string | null;
@@ -59,6 +60,7 @@ export type WorkerDirectoryListInput = ActorRef &
     entry_id?: string | null;
     worker_id?: string | null;
     intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus | null;
+    borrowed_id_only?: boolean;
   };
 
 export type WorkerDirectoryRepository = {
@@ -96,9 +98,9 @@ function summarizeRows(items: readonly WorkerDirectoryRow[]) {
 
 function applySingleEntryDeepLinkFilters(
   page: WorkerDirectoryPage,
-  input: Pick<WorkerDirectoryListInput, "worker_id" | "intake_confirmation_status" | "employment_status">,
+  input: Pick<WorkerDirectoryListInput, "worker_id" | "intake_confirmation_status" | "employment_status" | "borrowed_id_only">,
 ): WorkerDirectoryPage {
-  if (!input.worker_id && !input.intake_confirmation_status && !input.employment_status) {
+  if (!input.worker_id && !input.intake_confirmation_status && !input.employment_status && !input.borrowed_id_only) {
     return page;
   }
   const items = page.items.filter((row) => {
@@ -110,6 +112,9 @@ function applySingleEntryDeepLinkFilters(
       return false;
     }
     if (input.employment_status && row.employment_status !== input.employment_status) {
+      return false;
+    }
+    if (input.borrowed_id_only && row.is_borrowed_id !== true) {
       return false;
     }
     return true;
@@ -186,12 +191,14 @@ export function createWorkerDirectoryRepository(
           p_provider_type: input.provider_type ?? null,
           p_labor_type: input.labor_type ?? null,
           p_include_worker_account_state: includeWorkerAccountState,
+          ...(input.borrowed_id_only === true ? { p_borrowed_id_only: true } : {}),
         });
         let resolvedRes = primaryRes;
         if (
           primaryRes.error &&
           !input.worker_id &&
           !input.intake_confirmation_status &&
+          !input.borrowed_id_only &&
           isMissingFilteredRpcError(primaryRes.error)
         ) {
           const legacyRpcName = includeWorkerAccountState

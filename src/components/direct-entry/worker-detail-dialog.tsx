@@ -52,6 +52,11 @@ import {
   WorkerAccountProvisionControl,
 } from "./worker-account-provision-control";
 import { WorkerPortraitPanel } from "./worker-portrait-panel";
+import {
+  BORROWED_CCCD_HELPER_NOTE,
+  formatBorrowedCccdBadge,
+  validateBorrowedCccdFields,
+} from "./borrowed-cccd-helpers";
 import styles from "./direct-entry-shell.module.css";
 
 const DOCUMENT_ORDER: readonly WorkerDetailDocumentType[] = [
@@ -299,6 +304,25 @@ export function rootProfileEditErrorMessage(status: number, code?: string | null
   return "Không lưu được thay đổi hồ sơ gốc. Vui lòng kiểm tra lại dữ liệu và thử lại.";
 }
 
+export function borrowedCccdEditErrorMessage(status: number, code?: string | null): string {
+  if (code === "BORROWED_HOLDER_NAME_REQUIRED") {
+    return "Vui lòng nhập Họ tên người cho mượn CCCD.";
+  }
+  if (code === "BORROWED_HOLDER_CCCD_INVALID") {
+    return "Số CCCD người cho mượn phải gồm đúng 12 chữ số hợp lệ (giữ nguyên số 0 ở đầu).";
+  }
+  if (code === "VERSION_CONFLICT" || status === 409) {
+    return "Đợt làm việc vừa thay đổi ở nơi khác. Vui lòng tải lại trước khi lưu.";
+  }
+  if (status === 403) {
+    return "Bạn không có quyền chỉnh sửa thông tin mượn CCCD của đợt làm việc này.";
+  }
+  if (status === 401) {
+    return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  }
+  return "Không lưu được thông tin mượn CCCD. Vui lòng kiểm tra lại và thử lại.";
+}
+
 function makeEditIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -407,6 +431,11 @@ export function WorkerDetailDialog({
   onProfileUpdated,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
+  const headerBorrowedRow = row as (WorkerDirectoryRow & {
+    is_borrowed_id?: boolean;
+    borrowed_holder_full_name?: string | null;
+    borrowed_holder_cccd_masked?: string | null;
+  }) | null;
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -444,6 +473,20 @@ export function WorkerDetailDialog({
                   </>
                 )}
               </Dialog.Description>
+              {headerBorrowedRow?.is_borrowed_id === true ? (
+                <div className="mt-2">
+                  <StatusBadge
+                    tone="warning"
+                    className="!h-auto max-w-full !whitespace-normal text-left leading-snug"
+                    data-testid="worker-detail-header-borrowed-badge"
+                  >
+                    {formatBorrowedCccdBadge(
+                      headerBorrowedRow.borrowed_holder_full_name,
+                      headerBorrowedRow.borrowed_holder_cccd_masked,
+                    )}
+                  </StatusBadge>
+                </div>
+              ) : null}
             </header>
             <div
               data-testid="worker-detail-scroll-body"
@@ -498,6 +541,21 @@ function WorkerDetailBody({
   const [editNeedsReload, setEditNeedsReload] = useState(false);
   const editKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const reasonFieldId = useId();
+
+  // Per-episode Borrowed CCCD edit state
+  const [editingBorrowed, setEditingBorrowed] = useState(false);
+  const [borrowedChecked, setBorrowedChecked] = useState(false);
+  const [borrowedNameInput, setBorrowedNameInput] = useState("");
+  const [borrowedCccdInput, setBorrowedCccdInput] = useState("");
+  const [borrowedBusy, setBorrowedBusy] = useState(false);
+  const [borrowedError, setBorrowedError] = useState<string | null>(null);
+  const [borrowedNotice, setBorrowedNotice] = useState<string | null>(null);
+  const [borrowedNeedsReload, setBorrowedNeedsReload] = useState(false);
+  const borrowedKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const borrowedCheckboxId = useId();
+  const borrowedNameId = useId();
+  const borrowedCccdId = useId();
+  const borrowedNoteId = useId();
 
   useEffect(() => {
     let cancelled = false;
@@ -645,6 +703,93 @@ function WorkerDetailBody({
     }
   }
 
+  function startBorrowedEdit(initial: {
+    isBorrowed: boolean;
+    holderName: string | null;
+    holderCccd: string | null;
+  }): void {
+    setEditingBorrowed(true);
+    setBorrowedChecked(initial.isBorrowed);
+    setBorrowedNameInput(initial.isBorrowed ? (initial.holderName ?? "") : "");
+    setBorrowedCccdInput(initial.isBorrowed ? (initial.holderCccd ?? "") : "");
+    setBorrowedError(null);
+    setBorrowedNotice(null);
+    setBorrowedNeedsReload(false);
+    borrowedKeyRef.current = null;
+  }
+
+  async function submitBorrowedEdit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!detail || !editingBorrowed || borrowedBusy) return;
+    const validated = validateBorrowedCccdFields({
+      isBorrowedId: borrowedChecked,
+      holderFullName: borrowedNameInput,
+      holderCccd: borrowedCccdInput,
+    });
+    if (!validated.ok) {
+      setBorrowedError(validated.message);
+      return;
+    }
+
+    const requestPayload = {
+      expected_entry_version: detail.entryVersion,
+      patch: {
+        is_borrowed_id: validated.is_borrowed_id,
+        borrowed_holder_full_name: validated.borrowed_holder_full_name,
+        borrowed_holder_cccd: validated.borrowed_holder_cccd,
+      },
+      reason: null,
+    };
+    const fingerprint = `${detail.entryId}:${detail.entryVersion}:${JSON.stringify(requestPayload)}`;
+    if (borrowedKeyRef.current?.fingerprint !== fingerprint) {
+      borrowedKeyRef.current = { fingerprint, key: makeEditIdempotencyKey() };
+    }
+
+    setBorrowedBusy(true);
+    setBorrowedError(null);
+    setBorrowedNeedsReload(false);
+    try {
+      const response = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(detail.entryId)}/privileged-edit`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": borrowedKeyRef.current.key,
+          },
+          credentials: "same-origin",
+          body: JSON.stringify(requestPayload),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+      } | null;
+      setBorrowedBusy(false);
+      if (response.status !== 200 || body?.ok !== true) {
+        const code = typeof body?.code === "string" ? body.code : null;
+        if (response.status === 409 && (code === null || code === "VERSION_CONFLICT")) {
+          setBorrowedNeedsReload(true);
+        }
+        setBorrowedError(borrowedCccdEditErrorMessage(response.status, code));
+        return;
+      }
+      setEditingBorrowed(false);
+      setBorrowedNotice(
+        validated.is_borrowed_id
+          ? "Đã cập nhật thông tin mượn CCCD cho đợt làm việc này."
+          : "Đã tắt đánh dấu mượn CCCD cho đợt làm việc này.",
+      );
+      setState("loading");
+      setReloadKey((value) => value + 1);
+      onProfileUpdated?.();
+    } catch {
+      setBorrowedBusy(false);
+      setBorrowedError("Mất kết nối khi lưu thông tin mượn CCCD. Vui lòng thử lại.");
+    }
+  }
+
   if (state === "loading" && detail === null) {
     return <p role="status" className={styles.documentStatus}>Đang tải chi tiết người lao động…</p>;
   }
@@ -701,6 +846,25 @@ function WorkerDetailBody({
     detail.employment.status,
     detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
   );
+  const detailWithBorrowed = detail as WorkerDetailProjection & {
+    isBorrowedId?: boolean;
+    borrowedHolderFullName?: string | null;
+    borrowedHolderCccdMasked?: string | null;
+    borrowedHolderCccd?: string | null;
+  };
+  const rowWithBorrowed = row as WorkerDirectoryRow & {
+    is_borrowed_id?: boolean;
+    borrowed_holder_full_name?: string | null;
+    borrowed_holder_cccd_masked?: string | null;
+  };
+  const effectiveIsBorrowed =
+    detailWithBorrowed.isBorrowedId ?? rowWithBorrowed.is_borrowed_id === true;
+  const effectiveBorrowedHolderName =
+    detailWithBorrowed.borrowedHolderFullName ?? rowWithBorrowed.borrowed_holder_full_name ?? null;
+  const effectiveBorrowedHolderCccdMasked =
+    detailWithBorrowed.borrowedHolderCccdMasked ?? rowWithBorrowed.borrowed_holder_cccd_masked ?? null;
+  const effectiveBorrowedHolderCccd = detailWithBorrowed.borrowedHolderCccd ?? null;
+  const canEditEpisodeBorrowed = row.allowed_actions.direct_edit === true;
 
   return (
     <div className={styles.workerDetailGrid}>
@@ -1106,6 +1270,205 @@ function WorkerDetailBody({
             </dd>
           </dl>
         </section>
+
+        {(effectiveIsBorrowed || canEditEpisodeBorrowed) ? (
+          <section
+            className={styles.documentSection}
+            aria-labelledby="worker-detail-borrowed-cccd"
+            data-testid="worker-detail-borrowed-section"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className={styles.documentTitle} id="worker-detail-borrowed-cccd">
+                Mượn CCCD (theo đợt làm việc)
+              </h3>
+              {canEditEpisodeBorrowed && !editingBorrowed ? (
+                <button
+                  type="button"
+                  data-testid="worker-detail-borrowed-edit-btn"
+                  className={styles.secondaryButton}
+                  onClick={() =>
+                    startBorrowedEdit({
+                      isBorrowed: effectiveIsBorrowed,
+                      holderName: effectiveBorrowedHolderName,
+                      holderCccd: effectiveBorrowedHolderCccd,
+                    })
+                  }
+                >
+                  {effectiveIsBorrowed ? "Sửa mượn CCCD" : "Đánh dấu mượn CCCD"}
+                </button>
+              ) : null}
+            </div>
+
+            {borrowedNotice ? (
+              <p
+                role="status"
+                data-testid="worker-detail-borrowed-notice"
+                className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                {borrowedNotice}
+              </p>
+            ) : null}
+
+            {editingBorrowed && canEditEpisodeBorrowed ? (
+              <form
+                data-testid="worker-detail-borrowed-form"
+                className="mt-3 space-y-3"
+                onSubmit={(event) => void submitBorrowedEdit(event)}
+              >
+                <label
+                  htmlFor={borrowedCheckboxId}
+                  className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-foreground"
+                >
+                  <input
+                    id={borrowedCheckboxId}
+                    type="checkbox"
+                    data-testid="worker-detail-borrowed-checkbox"
+                    aria-describedby={borrowedNoteId}
+                    className="size-4 shrink-0 accent-primary"
+                    checked={borrowedChecked}
+                    disabled={borrowedBusy}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setBorrowedChecked(checked);
+                      setBorrowedError(null);
+                      if (!checked) {
+                        setBorrowedNameInput("");
+                        setBorrowedCccdInput("");
+                      }
+                    }}
+                  />
+                  <span>Mượn CCCD</span>
+                </label>
+
+                <p
+                  id={borrowedNoteId}
+                  data-testid="worker-detail-borrowed-note"
+                  className="text-xs text-muted"
+                >
+                  {BORROWED_CCCD_HELPER_NOTE}
+                </p>
+
+                {borrowedChecked ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className={styles.field}>
+                      <label htmlFor={borrowedNameId}>Họ tên người cho mượn *</label>
+                      <input
+                        id={borrowedNameId}
+                        type="text"
+                        required
+                        maxLength={256}
+                        aria-describedby={borrowedNoteId}
+                        data-testid="worker-detail-borrowed-name-input"
+                        placeholder="Nhập họ tên người cho mượn CCCD"
+                        value={borrowedNameInput}
+                        disabled={borrowedBusy}
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
+                          setBorrowedNameInput(value);
+                          setBorrowedError(null);
+                        }}
+                      />
+                    </div>
+                    <div className={styles.field}>
+                      <label htmlFor={borrowedCccdId}>Số CCCD người cho mượn *</label>
+                      <input
+                        id={borrowedCccdId}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={12}
+                        required
+                        aria-describedby={borrowedNoteId}
+                        data-testid="worker-detail-borrowed-cccd-input"
+                        placeholder="Nhập đủ 12 chữ số CCCD"
+                        className="font-mono"
+                        value={borrowedCccdInput}
+                        disabled={borrowedBusy}
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
+                          setBorrowedCccdInput(value);
+                          setBorrowedError(null);
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                {borrowedError ? (
+                  <div
+                    role="alert"
+                    data-testid="worker-detail-borrowed-error"
+                    className={styles.documentError}
+                  >
+                    <p>{borrowedError}</p>
+                    {borrowedNeedsReload ? (
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        onClick={() => {
+                          setEditingBorrowed(false);
+                          setState("loading");
+                          setReloadKey((value) => value + 1);
+                        }}
+                      >
+                        Tải lại hồ sơ
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    disabled={borrowedBusy}
+                    onClick={() => {
+                      setEditingBorrowed(false);
+                      setBorrowedError(null);
+                    }}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="worker-detail-borrowed-submit"
+                    className={styles.primaryButton}
+                    disabled={borrowedBusy}
+                  >
+                    {borrowedBusy ? "Đang lưu…" : "Lưu mượn CCCD"}
+                  </button>
+                </div>
+              </form>
+            ) : effectiveIsBorrowed ? (
+              <div className="mt-2 space-y-2">
+                <StatusBadge
+                  tone="warning"
+                  className="!h-auto max-w-full !whitespace-normal text-left leading-snug"
+                  data-testid="worker-detail-borrowed-badge"
+                >
+                  {formatBorrowedCccdBadge(
+                    effectiveBorrowedHolderName,
+                    effectiveBorrowedHolderCccdMasked,
+                    effectiveBorrowedHolderCccd,
+                  )}
+                </StatusBadge>
+                <dl className={styles.profileFieldList}>
+                  <dt>Họ tên người cho mượn</dt>
+                  <dd data-testid="worker-detail-borrowed-holder-name">
+                    {fieldValue(effectiveBorrowedHolderName)}
+                  </dd>
+                  <dt>Số CCCD người cho mượn</dt>
+                  <dd className="font-mono" data-testid="worker-detail-borrowed-holder-cccd">
+                    {fieldValue(effectiveBorrowedHolderCccd ?? effectiveBorrowedHolderCccdMasked)}
+                  </dd>
+                </dl>
+              </div>
+            ) : (
+              <p className={styles.documentStatus} role="status">
+                Đợt làm việc này không sử dụng CCCD mượn.
+              </p>
+            )}
+          </section>
+        ) : null}
 
         <section className={styles.documentSection} aria-labelledby="worker-detail-payment">
           <h3 className={styles.documentTitle} id="worker-detail-payment">Thanh toán</h3>

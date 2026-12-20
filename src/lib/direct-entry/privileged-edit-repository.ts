@@ -71,6 +71,12 @@ export function classifyPrivilegedEditError(
     if (error.code === "22023" && error.message === "LOAN_ZERO_KPI_RECRUITER_LOCKED") {
       return { ok: false, kind: "invalid", code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" };
     }
+    if (error.code === "22023" && error.message === "BORROWED_HOLDER_NAME_REQUIRED") {
+      return { ok: false, kind: "invalid", code: "BORROWED_HOLDER_NAME_REQUIRED" };
+    }
+    if (error.code === "22023" && error.message === "BORROWED_HOLDER_CCCD_INVALID") {
+      return { ok: false, kind: "invalid", code: "BORROWED_HOLDER_CCCD_INVALID" };
+    }
     return { ok: false, kind: "invalid", code: "PRIVILEGED_EDIT_INVALID" };
   }
   if (error.code === "23P01") {

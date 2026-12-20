@@ -35,6 +35,11 @@ import {
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import { FormDocumentUploadSlot } from "@/components/direct-entry/direct-entry-multi-entry-form";
 import {
+  BORROWED_CCCD_HELPER_NOTE,
+  formatBorrowedCccdBadge,
+  validateBorrowedCccdFields,
+} from "./borrowed-cccd-helpers";
+import {
   CatalogFilterCombobox,
   type CatalogFilterOption,
 } from "@/components/ui/catalog-filter-combobox";
@@ -120,6 +125,7 @@ type Step2OutcomeState =
       result: WorkerAttachProjectResult;
       projectName: string;
       loanCountsForRecruitmentKpi: boolean;
+      borrowedBadgeText?: string | null;
     }
   | { kind: "existing_episode"; result: WorkerAttachProjectResult; projectName: string };
 
@@ -413,6 +419,11 @@ export function WorkerIntakeTwoStep({
   const [step2Error, setStep2Error] = useState<WorkerIntakeError | null>(null);
   const [step2Outcome, setStep2Outcome] = useState<Step2OutcomeState>({ kind: "none" });
   const [step2ValidationMessage, setStep2ValidationMessage] = useState<string | null>(null);
+  const [createWithoutOwnCccd, setCreateWithoutOwnCccd] = useState(false);
+  const [createdProfileWithoutOwnCccd, setCreatedProfileWithoutOwnCccd] = useState(false);
+  const [isBorrowedId, setIsBorrowedId] = useState(false);
+  const [borrowedHolderFullName, setBorrowedHolderFullName] = useState("");
+  const [borrowedHolderCccd, setBorrowedHolderCccd] = useState("");
   const loanCountsForRecruitmentKpi = draft.step2Form.loan_counts_for_recruitment_kpi !== false;
 
   const [lookupController] = useState<CccdLookupController>(() => createCccdLookupController());
@@ -978,6 +989,8 @@ export function WorkerIntakeTwoStep({
       lookupRunSeqRef.current += 1;
 
       setUnifiedQuery(value);
+      setCreateWithoutOwnCccd(false);
+      setCreatedProfileWithoutOwnCccd(false);
       setSearchResults(null);
       setSearchError(null);
       setCollision(null);
@@ -1293,6 +1306,108 @@ export function WorkerIntakeTwoStep({
     }
   }, [draft.createForm, draft.step1IdempotencyKey, draft.step1PayloadDigest, lookupController, lookupState, notify, step1Busy]);
 
+  // Step 1: Create root worker profile WITHOUT own CCCD (worker B borrows A's CCCD per episode)
+  const submitCreateProfileWithoutCccd = useCallback(async () => {
+    if (step1Busy || !createWithoutOwnCccd) return;
+    const displayName = draft.createForm.display_name.trim();
+    if (displayName.length === 0) {
+      setStep1Error({
+        kind: "VALIDATION",
+        status: 400,
+        code: "WORKER_DISPLAY_NAME_INVALID",
+        message: "Vui lòng nhập Họ và tên thật của người lao động.",
+        retryable: false,
+        requiresReauth: false,
+      });
+      return;
+    }
+
+    const payload = {
+      national_id: null,
+      allow_without_national_id: true,
+      display_name: displayName,
+      date_of_birth: draft.createForm.date_of_birth.trim() || null,
+      gender: draft.createForm.gender || null,
+      phone: draft.createForm.phone.trim() || null,
+      address: draft.createForm.address.trim() || null,
+      national_id_issued_at: null,
+      national_id_issued_place: null,
+    } as unknown as WorkerCreateProfileRequest;
+
+    const resolvedKey = resolveStepIdempotencyKey({
+      prefix: "step1",
+      currentKey: draft.step1IdempotencyKey,
+      currentDigest: draft.step1PayloadDigest,
+      nextPayload: payload,
+    });
+
+    setDraft((current) => ({
+      ...current,
+      step1IdempotencyKey: resolvedKey.key,
+      step1PayloadDigest: resolvedKey.digest,
+      step1Indeterminate: false,
+    }));
+    setStep1Busy(true);
+    setStep1Error(null);
+    setCollision(null);
+
+    try {
+      const res = await createWorkerProfile({
+        payload,
+        idempotencyKey: resolvedKey.key,
+      });
+      if (!res.ok) {
+        if (res.error.kind === "SAVE_INDETERMINATE") {
+          setDraft((current) => ({ ...current, step1Indeterminate: true }));
+          setStep1Error(res.error);
+          return;
+        }
+        if (res.error.kind === "IDEMPOTENCY_CONFLICT") {
+          setDraft((current) => ({
+            ...current,
+            step1IdempotencyKey: null,
+            step1PayloadDigest: null,
+            step1Indeterminate: false,
+          }));
+        }
+        setStep1Error(res.error);
+        return;
+      }
+
+      const createdProfile = res.data.profile;
+      setCreateWithoutOwnCccd(false);
+      setCreatedProfileWithoutOwnCccd(true);
+      setIsBorrowedId(true);
+      setDraft((current) => ({
+        ...current,
+        selectedProfile: createdProfile,
+        step1JustCreated: true,
+        step1IdempotencyKey: null,
+        step1PayloadDigest: null,
+        step1Indeterminate: false,
+      }));
+      setLookupState({
+        kind: "existing",
+        cccd: "",
+        result: {
+          status: "EXISTING_PROFILE",
+          cccd_ref: createdProfile.cccd_ref ?? "",
+          national_id: createdProfile.national_id,
+          national_id_masked: createdProfile.national_id_masked ?? "",
+          profile: createdProfile,
+          reconciliation: null,
+        },
+        profile: createdProfile,
+      });
+      notify.success({
+        title: `Đã tạo hồ sơ ${createdProfile.worker_code}.`,
+        description: "Chuyển sang Bước 2 để nhập thông tin người cho mượn CCCD và gắn dự án.",
+      });
+    } finally {
+      setStep1Busy(false);
+    }
+  }, [createWithoutOwnCccd, draft.createForm, draft.step1IdempotencyKey, draft.step1PayloadDigest, notify, step1Busy]);
+
   // Step 1: Inline personal-info edit on existing profile (AT-02 — CCCD immutable)
   const openInlineEdit = useCallback((profile: WorkerProfileSummary) => {
     setInlineEditForm(formFromProfile(profile));
@@ -1524,11 +1639,17 @@ export function WorkerIntakeTwoStep({
   }, []);
 
   const proceedToStep2 = useCallback(
-    (profile: WorkerProfileSummary) => {
+    (profile: WorkerProfileSummary, options?: { presetBorrowed?: boolean }) => {
       setCollision(null);
       setStep2Error(null);
       setStep2Outcome({ kind: "none" });
       setStep2ValidationMessage(null);
+      const shouldPresetBorrowed = options?.presetBorrowed === true;
+      setIsBorrowedId(shouldPresetBorrowed);
+      if (!shouldPresetBorrowed) {
+        setBorrowedHolderFullName("");
+        setBorrowedHolderCccd("");
+      }
       setDraft((current) => ({
         ...current,
         step: 2,
@@ -1646,12 +1767,22 @@ export function WorkerIntakeTwoStep({
         }
       }
 
+      const borrowedValidation = validateBorrowedCccdFields({
+        isBorrowedId,
+        holderFullName: borrowedHolderFullName,
+        holderCccd: borrowedHolderCccd,
+      });
+      if (!borrowedValidation.ok) {
+        setStep2ValidationMessage(borrowedValidation.message);
+        return;
+      }
+
       const hasPaymentData =
         f2.account_number.trim() !== "" ||
         f2.bank_name.trim() !== "" ||
         f2.account_holder_name.trim() !== "";
 
-      const payload: WorkerAttachProjectRequest = {
+      const payload = {
         project_id: f2.project_id,
         first_work_date: f2.first_work_date,
         recruiter_id: f2.recruiter_id,
@@ -1664,6 +1795,13 @@ export function WorkerIntakeTwoStep({
               assignment_kind: "TEMPORARY_LOAN" as const,
               loan_home_entry_id: resolvedLoanHomeEntryId,
               loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi,
+            }
+          : {}),
+        ...(borrowedValidation.is_borrowed_id
+          ? {
+              is_borrowed_id: true,
+              borrowed_holder_full_name: borrowedValidation.borrowed_holder_full_name,
+              borrowed_holder_cccd: borrowedValidation.borrowed_holder_cccd,
             }
           : {}),
         ...(f2.general_note.trim() !== "" ? { general_note: f2.general_note.trim() } : {}),
@@ -1679,7 +1817,7 @@ export function WorkerIntakeTwoStep({
             }
           : {}),
         submission_state: submissionState,
-      };
+      } as WorkerAttachProjectRequest;
 
       const resolvedKey = resolveStepIdempotencyKey({
         prefix: "step2",
@@ -1783,11 +1921,31 @@ export function WorkerIntakeTwoStep({
           step2TargetSubmissionState: null,
         }));
         clearWorkerIntakeDraft();
+        const resultBorrowed = res.data as WorkerAttachProjectResult & {
+          is_borrowed_id?: boolean;
+          borrowed_holder_full_name?: string | null;
+          borrowed_holder_cccd_masked?: string | null;
+        };
+        const attachedBorrowedBadge =
+          resultBorrowed.is_borrowed_id === true
+            ? formatBorrowedCccdBadge(
+                resultBorrowed.borrowed_holder_full_name,
+                resultBorrowed.borrowed_holder_cccd_masked,
+                borrowedValidation.is_borrowed_id ? borrowedValidation.borrowed_holder_cccd : null,
+              )
+            : borrowedValidation.is_borrowed_id
+              ? formatBorrowedCccdBadge(
+                  borrowedValidation.borrowed_holder_full_name,
+                  null,
+                  borrowedValidation.borrowed_holder_cccd,
+                )
+              : null;
         setStep2Outcome({
           kind: "attached",
           result: res.data,
           projectName,
           loanCountsForRecruitmentKpi: isTemporaryLoan ? loanCountsForRecruitmentKpi : true,
+          borrowedBadgeText: attachedBorrowedBadge,
         });
         if (res.data.submission_state === "SUBMITTED") {
           setCrmHandoffRefreshTick((tick) => tick + 1);
@@ -1813,10 +1971,13 @@ export function WorkerIntakeTwoStep({
     },
     [
       canUploadDocuments,
+      borrowedHolderCccd,
+      borrowedHolderFullName,
       draft.selectedProfile,
       draft.step2Form,
       draft.step2IdempotencyKey,
       draft.step2PayloadDigest,
+      isBorrowedId,
       loanCountsForRecruitmentKpi,
       notify,
       onSaved,
@@ -1843,6 +2004,11 @@ export function WorkerIntakeTwoStep({
     setStep2Error(null);
     setStep2Outcome({ kind: "none" });
     setStep2ValidationMessage(null);
+    setCreateWithoutOwnCccd(false);
+    setCreatedProfileWithoutOwnCccd(false);
+    setIsBorrowedId(false);
+    setBorrowedHolderFullName("");
+    setBorrowedHolderCccd("");
     setQrMessage(null);
     setInlineEditOpen(false);
     setDraft(
@@ -2077,6 +2243,34 @@ export function WorkerIntakeTwoStep({
                 onChange={(event) => void handleQrImageSelected(event)}
               />
             </label>
+
+            <label
+              className={styles.borrowedToggleLabel}
+              htmlFor="intake-step1-no-own-cccd-checkbox"
+            >
+              <input
+                id="intake-step1-no-own-cccd-checkbox"
+                type="checkbox"
+                data-testid="intake-step1-no-own-cccd-checkbox"
+                checked={createWithoutOwnCccd}
+                disabled={step1Busy}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setCreateWithoutOwnCccd(checked);
+                  setCreatedProfileWithoutOwnCccd(false);
+                  setStep1Error(null);
+                  setCollision(null);
+                  if (checked) {
+                    cancelInFlightSearch();
+                    lookupController.cancel();
+                    setSearchResults(null);
+                    setSearchError(null);
+                    setLookupState({ kind: "idle" });
+                  }
+                }}
+              />
+              <span>Mượn CCCD (NLĐ chưa có CCCD riêng)</span>
+            </label>
           </div>
 
           {searchError && (
@@ -2300,7 +2494,11 @@ export function WorkerIntakeTwoStep({
                   type="button"
                   data-testid="intake-continue-step2-btn"
                   className={styles.primaryBtn}
-                  onClick={() => proceedToStep2(draft.selectedProfile!)}
+                  onClick={() =>
+                    proceedToStep2(draft.selectedProfile!, {
+                      presetBorrowed: createdProfileWithoutOwnCccd,
+                    })
+                  }
                 >
                   Tiếp tục chọn dự án
                 </button>
@@ -2354,7 +2552,11 @@ export function WorkerIntakeTwoStep({
                     type="button"
                     data-testid="intake-use-existing-btn"
                     className={styles.primaryBtn}
-                    onClick={() => proceedToStep2(lookupState.profile)}
+                    onClick={() =>
+                      proceedToStep2(lookupState.profile, {
+                        presetBorrowed: createdProfileWithoutOwnCccd,
+                      })
+                    }
                   >
                     <UserCheck aria-hidden="true" className="h-4 w-4" />
                     Dùng hồ sơ này
@@ -2420,20 +2622,40 @@ export function WorkerIntakeTwoStep({
                     Các đợt làm việc đang hoạt động:
                   </p>
                   <ul className={styles.episodeList}>
-                    {lookupState.profile.active_episodes.map((episode) => (
-                      <li key={episode.entry_id} className={styles.episodeItem}>
-                        <span>
-                          <strong>{episode.project_name}</strong> ·{" "}
-                          <span className={styles.inputMono}>{episode.employee_code}</span> · Từ{" "}
-                          {formatVnDate(episode.first_work_date)}
-                        </span>
-                        <span
-                          className={`${styles.badge} ${episodeStatusBadgeClass(episode.employment_status)}`}
-                        >
-                          {episodeStatusLabel(episode.employment_status)}
-                        </span>
-                      </li>
-                    ))}
+                    {lookupState.profile.active_episodes.map((episode) => {
+                      const borrowedEp = episode as WorkerIdentityEpisodeSummary & {
+                        is_borrowed_id?: boolean;
+                        borrowed_holder_full_name?: string | null;
+                        borrowed_holder_cccd_masked?: string | null;
+                      };
+                      return (
+                        <li key={episode.entry_id} className={styles.episodeItem}>
+                          <span>
+                            <strong>{episode.project_name}</strong> ·{" "}
+                            <span className={styles.inputMono}>{episode.employee_code}</span> · Từ{" "}
+                            {formatVnDate(episode.first_work_date)}
+                          </span>
+                          <div className={styles.badgeRow}>
+                            {borrowedEp.is_borrowed_id ? (
+                              <span
+                                className={`${styles.badge} ${styles.badgeWarning}`}
+                                data-testid="intake-existing-episode-borrowed-badge"
+                              >
+                                {formatBorrowedCccdBadge(
+                                  borrowedEp.borrowed_holder_full_name,
+                                  borrowedEp.borrowed_holder_cccd_masked,
+                                )}
+                              </span>
+                            ) : null}
+                            <span
+                              className={`${styles.badge} ${episodeStatusBadgeClass(episode.employment_status)}`}
+                            >
+                              {episodeStatusLabel(episode.employment_status)}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
@@ -2918,6 +3140,151 @@ export function WorkerIntakeTwoStep({
               </div>
             </form>
           )}
+
+          {/* Create independent root profile without own CCCD (when worker B borrows A's CCCD) */}
+          {createWithoutOwnCccd && !collision && lookupState.kind !== "existing" && (
+            <form
+              className={styles.card}
+              data-testid="intake-create-without-cccd-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitCreateProfileWithoutCccd();
+              }}
+            >
+              <div className={`${styles.alertBox} ${styles.alertWarning}`} role="status">
+                <strong>Tạo hồ sơ riêng cho NLĐ (không yêu cầu CCCD riêng)</strong>
+                <span>{BORROWED_CCCD_HELPER_NOTE}</span>
+              </div>
+
+              {step1Error && (
+                <div
+                  role="alert"
+                  data-testid="intake-step1-no-cccd-error"
+                  className={`${styles.alertBox} ${
+                    step1Error.kind === "SAVE_INDETERMINATE"
+                      ? styles.alertWarning
+                      : styles.alertError
+                  }`}
+                >
+                  <strong>
+                    {step1Error.kind === "SAVE_INDETERMINATE"
+                      ? "Đang kiểm tra kết quả lưu"
+                      : "Không thể tạo hồ sơ"}
+                  </strong>
+                  <span>{step1Error.message}</span>
+                </div>
+              )}
+
+              <div className={styles.formGrid}>
+                <label className={styles.field}>
+                  <span>
+                    Họ và tên thật của NLĐ <span className={styles.requiredMark}>*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    data-testid="intake-create-no-cccd-name-input"
+                    className={styles.input}
+                    placeholder="Nguyễn Văn B"
+                    value={draft.createForm.display_name}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      setStep1Error(null);
+                      setDraft((curr) => ({
+                        ...curr,
+                        step1Indeterminate: false,
+                        createForm: { ...curr.createForm, display_name: value },
+                      }));
+                    }}
+                  />
+                </label>
+
+                <label className={styles.field}>
+                  <span>Số điện thoại</span>
+                  <input
+                    type="tel"
+                    className={styles.input}
+                    placeholder="09xxxxxxxx"
+                    value={draft.createForm.phone}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      setDraft((curr) => ({
+                        ...curr,
+                        step1Indeterminate: false,
+                        createForm: { ...curr.createForm, phone: value },
+                      }));
+                    }}
+                  />
+                </label>
+
+                <label className={styles.field}>
+                  <span>Giới tính</span>
+                  <select
+                    className={styles.select}
+                    value={draft.createForm.gender}
+                    onChange={(event) => {
+                      const value = normalizeGenderOption(event.currentTarget.value);
+                      setDraft((curr) => ({
+                        ...curr,
+                        step1Indeterminate: false,
+                        createForm: { ...curr.createForm, gender: value },
+                      }));
+                    }}
+                  >
+                    <option value="">— Chọn —</option>
+                    <option value="MALE">Nam</option>
+                    <option value="FEMALE">Nữ</option>
+                    <option value="OTHER">Khác</option>
+                  </select>
+                </label>
+
+                <label className={styles.field}>
+                  <span>Ngày sinh (DD/MM/YYYY)</span>
+                  <DdmmDateInput
+                    ariaLabel="Ngày sinh"
+                    value={draft.createForm.date_of_birth}
+                    onCommit={(iso) =>
+                      setDraft((curr) => ({
+                        ...curr,
+                        step1Indeterminate: false,
+                        createForm: { ...curr.createForm, date_of_birth: iso },
+                      }))
+                    }
+                  />
+                </label>
+
+                <label className={`${styles.field} ${styles.fieldFull}`}>
+                  <span>Địa chỉ thường trú</span>
+                  <input
+                    type="text"
+                    className={styles.input}
+                    placeholder="Số nhà, xã/phường, tỉnh/thành…"
+                    value={draft.createForm.address}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      setDraft((curr) => ({
+                        ...curr,
+                        step1Indeterminate: false,
+                        createForm: { ...curr.createForm, address: value },
+                      }));
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className={styles.actionRow}>
+                <button
+                  type="submit"
+                  data-testid="intake-create-no-cccd-submit-btn"
+                  className={styles.primaryBtn}
+                  disabled={step1Busy}
+                >
+                  <UserPlus aria-hidden="true" className="h-4 w-4" />
+                  {step1Busy ? "Đang tạo hồ sơ…" : "Tạo hồ sơ không có CCCD riêng"}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 
@@ -3255,6 +3622,14 @@ export function WorkerIntakeTwoStep({
                 {step2Outcome.result.intake_confirmation_status === "PENDING" && (
                   <span className={`${styles.badge} ${styles.badgeWarning}`}>
                     Đang làm · Chờ xác nhận
+                  </span>
+                )}
+                {step2Outcome.borrowedBadgeText && (
+                  <span
+                    className={`${styles.badge} ${styles.badgeWarning}`}
+                    data-testid="intake-step2-success-borrowed-badge"
+                  >
+                    {step2Outcome.borrowedBadgeText}
                   </span>
                 )}
               </div>
@@ -3697,6 +4072,98 @@ export function WorkerIntakeTwoStep({
                     </option>
                   </select>
                 </label>
+              </div>
+
+              <div
+                className={`${styles.borrowedBox} ${isBorrowedId ? styles.borrowedBoxActive : ""}`}
+                data-testid="intake-step2-borrowed-section"
+              >
+                <label
+                  className={styles.borrowedToggleLabel}
+                  htmlFor="intake-step2-borrowed-checkbox"
+                >
+                  <input
+                    id="intake-step2-borrowed-checkbox"
+                    type="checkbox"
+                    data-testid="intake-step2-borrowed-checkbox"
+                    aria-describedby="intake-step2-borrowed-note"
+                    checked={isBorrowedId}
+                    disabled={step2Busy}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setStep2ValidationMessage(null);
+                      setStep2Error(null);
+                      setStep2Outcome({ kind: "none" });
+                      setIsBorrowedId(checked);
+                      if (!checked) {
+                        setBorrowedHolderFullName("");
+                        setBorrowedHolderCccd("");
+                      }
+                    }}
+                  />
+                  <span>Mượn CCCD</span>
+                </label>
+
+                <p
+                  id="intake-step2-borrowed-note"
+                  data-testid="intake-step2-borrowed-note"
+                  className={styles.borrowedNote}
+                >
+                  {BORROWED_CCCD_HELPER_NOTE}
+                </p>
+
+                {isBorrowedId && (
+                  <div className={styles.formGrid} data-testid="intake-step2-borrowed-fields">
+                    <label className={styles.field} htmlFor="intake-step2-borrowed-name">
+                      <span>
+                        Họ tên người cho mượn <span className={styles.requiredMark}>*</span>
+                      </span>
+                      <input
+                        id="intake-step2-borrowed-name"
+                        type="text"
+                        required
+                        maxLength={256}
+                        aria-describedby="intake-step2-borrowed-note"
+                        data-testid="intake-step2-borrowed-name"
+                        className={styles.input}
+                        placeholder="Nhập họ tên đầy đủ của người cho mượn CCCD"
+                        value={borrowedHolderFullName}
+                        disabled={step2Busy}
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
+                          setStep2ValidationMessage(null);
+                          setStep2Error(null);
+                          setBorrowedHolderFullName(value);
+                        }}
+                      />
+                    </label>
+
+                    <label className={styles.field} htmlFor="intake-step2-borrowed-cccd">
+                      <span>
+                        Số CCCD người cho mượn <span className={styles.requiredMark}>*</span>
+                      </span>
+                      <input
+                        id="intake-step2-borrowed-cccd"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={12}
+                        required
+                        aria-describedby="intake-step2-borrowed-note"
+                        data-testid="intake-step2-borrowed-cccd"
+                        className={`${styles.input} ${styles.inputMono}`}
+                        placeholder="Nhập đủ 12 chữ số CCCD"
+                        value={borrowedHolderCccd}
+                        disabled={step2Busy}
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
+                          setStep2ValidationMessage(null);
+                          setStep2Error(null);
+                          setBorrowedHolderCccd(value);
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
 
               <details className={styles.optionalDetails} style={{ marginTop: 14 }}>

@@ -1396,6 +1396,18 @@ export const VENDOR_FINANCE_TAX_LEDGER_INTERNAL_SIGNATURES = Object.freeze([
   "public.vendor_finance__internal_entry_projection(public.vendor_finance_entries, jsonb, jsonb)",
   "public.vendor_finance__internal_tax_settlement_projection(public.vendor_finance_tax_settlements)",
 ]);
+export const WORKER_BORROWED_CCCD_MIGRATION_NAME =
+  "20261220150000_worker_borrowed_cccd_episodes.sql";
+export const WORKER_BORROWED_CCCD_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_list_workers_filtered(uuid, text, uuid, text, text, text, integer, date, uuid, text, text, date, date, text, text, boolean)",
+]);
+export const WORKER_BORROWED_CCCD_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_list_workers_filtered(uuid, text, uuid, text, text, text, integer, date, uuid, text, text, date, date, text, text, boolean, boolean)",
+]);
+export const WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES = Object.freeze([
+  "public.direct_entry__internal_cccd_sha256(text)",
+  "public.direct_entry__internal_mask_borrowed_cccd(text)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",

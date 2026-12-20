@@ -636,6 +636,7 @@ export type WorkerDirectoryFilters = {
   laborType?: string;
   entryId?: string;
   workerId?: string;
+  borrowedIdOnly?: boolean;
 };
 
 export const EMPTY_WORKER_DIRECTORY_FILTERS: Readonly<WorkerDirectoryFilters> = Object.freeze({
@@ -647,6 +648,7 @@ export const EMPTY_WORKER_DIRECTORY_FILTERS: Readonly<WorkerDirectoryFilters> = 
   firstWorkDateTo: "",
   providerType: "",
   laborType: "",
+  borrowedIdOnly: false,
 });
 
 export const WORKER_DATE_RANGE_INVALID_MESSAGE =
@@ -681,7 +683,8 @@ export function hasActiveWorkerDirectoryFilters(filters: WorkerDirectoryFilters)
     (filters.providerType ?? "").trim() !== "" ||
     (filters.laborType ?? "").trim() !== "" ||
     (filters.entryId ?? "").trim() !== "" ||
-    (filters.workerId ?? "").trim() !== ""
+    (filters.workerId ?? "").trim() !== "" ||
+    filters.borrowedIdOnly === true
   );
 }
 
@@ -689,7 +692,7 @@ export function updateWorkerDirectoryFilter<T>(input: {
   page: TabPage<T>;
   filters: WorkerDirectoryFilters;
   field: keyof WorkerDirectoryFilters;
-  value: string;
+  value: string | boolean;
 }): { page: TabPage<T>; filters: WorkerDirectoryFilters } {
   return {
     page: resetTabPage<T>(),
@@ -800,6 +803,7 @@ export function workersQuery(input: {
   laborType?: string;
   entryId?: string;
   workerId?: string;
+  borrowedIdOnly?: boolean;
   cursor: string | null;
 }): string {
   let query = "?scope=" + input.scope + "&page_size=" + String(WORKER_PAGE_SIZE);
@@ -827,6 +831,9 @@ export function workersQuery(input: {
   }
   if (input.workerId?.trim()) {
     query += "&worker_id=" + encodeURIComponent(input.workerId.trim());
+  }
+  if (input.borrowedIdOnly === true) {
+    query += "&borrowed_id_only=true";
   }
   if (input.cursor !== null) query += "&cursor=" + encodeURIComponent(input.cursor);
   return query;
@@ -1017,6 +1024,12 @@ export const LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE =
 export function privilegedEditErrorMessage(status: number, code?: string | null): string {
   if (code === "LOAN_ZERO_KPI_RECRUITER_LOCKED") {
     return LOAN_ZERO_KPI_RECRUITER_LOCKED_MESSAGE;
+  }
+  if (code === "BORROWED_HOLDER_NAME_REQUIRED") {
+    return "Vui lòng nhập họ tên người cho mượn CCCD.";
+  }
+  if (code === "BORROWED_HOLDER_CCCD_INVALID") {
+    return "Số CCCD người cho mượn phải gồm đúng 12 chữ số hợp lệ.";
   }
   if (code === "INTAKE_PENDING_CANNOT_OFFBOARD") {
     return "Đợt làm việc đang chờ xác nhận — nếu NLĐ không vào làm, vui lòng dùng Hủy đợt chờ.";

@@ -30,6 +30,7 @@ import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
   extractAiMatchSuggestions,
+  formatWorkdayBorrowedIdBadge,
   formatWorkdayNumeric,
   matchTierBadgeMeta,
   sanitizeRowForDisplay,
@@ -990,7 +991,19 @@ export function WorkdayPayrollUploadPanel({
                               </div>
                               {row.resolved_worker_code ? (
                                 <div className="text-[11px] text-muted">
-                                  → {row.resolved_worker_name} ({row.resolved_worker_code})
+                                  {display.isBorrowedId
+                                    ? `${row.resolved_worker_code} · Bảng công: ${row.worker_name_raw}`
+                                    : `→ ${row.resolved_worker_name} (${row.resolved_worker_code})`}
+                                </div>
+                              ) : null}
+                              {display.borrowedIdBadgeLabel ? (
+                                <div className="mt-1">
+                                  <StatusBadge
+                                    tone="warning"
+                                    dataTestId={`wp-preview-borrowed-id-badge-${row.row_index}`}
+                                  >
+                                    {display.borrowedIdBadgeLabel}
+                                  </StatusBadge>
                                 </div>
                               ) : null}
                             </td>
@@ -1134,8 +1147,18 @@ export function WorkdayPayrollUploadPanel({
                       onChange={() => setManualWorkerId(cand.worker_id)}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-[var(--navy)]">
-                        {cand.worker_code} · Điểm {cand.score}
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--navy)]">
+                        <span>
+                          {cand.worker_code} · Điểm {cand.score}
+                        </span>
+                        {cand.is_borrowed_id ? (
+                          <StatusBadge tone="warning">
+                            {formatWorkdayBorrowedIdBadge(
+                              cand.borrowed_holder_full_name,
+                              cand.borrowed_holder_cccd_masked,
+                            ) ?? "Mượn CCCD"}
+                          </StatusBadge>
+                        ) : null}
                       </div>
                       <div className="text-muted">{cand.masked_summary}</div>
                       <div className="mt-0.5 text-[11px] text-muted">

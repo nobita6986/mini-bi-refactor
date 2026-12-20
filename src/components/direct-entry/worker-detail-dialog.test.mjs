@@ -1545,3 +1545,40 @@ test("PR104 Acceptance Fix: masked phone in root profile edit omits blank unchan
   assert.equal(newPhone.ok, true);
   assert.deepEqual(newPhone.patch, { phone: "0988112233" });
 });
+
+test("PR #132 Borrowed CCCD: WorkerDetailDialog displays Mượn CCCD badge & section, edits/clears via privileged-edit, and has zero borrowed_reason", () => {
+  assert.doesNotMatch(dialog, /borrowed_reason/);
+  assert.match(dialog, /data-testid="worker-detail-header-borrowed-badge"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-section"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-badge"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-holder-name"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-holder-cccd"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-edit-btn"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-form"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-checkbox"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-name-input"/);
+  assert.match(dialog, /data-testid="worker-detail-borrowed-cccd-input"/);
+  assert.match(dialog, /BORROWED_CCCD_HELPER_NOTE/);
+  assert.match(dialog, /validateBorrowedCccdFields/);
+  assert.match(dialog, /formatBorrowedCccdBadge/);
+  assert.match(dialog, /is_borrowed_id:\s*validated\.is_borrowed_id/);
+  assert.match(dialog, /borrowed_holder_full_name:\s*validated\.borrowed_holder_full_name/);
+  assert.match(dialog, /borrowed_holder_cccd:\s*validated\.borrowed_holder_cccd/);
+  assert.match(dialog, /row\.allowed_actions\.direct_edit === true/);
+
+  const { borrowedCccdEditErrorMessage } = Module.createRequire(
+    path.join(repoRoot, "package.json"),
+  )("./src/components/direct-entry/worker-detail-dialog.tsx");
+  assert.match(
+    borrowedCccdEditErrorMessage(400, "BORROWED_HOLDER_NAME_REQUIRED"),
+    /Họ tên người cho mượn CCCD/,
+  );
+  assert.match(
+    borrowedCccdEditErrorMessage(400, "BORROWED_HOLDER_CCCD_INVALID"),
+    /12 chữ số/,
+  );
+  assert.match(
+    borrowedCccdEditErrorMessage(409, "VERSION_CONFLICT"),
+    /tải lại/,
+  );
+});

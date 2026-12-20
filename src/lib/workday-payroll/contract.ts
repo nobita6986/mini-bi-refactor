@@ -396,6 +396,12 @@ export type Tier1WorkerEpisode = {
   recruiter_user_id?: string | null;
   recruiter_id?: string | null;
   status?: string | null;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  /** SHA-256 hex digest of borrowed holder canonical CCCD (never raw CCCD). */
+  borrowed_holder_cccd_hash?: string | null;
+  /** Safe masked suffix such as `***8901` (never raw CCCD). */
+  borrowed_holder_cccd_masked?: string | null;
 };
 
 export type Tier1WorkerCandidate = {
@@ -414,6 +420,7 @@ export type Tier1WorkerCandidate = {
 export type Tier1MatchSignal =
   | "CCCD_HASH_MATCH"
   | "CCCD_NAME_MISMATCH"
+  | "BORROWED_ID_MATCH"
   | "NAME_EXACT"
   | "NAME_TOKEN_EXACT"
   | "NAME_FUZZY"
@@ -431,6 +438,9 @@ export type Tier1MatchCandidateSummary = {
   score: number;
   signals: Tier1MatchSignal[];
   masked_summary: string;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
 };
 
 export type Tier1RowMatchResult = {
@@ -441,6 +451,7 @@ export type Tier1RowMatchResult = {
   candidates: Tier1MatchCandidateSummary[];
   has_cccd_name_mismatch: boolean;
   matched_via_temporary_loan: boolean;
+  matched_via_borrowed_id?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -621,6 +632,9 @@ export type WorkdayImportRowRecord = {
   resolved_worker_id: string | null;
   resolved_worker_code: string | null;
   resolved_worker_name: string | null;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
   match_tier: WorkdayMatchTier;
   match_score: number | null;
   match_candidates_json: Tier1MatchCandidateSummary[];
@@ -666,6 +680,9 @@ export type WorkdayWorkerSearchItem = {
   assignment_kind: string;
   join_date: string | null;
   leave_date: string | null;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
 };
 
 export type WorkdayWorkerSearchResult = {

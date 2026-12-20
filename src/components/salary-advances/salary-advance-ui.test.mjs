@@ -532,3 +532,19 @@ test("SalaryAdvanceWorkspace merges worker search and selection into a single se
   assert.match(workspaceSource, /moveTypeaheadIndex/);
   assert.match(workspaceSource, /typeaheadKeyAction/);
 });
+
+test("SalaryAdvanceWorkspace renders Borrowed CCCD badge and relationship-proof reminder across QLDA creation/upload and Accountant review without borrowed_reason", () => {
+  assert.match(workspaceSource, /formatSalaryAdvanceBorrowedIdBadge/);
+  assert.match(workspaceSource, /formatSalaryAdvanceBorrowedIdReminder/);
+  assert.match(workspaceSource, /data-testid="salary-advance-create-borrowed-id-banner"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-detail-borrowed-id-banner"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-upload-borrowed-id-banner"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-review-borrowed-id-banner"/);
+  assert.match(workspaceSource, /dataTestId="salary-advance-detail-borrowed-badge"/);
+  assert.match(
+    uiModelSource,
+    /cho phép CK qua STK người thân\/chủ CCCD; QLDA cần tải kèm ảnh chứng minh mối quan hệ/
+  );
+  assert.equal(workspaceSource.includes("borrowed_reason"), false);
+  assert.equal(uiModelSource.includes("borrowed_reason"), false);
+});
