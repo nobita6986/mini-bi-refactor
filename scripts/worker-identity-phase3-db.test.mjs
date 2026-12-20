@@ -2356,13 +2356,13 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       /REVIEW_HOLD_SOURCE_INVALID/,
     );
 
-    // Assign still-ON source A -> links C->A, keeps C PENDING (+0), notifies PM_A, resolves ambiguity hold
+    // Assign still-ON source A -> links C->A, keeps C PENDING (+0), notifies PM_A, and KEEPS hold OPEN until A actually goes OFF!
     const assignedOn = await serviceRpc(
       "worker_identity_assign_review_hold_source",
       [ADMIN.app, holdAbc.hold_id, epA.entry_id, "Xác định chuyển từ Dự án A"],
       ["uuid", "uuid", "uuid", "text"],
     );
-    assert.equal(assignedOn.hold_status, "RESOLVED");
+    assert.equal(assignedOn.hold_status, "OPEN");
     assert.equal(assignedOn.resolution, "ASSIGN_SOURCE");
     assert.equal(assignedOn.assigned_source_entry_id, epA.entry_id);
     assert.equal(assignedOn.source_current_status, "ON");
@@ -2371,16 +2371,43 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.equal(assignedOn.target_intake_confirmed_at, null);
     assert.ok(assignedOn.notifications_enqueued_count >= 1);
 
+    // Re-reminding PM_A while still OPEN resets read_at = null and keeps hold OPEN
+    await setup.query(
+      `update public.worker_identity_transfer_notifications
+          set read_at = now()
+        where source_entry_id = $1::uuid and target_entry_id = $2::uuid and resolved_at is null`,
+      [epA.entry_id, epC.entry_id],
+    );
+    const reReminded = await serviceRpc(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdAbc.hold_id, epA.entry_id, "Nhắc lại PM A"],
+      ["uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(reReminded.hold_status, "OPEN");
+    assert.ok(reReminded.notifications_enqueued_count >= 1);
+    const { rows: [unreadAfterRemind] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.worker_identity_transfer_notifications
+        where source_entry_id = $1::uuid and target_entry_id = $2::uuid and resolved_at is null and read_at is null`,
+      [epA.entry_id, epC.entry_id],
+    );
+    assert.ok(unreadAfterRemind.cnt >= 1, "Re-reminding PM_A must re-light unread notification");
+
     const stCMid = await readEntryState(epC.entry_id);
     assert.equal(stCMid.transfer_source_entry_id, epA.entry_id);
     assert.equal(stCMid.intake_confirmation_status, "PENDING");
     assert.equal(stCMid.intake_confirmed_at, null);
 
-    // PM_A marks A -> OFF -> C auto-confirms (+1)!
+    // PM_A marks A -> OFF -> C auto-confirms (+1) AND hold auto-closes to RESOLVED!
     await markEntryOff({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn A" });
     const stCFinal = await readEntryState(epC.entry_id);
     assert.equal(stCFinal.intake_confirmation_status, "CONFIRMED");
     assert.ok(stCFinal.intake_confirmed_at);
+    const { rows: [holdAbcFinal] } = await setup.query(
+      `select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid`,
+      [holdAbc.hold_id],
+    );
+    assert.equal(holdAbcFinal.hold_status, "RESOLVED", "Hold must auto-close to RESOLVED once assigned source goes OFF and target confirms");
 
     // --- Fix #1b: ASSIGN_SOURCE when chosen source is ALREADY OFF -> immediate confirmation (+1), 0 PM notifications ---
     const wOffSrc = await createWorkerProfile({ displayName: "Phạm T0 Assign AlreadyOff" });
@@ -2392,7 +2419,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     await markEntryOff({ actor: PM_A, entryId: sA.entry_id, leaveReason: "A đã nghỉ trước khi gán nguồn" });
     // PR #133: Once A is OFF, B auto-confirms and becomes the sole active CONFIRMED ON source
     // (sC.first_work_date >= sB.first_work_date) -> sC's AMBIGUOUS hold auto-assigns B, notifies PM_B,
-    // and keeps sC PENDING until B goes OFF!
+    // and KEEPS hold OPEN while sC remains PENDING until B goes OFF!
     const stCAfterAOff = await readEntryState(sC.entry_id);
     assert.equal(stCAfterAOff.intake_confirmation_status, "PENDING");
     assert.equal(stCAfterAOff.transfer_source_entry_id, sB.entry_id);
@@ -2402,15 +2429,20 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
         where hold_id = $1::uuid`,
       [sC.reconciliation_hold_id],
     );
-    assert.equal(autoHoldRow.hold_status, "RESOLVED");
+    assert.equal(autoHoldRow.hold_status, "OPEN");
     assert.equal(autoHoldRow.resolved_by_user_id, null);
     assert.match(autoHoldRow.resolution_note ?? "", /^\[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE\]/);
 
-    // Once B is also OFF, sC auto-confirms immediately!
+    // Once B is also OFF, sC auto-confirms immediately AND hold auto-closes to RESOLVED!
     await markEntryOff({ actor: PM_B, entryId: sB.entry_id, leaveReason: "B cũng đã nghỉ trước khi gán nguồn" });
     const stCAutoConfirmed = await readEntryState(sC.entry_id);
     assert.equal(stCAutoConfirmed.intake_confirmation_status, "CONFIRMED");
     assert.ok(stCAutoConfirmed.intake_confirmed_at);
+    const { rows: [autoHoldClosed] } = await setup.query(
+      `select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid`,
+      [sC.reconciliation_hold_id],
+    );
+    assert.equal(autoHoldClosed.hold_status, "RESOLVED");
     await expectRpcError(
       "worker_identity_assign_review_hold_source",
       [ADMIN.app, sC.reconciliation_hold_id, sA.entry_id, "Cả A và B đã OFF"],
@@ -2815,13 +2847,13 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     const holdB = cycHolds.find((h) => h.target_entry_id === cycB);
     const holdC = cycHolds.find((h) => h.target_entry_id === cycC);
 
-    // Assign hold_A -> B (OK, hold_A RESOLVED, PM_B notified)
+    // Assign hold_A -> B (OK, hold_A stays OPEN while B is still ON, PM_B notified)
     const assignAB = await serviceRpc(
       "worker_identity_assign_review_hold_source",
       [ADMIN.app, holdA.hold_id, cycB, "Gán A chuyển từ B"],
       ["uuid", "uuid", "uuid", "text"],
     );
-    assert.equal(assignAB.hold_status, "RESOLVED");
+    assert.equal(assignAB.hold_status, "OPEN");
     assert.equal(assignAB.assigned_source_entry_id, cycB);
     assert.ok(assignAB.notifications_enqueued_count >= 1);
     const { rows: [notifB] } = await setup.query(
@@ -2832,13 +2864,13 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     );
     assert.equal(notifB.cnt, 1, "PM_B must be notified for A -> B");
 
-    // Assign hold_B -> C (OK, hold_B RESOLVED, PM_C notified)
+    // Assign hold_B -> C (OK, hold_B stays OPEN while C is still ON, PM_C notified)
     const assignBC = await serviceRpc(
       "worker_identity_assign_review_hold_source",
       [ADMIN.app, holdB.hold_id, cycC, "Gán B chuyển từ C"],
       ["uuid", "uuid", "uuid", "text"],
     );
-    assert.equal(assignBC.hold_status, "RESOLVED");
+    assert.equal(assignBC.hold_status, "OPEN");
     assert.equal(assignBC.assigned_source_entry_id, cycC);
     assert.ok(assignBC.notifications_enqueued_count >= 1);
     const { rows: [notifC] } = await setup.query(
@@ -3350,15 +3382,20 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       "select hold_status, resolved_by_user_id, resolution_note from public.worker_identity_review_holds where hold_id = $1::uuid",
       [vC.reconciliation_hold_id],
     );
-    assert.equal(resolvedVC.hold_status, "RESOLVED");
+    assert.equal(resolvedVC.hold_status, "OPEN");
     assert.equal(resolvedVC.resolved_by_user_id, null);
     assert.match(resolvedVC.resolution_note ?? "", /^\[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE\]/);
 
-    // Mark vA OFF -> vC auto-confirms immediately!
+    // Mark vA OFF -> vC auto-confirms immediately AND hold auto-closes to RESOLVED!
     await markEntryOff({ entryId: vA.entry_id, leaveReason: "vA nghỉ", reason: "Off vA" });
     const stVCConfirmed = await readEntryState(vC.entry_id);
     assert.equal(stVCConfirmed.intake_confirmation_status, "CONFIRMED");
     assert.ok(stVCConfirmed.intake_confirmed_at);
+    const { rows: [closedVC] } = await setup.query(
+      "select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid",
+      [vC.reconciliation_hold_id],
+    );
+    assert.equal(closedVC.hold_status, "RESOLVED");
 
     // 18b: Multi-hold barrier on same worker: 2 OPEN AMBIGUOUS holds (both PENDING, 0 CONFIRMED sources)
     // report other_open_holds_for_worker_count=1 and NEITHER auto-resolves!
@@ -3427,9 +3464,21 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       "select hold_status, resolved_by_user_id, resolution_note from public.worker_identity_review_holds where hold_id = $1::uuid",
       [sActro.reconciliation_hold_id],
     );
-    assert.equal(soleHoldRow.hold_status, "RESOLVED");
+    assert.equal(soleHoldRow.hold_status, "OPEN");
     assert.equal(soleHoldRow.resolved_by_user_id, null);
     assert.match(soleHoldRow.resolution_note ?? "", /^\[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE\]/);
+
+    // Paged list returns target_transfer_source_entry_id + per-source entry_version & submission_id
+    const solePaged = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 0],
+      ["uuid", "text", "integer", "integer"],
+    );
+    const soleHoldItem = solePaged.items.find((h) => h.hold_id === sActro.reconciliation_hold_id);
+    assert.ok(soleHoldItem, "Sole-source auto-reminded hold must remain visible in OPEN list");
+    assert.equal(soleHoldItem.target_transfer_source_entry_id, sVitalink.entry_id);
+    const vitalinkSrc = soleHoldItem.source_entries.find((s) => s.entry_id === sVitalink.entry_id);
+    assert.ok(vitalinkSrc && vitalinkSrc.entry_version >= 1 && vitalinkSrc.submission_id, "Source entry must expose entry_version & submission_id for direct BoD actions");
     const { rows: [soleNotifCount] } = await setup.query(
       "select count(*)::int as cnt from public.worker_identity_transfer_notifications where source_entry_id = $1::uuid and target_entry_id = $2::uuid and resolved_at is null",
       [sVitalink.entry_id, sActro.entry_id],
@@ -3451,11 +3500,16 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     await markEntryOff({ entryId: gOld.entry_id, effectiveDate: YESTERDAY_VN, leaveReason: "Nghỉ đúng ngày sang dự án mới", reason: "Valid same-day leave" });
     assert.equal((await readEntryState(gNew.entry_id)).intake_confirmation_status, "CONFIRMED");
 
-    // Now Vitalink's QLDA marks Vitalink OFF (on TODAY_VN = Actro.first_work_date) -> Actro auto-confirms immediately!
+    // Now Vitalink's QLDA marks Vitalink OFF (on TODAY_VN = Actro.first_work_date) -> Actro auto-confirms AND hold auto-closes!
     await markEntryOff({ actor: PM_B, entryId: sVitalink.entry_id, effectiveDate: TODAY_VN, leaveReason: "Vitalink báo nghỉ", reason: "Off Vitalink" });
     const stActroConfirmed = await readEntryState(sActro.entry_id);
     assert.equal(stActroConfirmed.intake_confirmation_status, "CONFIRMED");
     assert.ok(stActroConfirmed.intake_confirmed_at);
+    const { rows: [soleHoldClosed] } = await setup.query(
+      "select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid",
+      [sActro.reconciliation_hold_id],
+    );
+    assert.equal(soleHoldClosed.hold_status, "RESOLVED");
 
     // 18c: Historical legacy multi-CONFIRMED ON cleanup idempotency (Migration #375 Step 4a)
     // Simulate 2 legacy pre-08/12 CONFIRMED ON episodes (by forcing older ep2 CONFIRMED directly under sync GUC),

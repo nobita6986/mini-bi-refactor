@@ -21,6 +21,8 @@ import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import styles from "./worker-review-holds-panel.module.css";
 
 const REVIEW_HOLDS_ENDPOINT = "/api/direct-entry/worker-profiles/review-holds";
+const DIRECT_ENTRY_API = "/api/direct-entry";
+const WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT = "bi:worker-transfer-notifications-changed";
 const AUTO_MERGE_ENDPOINT = `${REVIEW_HOLDS_ENDPOINT}/auto-merge`;
 export const REVIEW_HOLDS_PAGE_SIZE = 50;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -55,6 +57,8 @@ export type ReviewHoldFieldProvenance = {
 
 export type ReviewHoldSourceEntry = {
   entry_id: string;
+  entry_version?: number | null;
+  submission_id?: string | null;
   employee_code: string | null;
   project_id: string | null;
   project_name: string | null;
@@ -98,6 +102,7 @@ export type ReviewHoldItem = {
   target_created_by_display_name?: string | null;
   target_recruiter_display_name?: string | null;
   target_intake_confirmation_status: "PENDING" | "CONFIRMED" | null;
+  target_transfer_source_entry_id?: string | null;
   other_open_holds_for_worker_count?: number;
   source_entry_ids: string[];
   source_entries: ReviewHoldSourceEntry[];
@@ -227,6 +232,7 @@ function hasUnlinkedLegacySourceEntries(
 
 export type ReviewHoldSituationKey =
   | "READY_TO_CONFIRM"
+  | "REMINDED_WAITING_OFF"
   | "SINGLE_ACTIVE_SOURCE"
   | "MULTI_ACTIVE_SOURCES"
   | "LEGACY_PROFILE_MERGE";
@@ -243,6 +249,7 @@ export type ReviewHoldSituation = {
 
 const REVIEW_HOLD_SITUATION_ORDER: readonly ReviewHoldSituationKey[] = [
   "READY_TO_CONFIRM",
+  "REMINDED_WAITING_OFF",
   "SINGLE_ACTIVE_SOURCE",
   "MULTI_ACTIVE_SOURCES",
   "LEGACY_PROFILE_MERGE",
@@ -295,6 +302,73 @@ function formatProjectActorLabel(
   return actor ? `${proj} (nhập bởi ${actor})` : proj;
 }
 
+function todayVnIsoDate(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+/** Compute a valid default leave date when BoD directly offboards an old project from a transfer hold. */
+export function computeDefaultTransferOffboardDate(
+  hold: Pick<ReviewHoldItem, "target_first_work_date" | "source_entries">,
+  source: Pick<ReviewHoldSourceEntry, "entry_id" | "first_work_date">,
+  todayIso: string = todayVnIsoDate(),
+): string {
+  const sourceStart =
+    typeof source.first_work_date === "string" && ISO_DATE_RE.test(source.first_work_date)
+      ? source.first_work_date
+      : null;
+  const upperCandidates: string[] = [todayIso];
+  if (
+    typeof hold.target_first_work_date === "string" &&
+    ISO_DATE_RE.test(hold.target_first_work_date) &&
+    (!sourceStart || hold.target_first_work_date >= sourceStart)
+  ) {
+    upperCandidates.push(hold.target_first_work_date);
+  }
+  for (const other of hold.source_entries) {
+    if (
+      other.entry_id !== source.entry_id &&
+      isPendingReviewHoldSource(other) &&
+      typeof other.first_work_date === "string" &&
+      ISO_DATE_RE.test(other.first_work_date) &&
+      (!sourceStart || other.first_work_date >= sourceStart)
+    ) {
+      upperCandidates.push(other.first_work_date);
+    }
+  }
+  upperCandidates.sort();
+  let chosen = upperCandidates[0] ?? todayIso;
+  if (sourceStart && chosen < sourceStart) {
+    chosen = sourceStart;
+  }
+  return chosen;
+}
+
+export function getRemindedActiveSource(
+  item: Pick<ReviewHoldItem, "target_transfer_source_entry_id" | "source_entries">,
+): ReviewHoldSourceEntry | null {
+  const linkedId = item.target_transfer_source_entry_id?.trim();
+  if (!linkedId) return null;
+  return (
+    item.source_entries.find(
+      (entry) => entry.entry_id === linkedId && isConfirmedActiveReviewHoldSource(entry),
+    ) ?? null
+  );
+}
+
+export function isInternalReminderNote(note: string | null | undefined): boolean {
+  if (typeof note !== "string") return false;
+  const trimmed = note.trim();
+  return (
+    trimmed.startsWith("[ASSIGN_SOURCE]") ||
+    trimmed.startsWith("[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE]")
+  );
+}
+
 export function classifyReviewHoldSituation(
   item: Pick<
     ReviewHoldItem,
@@ -302,11 +376,12 @@ export function classifyReviewHoldSituation(
     | "target_project_name"
     | "target_first_work_date"
     | "target_created_by_display_name"
+    | "target_transfer_source_entry_id"
     | "active_cross_project_on_count"
     | "can_confirm_target_now"
     | "other_open_holds_for_worker_count"
     | "source_entries"
-  >,
+  > & { updated_at?: string | null },
 ): ReviewHoldSituation {
   if (isLegacyReviewHoldReason(item.hold_reason)) {
     return {
@@ -328,6 +403,7 @@ export function classifyReviewHoldSituation(
   const confirmedActiveSources = item.source_entries.filter(isConfirmedActiveReviewHoldSource);
   const pendingOtherSources = item.source_entries.filter(isPendingReviewHoldSource);
   const activeSources = [...confirmedActiveSources, ...pendingOtherSources];
+  const remindedSource = getRemindedActiveSource(item);
 
   if (item.can_confirm_target_now) {
     const isSourceVoided = item.hold_reason === "SOURCE_ENTRY_VOIDED";
@@ -344,6 +420,23 @@ export function classifyReviewHoldSituation(
     };
   }
 
+  if (remindedSource && confirmedActiveSources.length === 1 && pendingOtherSources.length === 0) {
+    const srcLabel = formatProjectActorLabel(
+      remindedSource.project_name ?? remindedSource.project_id,
+      remindedSource.created_by_display_name,
+    );
+    const updatedHint = item.updated_at ? ` (cập nhật lúc ${formatVnDateTime(item.updated_at)})` : "";
+    return {
+      key: "REMINDED_WAITING_OFF",
+      filterLabel: "Đã nhắc QLDA — chờ nghỉ",
+      badgeLabel: "Đã nhắc QLDA — chờ nghỉ",
+      badgeTone: "info",
+      guidanceTitle: "Đang chờ QLDA dự án cũ báo nghỉ",
+      guidanceText: `Đã gửi nhắc QLDA ${srcLabel}${updatedHint} nhưng dự án cũ chưa bấm Cho nghỉ. BoD có thể bấm Xử lý chuyển dự án để Cho nghỉ ngay tại đây (tự mở khóa ${targetProjLabel}) hoặc gửi nhắc lại QLDA.`,
+      primaryActionLabel: "Xử lý chuyển dự án",
+    };
+  }
+
   if (confirmedActiveSources.length === 0 && pendingOtherSources.length > 0) {
     const pendingNames = pendingOtherSources
       .map((entry) => entry.project_name ?? entry.project_id ?? "Dự án khác")
@@ -355,8 +448,8 @@ export function classifyReviewHoldSituation(
       badgeLabel: `Còn ${pendingOtherSources.length} đợt chờ khác`,
       badgeTone: "warning",
       guidanceTitle: "Việc cần làm — Hủy đợt chờ không đi làm",
-      guidanceText: `Không còn dự án cũ đang làm chính thức, nhưng NLĐ đang có ${pendingOtherSources.length} đợt chờ xác nhận khác (${pendingNames}). Đợt chờ không thể báo nghỉ — hãy mở đợt NLĐ không vào làm để bấm Hủy đợt chờ, sau đó hệ thống tự xác nhận ${targetProjLabel}.`,
-      primaryActionLabel: "Xem & xử lý",
+      guidanceText: `Không còn dự án cũ đang làm chính thức, nhưng NLĐ đang có ${pendingOtherSources.length} đợt chờ xác nhận khác (${pendingNames}). Bấm Xử lý chuyển dự án để Hủy đợt chờ không đi làm — sau khi hủy, hệ thống tự xác nhận ${targetProjLabel}.`,
+      primaryActionLabel: "Xử lý chuyển dự án",
     };
   }
 
@@ -370,13 +463,18 @@ export function classifyReviewHoldSituation(
       .map((entry) => entry.project_name ?? entry.project_id ?? "Dự án khác")
       .slice(0, 3)
       .join(", ");
+    const remindedPrefix = remindedSource
+      ? `Đã nhắc QLDA ${confirmedSrc.project_name ?? confirmedSrc.project_id ?? "dự án cũ"} nhưng chưa báo nghỉ. `
+      : "";
     return {
       key: "MULTI_ACTIVE_SOURCES",
       filterLabel: "Nhiều hồ sơ song song",
-      badgeLabel: `1 đang làm · ${pendingOtherSources.length} đợt chờ khác`,
+      badgeLabel: remindedSource
+        ? `Đã nhắc QLDA · ${pendingOtherSources.length} đợt chờ khác`
+        : `1 đang làm · ${pendingOtherSources.length} đợt chờ khác`,
       badgeTone: "warning",
-      guidanceTitle: "Việc cần làm — Nhắc dự án cũ báo nghỉ & rà đợt chờ khác",
-      guidanceText: `NLĐ đang làm chính thức tại ${confirmedLabel} và đồng thời có ${pendingOtherSources.length} đợt chờ xác nhận khác (${pendingNames}). Bấm Nhắc QLDA cũ báo nghỉ cho dự án đang làm chính thức; còn đợt chờ không đi làm cần bấm Hủy đợt chờ (không báo nghỉ).`,
+      guidanceTitle: "Việc cần làm — Cho nghỉ dự án cũ & hủy đợt chờ trùng",
+      guidanceText: `${remindedPrefix}NLĐ đang làm chính thức tại ${confirmedLabel} và đồng thời có ${pendingOtherSources.length} đợt chờ xác nhận khác (${pendingNames}). Bấm Xử lý chuyển dự án để chủ động Cho nghỉ ngay (hoặc nhắc QLDA) và Hủy đợt chờ không đi làm.`,
       primaryActionLabel: "Xử lý chuyển dự án",
     };
   }
@@ -393,9 +491,9 @@ export function classifyReviewHoldSituation(
       filterLabel: "Còn 1 DA đang làm",
       badgeLabel: "Còn 1 dự án cũ đang làm",
       badgeTone: "warning",
-      guidanceTitle: "Việc cần làm — Nhắc QLDA dự án cũ báo nghỉ",
-      guidanceText: `Chỉ còn 1 dự án cũ đang làm chính thức là ${srcLabel}. Bấm Nhắc QLDA cũ báo nghỉ để gửi thông báo cho QLDA bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
-      primaryActionLabel: "Nhắc QLDA cũ báo nghỉ",
+      guidanceTitle: "Việc cần làm — Cho nghỉ dự án cũ hoặc nhắc QLDA",
+      guidanceText: `Chỉ còn 1 dự án cũ đang làm chính thức là ${srcLabel}. Bấm Xử lý chuyển dự án để BoD Cho nghỉ ngay tại đây hoặc gửi nhắc QLDA cũ bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống tự xác nhận ${targetProjLabel}.`,
+      primaryActionLabel: "Xử lý chuyển dự án",
     };
   }
 
@@ -413,7 +511,7 @@ export function classifyReviewHoldSituation(
     badgeLabel: `Còn ${activeCount} dự án khác đang làm`,
     badgeTone: "warning",
     guidanceTitle: "Việc cần làm — Xác minh nhiều dự án đang làm",
-    guidanceText: `NLĐ đang có ${activeCount} dự án khác đang hoạt động (${activeProjectNames || "nhiều dự án"}). Xác nhận với các QLDA liên quan để bấm Cho nghỉ (với dự án đang làm chính thức) hoặc Hủy đợt chờ (với đợt chờ xác nhận); khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
+    guidanceText: `NLĐ đang có ${activeCount} dự án khác đang hoạt động (${activeProjectNames || "nhiều dự án"}). Bấm Xử lý chuyển dự án để Cho nghỉ ngay (với dự án cũ đã nghỉ) hoặc Hủy đợt chờ (với đợt chờ trùng); khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
     primaryActionLabel: "Xử lý chuyển dự án",
   };
 }
@@ -728,6 +826,21 @@ function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] |
     }
     out.push({
       entry_id: item.entry_id,
+      ...(item.entry_version !== undefined
+        ? {
+            entry_version:
+              typeof item.entry_version === "number" &&
+              Number.isSafeInteger(item.entry_version) &&
+              item.entry_version >= 1
+                ? item.entry_version
+                : null,
+          }
+        : {}),
+      ...(item.submission_id !== undefined
+        ? {
+            submission_id: typeof item.submission_id === "string" ? item.submission_id : null,
+          }
+        : {}),
       employee_code: typeof item.employee_code === "string" ? item.employee_code : null,
       project_id: typeof item.project_id === "string" ? item.project_id : null,
       project_name: typeof item.project_name === "string" ? item.project_name : null,
@@ -1175,6 +1288,14 @@ export function projectReviewHoldsListPage(payload: unknown): ReviewHoldsListPag
           }
         : {}),
       target_intake_confirmation_status: targetStatus,
+      ...(raw.target_transfer_source_entry_id !== undefined
+        ? {
+            target_transfer_source_entry_id:
+              typeof raw.target_transfer_source_entry_id === "string"
+                ? raw.target_transfer_source_entry_id
+                : null,
+          }
+        : {}),
       ...(typeof raw.other_open_holds_for_worker_count === "number" &&
       Number.isSafeInteger(raw.other_open_holds_for_worker_count) &&
       raw.other_open_holds_for_worker_count >= 0
@@ -1406,6 +1527,18 @@ export function WorkerReviewHoldsPanel({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // Direct BoD / Admin inline actions inside Transfer Hold dialog (offboard old project / cancel duplicate pending)
+  const [inlineOffboardSource, setInlineOffboardSource] = useState<ReviewHoldSourceEntry | null>(
+    null,
+  );
+  const [inlineOffboardDate, setInlineOffboardDate] = useState("");
+  const [inlineOffboardReason, setInlineOffboardReason] = useState("");
+  const [inlineCancelPendingSource, setInlineCancelPendingSource] =
+    useState<ReviewHoldSourceEntry | null>(null);
+  const [inlineCancelPendingReason, setInlineCancelPendingReason] = useState("");
+  const [inlineActionBusy, setInlineActionBusy] = useState(false);
+  const [inlineActionError, setInlineActionError] = useState<string | null>(null);
+
   // Legacy Merge (RECONCILE_MERGE) state
   const [selectedMergeEntryIds, setSelectedMergeEntryIds] = useState<string[]>([]);
   const [profileMode, setProfileMode] = useState<ReviewHoldProfileMode>("CREATE_NEW");
@@ -1433,7 +1566,10 @@ export function WorkerReviewHoldsPanel({
   const [autoMergeResult, setAutoMergeResult] = useState<AutoMergeResult | null>(null);
 
   const loadHolds = useCallback(
-    async (filter: ReviewHoldStatusFilter, requestedOffset: number) => {
+    async (
+      filter: ReviewHoldStatusFilter,
+      requestedOffset: number,
+    ): Promise<ReviewHoldsListPage | null> => {
       const seq = ++loadSeqRef.current;
       let nextOffset = Math.max(0, requestedOffset);
       setLoading(true);
@@ -1448,27 +1584,27 @@ export function WorkerReviewHoldsPanel({
               headers: { accept: "application/json" },
             },
           );
-          if (seq !== loadSeqRef.current) return;
+          if (seq !== loadSeqRef.current) return null;
           if (response.status === 401 || response.status === 403 || response.status === 404) {
             setAccessState("hidden");
             setItems([]);
             setTotalCount(0);
             setOffset(0);
             onAccessDeniedRef.current?.();
-            return;
+            return null;
           }
           const payload = (await response.json().catch(() => null)) as unknown;
-          if (seq !== loadSeqRef.current) return;
+          if (seq !== loadSeqRef.current) return null;
           if (response.status !== 200) {
             setAccessState("allowed");
             setError("Không tải được danh sách hồ sơ cần đối chiếu.");
-            return;
+            return null;
           }
           const projected = projectReviewHoldsListPage(payload);
           if (!projected) {
             setAccessState("allowed");
             setError("Dữ liệu đối chiếu trả về không đúng định dạng.");
-            return;
+            return null;
           }
           if (
             attempt === 0 &&
@@ -1493,12 +1629,14 @@ export function WorkerReviewHoldsPanel({
           if (filter === "OPEN") {
             onOpenCountChangeRef.current?.(projected.total_count);
           }
-          return;
+          return projected;
         }
+        return null;
       } catch {
-        if (seq !== loadSeqRef.current) return;
+        if (seq !== loadSeqRef.current) return null;
         setAccessState((current) => (current === "hidden" ? "hidden" : "allowed"));
         setError("Mất kết nối khi tải danh sách hồ sơ cần đối chiếu.");
+        return null;
       } finally {
         if (seq === loadSeqRef.current) {
           setLoading(false);
@@ -1654,6 +1792,12 @@ export function WorkerReviewHoldsPanel({
     setSelectedSourceEntryId(defaults.sourceEntryId);
     setNote("");
     setSubmitError(null);
+    setInlineOffboardSource(null);
+    setInlineOffboardDate("");
+    setInlineOffboardReason("");
+    setInlineCancelPendingSource(null);
+    setInlineCancelPendingReason("");
+    setInlineActionError(null);
 
     if (isLegacyReviewHoldReason(item.hold_reason)) {
       const selectableIds = item.source_entries
@@ -1779,6 +1923,230 @@ export function WorkerReviewHoldsPanel({
       setSelectedSourceEntryId(firstAssignable?.entry_id ?? "");
     }
     setSubmitError(null);
+  }
+
+  function openInlineOffboard(source: ReviewHoldSourceEntry): void {
+    if (!activeHold || submitting || inlineActionBusy) return;
+    setInlineCancelPendingSource(null);
+    setInlineCancelPendingReason("");
+    setInlineOffboardSource(source);
+    setInlineOffboardDate(computeDefaultTransferOffboardDate(activeHold, source));
+    const targetName = activeHold.target_project_name?.trim();
+    setInlineOffboardReason(
+      targetName ? `Chuyển sang dự án ${targetName}` : "Chuyển sang dự án mới",
+    );
+    setInlineActionError(null);
+    setSubmitError(null);
+  }
+
+  function openInlineCancelPending(source: ReviewHoldSourceEntry): void {
+    if (!activeHold || submitting || inlineActionBusy) return;
+    setInlineOffboardSource(null);
+    setInlineOffboardDate("");
+    setInlineOffboardReason("");
+    setInlineCancelPendingSource(source);
+    setInlineCancelPendingReason("NLĐ không vào làm / trùng đợt chờ");
+    setInlineActionError(null);
+    setSubmitError(null);
+  }
+
+  async function refreshAfterInlineTransferMutation(holdId: string): Promise<boolean> {
+    const page = await loadHolds(statusFilter, offset);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+    }
+    if (statusFilter !== "OPEN" && onOpenCountChangeRef.current) {
+      try {
+        const countRes = await fetch(
+          `${REVIEW_HOLDS_ENDPOINT}?status=OPEN&limit=1&offset=0`,
+          {
+            cache: "no-store",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+          },
+        );
+        if (countRes.status === 200) {
+          const countPayload = (await countRes.json().catch(() => null)) as unknown;
+          const projectedCount = projectReviewHoldsListPage(countPayload);
+          if (projectedCount) {
+            onOpenCountChangeRef.current(projectedCount.total_count);
+          }
+        }
+      } catch {
+        // Best-effort badge refresh.
+      }
+    }
+    const updatedHold = page?.items.find((h) => h.hold_id === holdId && h.hold_status === "OPEN");
+    if (updatedHold) {
+      const defaults = defaultReviewHoldResolution(updatedHold);
+      setActiveHold(updatedHold);
+      setResolution(defaults.resolution);
+      setConfirmTargetEntry(defaults.confirmTargetEntry);
+      setSelectedSourceEntryId(defaults.sourceEntryId);
+      setInlineOffboardSource(null);
+      setInlineCancelPendingSource(null);
+      setInlineActionError(null);
+      onResolved?.();
+      return false;
+    }
+    setActiveHold(null);
+    setInlineOffboardSource(null);
+    setInlineCancelPendingSource(null);
+    setInlineActionError(null);
+    onResolved?.();
+    return true;
+  }
+
+  async function submitInlineOffboardSource(): Promise<void> {
+    if (!activeHold || !inlineOffboardSource || inlineActionBusy || submitting) return;
+    const version = inlineOffboardSource.entry_version;
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+      setInlineActionError("Thiếu phiên bản hồ sơ để cho nghỉ trực tiếp. Vui lòng tải lại danh sách.");
+      return;
+    }
+    const trimmedDate = inlineOffboardDate.trim();
+    const trimmedReason = inlineOffboardReason.trim();
+    if (!ISO_DATE_RE.test(trimmedDate)) {
+      setInlineActionError("Vui lòng nhập ngày nghỉ hợp lệ (dd/mm/yyyy).");
+      return;
+    }
+    if (!trimmedReason) {
+      setInlineActionError("Vui lòng nhập lý do nghỉ.");
+      return;
+    }
+    const sourceProjName =
+      inlineOffboardSource.project_name ?? inlineOffboardSource.project_id ?? "dự án cũ";
+    const holdId = activeHold.hold_id;
+    setInlineActionBusy(true);
+    setInlineActionError(null);
+    try {
+      const idemKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `offboard-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const response = await fetch(
+        `${DIRECT_ENTRY_API}/entries/${encodeURIComponent(inlineOffboardSource.entry_id)}/privileged-edit`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": idemKey,
+          },
+          body: JSON.stringify({
+            expected_entry_version: version,
+            patch: {
+              employment_status: {
+                status: "OFF",
+                effective_date: trimmedDate,
+                leave_reason: trimmedReason,
+              },
+            },
+            reason: trimmedReason,
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+        message?: unknown;
+      } | null;
+      if (response.status !== 200 || body?.ok !== true) {
+        const code = typeof body?.code === "string" ? body.code : null;
+        if (code === "WORKER_CLOSED_EPISODE_OVERLAP") {
+          setInlineActionError(
+            "Ngày nghỉ không thể sau ngày vào làm của đợt chờ xác nhận tiếp theo. Hãy chọn ngày nghỉ sớm hơn hoặc hủy đợt chờ trùng trước.",
+          );
+        } else if (code === "VERSION_CONFLICT") {
+          setInlineActionError("Hồ sơ dự án cũ vừa được cập nhật. Đang tải lại danh sách…");
+          await loadHolds(statusFilter, offset);
+        } else if (response.status === 403) {
+          setInlineActionError("Tài khoản của bạn không có quyền cho nghỉ trực tiếp tại dự án cũ.");
+        } else if (code === "INTAKE_PENDING_CANNOT_OFFBOARD") {
+          setInlineActionError("Đợt chờ xác nhận không thể báo nghỉ — vui lòng bấm Hủy đợt chờ.");
+        } else {
+          setInlineActionError("Không thể cập nhật trạng thái Nghỉ cho dự án cũ. Vui lòng thử lại.");
+        }
+        return;
+      }
+      const closed = await refreshAfterInlineTransferMutation(holdId);
+      notify.success({
+        title: closed
+          ? `Đã cho NLĐ nghỉ tại ${sourceProjName}. Đợt mới đã tự xác nhận và đóng phiếu đối chiếu.`
+          : `Đã cho NLĐ nghỉ tại ${sourceProjName}. Còn đợt chờ trùng khác cần xử lý tiếp.`,
+        dedupeKey: "worker-review-hold-inline-offboard",
+      });
+    } catch {
+      setInlineActionError("Mất kết nối khi cho nghỉ dự án cũ. Vui lòng thử lại.");
+    } finally {
+      setInlineActionBusy(false);
+    }
+  }
+
+  async function submitInlineCancelPendingSource(): Promise<void> {
+    if (!activeHold || !inlineCancelPendingSource || inlineActionBusy || submitting) return;
+    const submissionId = inlineCancelPendingSource.submission_id?.trim() ?? "";
+    if (!UUID_RE.test(submissionId)) {
+      setInlineActionError("Không xác định được lô nhập của đợt chờ. Vui lòng dùng nút Mở đợt chờ.");
+      return;
+    }
+    const trimmedReason = inlineCancelPendingReason.trim();
+    if (!trimmedReason) {
+      setInlineActionError("Vui lòng nhập lý do hủy đợt chờ.");
+      return;
+    }
+    const sourceProjName =
+      inlineCancelPendingSource.project_name ?? inlineCancelPendingSource.project_id ?? "đợt chờ";
+    const holdId = activeHold.hold_id;
+    setInlineActionBusy(true);
+    setInlineActionError(null);
+    try {
+      const idemKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `cancel-pending-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const response = await fetch(
+        `${DIRECT_ENTRY_API}/intake-batches/${encodeURIComponent(submissionId)}/cancel-pending`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": idemKey,
+          },
+          body: JSON.stringify({
+            entry_id: inlineCancelPendingSource.entry_id,
+            reason: trimmedReason,
+            idempotency_key: idemKey,
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+      } | null;
+      if (response.status !== 200 || body?.ok !== true) {
+        if (response.status === 403) {
+          setInlineActionError("Tài khoản của bạn không có quyền hủy đợt chờ này.");
+        } else {
+          setInlineActionError("Không thể hủy đợt chờ xác nhận. Vui lòng thử lại.");
+        }
+        return;
+      }
+      const closed = await refreshAfterInlineTransferMutation(holdId);
+      notify.success({
+        title: closed
+          ? `Đã hủy đợt chờ tại ${sourceProjName}. Đợt mới đã tự xác nhận và đóng phiếu đối chiếu.`
+          : `Đã hủy đợt chờ tại ${sourceProjName}.`,
+        dedupeKey: "worker-review-hold-inline-cancel-pending",
+      });
+    } catch {
+      setInlineActionError("Mất kết nối khi hủy đợt chờ. Vui lòng thử lại.");
+    } finally {
+      setInlineActionBusy(false);
+    }
   }
 
   async function submitResolve(event: React.FormEvent<HTMLFormElement>): Promise<void> {
@@ -1957,7 +2325,7 @@ export function WorkerReviewHoldsPanel({
         successTitle =
           payload.target_entry_confirmed === true
             ? "Đã đối chiếu dự án cũ (đã nghỉ) và xác nhận tiếp nhận ngay cho dự án mới."
-            : "Đã gửi thông báo nhắc QLDA dự án cũ bấm Cho nghỉ. Dự án mới sẽ tự xác nhận ngay khi dự án cũ báo nghỉ.";
+            : "Đã gửi thông báo nhắc QLDA dự án cũ bấm Cho nghỉ. Phiếu vẫn giữ trong Chờ xử lý cho đến khi dự án cũ báo nghỉ hoặc BoD cho nghỉ trực tiếp.";
       } else if (normalized.resolution === "KEPT_PENDING" || payload.hold_status === "OPEN") {
         successTitle = "Đã lưu ghi chú theo dõi và tạm giữ hồ sơ trong mục Chờ xử lý.";
       } else if (payload.target_entry_confirmed === true) {
@@ -2065,6 +2433,9 @@ export function WorkerReviewHoldsPanel({
     (activeIsTransferHold && resolution === "CONFIRMED_TARGET" && !activeHold?.can_confirm_target_now);
 
   const selectedSourceIsOff = selectedSourceEntry?.latest_status?.trim().toUpperCase() === "OFF";
+  const selectedSourceAlreadyReminded =
+    selectedSourceEntry !== null &&
+    activeHold?.target_transfer_source_entry_id === selectedSourceEntry.entry_id;
   const transferHasNoActionableSubmit =
     activeIsTransferHold &&
     !activeHold?.can_confirm_target_now &&
@@ -2077,7 +2448,9 @@ export function WorkerReviewHoldsPanel({
       : resolution === "ASSIGN_SOURCE"
         ? selectedSourceIsOff
           ? "Xác nhận đợt mới hợp lệ"
-          : "Gửi nhắc QLDA báo nghỉ"
+          : selectedSourceAlreadyReminded
+            ? "Gửi nhắc lại QLDA"
+            : "Gửi nhắc QLDA báo nghỉ"
         : resolution === "CONFIRMED_TARGET"
           ? "Xác nhận đợt mới hợp lệ"
           : resolution === "KEPT_PENDING"
@@ -2588,7 +2961,9 @@ export function WorkerReviewHoldsPanel({
                         </ul>
                       ) : null}
 
-                      {item.hold_status === "OPEN" && item.resolution_note ? (
+                      {item.hold_status === "OPEN" &&
+                      item.resolution_note &&
+                      !isInternalReminderNote(item.resolution_note) ? (
                         <p
                           data-testid={`worker-review-hold-open-note-${item.hold_id}`}
                           className="text-xs text-muted"
@@ -2710,35 +3085,145 @@ export function WorkerReviewHoldsPanel({
                       {confirmedActiveOnSources.length > 0 ? (
                         <div className="flex flex-col gap-1.5">
                           <span className="text-xs font-medium text-muted">
-                            Dự án cũ đang làm chính thức — có thể nhắc QLDA báo nghỉ (
-                            {confirmedActiveOnSources.length})
+                            Dự án cũ đang làm chính thức — BoD có thể Cho nghỉ ngay hoặc gửi nhắc
+                            QLDA ({confirmedActiveOnSources.length})
                           </span>
                           <ul className={styles.sourceList}>
                             {confirmedActiveOnSources.map((source) => {
                               const badge = reviewHoldSourceBadge(source);
+                              const isReminded =
+                                activeHold.target_transfer_source_entry_id === source.entry_id;
+                              const isOffboardOpen =
+                                inlineOffboardSource?.entry_id === source.entry_id;
+                              const canDirectOffboard =
+                                typeof source.entry_version === "number" &&
+                                Number.isSafeInteger(source.entry_version) &&
+                                source.entry_version >= 1;
                               return (
-                                <li key={source.entry_id} className={styles.sourceRow}>
-                                  <div className={styles.sourceMeta}>
-                                    <strong className="text-foreground">
-                                      {source.project_name ?? source.project_id ?? "Không rõ dự án"}
-                                    </strong>
-                                    {source.employee_code ? (
-                                      <span className="font-mono text-xs text-muted">
-                                        Mã đợt: {source.employee_code}
-                                      </span>
-                                    ) : null}
-                                    {source.first_work_date ? (
-                                      <span className="font-mono text-xs text-muted">
-                                        Vào làm: {formatVnDate(source.first_work_date)}
-                                      </span>
-                                    ) : null}
-                                    {source.created_by_display_name ? (
-                                      <span className="text-xs text-muted">
-                                        Người nhập: {source.created_by_display_name}
-                                      </span>
-                                    ) : null}
+                                <li
+                                  key={source.entry_id}
+                                  className="flex flex-col gap-2 rounded-lg border border-border/80 bg-surface px-3 py-2"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className={styles.sourceMeta}>
+                                      <strong className="text-foreground">
+                                        {source.project_name ?? source.project_id ?? "Không rõ dự án"}
+                                      </strong>
+                                      {source.employee_code ? (
+                                        <span className="font-mono text-xs text-muted">
+                                          Mã đợt: {source.employee_code}
+                                        </span>
+                                      ) : null}
+                                      {source.first_work_date ? (
+                                        <span className="font-mono text-xs text-muted">
+                                          Vào làm: {formatVnDate(source.first_work_date)}
+                                        </span>
+                                      ) : null}
+                                      {source.created_by_display_name ? (
+                                        <span className="text-xs text-muted">
+                                          Người nhập: {source.created_by_display_name}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                      {isReminded ? (
+                                        <StatusBadge tone="info">Đã nhắc QLDA</StatusBadge>
+                                      ) : null}
+                                      {activeIsTransferHold && canDirectOffboard ? (
+                                        <button
+                                          type="button"
+                                          data-testid={`worker-review-hold-offboard-source-${source.entry_id}`}
+                                          className={buttonClasses({
+                                            variant: isOffboardOpen ? "secondary" : "primary",
+                                            size: "sm",
+                                          })}
+                                          disabled={submitting || inlineActionBusy}
+                                          onClick={() =>
+                                            isOffboardOpen
+                                              ? setInlineOffboardSource(null)
+                                              : openInlineOffboard(source)
+                                          }
+                                        >
+                                          {isOffboardOpen ? "Đóng form" : "Cho nghỉ ngay"}
+                                        </button>
+                                      ) : null}
+                                    </div>
                                   </div>
-                                  <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                  {isOffboardOpen ? (
+                                    <div
+                                      data-testid="worker-review-hold-inline-offboard-form"
+                                      className="mt-1 space-y-2.5 rounded-lg border border-primary/30 bg-surface-muted p-3"
+                                    >
+                                      <div className="grid gap-2.5 sm:grid-cols-2">
+                                        <label className="flex flex-col gap-1 text-xs font-medium text-navy">
+                                          Ngày nghỉ tại dự án cũ
+                                          <DdmmDateInput
+                                            ariaLabel="Ngày nghỉ tại dự án cũ"
+                                            className={inputClass}
+                                            value={inlineOffboardDate}
+                                            disabled={inlineActionBusy}
+                                            onCommit={(iso) => {
+                                              setInlineOffboardDate(iso);
+                                              setInlineActionError(null);
+                                            }}
+                                          />
+                                        </label>
+                                        <label className="flex flex-col gap-1 text-xs font-medium text-navy">
+                                          Lý do nghỉ
+                                          <input
+                                            type="text"
+                                            data-testid="worker-review-hold-inline-offboard-reason"
+                                            className={inputClass}
+                                            maxLength={500}
+                                            disabled={inlineActionBusy}
+                                            value={inlineOffboardReason}
+                                            onChange={(event) => {
+                                              setInlineOffboardReason(event.target.value);
+                                              setInlineActionError(null);
+                                            }}
+                                          />
+                                        </label>
+                                      </div>
+                                      <p className="text-[11px] text-muted">
+                                        Ngày nghỉ phải nhỏ hơn hoặc bằng ngày vào dự án mới để không
+                                        trùng thời gian làm việc.
+                                      </p>
+                                      {inlineActionError ? (
+                                        <p
+                                          role="alert"
+                                          data-testid="worker-review-hold-inline-error"
+                                          className="rounded-md border border-red-500/40 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300"
+                                        >
+                                          {inlineActionError}
+                                        </p>
+                                      ) : null}
+                                      <div className="flex justify-end gap-2">
+                                        <button
+                                          type="button"
+                                          className={secondaryBtn}
+                                          disabled={inlineActionBusy}
+                                          onClick={() => {
+                                            setInlineOffboardSource(null);
+                                            setInlineActionError(null);
+                                          }}
+                                        >
+                                          Hủy
+                                        </button>
+                                        <button
+                                          type="button"
+                                          data-testid="worker-review-hold-offboard-confirm-btn"
+                                          className={primaryBtn}
+                                          disabled={inlineActionBusy}
+                                          onClick={() => void submitInlineOffboardSource()}
+                                        >
+                                          {inlineActionBusy
+                                            ? "Đang cho nghỉ…"
+                                            : "Xác nhận cho nghỉ"}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : null}
                                 </li>
                               );
                             })}
@@ -2749,37 +3234,63 @@ export function WorkerReviewHoldsPanel({
                       {pendingOtherDialogSources.length > 0 ? (
                         <div className="flex flex-col gap-1.5">
                           <span className="text-xs font-medium text-amber-800 dark:text-amber-200">
-                            Đợt chờ xác nhận khác — không báo nghỉ, chỉ Hủy đợt chờ nếu không đi làm
-                            ({pendingOtherDialogSources.length})
+                            Đợt chờ xác nhận khác — không báo nghỉ, bấm Hủy đợt chờ nếu NLĐ không đi
+                            làm ({pendingOtherDialogSources.length})
                           </span>
                           <ul className={styles.sourceList}>
                             {pendingOtherDialogSources.map((source) => {
                               const badge = reviewHoldSourceBadge(source);
+                              const isCancelOpen =
+                                inlineCancelPendingSource?.entry_id === source.entry_id;
+                              const canDirectCancel =
+                                typeof source.submission_id === "string" &&
+                                UUID_RE.test(source.submission_id);
                               return (
-                                <li key={source.entry_id} className={styles.sourceRow}>
-                                  <div className={styles.sourceMeta}>
-                                    <strong className="text-foreground">
-                                      {source.project_name ?? source.project_id ?? "Không rõ dự án"}
-                                    </strong>
-                                    {source.employee_code ? (
-                                      <span className="font-mono text-xs text-muted">
-                                        Mã đợt: {source.employee_code}
-                                      </span>
-                                    ) : null}
-                                    {source.first_work_date ? (
-                                      <span className="font-mono text-xs text-muted">
-                                        Vào làm: {formatVnDate(source.first_work_date)}
-                                      </span>
-                                    ) : null}
-                                    {source.created_by_display_name ? (
-                                      <span className="text-xs text-muted">
-                                        Người nhập: {source.created_by_display_name}
-                                      </span>
-                                    ) : null}
-                                  </div>
+                                <li
+                                  key={source.entry_id}
+                                  className="flex flex-col gap-2 rounded-lg border border-border/80 bg-surface px-3 py-2"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className={styles.sourceMeta}>
+                                      <strong className="text-foreground">
+                                        {source.project_name ?? source.project_id ?? "Không rõ dự án"}
+                                      </strong>
+                                      {source.employee_code ? (
+                                        <span className="font-mono text-xs text-muted">
+                                          Mã đợt: {source.employee_code}
+                                        </span>
+                                      ) : null}
+                                      {source.first_work_date ? (
+                                        <span className="font-mono text-xs text-muted">
+                                          Vào làm: {formatVnDate(source.first_work_date)}
+                                        </span>
+                                      ) : null}
+                                      {source.created_by_display_name ? (
+                                        <span className="text-xs text-muted">
+                                          Người nhập: {source.created_by_display_name}
+                                        </span>
+                                      ) : null}
+                                    </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
                                       <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                                      {source.employee_code ? (
+                                      {activeIsTransferHold && canDirectCancel ? (
+                                        <button
+                                          type="button"
+                                          data-testid={`worker-review-hold-cancel-pending-${source.entry_id}`}
+                                          className={buttonClasses({
+                                            variant: "secondary",
+                                            size: "sm",
+                                          })}
+                                          disabled={submitting || inlineActionBusy}
+                                          onClick={() =>
+                                            isCancelOpen
+                                              ? setInlineCancelPendingSource(null)
+                                              : openInlineCancelPending(source)
+                                          }
+                                        >
+                                          {isCancelOpen ? "Đóng" : "Hủy đợt chờ"}
+                                        </button>
+                                      ) : source.employee_code ? (
                                         <Link
                                           href={`/direct-entry/workers?scope=all&search=${encodeURIComponent(source.employee_code)}`}
                                           className={secondaryBtn}
@@ -2789,6 +3300,62 @@ export function WorkerReviewHoldsPanel({
                                         </Link>
                                       ) : null}
                                     </div>
+                                  </div>
+                                  {isCancelOpen ? (
+                                    <div
+                                      data-testid="worker-review-hold-inline-cancel-form"
+                                      className="mt-1 space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-50/70 p-3 dark:bg-amber-950/30"
+                                    >
+                                      <label className="flex flex-col gap-1 text-xs font-medium text-navy">
+                                        Lý do hủy đợt chờ
+                                        <input
+                                          type="text"
+                                          data-testid="worker-review-hold-inline-cancel-reason"
+                                          className={inputClass}
+                                          maxLength={500}
+                                          disabled={inlineActionBusy}
+                                          value={inlineCancelPendingReason}
+                                          onChange={(event) => {
+                                            setInlineCancelPendingReason(event.target.value);
+                                            setInlineActionError(null);
+                                          }}
+                                        />
+                                      </label>
+                                      {inlineActionError ? (
+                                        <p
+                                          role="alert"
+                                          data-testid="worker-review-hold-inline-error"
+                                          className="rounded-md border border-red-500/40 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300"
+                                        >
+                                          {inlineActionError}
+                                        </p>
+                                      ) : null}
+                                      <div className="flex justify-end gap-2">
+                                        <button
+                                          type="button"
+                                          className={secondaryBtn}
+                                          disabled={inlineActionBusy}
+                                          onClick={() => {
+                                            setInlineCancelPendingSource(null);
+                                            setInlineActionError(null);
+                                          }}
+                                        >
+                                          Quay lại
+                                        </button>
+                                        <button
+                                          type="button"
+                                          data-testid="worker-review-hold-cancel-pending-confirm-btn"
+                                          className={primaryBtn}
+                                          disabled={inlineActionBusy}
+                                          onClick={() => void submitInlineCancelPendingSource()}
+                                        >
+                                          {inlineActionBusy
+                                            ? "Đang hủy đợt chờ…"
+                                            : "Xác nhận hủy đợt chờ"}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : null}
                                 </li>
                               );
                             })}
@@ -3285,16 +3852,21 @@ export function WorkerReviewHoldsPanel({
                             </>
                           ) : (
                             <>
-                              Bấm <strong>Gửi nhắc QLDA báo nghỉ</strong> để gửi thông báo yêu cầu
-                              QLDA{" "}
+                              Bấm <strong>Cho nghỉ ngay</strong> ở dự án cũ phía trên để chủ động
+                              chốt nghỉ luôn tại đây, hoặc bấm{" "}
+                              <strong>
+                                {selectedSourceAlreadyReminded
+                                  ? "Gửi nhắc lại QLDA"
+                                  : "Gửi nhắc QLDA báo nghỉ"}
+                              </strong>{" "}
+                              cho QLDA{" "}
                               <strong>
                                 {selectedSourceEntry.project_name ??
                                   selectedSourceEntry.project_id ??
                                   "dự án cũ"}
-                              </strong>{" "}
-                              cho nghỉ. Khi dự án cũ báo nghỉ và không còn đợt chờ trùng, hệ thống
-                              sẽ tự xác nhận{" "}
-                              <strong>{activeHold.target_project_name ?? "dự án mới"}</strong>.
+                              </strong>
+                              . Phiếu vẫn giữ trong <strong>Chờ xử lý</strong> cho đến khi dự án cũ
+                              báo nghỉ xong.
                             </>
                           )}
                         </p>

@@ -2007,7 +2007,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(invalidAssign.status, 400);
     assert.equal(invalidAssign.body.code, "WORKER_REVIEW_HOLD_SOURCE_INVALID");
 
-    // ASSIGN_SOURCE choosing still-ON epA -> links C->A, notifies PM_A, keeps C PENDING (+0), marks hold RESOLVED
+    // ASSIGN_SOURCE choosing still-ON epA -> links C->A, notifies PM_A, keeps C PENDING (+0), and KEEPS hold OPEN until PM_A marks OFF!
     const assigned = await readJsonResponse(
       await postResolveWorkerReviewHold(
         jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
@@ -2021,7 +2021,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(assigned.status, 200);
-    assert.equal(assigned.body.hold_status, "RESOLVED");
+    assert.equal(assigned.body.hold_status, "OPEN");
     assert.equal(assigned.body.resolution, "ASSIGN_SOURCE");
     assert.equal(assigned.body.assigned_source_entry_id, epA.entry_id);
     assert.equal(assigned.body.source_current_status, "ON");
@@ -2029,6 +2029,25 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(assigned.body.target_intake_confirmation_status, "PENDING");
     assert.equal(assigned.body.target_intake_confirmed_at, null);
     assert.ok((assigned.body.notifications_enqueued_count ?? 0) >= 1);
+
+    // Hold stays visible in OPEN list with target_transfer_source_entry_id populated while epA is still ON
+    const openAfter = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    const openHoldAfterRemind = openAfter.body.items.find((h) => h.hold_id === hold.hold_id);
+    assert.ok(openHoldAfterRemind, "Hold must remain visible in OPEN list until epA goes OFF");
+    assert.equal(openHoldAfterRemind.target_transfer_source_entry_id, epA.entry_id);
+
+    // PM_A offboards epA -> epC auto-confirms (+1) AND hold auto-closes to RESOLVED!
+    assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn" })).status, 200);
+    const stCConfirmed = await readEntryState(epC.entry_id);
+    assert.equal(stCConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stCConfirmed.intake_confirmed_at);
+
+    const resolvedList = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=RESOLVED"), "true", holdDeps(ADMIN)),
+    );
+    assert.equal(resolvedList.body.items.some((h) => h.hold_id === hold.hold_id), true);
 
     // Re-resolving already-resolved hold returns 409
     const doubleResolve = await readJsonResponse(
@@ -2043,21 +2062,6 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(doubleResolve.status, 409);
-
-    const openAfter = await readJsonResponse(
-      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
-    );
-    assert.equal(openAfter.body.items.some((h) => h.hold_id === hold.hold_id), false);
-    const resolvedList = await readJsonResponse(
-      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=RESOLVED"), "true", holdDeps(ADMIN)),
-    );
-    assert.equal(resolvedList.body.items.some((h) => h.hold_id === hold.hold_id && h.resolved_by_user_id === ADMIN.app), true);
-
-    // PM_A offboards epA -> epC auto-confirms (+1)!
-    assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn" })).status, 200);
-    const stCConfirmed = await readEntryState(epC.entry_id);
-    assert.equal(stCConfirmed.intake_confirmation_status, "CONFIRMED");
-    assert.ok(stCConfirmed.intake_confirmed_at);
 
     // Hold target C2: offboarding while PENDING is blocked (409 INTAKE_PENDING_CANNOT_OFFBOARD); resolve blocked while A2/B2 are ON; succeeds once BOTH A2 and B2 are OFF, then PM_C offboards C2 cleanly
     const wOff = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Song Song Nghỉ Trước Đối Chiếu" });
@@ -2109,7 +2113,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(autoHoldC2.resolved_by_user_id, null);
     assert.match(
       autoHoldC2.resolution_note ?? "",
-      /^\[(AUTO_CONFIRMED_ALL_SOURCES_OFF|AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE)\]/,
+      /^\[(AUTO_CONFIRMED_ALL_SOURCES_OFF|AUTO_CLOSED_TARGET_CONFIRMED)\]/,
     );
 
     const stC2Confirmed = await readEntryState(epC2.entry_id);
@@ -2305,7 +2309,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(resAB.status, 200);
-    assert.equal(resAB.body.hold_status, "RESOLVED");
+    assert.equal(resAB.body.hold_status, "OPEN");
 
     const resBC = await readJsonResponse(
       await postResolveWorkerReviewHold(
@@ -2320,7 +2324,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(resBC.status, 200);
-    assert.equal(resBC.body.hold_status, "RESOLVED");
+    assert.equal(resBC.body.hold_status, "OPEN");
 
     const openCycleList = await readJsonResponse(
       await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),

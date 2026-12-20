@@ -58,6 +58,8 @@ export type WorkerReviewHoldFieldProvenance = {
 
 export type WorkerReviewHoldSourceEntry = {
   entry_id: string;
+  entry_version?: number | null;
+  submission_id?: string | null;
   employee_code: string | null;
   project_id: string | null;
   project_name: string | null;
@@ -101,6 +103,7 @@ export type WorkerReviewHoldItem = {
   target_created_by_display_name?: string | null;
   target_recruiter_display_name?: string | null;
   target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
+  target_transfer_source_entry_id?: string | null;
   other_open_holds_for_worker_count?: number;
   source_entry_ids: string[];
   source_entries: WorkerReviewHoldSourceEntry[];
@@ -464,6 +467,10 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
     if (
       !isRecord(item) ||
       !isUuid(item.entry_id) ||
+      (item.entry_version !== undefined &&
+        item.entry_version !== null &&
+        !isNonNegativeSafeInt(item.entry_version)) ||
+      (item.submission_id !== undefined && !isNullableUuid(item.submission_id)) ||
       !isNullableString(item.employee_code ?? null) ||
       !isNullableString(item.project_id ?? null) ||
       !isNullableString(item.project_name ?? null) ||
@@ -499,6 +506,12 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
     }
     out.push({
       entry_id: item.entry_id,
+      ...(item.entry_version !== undefined
+        ? { entry_version: (item.entry_version ?? null) as number | null }
+        : {}),
+      ...(item.submission_id !== undefined
+        ? { submission_id: (item.submission_id ?? null) as string | null }
+        : {}),
       employee_code: (item.employee_code ?? null) as string | null,
       project_id: (item.project_id ?? null) as string | null,
       project_name: (item.project_name ?? null) as string | null,
@@ -575,6 +588,8 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     (raw.target_recruiter_display_name !== undefined &&
       !isNullableString(raw.target_recruiter_display_name)) ||
     !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
+    (raw.target_transfer_source_entry_id !== undefined &&
+      !isNullableUuid(raw.target_transfer_source_entry_id)) ||
     (raw.other_open_holds_for_worker_count !== undefined &&
       !isNonNegativeSafeInt(raw.other_open_holds_for_worker_count)) ||
     !isUuidArray(raw.source_entry_ids) ||
@@ -629,6 +644,13 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
       : {}),
     target_intake_confirmation_status: (raw.target_intake_confirmation_status ??
       null) as WorkerIntakeConfirmationStatus | null,
+    ...(raw.target_transfer_source_entry_id !== undefined
+      ? {
+          target_transfer_source_entry_id: (raw.target_transfer_source_entry_id ?? null) as
+            | string
+            | null,
+        }
+      : {}),
     ...(raw.other_open_holds_for_worker_count !== undefined
       ? { other_open_holds_for_worker_count: raw.other_open_holds_for_worker_count }
       : {}),

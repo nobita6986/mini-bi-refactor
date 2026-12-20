@@ -2,21 +2,26 @@
 --   1. Auto-resolve OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds when:
 --      - active_cross_project_on_count = 0 -> auto-confirm target & resolve hold ([AUTO_CONFIRMED_ALL_SOURCES_OFF]), OR
 --      - active_cross_project_on_count = 1 (sole CONFIRMED ON source with first_work_date <= target.first_work_date
---        and no cycle) -> auto-link transfer_source_entry_id, notify that project's QLDA to mark OFF, and resolve hold
---        ([AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE]) while keeping target PENDING until source goes OFF.
---      Preserves PR #87 Fix #1 (SOURCE_ENTRY_VOIDED stays manual).
---   2. Enforce leave_date <= next active cross-project episode's first_work_date in
---      worker_identity__internal_assert_no_closed_episode_overlap (allows same-day transfer leave_date = first_work_date,
+--        and no cycle) -> auto-link transfer_source_entry_id, notify that project's QLDA to mark OFF, and KEEP hold
+--        OPEN ([AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE]) until the old QLDA or BoD actually marks source OFF (or voids target).
+--      Preserves PR #87 Fix #1 (SOURCE_ENTRY_VOIDED stays manual while target is PENDING, auto-closes once target is
+--      CONFIRMED or voided).
+--   1c. Update worker_identity_assign_review_hold_source so reminding a still-ON QLDA keeps hold_status = OPEN (and
+--      re-lights unread notification on re-remind), closing to RESOLVED only once target is CONFIRMED or voided.
+--   2. Enforce leave_date <= next active PENDING cross-project episode's first_work_date in
+--      worker_identity__internal_assert_no_closed_episode_overlap + trigger (allows same-day leave_date = first_work_date,
 --      blocks leave_date > next_entry.first_work_date).
---   2. Enrich worker_identity_list_review_holds_paged with backward-compatible additive operator
+--   3. Enrich worker_identity_list_review_holds_paged with backward-compatible additive operator
 --      context fields (target_first_work_date, target_created_by_display_name,
---      target_recruiter_display_name, other_open_holds_for_worker_count, and per-source
---      leave_date, intake_confirmation_status, created_by_display_name, recruiter_display_name).
---   3. Idempotent historical cleanup:
+--      target_recruiter_display_name, target_transfer_source_entry_id, other_open_holds_for_worker_count,
+--      and per-source leave_date, intake_confirmation_status, created_by_display_name, recruiter_display_name,
+--      entry_version, submission_id).
+--   4. Idempotent historical cleanup:
 --      a) Auto-OFF older CONFIRMED ON episodes for workers with >= 2 concurrent CONFIRMED ON
 --         non-loan episodes (legacy pre-08/12 overlap), keeping strictly the single latest
 --         CONFIRMED ON episode (never overriding active post-08/12 PENDING transfers).
---      b) Auto-resolve any currently clear OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds.
+--      b) Re-open any RESOLVED ASSIGN_SOURCE / AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE hold whose target
+--         is still PENDING, then sweep OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds.
 
 -- ---------------------------------------------------------------------------
 -- 1. Internal helper: auto-resolve clear AMBIGUOUS_MULTI_SOURCE_TRANSFER holds
@@ -62,7 +67,7 @@ begin
     select h.hold_id, h.target_entry_id, h.hold_reason
       from public.worker_identity_review_holds h
      where h.hold_status = 'OPEN'
-       and h.hold_reason = 'AMBIGUOUS_MULTI_SOURCE_TRANSFER'
+       and h.hold_reason in ('AMBIGUOUS_MULTI_SOURCE_TRANSFER', 'SOURCE_ENTRY_VOIDED')
        and (
          h.worker_id = v_canonical_worker_id
          or (
@@ -107,6 +112,11 @@ begin
              resolution_note = '[AUTO_CLOSED_TARGET_CONFIRMED] Tự động đóng vì đợt tiếp nhận đã được xác nhận.'
        where h.hold_id = v_hold.hold_id
          and h.hold_status = 'OPEN';
+      continue;
+    end if;
+
+    -- PR #87 Fix #1: never auto-confirm or auto-assign a SOURCE_ENTRY_VOIDED hold while target is still PENDING.
+    if v_hold.hold_reason <> 'AMBIGUOUS_MULTI_SOURCE_TRANSFER' then
       continue;
     end if;
 
@@ -220,16 +230,19 @@ begin
             v_target.entry_id
           );
 
+          -- Keep hold OPEN while source is still ON so operators & BoD keep full visibility
+          -- until the old QLDA (or BoD) marks OFF or cancels the pending target.
+          perform pg_catalog.set_config('app.worker_identity_resolving_hold', 'true', true);
           update public.worker_identity_review_holds h
-             set hold_status = 'RESOLVED',
-                 resolved_at = now(),
+             set hold_status = 'OPEN',
+                 resolved_at = null,
                  resolved_by_user_id = null,
                  resolved_worker_id = coalesce(h.resolved_worker_id, v_canonical_worker_id),
-                 resolution_note = '[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE] Tự động gắn dự án cũ duy nhất còn đang làm và gửi thông báo nhắc QLDA dự án cũ báo nghỉ.'
+                 resolution_note = '[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE] Hệ thống đã tự nhắc QLDA dự án cũ báo nghỉ — đang chờ bấm Cho nghỉ.',
+                 updated_at = now()
            where h.hold_id = v_hold.hold_id
              and h.hold_status = 'OPEN';
-
-          v_confirmed_count := v_confirmed_count + 1;
+          perform pg_catalog.set_config('app.worker_identity_resolving_hold', '', true);
         end if;
       end if;
 
@@ -673,6 +686,7 @@ declare
   v_worker_id uuid;
   v_target record;
   v_confirmed_count integer := 0;
+  v_confirmed_non_loan_for_source boolean := false;
   v_before_guc_key text;
   v_had_before_guc boolean;
   v_reason text := coalesce(nullif(pg_catalog.btrim(p_resolution_reason), ''), 'SOURCE_OFF');
@@ -698,8 +712,9 @@ begin
     );
   end if;
 
-  -- Confirm every PENDING target B linked to source A (even if B already transitioned to OFF
-  -- after having started ON - never mutates B's employment status).
+  -- Confirm PENDING target(s) linked to source A (ordered newest first so if >= 2 non-loan
+  -- PENDING targets somehow pointed to the same source A, at most ONE newest non-loan target
+  -- confirms and we never create duplicate concurrent CONFIRMED ON episodes).
   for v_target in
     select b.entry_id, b.worker_id, b.project_id, b.first_work_date, b.assignment_kind,
            b.loan_counts_for_recruitment_kpi, b.loan_rejected_at, b.deleted_at, b.voided_at
@@ -709,11 +724,12 @@ begin
        and bs.state = 'SUBMITTED'
      where b.transfer_source_entry_id = p_source_entry_id
        and b.intake_confirmation_status = 'PENDING'
-     order by b.entry_id asc
+     order by b.first_work_date desc nulls last, b.created_at desc, b.entry_id desc
      for update
   loop
     if v_target.deleted_at is null
        and v_target.voided_at is null
+       and not (v_target.assignment_kind <> 'TEMPORARY_LOAN' and v_confirmed_non_loan_for_source)
        and exists (
          select 1
            from public.direct_entry_employment_status_events se
@@ -765,6 +781,9 @@ begin
         perform pg_catalog.set_config(v_before_guc_key, '', true);
       end if;
 
+      if v_target.assignment_kind <> 'TEMPORARY_LOAN' then
+        v_confirmed_non_loan_for_source := true;
+      end if;
       v_confirmed_count := v_confirmed_count + 1;
     end if;
 
@@ -956,6 +975,380 @@ revoke all on function public.worker_identity__internal_handle_source_voided(uui
   from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
+-- 2c. Keep hold OPEN when ASSIGN_SOURCE reminds a still-ON QLDA (only close
+--     once target actually confirms or is voided); re-light unread bell on re-remind.
+-- ---------------------------------------------------------------------------
+create or replace function public.worker_identity_assign_review_hold_source(
+  p_actor_app_user_id uuid,
+  p_hold_id uuid,
+  p_source_entry_id uuid,
+  p_note text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_auth_subject uuid;
+  v_note text := nullif(pg_catalog.btrim(coalesce(p_note, '')), '');
+  v_stored_note text;
+  v_today_vn date := public.direct_entry_authorization_date();
+  v_peek record;
+  v_lock_cccd text := null;
+  v_canonical_worker_id uuid := null;
+  v_hold public.worker_identity_review_holds%rowtype;
+  v_target public.direct_entries%rowtype;
+  v_target_sub_state text := null;
+  v_target_had_on boolean := false;
+  v_source record;
+  v_source_canonical_worker_id uuid := null;
+  v_source_status text := null;
+  v_remaining_active_on integer := 0;
+  v_target_confirmed boolean := false;
+  v_notified_count integer := 0;
+  v_reminded_count integer := 0;
+  v_before_guc_key text;
+  v_had_before_guc boolean;
+begin
+  v_auth_subject := public.worker_identity__internal_assert_review_hold_ops(p_actor_app_user_id);
+
+  if p_hold_id is null then
+    raise exception 'REVIEW_HOLD_ID_REQUIRED' using errcode = '22023';
+  end if;
+
+  if p_source_entry_id is null then
+    raise exception 'REVIEW_HOLD_SOURCE_INVALID' using errcode = '22023';
+  end if;
+
+  if v_note is not null and (pg_catalog.length(v_note) > 1000 or v_note ~ '[[:cntrl:]]') then
+    raise exception 'REVIEW_HOLD_NOTE_INVALID' using errcode = '22023';
+  end if;
+
+  select h.national_id_normalized, h.worker_id
+    into v_peek
+    from public.worker_identity_review_holds h
+   where h.hold_id = p_hold_id;
+
+  if not found then
+    raise exception 'REVIEW_HOLD_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  if v_peek.worker_id is not null then
+    v_canonical_worker_id := coalesce(
+      public.worker_identity__internal_resolve_canonical_worker_id(v_peek.worker_id),
+      v_peek.worker_id
+    );
+  end if;
+
+  v_lock_cccd := v_peek.national_id_normalized;
+  if v_lock_cccd is null and v_canonical_worker_id is not null then
+    select case when wp.national_id_kind = 'CCCD_12' then wp.national_id_normalized else null end
+      into v_lock_cccd
+      from public.worker_profiles wp
+     where wp.worker_id = v_canonical_worker_id;
+  end if;
+
+  -- Strict global lock order: advisory -> worker_profiles -> direct_entries ASC -> review_holds
+  if v_lock_cccd is not null then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('worker_cccd:' || v_lock_cccd, 0)
+    );
+    perform public.worker_identity__internal_lock_cccds(array[v_lock_cccd]);
+  elsif v_canonical_worker_id is not null then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('worker_identity_profile:' || v_canonical_worker_id::text, 0)
+    );
+  end if;
+
+  if v_canonical_worker_id is not null then
+    perform 1
+      from public.worker_profiles wp
+     where wp.worker_id = v_canonical_worker_id
+     for update;
+
+    perform 1
+      from public.direct_entries e
+     where e.worker_id = v_canonical_worker_id
+     order by e.entry_id asc
+     for update;
+  end if;
+
+  select h.*
+    into v_hold
+    from public.worker_identity_review_holds h
+   where h.hold_id = p_hold_id
+   for update;
+
+  if not found then
+    raise exception 'REVIEW_HOLD_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  if v_hold.hold_status <> 'OPEN' then
+    raise exception 'REVIEW_HOLD_ALREADY_RESOLVED' using errcode = 'PT409';
+  end if;
+
+  if v_hold.hold_reason not in ('AMBIGUOUS_MULTI_SOURCE_TRANSFER', 'SOURCE_ENTRY_VOIDED')
+     or v_hold.target_entry_id is null
+     or v_canonical_worker_id is null then
+    raise exception 'REVIEW_HOLD_RESOLUTION_INVALID' using errcode = '22023';
+  end if;
+
+  select e.*
+    into v_target
+    from public.direct_entries e
+   where e.entry_id = v_hold.target_entry_id;
+
+  if not found
+     or v_target.deleted_at is not null
+     or v_target.voided_at is not null
+     or v_target.intake_confirmation_status <> 'PENDING' then
+    raise exception 'REVIEW_HOLD_RESOLUTION_INVALID' using errcode = '22023';
+  end if;
+
+  select s.state
+    into v_target_sub_state
+    from public.direct_entry_submissions s
+   where s.submission_id = v_target.submission_id;
+
+  if v_target_sub_state is distinct from 'SUBMITTED' then
+    raise exception 'REVIEW_HOLD_RESOLUTION_INVALID' using errcode = '22023';
+  end if;
+
+  select e.entry_id,
+         e.worker_id,
+         e.project_id,
+         e.deleted_at,
+         e.voided_at,
+         e.transfer_source_entry_id,
+         s.state as submission_state
+    into v_source
+    from public.direct_entries e
+    join public.direct_entry_submissions s
+      on s.submission_id = e.submission_id
+   where e.entry_id = p_source_entry_id;
+
+  if not found
+     or v_source.deleted_at is not null
+     or v_source.voided_at is not null
+     or v_source.submission_state is distinct from 'SUBMITTED'
+     or v_source.worker_id is null
+     or v_source.entry_id = v_target.entry_id
+     or v_source.project_id is not distinct from v_target.project_id then
+    raise exception 'REVIEW_HOLD_SOURCE_INVALID' using errcode = '22023';
+  end if;
+
+  v_source_canonical_worker_id := coalesce(
+    public.worker_identity__internal_resolve_canonical_worker_id(v_source.worker_id),
+    v_source.worker_id
+  );
+  if v_source_canonical_worker_id is distinct from v_canonical_worker_id then
+    raise exception 'REVIEW_HOLD_SOURCE_INVALID' using errcode = '22023';
+  end if;
+
+  select coalesce((
+           select ev.status
+             from public.direct_entry_employment_status_events ev
+            where ev.entry_id = v_source.entry_id
+              and ev.effective_date <= v_today_vn
+              and not exists (
+                select 1
+                  from public.direct_entry_employment_status_events sup
+                 where sup.supersedes_event_id = ev.event_id
+              )
+            order by ev.effective_date desc, ev.version desc
+            limit 1
+         ), 'UNCONFIRMED')
+    into v_source_status;
+
+  if v_source_status not in ('ON', 'OFF') then
+    raise exception 'REVIEW_HOLD_SOURCE_INVALID' using errcode = '22023';
+  end if;
+
+  -- Reject any length-2..N transfer dependency cycle atomically before mutating entry/hold/notifications.
+  if public.worker_identity__internal_would_create_transfer_cycle(v_target.entry_id, v_source.entry_id) then
+    raise exception 'REVIEW_HOLD_SOURCE_CYCLE' using errcode = 'PT409';
+  end if;
+
+  -- Prevent picking an old OFF source to bypass another still-active cross-project ON source.
+  v_remaining_active_on := public.worker_identity__internal_count_active_cross_project_on(
+    v_canonical_worker_id,
+    v_target.entry_id,
+    v_target.project_id,
+    v_today_vn
+  );
+
+  if v_source_status = 'OFF' and v_remaining_active_on > 0 then
+    raise exception 'REVIEW_HOLD_SOURCE_STILL_ACTIVE' using errcode = 'PT409';
+  end if;
+
+  select exists (
+           select 1
+             from public.direct_entry_employment_status_events ev
+            where ev.entry_id = v_target.entry_id
+              and ev.status = 'ON'
+              and ev.effective_date <= v_today_vn
+              and not exists (
+                select 1
+                  from public.direct_entry_employment_status_events sup
+                 where sup.supersedes_event_id = ev.event_id
+              )
+         )
+    into v_target_had_on;
+
+  v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_target.entry_id::text, '-', '');
+  v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
+
+  if v_source_status = 'OFF'
+     and v_target.first_work_date <= v_today_vn
+     and v_target_had_on then
+    perform pg_catalog.set_config('app.worker_identity_transfer_sync', 'true', true);
+    update public.direct_entries
+       set transfer_source_entry_id = v_source.entry_id,
+           intake_confirmation_status = 'CONFIRMED',
+           intake_confirmed_at = now(),
+           transfer_activation_pending = false
+     where entry_id = v_target.entry_id
+     returning * into v_target;
+    perform pg_catalog.set_config('app.worker_identity_transfer_sync', '', true);
+    if not v_had_before_guc then
+      perform pg_catalog.set_config(v_before_guc_key, '', true);
+    end if;
+
+    update public.worker_identity_transfer_notifications n
+       set channel_state = 'RESOLVED',
+           resolved_at = now(),
+           resolution_reason = 'HOLD_SOURCE_ASSIGNED_CONFIRMED'
+     where n.target_entry_id = v_target.entry_id
+       and n.resolved_at is null;
+
+    v_target_confirmed := true;
+    v_notified_count := 0;
+  else
+    perform pg_catalog.set_config('app.worker_identity_transfer_sync', 'true', true);
+    update public.direct_entries
+       set transfer_source_entry_id = v_source.entry_id,
+           intake_confirmation_status = 'PENDING',
+           intake_confirmed_at = null,
+           transfer_activation_pending = false
+     where entry_id = v_target.entry_id
+     returning * into v_target;
+    perform pg_catalog.set_config('app.worker_identity_transfer_sync', '', true);
+    if not v_had_before_guc then
+      perform pg_catalog.set_config(v_before_guc_key, '', true);
+    end if;
+
+    update public.worker_identity_transfer_notifications n
+       set channel_state = 'RESOLVED',
+           resolved_at = now(),
+           resolution_reason = 'SOURCE_CHANGED'
+     where n.target_entry_id = v_target.entry_id
+       and n.source_entry_id is distinct from v_source.entry_id
+       and n.resolved_at is null;
+
+    if v_source_status = 'ON' then
+      v_notified_count := public.worker_identity__internal_sync_transfer_notifications(
+        v_source.entry_id,
+        v_target.entry_id
+      );
+      if v_notified_count = 0 then
+        update public.worker_identity_transfer_notifications n
+           set read_at = null,
+               channel_state = 'OUTBOX_PENDING',
+               next_attempt_at = now(),
+               updated_at = now()
+         where n.source_entry_id = v_source.entry_id
+           and n.target_entry_id = v_target.entry_id
+           and n.resolved_at is null;
+        get diagnostics v_reminded_count = row_count;
+        v_notified_count := greatest(v_notified_count, v_reminded_count);
+      end if;
+    end if;
+    v_target_confirmed := false;
+  end if;
+
+  v_stored_note := case
+    when v_note is not null then '[ASSIGN_SOURCE] ' || v_note
+    else '[ASSIGN_SOURCE]'
+  end;
+
+  if v_target_confirmed then
+    update public.worker_identity_review_holds
+       set hold_status = 'RESOLVED',
+           resolved_by_user_id = p_actor_app_user_id,
+           resolved_at = now(),
+           resolution_note = v_stored_note,
+           resolved_worker_id = coalesce(resolved_worker_id, v_canonical_worker_id)
+     where hold_id = v_hold.hold_id
+     returning * into v_hold;
+  else
+    -- Keep hold OPEN while target is still PENDING so BoD / Ops continue seeing it
+    -- until the old QLDA marks OFF (or BoD offboards directly / cancels target).
+    perform pg_catalog.set_config('app.worker_identity_resolving_hold', 'true', true);
+    update public.worker_identity_review_holds
+       set hold_status = 'OPEN',
+           resolved_by_user_id = null,
+           resolved_at = null,
+           resolution_note = v_stored_note,
+           resolved_worker_id = coalesce(resolved_worker_id, v_canonical_worker_id),
+           updated_at = now()
+     where hold_id = v_hold.hold_id
+     returning * into v_hold;
+    perform pg_catalog.set_config('app.worker_identity_resolving_hold', '', true);
+  end if;
+
+  insert into public.direct_entry_audit_events (
+    auth_subject, app_user_id, action, capability, resource_ref,
+    scope_kind, outcome, reason_id, changed_fields
+  ) values (
+    v_auth_subject,
+    p_actor_app_user_id,
+    'worker_identity_assign_review_hold_source',
+    'entry_admin',
+    v_hold.hold_id::text,
+    'all',
+    'APPLIED',
+    null,
+    case when v_target_confirmed
+      then array['review_hold_source_assigned', 'intake_confirmation_confirmed']
+      else array['review_hold_source_assigned']
+    end
+  );
+
+  return pg_catalog.jsonb_build_object(
+    'ok', true,
+    'hold_id', v_hold.hold_id,
+    'hold_status', v_hold.hold_status,
+    'hold_reason', v_hold.hold_reason,
+    'resolution', 'ASSIGN_SOURCE',
+    'resolution_note', v_hold.resolution_note,
+    'resolved_by_user_id', v_hold.resolved_by_user_id,
+    'resolved_at', case
+      when v_hold.resolved_at is not null
+        then pg_catalog.to_char(v_hold.resolved_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+      else null
+    end,
+    'target_entry_id', v_hold.target_entry_id,
+    'target_entry_confirmed', v_target_confirmed,
+    'target_intake_confirmation_status', v_target.intake_confirmation_status,
+    'target_intake_confirmed_at', case
+      when v_target.intake_confirmed_at is not null
+        then pg_catalog.to_char(v_target.intake_confirmed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+      else null
+    end,
+    'assigned_source_entry_id', v_source.entry_id,
+    'source_current_status', v_source_status,
+    'notifications_enqueued_count', v_notified_count
+  );
+end;
+$function$;
+
+revoke all on function public.worker_identity_assign_review_hold_source(uuid, uuid, uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.worker_identity_assign_review_hold_source(uuid, uuid, uuid, text)
+  to service_role;
+
+-- ---------------------------------------------------------------------------
 -- 3. Enrich worker_identity_list_review_holds_paged with operator context
 -- ---------------------------------------------------------------------------
 create or replace function public.worker_identity_list_review_holds_paged(
@@ -1012,6 +1405,7 @@ begin
            te.project_id as target_project_id,
            tp.display_name as target_project_name,
            te.intake_confirmation_status as target_intake_confirmation_status,
+           te.transfer_source_entry_id as target_transfer_source_entry_id,
            te.deleted_at as target_deleted_at,
            te.voided_at as target_voided_at,
            te.first_work_date as target_first_work_date,
@@ -1128,6 +1522,8 @@ begin
         select pg_catalog.jsonb_agg(
                  pg_catalog.jsonb_build_object(
                    'entry_id', srow.entry_id,
+                   'entry_version', srow.entry_version,
+                   'submission_id', srow.submission_id,
                    'employee_code', srow.employee_code,
                    'project_id', srow.project_id,
                    'project_name', srow.project_name,
@@ -1170,6 +1566,8 @@ begin
           from (
             select distinct on (se.entry_id)
                    se.entry_id,
+                   se.version as entry_version,
+                   se.submission_id,
                    se.employee_code,
                    se.project_id,
                    sp.display_name as project_name,
@@ -1279,6 +1677,7 @@ begin
                'target_created_by_display_name', e.target_created_by_display_name,
                'target_recruiter_display_name', e.target_recruiter_display_name,
                'target_intake_confirmation_status', e.target_intake_confirmation_status,
+               'target_transfer_source_entry_id', e.target_transfer_source_entry_id,
                'other_open_holds_for_worker_count', e.other_open_holds_for_worker_count,
                'source_entry_ids', pg_catalog.to_jsonb(e.source_entry_ids),
                'source_entries', e.source_entries,
@@ -1491,8 +1890,40 @@ begin
     end loop;
   end loop;
 
-  -- 4b. Sweep all remaining OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds and auto-resolve any
-  --     whose blocking cross-project ON count is already 0.
+  -- 4b. Re-open any previously RESOLVED ASSIGN_SOURCE / AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE
+  --     transfer holds whose target entry is STILL PENDING (old QLDA has not marked OFF yet),
+  --     so operators & BoD keep full visibility until offboarded or cancelled.
+  perform pg_catalog.set_config('app.worker_identity_resolving_hold', 'true', true);
+  update public.worker_identity_review_holds h
+     set hold_status = 'OPEN',
+         resolved_at = null,
+         resolved_by_user_id = null,
+         updated_at = now()
+    from public.direct_entries te
+    join public.direct_entry_submissions ts
+      on ts.submission_id = te.submission_id
+     and ts.state = 'SUBMITTED'
+   where h.target_entry_id = te.entry_id
+     and h.hold_status = 'RESOLVED'
+     and h.hold_reason = 'AMBIGUOUS_MULTI_SOURCE_TRANSFER'
+     and te.deleted_at is null
+     and te.voided_at is null
+     and te.intake_confirmation_status = 'PENDING'
+     and (
+       h.resolution_note like '[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE]%'
+       or h.resolution_note like '[ASSIGN_SOURCE]%'
+     )
+     and not exists (
+       select 1
+         from public.worker_identity_review_holds h2
+        where h2.target_entry_id = h.target_entry_id
+          and h2.hold_status = 'OPEN'
+          and h2.hold_reason in ('AMBIGUOUS_MULTI_SOURCE_TRANSFER', 'SOURCE_ENTRY_VOIDED')
+     );
+  perform pg_catalog.set_config('app.worker_identity_resolving_hold', '', true);
+
+  -- 4c. Sweep all remaining OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds and auto-resolve any
+  --     whose blocking cross-project ON count is already 0 (or auto-remind if sole active source).
   for v_hold_worker in
     select distinct
            coalesce(

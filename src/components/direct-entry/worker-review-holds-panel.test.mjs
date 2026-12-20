@@ -162,6 +162,7 @@ const {
   WorkerReviewHoldsPanel,
   autoMergeSkipReasonUiLabel,
   classifyReviewHoldSituation,
+  computeDefaultTransferOffboardDate,
   computeLegacyMergeFieldProposals,
   defaultReviewHoldResolution,
   formatReviewHoldSourcesSummary,
@@ -2100,8 +2101,51 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   });
   const singleSit = classifyReviewHoldSituation(singleActiveHold);
   assert.equal(singleSit.key, "SINGLE_ACTIVE_SOURCE");
-  assert.equal(singleSit.primaryActionLabel, "Nhắc QLDA cũ báo nghỉ");
+  assert.equal(singleSit.primaryActionLabel, "Xử lý chuyển dự án");
   assert.equal(formatReviewHoldSourcesSummary(singleActiveHold), "Còn 1 dự án cũ đang làm");
+
+  const remindedSit = classifyReviewHoldSituation({
+    ...singleActiveHold,
+    target_transfer_source_entry_id: SOURCE_A,
+    updated_at: "2026-12-20T15:00:00.000Z",
+  });
+  assert.equal(remindedSit.key, "REMINDED_WAITING_OFF");
+  assert.equal(remindedSit.badgeLabel, "Đã nhắc QLDA — chờ nghỉ");
+  assert.match(remindedSit.guidanceText, /Cho nghỉ ngay/);
+
+  assert.equal(
+    computeDefaultTransferOffboardDate(
+      {
+        target_first_work_date: "2026-12-18",
+        source_entries: [
+          {
+            entry_id: SOURCE_A,
+            employee_code: null,
+            project_id: "PRJ_A",
+            project_name: "Vitalink",
+            first_work_date: "2026-12-11",
+            intake_confirmation_status: "PENDING",
+            latest_status: "ON",
+            voided: false,
+          },
+          {
+            entry_id: SOURCE_B,
+            employee_code: null,
+            project_id: "PRJ_B",
+            project_name: "Vina Union",
+            first_work_date: "2026-12-05",
+            intake_confirmation_status: "CONFIRMED",
+            latest_status: "ON",
+            voided: false,
+          },
+        ],
+      },
+      { entry_id: SOURCE_B, first_work_date: "2026-12-05" },
+      "2026-12-20",
+    ),
+    "2026-12-11",
+    "Default offboard date must clamp to earliest subsequent PENDING entry so DB trigger never rejects",
+  );
 
   const multiHold = makeHold({
     hold_id: "11111111-1111-4111-8111-000000000103",
@@ -2268,6 +2312,128 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   statusSelect.props.onChange({ target: { value: "RESOLVED" } });
   await handle.flush();
   assert.match(textOf(handle.tree), /Người xử lý: Hệ thống tự động xử lý/);
+
+  handle.unmount();
+});
+
+test("PR #133 BoD direct actions: inline Cho nghỉ ngay calls privileged-edit and Hủy đợt chờ calls cancel-pending", async () => {
+  const SUB_PENDING = "99999999-9999-4999-8999-999999999999";
+  const bodHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000201",
+    target_project_name: "Solum Vina",
+    target_first_work_date: "2026-12-18",
+    target_transfer_source_entry_id: SOURCE_B,
+    active_cross_project_on_count: 2,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        entry_version: 2,
+        submission_id: SUB_PENDING,
+        employee_code: "hrp-2026-005056",
+        project_id: "PRJ_A",
+        project_name: "Vitalink Việt Nam",
+        first_work_date: "2026-12-11",
+        intake_confirmation_status: "PENDING",
+        latest_status: "ON",
+        voided: false,
+      },
+      {
+        entry_id: SOURCE_B,
+        entry_version: 3,
+        submission_id: "88888888-8888-4888-8888-888888888888",
+        employee_code: "hrp-2026-004770",
+        project_id: "PRJ_B",
+        project_name: "Vina Union",
+        first_work_date: "2026-12-05",
+        intake_confirmation_status: "CONFIRMED",
+        latest_status: "ON",
+        voided: false,
+      },
+    ],
+  });
+
+  const calls = [];
+  let offboarded = false;
+  let cancelledPending = false;
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    calls.push({ url: href, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : null });
+    if (href.includes(`/api/direct-entry/entries/${SOURCE_B}/privileged-edit`)) {
+      offboarded = true;
+      return Response.json({ ok: true, entry_id: SOURCE_B, entry_version: 4 }, { status: 200 });
+    }
+    if (href.includes(`/api/direct-entry/intake-batches/${SUB_PENDING}/cancel-pending`)) {
+      cancelledPending = true;
+      return Response.json({ ok: true, cancelled_count: 1 }, { status: 200 });
+    }
+    if (offboarded && cancelledPending) {
+      return Response.json({ ok: true, total_count: 0, limit: 50, offset: 0, items: [] }, { status: 200 });
+    }
+    const nextItem = offboarded
+      ? {
+          ...bodHold,
+          active_cross_project_on_count: 1,
+          source_entries: [bodHold.source_entries[0]],
+        }
+      : bodHold;
+    return Response.json({ ok: true, total_count: 1, limit: 50, offset: 0, items: [nextItem] }, { status: 200 });
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { embeddedInTab: true });
+  await handle.flush();
+
+  // Open dialog -> footer shows "Gửi nhắc lại QLDA" because SOURCE_B is already target_transfer_source_entry_id
+  const openBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${bodHold.hold_id}`,
+  );
+  openBtn.props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const submitBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-submit",
+  );
+  assert.equal(textOf(submitBtn), "Gửi nhắc lại QLDA");
+
+  // 1) Click inline "Cho nghỉ ngay" on Vina Union -> confirm -> calls privileged-edit with expected_entry_version=3
+  const offBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-offboard-source-${SOURCE_B}`,
+  );
+  assert.ok(offBtn, "BoD direct Cho nghỉ ngay button must render on confirmed active source");
+  offBtn.props.onClick();
+  await handle.flush();
+
+  const confirmOffBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-offboard-confirm-btn",
+  );
+  assert.ok(confirmOffBtn);
+  await confirmOffBtn.props.onClick();
+  await handle.flush();
+
+  const privCall = calls.find((c) => c.url.includes(`/entries/${SOURCE_B}/privileged-edit`));
+  assert.ok(privCall, "Must POST privileged-edit to offboard Vina Union directly");
+  assert.equal(privCall.body.expected_entry_version, 3);
+  assert.equal(privCall.body.patch.employment_status.status, "OFF");
+  assert.equal(privCall.body.patch.employment_status.effective_date, "2026-12-11");
+
+  // 2) Dialog remains open on refreshed hold -> click inline "Hủy đợt chờ" on Vitalink -> calls cancel-pending -> auto-closes!
+  const cancelBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-cancel-pending-${SOURCE_A}`,
+  );
+  assert.ok(cancelBtn, "Direct Hủy đợt chờ button must render on pending source");
+  cancelBtn.props.onClick();
+  await handle.flush();
+
+  const confirmCancelBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-cancel-pending-confirm-btn",
+  );
+  assert.ok(confirmCancelBtn);
+  await confirmCancelBtn.props.onClick();
+  await handle.flush();
+
+  const cancelCall = calls.find((c) => c.url.includes(`/intake-batches/${SUB_PENDING}/cancel-pending`));
+  assert.ok(cancelCall, "Must POST cancel-pending for Vitalink");
+  assert.equal(cancelCall.body.entry_id, SOURCE_A);
 
   handle.unmount();
 });
