@@ -164,6 +164,7 @@ const {
   classifyReviewHoldSituation,
   computeDefaultTransferOffboardDate,
   computeLegacyMergeFieldProposals,
+  dedupeOpenWorkerTransferHolds,
   defaultReviewHoldResolution,
   formatReviewHoldSourcesSummary,
   isAutoResolvedNote,
@@ -2447,6 +2448,32 @@ test("PR #133 BoD direct actions: inline Cho nghỉ ngay calls privileged-edit a
   const cancelCall = calls.find((c) => c.url.includes(`/intake-batches/${SUB_PENDING}/cancel-pending`));
   assert.ok(cancelCall, "Must POST cancel-pending for Vitalink");
   assert.equal(cancelCall.body.entry_id, SOURCE_A);
+
+  // Deduplicating sibling OPEN transfer holds for same worker collapses 2 cards -> 1 card when sibling target is in primary source_entries
+  const siblingHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000202",
+    worker_id: bodHold.worker_id,
+    target_entry_id: SOURCE_A,
+    target_project_name: "Vitalink Việt Nam",
+    other_open_holds_for_worker_count: 1,
+    source_entries: [
+      { ...bodHold.source_entries[1] },
+      {
+        entry_id: bodHold.target_entry_id,
+        employee_code: bodHold.target_employee_code,
+        project_id: bodHold.target_project_id,
+        project_name: bodHold.target_project_name,
+        first_work_date: bodHold.target_first_work_date,
+        intake_confirmation_status: "PENDING",
+        latest_status: "ON",
+        voided: false,
+      },
+    ],
+  });
+  const deduped = dedupeOpenWorkerTransferHolds([bodHold, siblingHold]);
+  assert.equal(deduped.items.length, 1, "Same worker with 2 open transfer holds must render as 1 card");
+  assert.equal(deduped.items[0].hold_id, bodHold.hold_id);
+  assert.equal(deduped.mergedSiblingCountByHoldId.get(bodHold.hold_id), 1);
 
   handle.unmount();
 });

@@ -256,6 +256,45 @@ const REVIEW_HOLD_SITUATION_ORDER: readonly ReviewHoldSituationKey[] = [
   "LEGACY_PROFILE_MERGE",
 ];
 
+/** Collapse duplicate OPEN transfer holds for the same canonical worker into 1 single card when the sibling's target entry is already displayed inside the primary card's active sources. */
+export function dedupeOpenWorkerTransferHolds(
+  items: readonly ReviewHoldItem[],
+): { items: ReviewHoldItem[]; mergedSiblingCountByHoldId: Map<string, number> } {
+  const seenByWorker = new Map<string, ReviewHoldItem>();
+  const mergedSiblingCountByHoldId = new Map<string, number>();
+  const result: ReviewHoldItem[] = [];
+  for (const item of items) {
+    if (
+      item.hold_status === "OPEN" &&
+      isTransferReviewHoldReason(item.hold_reason) &&
+      typeof item.worker_id === "string" &&
+      item.worker_id.trim().length > 0
+    ) {
+      const key = item.worker_id.trim();
+      const primary = seenByWorker.get(key);
+      if (
+        primary &&
+        item.target_entry_id !== null &&
+        item.target_entry_id !== primary.target_entry_id &&
+        primary.source_entries.some((s) => s.entry_id === item.target_entry_id)
+      ) {
+        mergedSiblingCountByHoldId.set(
+          primary.hold_id,
+          (mergedSiblingCountByHoldId.get(primary.hold_id) ?? 0) + 1,
+        );
+        continue;
+      }
+      if (!primary) {
+        seenByWorker.set(key, item);
+      }
+      result.push(item);
+      continue;
+    }
+    result.push(item);
+  }
+  return { items: result, mergedSiblingCountByHoldId };
+}
+
 /** Filter displayed source entries: on transfer holds, hide already-OFF projects so operators only see active/relevant items. */
 export function getDisplayedReviewHoldSources(
   item: Pick<ReviewHoldItem, "hold_reason" | "source_entries">,
@@ -1625,7 +1664,12 @@ export function WorkerReviewHoldsPanel({
           setPageLimit(projected.limit);
           setOffset(projected.offset);
           if (filter === "OPEN") {
-            onOpenCountChangeRef.current?.(projected.total_count);
+            const deduped = dedupeOpenWorkerTransferHolds(projected.items);
+            const effectiveOpenCount =
+              projected.total_count <= projected.items.length
+                ? deduped.items.length
+                : projected.total_count;
+            onOpenCountChangeRef.current?.(effectiveOpenCount);
           }
           return projected;
         }
@@ -1948,7 +1992,10 @@ export function WorkerReviewHoldsPanel({
     setSubmitError(null);
   }
 
-  async function refreshAfterInlineTransferMutation(holdId: string): Promise<boolean> {
+  async function refreshAfterInlineTransferMutation(
+    holdId: string,
+    workerId: string | null,
+  ): Promise<boolean> {
     const page = await loadHolds(statusFilter, offset);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
@@ -1974,7 +2021,16 @@ export function WorkerReviewHoldsPanel({
         // Best-effort badge refresh.
       }
     }
-    const updatedHold = page?.items.find((h) => h.hold_id === holdId && h.hold_status === "OPEN");
+    const updatedHold =
+      page?.items.find((h) => h.hold_id === holdId && h.hold_status === "OPEN") ??
+      (workerId
+        ? page?.items.find(
+            (h) =>
+              h.worker_id === workerId &&
+              h.hold_status === "OPEN" &&
+              isTransferReviewHoldReason(h.hold_reason),
+          )
+        : undefined);
     if (updatedHold) {
       const defaults = defaultReviewHoldResolution(updatedHold);
       setActiveHold(updatedHold);
@@ -2015,6 +2071,7 @@ export function WorkerReviewHoldsPanel({
     const sourceProjName =
       inlineOffboardSource.project_name ?? inlineOffboardSource.project_id ?? "dự án cũ";
     const holdId = activeHold.hold_id;
+    const holdWorkerId = activeHold.worker_id;
     setInlineActionBusy(true);
     setInlineActionError(null);
     try {
@@ -2068,7 +2125,7 @@ export function WorkerReviewHoldsPanel({
         }
         return;
       }
-      const closed = await refreshAfterInlineTransferMutation(holdId);
+      const closed = await refreshAfterInlineTransferMutation(holdId, holdWorkerId);
       notify.success({
         title: closed
           ? `Đã cho NLĐ nghỉ tại ${sourceProjName}. Đợt mới đã tự xác nhận và đóng phiếu đối chiếu.`
@@ -2097,6 +2154,7 @@ export function WorkerReviewHoldsPanel({
     const sourceProjName =
       inlineCancelPendingSource.project_name ?? inlineCancelPendingSource.project_id ?? "đợt chờ";
     const holdId = activeHold.hold_id;
+    const holdWorkerId = activeHold.worker_id;
     setInlineActionBusy(true);
     setInlineActionError(null);
     try {
@@ -2133,7 +2191,7 @@ export function WorkerReviewHoldsPanel({
         }
         return;
       }
-      const closed = await refreshAfterInlineTransferMutation(holdId);
+      const closed = await refreshAfterInlineTransferMutation(holdId, holdWorkerId);
       notify.success({
         title: closed
           ? `Đã hủy đợt chờ tại ${sourceProjName}. Đợt mới đã tự xác nhận và đóng phiếu đối chiếu.`
@@ -2455,13 +2513,20 @@ export function WorkerReviewHoldsPanel({
             ? "Lưu ghi chú & tạm giữ"
             : "Xác nhận xử lý";
 
-  const rangeStart = items.length > 0 ? offset + 1 : 0;
-  const rangeEnd = offset + items.length;
+  const dedupedOpen =
+    statusFilter === "OPEN"
+      ? dedupeOpenWorkerTransferHolds(items)
+      : { items, mergedSiblingCountByHoldId: new Map<string, number>() };
+  const displayItems = dedupedOpen.items;
+  const displayTotalCount =
+    statusFilter === "OPEN" && totalCount <= items.length ? displayItems.length : totalCount;
+  const rangeStart = displayItems.length > 0 ? offset + 1 : 0;
+  const rangeEnd = offset + displayItems.length;
   const hasPrevPage = offset > 0;
   const hasNextPage = offset + pageLimit < totalCount;
   const situationCounts = new Map<ReviewHoldSituationKey, { label: string; count: number }>();
   if (statusFilter === "OPEN") {
-    for (const item of items) {
+    for (const item of displayItems) {
       const sit = classifyReviewHoldSituation(item);
       const existing = situationCounts.get(sit.key);
       if (existing) {
@@ -2479,8 +2544,8 @@ export function WorkerReviewHoldsPanel({
       : "ALL";
   const visibleItems =
     activeSituationFilter === "ALL"
-      ? items
-      : items.filter((item) => classifyReviewHoldSituation(item).key === activeSituationFilter);
+      ? displayItems
+      : displayItems.filter((item) => classifyReviewHoldSituation(item).key === activeSituationFilter);
   const autoMergePreviewSkippedSummary = autoMergePreview
     ? summarizeAutoMergeSkippedReasons(autoMergePreview.skipped_items)
     : [];
@@ -2509,8 +2574,8 @@ export function WorkerReviewHoldsPanel({
               Hàng đợi đối chiếu hồ sơ & chuyển dự án
             </h2>
             {accessState === "allowed" ? (
-              <StatusBadge tone={totalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
-                {statusFilter === "OPEN" ? `${totalCount} chờ xử lý` : `${totalCount} mục`}
+              <StatusBadge tone={displayTotalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
+                {statusFilter === "OPEN" ? `${displayTotalCount} chờ xử lý` : `${displayTotalCount} mục`}
               </StatusBadge>
             ) : null}
           </div>
@@ -2525,8 +2590,8 @@ export function WorkerReviewHoldsPanel({
           >
             <span>Hàng đợi đối chiếu hồ sơ & chuyển dự án</span>
             {accessState === "allowed" ? (
-              <StatusBadge tone={totalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
-                {statusFilter === "OPEN" ? `${totalCount} chờ xử lý` : `${totalCount} mục`}
+              <StatusBadge tone={displayTotalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
+                {statusFilter === "OPEN" ? `${displayTotalCount} chờ xử lý` : `${displayTotalCount} mục`}
               </StatusBadge>
             ) : null}
             <span className="text-xs font-normal text-muted">
@@ -2632,7 +2697,7 @@ export function WorkerReviewHoldsPanel({
                 }`}
                 onClick={() => setSituationFilter("ALL")}
               >
-                Tất cả ({items.length})
+                Tất cả ({displayItems.length})
               </button>
               {REVIEW_HOLD_SITUATION_ORDER.filter((key) => situationCounts.has(key)).map((key) => {
                 const entry = situationCounts.get(key)!;
@@ -2719,7 +2784,7 @@ export function WorkerReviewHoldsPanel({
             <>
               <div className={styles.paginationBar}>
                 <span data-testid="worker-review-holds-range">
-                  Đang hiển thị {rangeStart}–{rangeEnd} / {totalCount}
+                  Đang hiển thị {rangeStart}–{rangeEnd} / {displayTotalCount}
                 </span>
                 {totalCount > pageLimit ? (
                   <div className={styles.paginationActions}>
@@ -2790,12 +2855,22 @@ export function WorkerReviewHoldsPanel({
                           ) : null}
                           {item.hold_status === "OPEN" &&
                           !isLegacy &&
-                          (item.other_open_holds_for_worker_count ?? 0) > 0 ? (
+                          Math.max(
+                            0,
+                            (item.other_open_holds_for_worker_count ?? 0) -
+                              (dedupedOpen.mergedSiblingCountByHoldId.get(item.hold_id) ?? 0),
+                          ) > 0 ? (
                             <StatusBadge
                               tone="info"
                               dataTestId={`worker-review-hold-multi-hold-badge-${item.hold_id}`}
                             >
-                              +{item.other_open_holds_for_worker_count} phiếu khác cùng NLĐ
+                              +
+                              {Math.max(
+                                0,
+                                (item.other_open_holds_for_worker_count ?? 0) -
+                                  (dedupedOpen.mergedSiblingCountByHoldId.get(item.hold_id) ?? 0),
+                              )}{" "}
+                              phiếu khác cùng NLĐ
                             </StatusBadge>
                           ) : null}
                           {item.hold_status === "OPEN" &&
