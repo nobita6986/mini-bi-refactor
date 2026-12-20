@@ -3281,7 +3281,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
   it("15. UAT Hotfix: assign_review_hold_source blocks picking an OFF source while another cross-project ON source is still active", async () => {
     const wp = await createWorkerProfile({ displayName: "Lê Văn Đa Nguồn" });
     const srcA = await attachProject({ workerId: wp.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
-    const srcB = await attachProject({ workerId: wp.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    const srcB = await attachProject({ workerId: wp.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
     const tgtC = await attachProject({ workerId: wp.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
     assert.equal(tgtC.intake_confirmation_status, "PENDING");
     assert.ok(tgtC.reconciliation_hold_id, "OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER hold expected");
@@ -3389,20 +3389,19 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.match(resolvedVC.resolution_note ?? "", /^\[AUTO_CONFIRMED_ALL_SOURCES_OFF\]/);
 
     // 18b: Multi-hold barrier on same worker: 2 OPEN AMBIGUOUS holds report other_open_holds_for_worker_count=1
-    // and neither prematurely auto-resolves when only A goes OFF (B, C, D remain).
+    // and neither prematurely auto-resolves when only A goes OFF (mB, mC, mD share TODAY_VN / block each other).
     const wpMulti = await createWorkerProfile({ displayName: "Hoàng Đa Phiếu Chờ" });
     const mA = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
-    const mB = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    const mB = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
     const mC = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
-    // Create a second OPEN AMBIGUOUS hold on PRJ_A again (distinct from PRJ_B/PRJ_C) after marking mA OFF?
-    // First mark mA OFF -> mB auto-confirms; mC stays OPEN (blocked by mB). Now attach mD on PRJ_A -> mD ALSO opens OPEN AMBIGUOUS hold!
+    // First mark mA OFF -> mB auto-confirms; mC stays OPEN (same-day guard with mB). Now attach mD on PRJ_A -> mD ALSO opens OPEN AMBIGUOUS hold!
     await markEntryOff({ entryId: mA.entry_id, leaveReason: "mA nghỉ", reason: "Off mA" });
     assert.equal((await readEntryState(mB.entry_id)).intake_confirmation_status, "CONFIRMED");
     assert.equal((await readEntryState(mC.entry_id)).intake_confirmation_status, "PENDING");
     const mD = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_A, firstWorkDate: TODAY_VN, recruiterId: REC_PM_A });
     assert.ok(mD.reconciliation_hold_id, "mD must open a second OPEN AMBIGUOUS hold while mB & mC are ON");
 
-    // Offboard mB -> both mC and mD still block each other, so NEITHER auto-resolves!
+    // Offboard mB -> both mC and mD still block each other (and both are PENDING), so NEITHER auto-resolves!
     await markEntryOff({ entryId: mB.entry_id, leaveReason: "mB nghỉ", reason: "Off mB" });
     assert.equal((await readEntryState(mC.entry_id)).intake_confirmation_status, "PENDING");
     assert.equal((await readEntryState(mD.entry_id)).intake_confirmation_status, "PENDING");
@@ -3418,6 +3417,42 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.equal(holdMD?.other_open_holds_for_worker_count, 1);
     assert.equal(holdMC?.active_cross_project_on_count, 1);
     assert.equal(holdMD?.active_cross_project_on_count, 1);
+
+    // 18d: Sole remaining CONFIRMED ON source with strictly earlier first_work_date ->
+    // auto-links transfer_source_entry_id, notifies that source's QLDA, resolves hold with [AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE],
+    // keeps target PENDING, and auto-confirms target once that sole source goes OFF!
+    const wpSole = await createWorkerProfile({ displayName: "Hoàng Thị In Auto Sole" });
+    const sCompal = await attachProject({ workerId: wpSole.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    const sVitalink = await attachProject({ actor: PM_B, workerId: wpSole.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    const sActro = await attachProject({ workerId: wpSole.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.ok(sActro.reconciliation_hold_id, "Actro opens AMBIGUOUS hold while Compal & Vitalink are both ON");
+
+    // Mark Compal OFF -> Vitalink auto-confirms (CONFIRMED ON on YESTERDAY_VN < TODAY_VN),
+    // leaving Vitalink as the SOLE active CONFIRMED source -> Actro automatically links Vitalink,
+    // notifies Vitalink's QLDA, and resolves the ambiguity hold while remaining PENDING!
+    await markEntryOff({ entryId: sCompal.entry_id, leaveReason: "Compal nghỉ", reason: "Off Compal" });
+    assert.equal((await readEntryState(sVitalink.entry_id)).intake_confirmation_status, "CONFIRMED");
+    const stActroAfterSole = await readEntryState(sActro.entry_id);
+    assert.equal(stActroAfterSole.intake_confirmation_status, "PENDING", "Actro stays PENDING waiting for Vitalink OFF");
+    assert.equal(stActroAfterSole.transfer_source_entry_id, sVitalink.entry_id, "Actro must auto-link to sole active source Vitalink");
+    const { rows: [soleHoldRow] } = await setup.query(
+      "select hold_status, resolved_by_user_id, resolution_note from public.worker_identity_review_holds where hold_id = $1::uuid",
+      [sActro.reconciliation_hold_id],
+    );
+    assert.equal(soleHoldRow.hold_status, "RESOLVED");
+    assert.equal(soleHoldRow.resolved_by_user_id, null);
+    assert.match(soleHoldRow.resolution_note ?? "", /^\[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE\]/);
+    const { rows: [soleNotifCount] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_identity_transfer_notifications where source_entry_id = $1::uuid and target_entry_id = $2::uuid and resolved_at is null",
+      [sVitalink.entry_id, sActro.entry_id],
+    );
+    assert.ok(soleNotifCount.cnt >= 1, "Vitalink QLDA must receive an active transfer-off notification");
+
+    // Now Vitalink's QLDA marks Vitalink OFF -> Actro auto-confirms immediately!
+    await markEntryOff({ actor: PM_B, entryId: sVitalink.entry_id, leaveReason: "Vitalink báo nghỉ", reason: "Off Vitalink" });
+    const stActroConfirmed = await readEntryState(sActro.entry_id);
+    assert.equal(stActroConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stActroConfirmed.intake_confirmed_at);
 
     // 18c: Historical legacy multi-CONFIRMED ON cleanup idempotency (Migration #375 Step 4a)
     // Simulate 2 legacy pre-08/12 CONFIRMED ON episodes (by forcing older ep2 CONFIRMED directly under sync GUC),

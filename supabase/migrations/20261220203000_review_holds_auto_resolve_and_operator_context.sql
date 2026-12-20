@@ -1,7 +1,10 @@
 -- PR #133 (Migration #375):
---   1. Auto-resolve OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds when all blocking cross-project ON
---      episodes have transitioned to OFF or been voided (active_cross_project_on_count = 0),
---      while preserving PR #87 Fix #1 (SOURCE_ENTRY_VOIDED stays manual for Ops review).
+--   1. Auto-resolve OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER holds when:
+--      - active_cross_project_on_count = 0 -> auto-confirm target & resolve hold ([AUTO_CONFIRMED_ALL_SOURCES_OFF]), OR
+--      - active_cross_project_on_count = 1 (sole CONFIRMED ON source with strictly earlier first_work_date and no cycle)
+--        -> auto-link transfer_source_entry_id, notify that project's QLDA to mark OFF, and resolve hold
+--        ([AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE]) while keeping target PENDING until source goes OFF.
+--      Preserves PR #87 Fix #1 (SOURCE_ENTRY_VOIDED stays manual) and keeps same-day duplicate conflicts OPEN for Ops.
 --   2. Enrich worker_identity_list_review_holds_paged with backward-compatible additive operator
 --      context fields (target_first_work_date, target_created_by_display_name,
 --      target_recruiter_display_name, other_open_holds_for_worker_count, and per-source
@@ -32,6 +35,10 @@ declare
   v_target_sub_state text;
   v_target_has_on boolean;
   v_active_cross_on integer;
+  v_sole_count integer := 0;
+  v_sole_source_id uuid;
+  v_sole_source_fwd date;
+  v_sole_source_intake text;
   v_counts_kpi boolean := true;
   v_confirmed_count integer := 0;
   v_before_guc_key text;
@@ -140,7 +147,93 @@ begin
       v_today_vn
     );
 
-    if v_active_cross_on > 0 then
+    if v_active_cross_on = 1 then
+      if v_target.assignment_kind <> 'TEMPORARY_LOAN' then
+        select count(*)::integer,
+               (array_agg(e.entry_id order by e.first_work_date desc, e.created_at desc))[1],
+               (array_agg(e.first_work_date order by e.first_work_date desc, e.created_at desc))[1],
+               (array_agg(e.intake_confirmation_status order by e.first_work_date desc, e.created_at desc))[1]
+          into v_sole_count, v_sole_source_id, v_sole_source_fwd, v_sole_source_intake
+          from public.direct_entries e
+          join public.direct_entry_submissions s
+            on s.submission_id = e.submission_id
+           and s.state = 'SUBMITTED'
+         where e.deleted_at is null
+           and e.voided_at is null
+           and e.entry_id <> v_target.entry_id
+           and e.project_id is distinct from v_target.project_id
+           and coalesce(
+                 public.worker_identity__internal_resolve_canonical_worker_id(e.worker_id),
+                 e.worker_id
+               ) = v_canonical_worker_id
+           and e.assignment_kind <> 'TEMPORARY_LOAN'
+           and coalesce((
+             select ev.status
+               from public.direct_entry_employment_status_events ev
+              where ev.entry_id = e.entry_id
+                and ev.effective_date <= v_today_vn
+                and not exists (
+                  select 1
+                    from public.direct_entry_employment_status_events sup
+                   where sup.supersedes_event_id = ev.event_id
+                )
+              order by ev.effective_date desc, ev.version desc
+              limit 1
+           ), 'UNCONFIRMED') = 'ON';
+
+        if v_sole_count = 1
+           and v_sole_source_id is not null
+           and v_sole_source_intake = 'CONFIRMED'
+           and v_sole_source_fwd is not null
+           and v_target.first_work_date > v_sole_source_fwd
+           and not public.worker_identity__internal_would_create_transfer_cycle(v_target.entry_id, v_sole_source_id) then
+          v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_target.entry_id::text, '-', '');
+          v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
+
+          perform pg_catalog.set_config('app.worker_identity_transfer_sync', 'true', true);
+          update public.direct_entries
+             set transfer_source_entry_id = v_sole_source_id,
+                 intake_confirmation_status = 'PENDING',
+                 intake_confirmed_at = null,
+                 transfer_activation_pending = false
+           where entry_id = v_target.entry_id
+             and intake_confirmation_status = 'PENDING';
+          perform pg_catalog.set_config('app.worker_identity_transfer_sync', '', true);
+
+          if not v_had_before_guc then
+            perform pg_catalog.set_config(v_before_guc_key, '', true);
+          end if;
+
+          update public.worker_identity_transfer_notifications n
+             set channel_state = 'RESOLVED',
+                 resolved_at = now(),
+                 resolution_reason = 'SOURCE_CHANGED'
+           where n.target_entry_id = v_target.entry_id
+             and n.source_entry_id is distinct from v_sole_source_id
+             and n.resolved_at is null;
+
+          perform public.worker_identity__internal_sync_transfer_notifications(
+            v_sole_source_id,
+            v_target.entry_id
+          );
+
+          update public.worker_identity_review_holds h
+             set hold_status = 'RESOLVED',
+                 resolved_at = now(),
+                 resolved_by_user_id = null,
+                 resolved_worker_id = coalesce(h.resolved_worker_id, v_canonical_worker_id),
+                 resolution_note = '[AUTO_ASSIGNED_SOLE_ACTIVE_SOURCE] Tự động gắn dự án cũ duy nhất còn đang làm và gửi thông báo nhắc QLDA dự án cũ báo nghỉ.'
+           where h.hold_id = v_hold.hold_id
+             and h.hold_status = 'OPEN';
+
+          v_confirmed_count := v_confirmed_count + 1;
+        end if;
+      end if;
+
+      continue;
+    end if;
+
+    if v_active_cross_on > 1 then
       continue;
     end if;
 
@@ -194,6 +287,7 @@ begin
        set hold_status = 'RESOLVED',
            resolved_at = now(),
            resolved_by_user_id = null,
+           resolved_worker_id = coalesce(h.resolved_worker_id, v_canonical_worker_id),
            resolution_note = v_auto_note
      where h.hold_id = v_hold.hold_id
        and h.hold_status = 'OPEN';

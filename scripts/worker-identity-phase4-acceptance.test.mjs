@@ -3222,7 +3222,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     // 11d. Transfer hold: picking OFF source while another cross-project ON source exists -> HTTP 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
     const wBypass = await httpCreateProfile({ displayName: "Bùi Chặn Lách OFF" });
     const bA = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
-    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
     const bC = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
     assert.ok(bC.reconciliation_hold_id);
     await httpOffboardEntry({ entryId: bA.entry_id, leaveReason: "Nghỉ A" });

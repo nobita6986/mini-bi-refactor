@@ -174,10 +174,10 @@ const EMPTY_LEGACY_MERGE_FORM: LegacyMergeFormState = {
 
 export const REVIEW_HOLD_RESOLUTION_LABELS: Readonly<Record<ReviewHoldResolution, string>> =
   Object.freeze({
-    ASSIGN_SOURCE: "Gắn đợt nguồn",
+    ASSIGN_SOURCE: "Nhắc QLDA dự án cũ báo nghỉ",
     RECONCILE_MERGE: "Xác minh & gắn hồ sơ gốc",
-    CONFIRMED_TARGET: "Xác nhận tiếp nhận",
-    KEPT_PENDING: "Giữ chờ xác nhận",
+    CONFIRMED_TARGET: "Xác nhận tiếp nhận tại dự án mới",
+    KEPT_PENDING: "Tạm giữ chờ & lưu ghi chú theo dõi",
     RESOLVED: "Đã đối chiếu xong",
     MERGED: "Đã hợp nhất hồ sơ",
     DISMISSED: "Bỏ qua cảnh báo",
@@ -302,8 +302,8 @@ export function classifyReviewHoldSituation(
       badgeTone: "success",
       guidanceTitle: "Việc cần làm — Đã đủ điều kiện xác nhận",
       guidanceText: isSourceVoided
-        ? `Đợt nguồn trước đã bị hủy và không còn dự án nào đang làm. Nếu NLĐ đang làm thực tế tại ${targetProjLabel}, bấm Xác nhận tiếp nhận ngay.`
-        : `Toàn bộ đợt trước ở dự án khác đã nghỉ. Bấm Xác nhận tiếp nhận ngay để mở khóa đợt tại ${targetProjLabel}.`,
+        ? `Hồ sơ ở dự án cũ đã bị hủy và không còn dự án nào khác đang làm. Nếu NLĐ đang làm thực tế tại ${targetProjLabel}, bấm Xác nhận tiếp nhận ngay.`
+        : `Toàn bộ dự án cũ trước đó đã báo nghỉ. Bấm Xác nhận tiếp nhận ngay để mở khóa đợt tại ${targetProjLabel}.`,
       primaryActionLabel: "Xác nhận tiếp nhận ngay",
     };
   }
@@ -345,9 +345,9 @@ export function classifyReviewHoldSituation(
       filterLabel: "Còn 1 DA cũ",
       badgeLabel: "Còn 1 dự án cũ đang làm",
       badgeTone: "warning",
-      guidanceTitle: "Việc cần làm — Gắn nguồn & nhắc QLDA cũ",
-      guidanceText: `Chỉ còn 1 dự án đang làm là ${srcLabel}. Bấm Gắn nguồn & nhắc QLDA cũ để gửi thông báo cho QLDA bấm Cho nghỉ; khi đợt cũ chuyển sang Đã nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
-      primaryActionLabel: "Gắn nguồn & nhắc QLDA cũ",
+      guidanceTitle: "Việc cần làm — Nhắc QLDA dự án cũ báo nghỉ",
+      guidanceText: `Chỉ còn 1 dự án cũ đang làm là ${srcLabel}. Bấm Nhắc QLDA cũ báo nghỉ để gửi thông báo cho QLDA bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
+      primaryActionLabel: "Nhắc QLDA cũ báo nghỉ",
     };
   }
 
@@ -1228,10 +1228,10 @@ export function reviewHoldResolveErrorMessage(status: number, code?: string | nu
     return "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).";
   }
   if (code === "REVIEW_HOLD_SOURCE_STILL_ACTIVE") {
-    return "Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước.";
+    return "Chưa thể xác nhận vì NLĐ vẫn đang làm ở dự án cũ. Hãy chọn dự án cũ để nhắc quản lý dự án cho nghỉ trước.";
   }
   if (code === "REVIEW_HOLD_TRANSFER_UNRESOLVED") {
-    return "Đợt tiếp nhận mới vẫn đang chờ xác nhận và chưa có đợt nguồn — hãy gắn đợt nguồn hoặc giữ chờ xác nhận.";
+    return "Hồ sơ tại dự án mới vẫn đang chờ xác nhận — hãy chọn dự án cũ để nhắc QLDA báo nghỉ hoặc tạm giữ lại theo dõi.";
   }
   if (code === "WORKER_IDENTITY_DUPLICATE_CCCD") {
     return "Số CCCD này đã có hồ sơ gốc trên hệ thống. Vui lòng chọn chế độ “Gắn vào hồ sơ gốc đã có”.";
@@ -1246,7 +1246,7 @@ export function reviewHoldResolveErrorMessage(status: number, code?: string | nu
     return "Hồ sơ cũ cần xử lý bằng luồng Xác minh & gắn hồ sơ gốc.";
   }
   if (code === "WORKER_REVIEW_HOLD_SOURCE_INVALID" || code === "REVIEW_HOLD_SOURCE_INVALID") {
-    return "Đợt nguồn đã chọn không hợp lệ hoặc đã bị hủy. Vui lòng chọn đợt nguồn khác.";
+    return "Dự án cũ đã chọn không hợp lệ hoặc đã bị hủy. Vui lòng chọn dự án khác.";
   }
   if (
     code === "REVIEW_HOLD_ALREADY_RESOLVED" ||
@@ -1770,7 +1770,7 @@ export function WorkerReviewHoldsPanel({
         !activeHold.can_confirm_target_now
       ) {
         setSubmitError(
-          "Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước.",
+          "Chưa thể xác nhận vì NLĐ vẫn đang làm ở dự án cũ. Hãy chọn dự án cũ để nhắc quản lý dự án cho nghỉ trước.",
         );
         return;
       }
@@ -1779,7 +1779,7 @@ export function WorkerReviewHoldsPanel({
           (entry) => !entry.voided && entry.entry_id === selectedSourceEntryId.trim(),
         );
         if (!chosenSource) {
-          setSubmitError("Vui lòng chọn đợt nguồn cần gắn trước khi xác nhận.");
+          setSubmitError("Vui lòng chọn dự án cũ cần nhắc QLDA báo nghỉ trước khi xác nhận.");
           return;
         }
         if (chosenSource.would_create_cycle === true) {
@@ -1880,12 +1880,12 @@ export function WorkerReviewHoldsPanel({
       } else if (normalized.resolution === "ASSIGN_SOURCE") {
         successTitle =
           payload.target_entry_confirmed === true
-            ? "Đã gắn đợt nguồn (đã nghỉ) và xác nhận tiếp nhận ngay cho đợt mới."
-            : "Đã gắn đợt nguồn và gửi thông báo cho QLDA đợt nguồn cho nghỉ. Đợt mới tiếp tục ở trạng thái Chờ xác nhận.";
+            ? "Đã đối chiếu dự án cũ (đã nghỉ) và xác nhận tiếp nhận ngay cho dự án mới."
+            : "Đã gửi thông báo nhắc QLDA dự án cũ bấm Cho nghỉ. Dự án mới sẽ tự xác nhận ngay khi dự án cũ báo nghỉ.";
       } else if (normalized.resolution === "KEPT_PENDING" || payload.hold_status === "OPEN") {
-        successTitle = "Đã lưu ghi chú và giữ hồ sơ ở trạng thái Chờ xác nhận.";
+        successTitle = "Đã lưu ghi chú theo dõi và tạm giữ hồ sơ trong mục Chờ xử lý.";
       } else if (payload.target_entry_confirmed === true) {
-        successTitle = "Đã xử lý đối chiếu và xác nhận đợt tiếp nhận.";
+        successTitle = "Đã xác nhận tiếp nhận tại dự án mới.";
       }
       notify.success({
         title: successTitle,
@@ -1977,16 +1977,19 @@ export function WorkerReviewHoldsPanel({
     (resolution === "RECONCILE_MERGE" && selectedMergeEntryIds.length === 0) ||
     (activeIsTransferHold && resolution === "CONFIRMED_TARGET" && !activeHold?.can_confirm_target_now);
 
+  const selectedSourceIsOff = selectedSourceEntry?.latest_status?.trim().toUpperCase() === "OFF";
   const submitButtonLabel = submitting
     ? "Đang lưu…"
     : resolution === "RECONCILE_MERGE"
       ? "Xác minh & gắn hồ sơ gốc"
       : resolution === "ASSIGN_SOURCE"
-        ? "Gắn đợt nguồn"
+        ? selectedSourceIsOff
+          ? "Xác nhận tiếp nhận ngay"
+          : "Gửi yêu cầu báo nghỉ cho QLDA cũ"
         : resolution === "CONFIRMED_TARGET"
           ? "Xác nhận tiếp nhận"
           : resolution === "KEPT_PENDING"
-            ? "Giữ chờ xác nhận"
+            ? "Lưu ghi chú & tạm giữ"
             : "Xác nhận xử lý";
 
   const rangeStart = items.length > 0 ? offset + 1 : 0;
@@ -2126,20 +2129,22 @@ export function WorkerReviewHoldsPanel({
             <div className={styles.guideContent}>
               <ul className={styles.guideList}>
                 <li>
-                  <strong>Tự động xác nhận:</strong> Khi toàn bộ đợt ở dự án khác đã chuyển sang{" "}
-                  <strong>Đã nghỉ</strong> (hoặc bị hủy do nhập trùng), hệ thống sẽ{" "}
-                  <strong>tự động xác nhận đợt mới và đóng phiếu</strong> mà không cần thao tác tay.
+                  <strong>Tự động xử lý:</strong> Khi toàn bộ dự án cũ đã chuyển sang{" "}
+                  <strong>Đã nghỉ</strong> (hoặc bị hủy), hệ thống sẽ{" "}
+                  <strong>tự động xác nhận dự án mới và đóng phiếu</strong>. Nếu chỉ còn đúng{" "}
+                  <strong>1 dự án cũ đang làm</strong> (ngày vào làm cũ hơn dự án mới), hệ thống
+                  cũng <strong>tự động gửi nhắc QLDA dự án cũ báo nghỉ</strong> mà không cần thao
+                  tác tay.
                 </li>
                 <li>
-                  <strong>Còn 1 dự án cũ đang làm:</strong> Bấm{" "}
-                  <strong>Gắn nguồn & nhắc QLDA cũ</strong> để gửi thông báo cho QLDA dự án cũ bấm
-                  Cho nghỉ. Nếu 2 dự án <strong>trùng ngày vào làm</strong>, gọi xác nhận với 2 QLDA
-                  để hủy đợt nhập nhầm.
+                  <strong>Nghi trùng ngày vào làm:</strong> Khi 2 dự án cùng ghi nhận 1 ngày vào
+                  làm, hệ thống giữ lại để bạn gọi xác nhận với 2 QLDA và hủy đợt nhập nhầm (hoặc
+                  bấm Cho nghỉ ở dự án cũ).
                 </li>
                 <li>
-                  <strong>Còn từ 2 dự án cũ đang làm:</strong> Liên hệ lần lượt từng QLDA cũ cho nghỉ
-                  hoặc hủy đợt nhập trùng. Nếu 1 NLĐ có nhiều phiếu cùng mở, xử lý từ đợt cũ nhất đến
-                  mới nhất.
+                  <strong>Còn từ 2 dự án cũ đang làm:</strong> Chọn dự án cũ cần nhắc QLDA bấm Cho
+                  nghỉ hoặc hủy đợt nhập trùng. Nếu 1 NLĐ có nhiều phiếu cùng mở, xử lý từ đợt cũ
+                  nhất đến mới nhất.
                 </li>
                 <li>
                   <strong>Hồ sơ cũ thiếu/trùng CCCD:</strong> Dùng <strong>Hợp nhất tự động</strong>{" "}
@@ -2408,7 +2413,7 @@ export function WorkerReviewHoldsPanel({
                           </div>
                         ) : null}
                         <div>
-                          <dt>{isLegacy ? "Các đợt liên quan" : "Đợt nguồn liên quan"}</dt>
+                          <dt>{isLegacy ? "Các đợt liên quan" : "Các dự án cũ liên quan"}</dt>
                           <dd data-testid={`worker-review-hold-summary-${item.hold_id}`}>
                             {formatReviewHoldSourcesSummary(item)}
                           </dd>
@@ -2556,7 +2561,9 @@ export function WorkerReviewHoldsPanel({
                     <Dialog.Title className="text-lg font-semibold text-navy">
                       {activeIsLegacyHold
                         ? "Xác minh & gắn hồ sơ gốc (Hồ sơ cũ)"
-                        : "Xử lý đối chiếu hồ sơ"}
+                        : activeIsTransferHold
+                          ? "Xử lý chuyển dự án"
+                          : "Xử lý đối chiếu hồ sơ"}
                     </Dialog.Title>
                     <Dialog.Description className="mt-1 text-xs text-muted">
                       {formatHoldReasonLabel(activeHold.hold_reason)}
@@ -2581,10 +2588,37 @@ export function WorkerReviewHoldsPanel({
                 </header>
 
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4">
+                  {activeIsTransferHold && activeHold.target_entry_id !== null ? (
+                    <div
+                      className="rounded-xl border border-primary/25 bg-surface p-3 text-xs"
+                      data-testid="worker-review-hold-dialog-target"
+                    >
+                      <span className="font-semibold uppercase tracking-wide text-[11px] text-primary">
+                        Dự án mới đang chờ xác nhận tiếp nhận
+                      </span>
+                      <p className="mt-1 text-sm font-semibold text-foreground">
+                        {activeHold.target_project_name ?? "Dự án mới"}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted">
+                        {activeHold.target_employee_code ? (
+                          <span className="font-mono">Mã đợt: {activeHold.target_employee_code}</span>
+                        ) : null}
+                        {activeHold.target_first_work_date ? (
+                          <span className="font-mono">
+                            Vào làm: {formatVnDate(activeHold.target_first_work_date)}
+                          </span>
+                        ) : null}
+                        {activeHold.target_created_by_display_name ? (
+                          <span>Người nhập: {activeHold.target_created_by_display_name}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
                   {!activeIsLegacyHold && activeHold.source_entries.length > 0 ? (
                     <div className="flex flex-col gap-1.5">
                       <span className="text-xs font-medium text-muted">
-                        Danh sách đợt nguồn ({activeHold.source_entries.length})
+                        Các dự án trước đó của NLĐ ({activeHold.source_entries.length})
                       </span>
                       <ul
                         className={styles.sourceList}
@@ -2619,7 +2653,12 @@ export function WorkerReviewHoldsPanel({
                                   </span>
                                 ) : null}
                               </div>
-                              <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                {!source.voided && source.intake_confirmation_status === "PENDING" ? (
+                                  <StatusBadge tone="warning">Chờ xác nhận</StatusBadge>
+                                ) : null}
+                              </div>
                             </li>
                           );
                         })}
@@ -2629,7 +2668,7 @@ export function WorkerReviewHoldsPanel({
 
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor={resolutionSelectId} className="text-sm font-medium text-navy">
-                      Hành động xử lý
+                      Cách xử lý
                     </label>
                     <select
                       id={resolutionSelectId}
@@ -2647,9 +2686,15 @@ export function WorkerReviewHoldsPanel({
                             activeIsTransferHold &&
                             !activeHold.can_confirm_target_now) ||
                           (option === "ASSIGN_SOURCE" && assignableSources.length === 0);
+                        const optionLabel =
+                          option === "CONFIRMED_TARGET" && optionDisabled
+                            ? "Xác nhận tiếp nhận (chưa mở — còn dự án cũ đang làm)"
+                            : option === "CONFIRMED_TARGET" && activeHold.target_project_name
+                              ? `Xác nhận tiếp nhận tại ${activeHold.target_project_name}`
+                              : REVIEW_HOLD_RESOLUTION_LABELS[option];
                         return (
                           <option key={option} value={option} disabled={optionDisabled}>
-                            {REVIEW_HOLD_RESOLUTION_LABELS[option]}
+                            {optionLabel}
                           </option>
                         );
                       })}
@@ -2658,10 +2703,13 @@ export function WorkerReviewHoldsPanel({
                       <p
                         role="status"
                         data-testid="worker-review-hold-confirm-disabled-hint"
-                        className="rounded-lg border border-amber-500/40 bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                        className="rounded-lg border border-amber-500/40 bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                       >
-                        Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ
-                        trước.
+                        Chưa thể xác nhận vào{" "}
+                        <strong>{activeHold.target_project_name ?? "dự án mới"}</strong> vì NLĐ vẫn
+                        đang trạng thái <strong>Đang làm</strong> ở dự án cũ. Hãy chọn dự án cũ bên
+                        dưới để gửi yêu cầu cho QLDA bấm Cho nghỉ — sau khi dự án cũ báo nghỉ, hệ
+                        thống sẽ tự động xác nhận tiếp nhận.
                       </p>
                     ) : null}
                   </div>
@@ -3042,7 +3090,7 @@ export function WorkerReviewHoldsPanel({
                   ) : resolution === "ASSIGN_SOURCE" ? (
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor={sourceSelectId} className="text-sm font-medium text-navy">
-                        Chọn đợt nguồn
+                        Chọn dự án cũ cần nhắc QLDA báo nghỉ
                       </label>
                       {assignableSources.length > 0 ? (
                         <>
@@ -3078,24 +3126,46 @@ export function WorkerReviewHoldsPanel({
                             })}
                           </select>
                           {selectedSourceEntry ? (
-                            <p className="text-xs text-muted">
+                            <p className="text-xs leading-relaxed text-muted">
                               {selectedSourceEntry.latest_status?.toUpperCase() === "OFF"
-                                ? "Đợt nguồn đã nghỉ: hệ thống sẽ gắn đợt nguồn và xác nhận tiếp nhận ngay cho đợt mới."
-                                : "Đợt nguồn đang làm: hệ thống sẽ gắn đợt nguồn, gửi thông báo cho QLDA đợt nguồn cho nghỉ và giữ đợt mới ở trạng thái Chờ xác nhận."}
+                                ? `Dự án cũ này đã báo nghỉ. Bấm nút bên dưới để xác nhận tiếp nhận ngay tại ${activeHold.target_project_name ?? "dự án mới"}.`
+                                : `Hệ thống sẽ gửi thông báo yêu cầu QLDA dự án này bấm Cho nghỉ. Khi không còn dự án cũ nào đang làm, hệ thống sẽ tự động xác nhận tiếp nhận tại ${activeHold.target_project_name ?? "dự án mới"}.`}
                             </p>
                           ) : assignableSources.length > 0 ? (
                             <p className="text-xs text-muted">
-                              Các đợt nguồn hiện có đều tạo vòng phụ thuộc nên không thể gắn.
+                              Các dự án cũ hiện có đều tạo vòng phụ thuộc nên không thể chọn.
                             </p>
                           ) : null}
                         </>
                       ) : (
                         <p className="text-xs text-muted">
-                          Không có đợt nguồn hợp lệ (chưa hủy) để gắn.
+                          Không có dự án cũ hợp lệ (chưa hủy) để gửi nhắc báo nghỉ.
                         </p>
                       )}
                     </div>
-                  ) : activeHold.target_entry_id !== null ? (
+                  ) : resolution === "KEPT_PENDING" ? (
+                    <p
+                      data-testid="worker-review-hold-kept-pending-hint"
+                      className="rounded-lg border border-border bg-surface p-3 text-xs leading-relaxed text-muted"
+                    >
+                      Hồ sơ chưa bị đóng và vẫn giữ trong danh sách <strong>Chờ xử lý</strong> kèm
+                      ghi chú bạn nhập bên dưới (dùng khi cần lưu kết quả gọi điện/trao đổi với
+                      QLDA trước khi chốt).
+                    </p>
+                  ) : resolution === "CONFIRMED_TARGET" && activeHold.target_entry_id !== null ? (
+                    <div
+                      data-testid="worker-review-hold-confirm-target-summary"
+                      className="rounded-lg border border-emerald-500/40 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                    >
+                      <p className="font-semibold">
+                        Xác nhận tiếp nhận tại {activeHold.target_project_name ?? "dự án mới"}
+                      </p>
+                      <p className="mt-0.5">
+                        Không còn dự án cũ nào đang làm. Bấm xác nhận để mở khóa đợt làm việc mới và
+                        đóng mục chờ này.
+                      </p>
+                    </div>
+                  ) : resolution === "RESOLVED" && activeHold.target_entry_id !== null ? (
                     <label className="flex items-start gap-2 rounded-lg border border-border bg-surface p-3 text-sm">
                       <input
                         type="checkbox"
@@ -3110,13 +3180,7 @@ export function WorkerReviewHoldsPanel({
                           Xác nhận tiếp nhận tại {activeHold.target_project_name ?? "dự án mới"}
                         </span>
                         <span className="mt-0.5 block text-xs text-muted">
-                          {resolution === "CONFIRMED_TARGET"
-                            ? "Chỉ khả dụng khi không còn đợt nguồn khác đang làm."
-                            : resolution === "KEPT_PENDING"
-                              ? "Giữ hồ sơ hiển thị trong hàng đợi Chờ xử lý và lưu ghi chú theo dõi."
-                              : resolution === "DISMISSED"
-                                ? "Tự động tắt để giữ nguyên trạng thái chờ xác nhận."
-                                : "Tùy chọn xác nhận đợt tiếp nhận sau khi đối chiếu xong."}
+                          Tùy chọn xác nhận đợt tiếp nhận sau khi đối chiếu xong.
                         </span>
                       </span>
                     </label>

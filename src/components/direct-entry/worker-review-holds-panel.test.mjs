@@ -420,10 +420,10 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
   assert.match(
     reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"),
-    /Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước\./,
+    /Chưa thể xác nhận vì NLĐ vẫn đang làm ở dự án cũ/,
   );
   assert.match(reviewHoldResolveErrorMessage(409, "WORKER_IDENTITY_DUPLICATE_CCCD"), /Gắn vào hồ sơ gốc đã có/);
-  assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_TRANSFER_UNRESOLVED"), /chưa có đợt nguồn/);
+  assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_TRANSFER_UNRESOLVED"), /Hồ sơ tại dự án mới vẫn đang chờ xác nhận/);
   assert.match(reviewHoldResolveErrorMessage(400, "WORKER_REVIEW_HOLD_SOURCE_INVALID"), /không hợp lệ hoặc đã bị hủy/);
 
   // Status badge colors: ON=success(green), OFF=neutral(gray), UNCONFIRMED/PENDING=warning(amber), voided=danger
@@ -603,9 +603,16 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   assert.ok(disabledHint);
   assert.match(
     textOf(disabledHint),
-    /Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước\./,
+    /Chưa thể xác nhận vào Dự án C vì NLĐ vẫn đang trạng thái Đang làm ở dự án cũ/,
   );
   assert.doesNotMatch(textOf(handle.tree), /đang ON|\(ON\)/);
+  // Target context box renders clearly inside transfer modal
+  const dialogTarget = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-dialog-target",
+  );
+  assert.ok(dialogTarget);
+  assert.match(textOf(dialogTarget), /Dự án mới đang chờ xác nhận tiếp nhận/);
+  assert.match(textOf(dialogTarget), /Dự án C/);
   // Dates rendered in DD/MM/YYYY format (not raw ISO YYYY-MM-DD)
   assert.match(textOf(handle.tree), /01\/11\/2026/);
   assert.doesNotMatch(textOf(handle.tree), /2026-11-01/);
@@ -621,9 +628,21 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
     [SOURCE_A, SOURCE_B],
   );
 
-  // Action 3: KEPT_PENDING saves note and keeps item visible in OPEN list!
+  // Action 3: KEPT_PENDING hides disabled confirm checkbox, shows plain guidance, saves note and keeps item visible in OPEN list!
   resSelect.props.onChange({ target: { value: "KEPT_PENDING" } });
   await handle.flush();
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
+    ),
+    undefined,
+    "KEPT_PENDING must NOT show a disabled confirm-target checkbox",
+  );
+  assert.ok(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-kept-pending-hint",
+    ),
+  );
   const noteInput = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === "worker-review-hold-note",
   );
@@ -665,7 +684,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
     source_entry_id: SOURCE_A,
   });
   assert.equal(resolvedCount, 1);
-  assert.match(notifications.success.at(-1).title, /gửi thông báo cho QLDA đợt nguồn cho nghỉ/);
+  assert.match(notifications.success.at(-1).title, /gửi thông báo nhắc QLDA dự án cũ bấm Cho nghỉ/);
 
   handle.unmount();
 });
@@ -746,12 +765,17 @@ test("WorkerReviewHoldsPanel enables CONFIRMED_TARGET when can_confirm_target_no
   );
   assert.equal(confirmOption.props.disabled, false);
 
-  const checkbox = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
+  const confirmSummary = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-summary",
   );
-  assert.ok(checkbox);
-  assert.equal(checkbox.props.checked, true);
-  assert.equal(checkbox.props.disabled, true);
+  assert.ok(confirmSummary, "CONFIRMED_TARGET renders a clear confirmation summary instead of a disabled checkbox");
+  assert.match(textOf(confirmSummary), /Xác nhận tiếp nhận tại Dự án C/);
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
+    ),
+    undefined,
+  );
 
   const form = collectNodes(handle.tree).find((n) => n.type === "form");
   assert.ok(form);
@@ -2118,7 +2142,7 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   });
   const singleSit = classifyReviewHoldSituation(singleActiveHold);
   assert.equal(singleSit.key, "SINGLE_ACTIVE_SOURCE");
-  assert.equal(singleSit.primaryActionLabel, "Gắn nguồn & nhắc QLDA cũ");
+  assert.equal(singleSit.primaryActionLabel, "Nhắc QLDA cũ báo nghỉ");
 
   const multiHold = makeHold({
     hold_id: "11111111-1111-4111-8111-000000000103",
