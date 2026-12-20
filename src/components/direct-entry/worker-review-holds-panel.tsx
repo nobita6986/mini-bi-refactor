@@ -584,7 +584,7 @@ export function reviewHoldSourceBadge(
   }
   const normalized = entry.latest_status?.trim().toUpperCase();
   if (normalized === "ON" && entry.intake_confirmation_status === "PENDING") {
-    return { label: "Đợt chờ xác nhận", tone: "warning" };
+    return { label: "Chờ xác nhận", tone: "warning" };
   }
   if (normalized === "ON") {
     return { label: "Đang làm", tone: "success" };

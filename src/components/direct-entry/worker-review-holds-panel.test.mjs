@@ -2252,7 +2252,7 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   );
   assert.ok(multiCard);
   assert.doesNotMatch(textOf(multiCard), /AAC Technologies/);
-  assert.match(textOf(multiCard), /Đợt chờ xác nhận/);
+  assert.match(textOf(multiCard), /Đợt chờ khác.*Chờ xác nhận/);
 
   // Opening multiHold dialog: 1 confirmed active Vina Union (SOURCE_B) -> auto-selected (no redundant 1-item select!),
   // PENDING Vitalink (SOURCE_A) shows "Mở đợt chờ" link, NO 3-option select, NO note textarea!
