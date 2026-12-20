@@ -168,7 +168,7 @@ export async function postWorkerProfileLookup(
   const session = await resolveWorkerIdentityActor("lookup", dependencies);
   if (!session.ok) return session.response;
 
-  const cccdRef = opaqueCccdRef(parsed.value.national_id);
+  const cccdRef = parsed.value.national_id ? opaqueCccdRef(parsed.value.national_id) : "NO_CCCD";
   const outcome = await dependencies.repository.lookupByCccd({
     ...session.actor,
     national_id: parsed.value.national_id,
@@ -253,7 +253,7 @@ export async function postCreateWorkerProfile(
   const session = await resolveWorkerIdentityActor("create", dependencies);
   if (!session.ok) return session.response;
 
-  const cccdRef = opaqueCccdRef(parsed.value.national_id);
+  const cccdRef = parsed.value.national_id ? opaqueCccdRef(parsed.value.national_id) : "NO_CCCD";
   const outcome = await dependencies.repository.createProfile({
     ...session.actor,
     payload: parsed.value,

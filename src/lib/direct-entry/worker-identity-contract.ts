@@ -32,6 +32,7 @@ const PROFILE_WRITABLE_KEYS = new Set([
   "address",
   "national_id_issued_at",
   "national_id_issued_place",
+  "allow_without_national_id",
 ]);
 
 const SEARCH_ALLOWED_KEYS = new Set([
@@ -60,6 +61,9 @@ const ATTACH_ALLOWED_KEYS = new Set([
   "assignment_kind",
   "loan_home_entry_id",
   "loan_counts_for_recruitment_kpi",
+  "is_borrowed_id",
+  "borrowed_holder_full_name",
+  "borrowed_holder_cccd",
 ]);
 
 const PAYMENT_ALLOWED_KEYS = new Set([
@@ -128,6 +132,8 @@ const SAFE_400_TOKENS = new Set<WorkerIdentityErrorCode>([
   "LOAN_HOME_ENTRY_REQUIRED",
   "LOAN_HOME_ENTRY_NOT_ACTIVE",
   "LOAN_ZERO_KPI_RECRUITER_LOCKED",
+  "BORROWED_HOLDER_NAME_REQUIRED",
+  "BORROWED_HOLDER_CCCD_INVALID",
 ]);
 
 const HELPER_400_ALIASES: Readonly<Record<string, WorkerIdentityErrorCode>> = Object.freeze({
@@ -198,6 +204,8 @@ export type WorkerIdentityErrorCode =
   | "LOAN_HOME_ENTRY_REQUIRED"
   | "LOAN_HOME_ENTRY_NOT_ACTIVE"
   | "LOAN_ZERO_KPI_RECRUITER_LOCKED"
+  | "BORROWED_HOLDER_NAME_REQUIRED"
+  | "BORROWED_HOLDER_CCCD_INVALID"
   | "LOAN_HOME_ENTRY_AMBIGUOUS"
   | "LOAN_ALREADY_ACTIVE_AT_PROJECT"
   | "VERSION_CONFLICT"
@@ -264,6 +272,9 @@ export type WorkerIdentityEpisodeSummary = {
   assignment_kind?: WorkerAssignmentKind;
   loan_home_entry_id?: string | null;
   loan_counts_for_recruitment_kpi?: boolean;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
 };
 
 export type WorkerProfileSummary = {
@@ -426,6 +437,9 @@ export type WorkerAttachProjectResult = {
   loan_home_entry_id?: string | null;
   counts_for_recruitment_kpi?: boolean | null;
   loan_counts_for_recruitment_kpi?: boolean | null;
+  is_borrowed_id?: boolean | null;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
   conflicting_episode?: WorkerAttachConflictingEpisode | null;
   reconciliation_hold_id?: string | null;
 };
@@ -442,7 +456,8 @@ export type WorkerSearchRequest = {
 };
 
 export type WorkerCreateProfileRequest = {
-  national_id: string;
+  national_id: string | null;
+  allow_without_national_id?: boolean;
   display_name: string;
   date_of_birth: string | null;
   gender: WorkerGender | null;
@@ -499,6 +514,9 @@ export type WorkerAttachProjectRequest = {
   assignment_kind?: WorkerAssignmentKind;
   loan_home_entry_id?: string | null;
   loan_counts_for_recruitment_kpi?: boolean;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd?: string | null;
 };
 
 export type ParseResult<T> =
@@ -717,8 +735,26 @@ export function parseCreateWorkerProfileRequest(
     return { ok: false, code: "WORKER_PROFILE_PAYLOAD_INVALID" };
   }
 
-  const nationalId = normalizeWorkerCccd12(body.national_id);
-  if (nationalId === null) return { ok: false, code: "WORKER_NATIONAL_ID_INVALID" };
+  let allowWithoutNationalId = false;
+  if (Object.hasOwn(body, "allow_without_national_id")) {
+    if (typeof body.allow_without_national_id !== "boolean") {
+      return { ok: false, code: "WORKER_PROFILE_PAYLOAD_INVALID" };
+    }
+    allowWithoutNationalId = body.allow_without_national_id;
+  }
+
+  let nationalId: string | null = null;
+  const rawNationalIdBlank =
+    body.national_id === undefined ||
+    body.national_id === null ||
+    (typeof body.national_id === "string" && body.national_id.trim() === "");
+  if (allowWithoutNationalId && rawNationalIdBlank) {
+    nationalId = null;
+  } else {
+    const normalized = normalizeWorkerCccd12(body.national_id);
+    if (normalized === null) return { ok: false, code: "WORKER_NATIONAL_ID_INVALID" };
+    nationalId = normalized;
+  }
 
   const displayName = parseDisplayName(body.display_name);
   if (!displayName.ok) return displayName;
@@ -749,6 +785,7 @@ export function parseCreateWorkerProfileRequest(
     ok: true,
     value: {
       national_id: nationalId,
+      ...(allowWithoutNationalId ? { allow_without_national_id: true } : {}),
       display_name: displayName.value,
       date_of_birth: dob.value,
       gender: gender.value,
@@ -773,7 +810,7 @@ function parseProfilePatchObject(
   if (hasForbiddenProfileKeys(rawPatch)) {
     return { ok: false, code: "WORKER_PROFILE_FIELD_FORBIDDEN" };
   }
-  if (Object.keys(rawPatch).some((key) => !PROFILE_WRITABLE_KEYS.has(key))) {
+  if (Object.keys(rawPatch).some((key) => !PROFILE_WRITABLE_KEYS.has(key) || key === "allow_without_national_id")) {
     return { ok: false, code: "WORKER_PROFILE_PAYLOAD_INVALID" };
   }
 
@@ -1166,6 +1203,52 @@ export function parseAttachProjectRequest(
     }
   }
 
+  let isBorrowedId: boolean | undefined;
+  let borrowedHolderFullName: string | null | undefined;
+  let borrowedHolderCccd: string | null | undefined;
+  if (body.is_borrowed_id !== undefined && body.is_borrowed_id !== null) {
+    if (typeof body.is_borrowed_id !== "boolean") {
+      return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
+    }
+    isBorrowedId = body.is_borrowed_id;
+  }
+  if (isBorrowedId === true) {
+    if (typeof body.borrowed_holder_full_name !== "string") {
+      return { ok: false, code: "BORROWED_HOLDER_NAME_REQUIRED" };
+    }
+    const normalizedName = body.borrowed_holder_full_name.normalize("NFC").trim().replace(/\s+/g, " ");
+    if (
+      normalizedName.length < 1 ||
+      normalizedName.length > 256 ||
+      CONTROL_CHAR_PATTERN.test(normalizedName)
+    ) {
+      return { ok: false, code: "BORROWED_HOLDER_NAME_REQUIRED" };
+    }
+    const normalizedBorrowedCccd = normalizeWorkerCccd12(body.borrowed_holder_cccd);
+    if (normalizedBorrowedCccd === null) {
+      return { ok: false, code: "BORROWED_HOLDER_CCCD_INVALID" };
+    }
+    borrowedHolderFullName = normalizedName;
+    borrowedHolderCccd = normalizedBorrowedCccd;
+  } else {
+    const rawBorrowedName = body.borrowed_holder_full_name;
+    const rawBorrowedCccd = body.borrowed_holder_cccd;
+    if (
+      (rawBorrowedName !== undefined &&
+        rawBorrowedName !== null &&
+        !(typeof rawBorrowedName === "string" && rawBorrowedName.trim() === "")) ||
+      (rawBorrowedCccd !== undefined &&
+        rawBorrowedCccd !== null &&
+        !(typeof rawBorrowedCccd === "string" && rawBorrowedCccd.trim() === ""))
+    ) {
+      return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
+    }
+    if (isBorrowedId === false) {
+      borrowedHolderFullName = null;
+      borrowedHolderCccd = null;
+    }
+  }
+
   return {
     ok: true,
     value: {
@@ -1187,6 +1270,13 @@ export function parseAttachProjectRequest(
       ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
       ...(loanCountsForRecruitmentKpi !== undefined
         ? { loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi }
+        : {}),
+      ...(isBorrowedId !== undefined ? { is_borrowed_id: isBorrowedId } : {}),
+      ...(borrowedHolderFullName !== undefined
+        ? { borrowed_holder_full_name: borrowedHolderFullName }
+        : {}),
+      ...(borrowedHolderCccd !== undefined
+        ? { borrowed_holder_cccd: borrowedHolderCccd }
         : {}),
     },
   };
@@ -1336,6 +1426,21 @@ function projectEpisodeSummary(value: unknown): WorkerIdentityEpisodeSummary | n
     }
     loanHomeEntryId = value.loan_home_entry_id;
   }
+  let isBorrowedId: boolean | undefined;
+  if (Object.hasOwn(value, "is_borrowed_id")) {
+    if (typeof value.is_borrowed_id !== "boolean") return null;
+    isBorrowedId = value.is_borrowed_id;
+  }
+  let borrowedHolderFullName: string | null | undefined;
+  if (Object.hasOwn(value, "borrowed_holder_full_name")) {
+    if (!isNullableString(value.borrowed_holder_full_name)) return null;
+    borrowedHolderFullName = value.borrowed_holder_full_name;
+  }
+  let borrowedHolderCccdMasked: string | null | undefined;
+  if (Object.hasOwn(value, "borrowed_holder_cccd_masked")) {
+    if (!isNullableString(value.borrowed_holder_cccd_masked)) return null;
+    borrowedHolderCccdMasked = value.borrowed_holder_cccd_masked;
+  }
   return {
     entry_id: value.entry_id,
     employee_code: value.employee_code,
@@ -1353,6 +1458,13 @@ function projectEpisodeSummary(value: unknown): WorkerIdentityEpisodeSummary | n
     created_at: value.created_at,
     ...(assignmentKind !== undefined ? { assignment_kind: assignmentKind } : {}),
     ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
+    ...(isBorrowedId !== undefined ? { is_borrowed_id: isBorrowedId } : {}),
+    ...(borrowedHolderFullName !== undefined
+      ? { borrowed_holder_full_name: borrowedHolderFullName }
+      : {}),
+    ...(borrowedHolderCccdMasked !== undefined
+      ? { borrowed_holder_cccd_masked: borrowedHolderCccdMasked }
+      : {}),
   };
 }
 
@@ -1916,6 +2028,26 @@ export function projectWorkerAttachProjectResult(
     loanCountsForRecruitmentKpi = value.loan_counts_for_recruitment_kpi;
   }
 
+  let isBorrowedId: boolean | null | undefined;
+  if (Object.hasOwn(value, "is_borrowed_id")) {
+    if (value.is_borrowed_id !== null && typeof value.is_borrowed_id !== "boolean") {
+      return null;
+    }
+    isBorrowedId = value.is_borrowed_id;
+  }
+
+  let borrowedHolderFullName: string | null | undefined;
+  if (Object.hasOwn(value, "borrowed_holder_full_name")) {
+    if (!isNullableString(value.borrowed_holder_full_name)) return null;
+    borrowedHolderFullName = value.borrowed_holder_full_name;
+  }
+
+  let borrowedHolderCccdMasked: string | null | undefined;
+  if (Object.hasOwn(value, "borrowed_holder_cccd_masked")) {
+    if (!isNullableString(value.borrowed_holder_cccd_masked)) return null;
+    borrowedHolderCccdMasked = value.borrowed_holder_cccd_masked;
+  }
+
   return {
     outcome: value.outcome,
     created: value.created,
@@ -1943,6 +2075,13 @@ export function projectWorkerAttachProjectResult(
       : {}),
     ...(loanCountsForRecruitmentKpi !== undefined
       ? { loan_counts_for_recruitment_kpi: loanCountsForRecruitmentKpi }
+      : {}),
+    ...(isBorrowedId !== undefined ? { is_borrowed_id: isBorrowedId } : {}),
+    ...(borrowedHolderFullName !== undefined
+      ? { borrowed_holder_full_name: borrowedHolderFullName }
+      : {}),
+    ...(borrowedHolderCccdMasked !== undefined
+      ? { borrowed_holder_cccd_masked: borrowedHolderCccdMasked }
       : {}),
     ...(conflictingEpisode !== undefined ? { conflicting_episode: conflictingEpisode } : {}),
     ...(reconciliationHoldId !== undefined

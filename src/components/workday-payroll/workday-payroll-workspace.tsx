@@ -552,7 +552,19 @@ export function WorkdayPayrollWorkspace({
                               </div>
                               {row.resolved_worker_code ? (
                                 <div className="text-[11px] text-muted">
-                                  {row.resolved_worker_name} ({row.resolved_worker_code})
+                                  {display.isBorrowedId
+                                    ? `${row.resolved_worker_code} · Bảng công: ${row.worker_name_raw}`
+                                    : `${row.resolved_worker_name} (${row.resolved_worker_code})`}
+                                </div>
+                              ) : null}
+                              {display.borrowedIdBadgeLabel ? (
+                                <div className="mt-1">
+                                  <StatusBadge
+                                    tone="warning"
+                                    dataTestId={`wp-row-borrowed-id-badge-${row.row_index}`}
+                                  >
+                                    {display.borrowedIdBadgeLabel}
+                                  </StatusBadge>
                                 </div>
                               ) : null}
                             </td>

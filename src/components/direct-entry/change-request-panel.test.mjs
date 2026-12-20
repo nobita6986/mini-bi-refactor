@@ -172,7 +172,7 @@ test("spreadsheet actions live once at the end of the grid toolbar", () => {
   assert.match(live, /<DirectEntrySpreadsheetGrid[\s\S]*?toolbarActions=/);
 });
 
-test("contextual action bar groups row status + delete on the left and mode switch on the right", () => {
+test("contextual action bar keeps row actions cleanly while top workspace bar exposes Nhập từng hồ sơ and Nhập hàng loạt without legacy Biểu mẫu toggle", () => {
   const barStart = live.indexOf('data-testid="contextual-action-bar"');
   const barEnd = live.indexOf('{ctaFor && (', barStart);
   assert.ok(barStart >= 0 && barEnd > barStart);
@@ -181,14 +181,13 @@ test("contextual action bar groups row status + delete on the left and mode swit
   const leftIdx = barSlice.indexOf('data-testid="contextual-action-left"');
   const labelIdx = barSlice.indexOf('data-testid="contextual-action-label"');
   const deleteIdx = barSlice.indexOf('data-testid="contextual-delete"');
-  const rightIdx = barSlice.indexOf('data-testid="contextual-action-right"');
-  const formBtnIdx = barSlice.indexOf('data-testid="input-mode-form"');
-  const gridBtnIdx = barSlice.indexOf('data-testid="input-mode-grid"');
 
   assert.ok(leftIdx > 0 && labelIdx > leftIdx && deleteIdx > labelIdx);
-  assert.ok(rightIdx > deleteIdx && formBtnIdx > rightIdx && gridBtnIdx > formBtnIdx);
-  assert.equal((live.match(/data-testid="input-mode-form"/g) ?? []).length, 1);
-  assert.equal((live.match(/data-testid="input-mode-grid"/g) ?? []).length, 1);
+  assert.equal(live.includes('data-testid="input-mode-form"'), false);
+  assert.equal(live.includes('data-testid="input-mode-grid"'), false);
+  assert.equal(live.includes("<DirectEntryMultiEntryForm"), false);
+  assert.match(live, /data-testid="workspace-mode-two-step"[\s\S]*?Nhập từng hồ sơ/);
+  assert.match(live, /data-testid="workspace-mode-legacy"[\s\S]*?Nhập hàng loạt/);
   assert.match(barSlice, /Chọn một dòng để thao tác/);
   assert.match(barSlice, /Mã NLĐ \$\{selected\.employeeCode\}/);
   assert.match(barSlice, /data-testid="contextual-staged-hint"/);
@@ -198,10 +197,6 @@ test("contextual action bar groups row status + delete on the left and mode swit
   assert.match(
     css,
     /\.contextualActionBar\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;[^}]*align-items:\s*center;/s,
-  );
-  assert.match(
-    css,
-    /\.gridSection\[data-input-mode="form"\]\s*>\s*:not\(\.contextualActionBar\)\s*\{\s*display:\s*none;\s*\}/s,
   );
   assert.match(
     css,

@@ -2215,3 +2215,150 @@ test("16. P1 #065: PATCH /worker-profiles/[workerId] forwards masked '*', empty/
     { ok: false, code: "WORKER_PHONE_INVALID" },
   );
 });
+
+test("PR #132 Borrowed CCCD: create profile allows null national_id only with allow_without_national_id and attach validates borrowed holder fields", async () => {
+  // Without flag, null national_id stays rejected
+  assert.deepEqual(
+    parseCreateWorkerProfileRequest({ display_name: "Trần Văn B", national_id: null }),
+    { ok: false, code: "WORKER_NATIONAL_ID_INVALID" },
+  );
+
+  // With allow_without_national_id: true, null/empty national_id is accepted cleanly
+  const noIdParsed = parseCreateWorkerProfileRequest({
+    display_name: "Trần Văn B",
+    national_id: null,
+    allow_without_national_id: true,
+    phone: "0912345678",
+  });
+  assert.equal(noIdParsed.ok, true);
+  if (noIdParsed.ok) {
+    assert.equal(noIdParsed.value.national_id, null);
+    assert.equal(noIdParsed.value.allow_without_national_id, true);
+  }
+
+  // Attach with is_borrowed_id=true enforces holder name + valid 12-digit CCCD (rejects all-zero & missing)
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      project_id: "proj_a",
+      first_work_date: "2026-12-20",
+      recruiter_id: RECRUITER_ID,
+      labor_type: "TEMPORARY",
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "   ",
+      borrowed_holder_cccd: LEADING_ZERO_CCCD,
+    }),
+    { ok: false, code: "BORROWED_HOLDER_NAME_REQUIRED" },
+  );
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      project_id: "proj_a",
+      first_work_date: "2026-12-20",
+      recruiter_id: RECRUITER_ID,
+      labor_type: "TEMPORARY",
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "Nguyễn Văn A",
+      borrowed_holder_cccd: "000000000000",
+    }),
+    { ok: false, code: "BORROWED_HOLDER_CCCD_INVALID" },
+  );
+
+  // Valid borrowed attach parses & forwards borrowed fields without borrowed_reason
+  const attachParsed = parseAttachProjectRequest({
+    project_id: "proj_a",
+    first_work_date: "2026-12-20",
+    recruiter_id: RECRUITER_ID,
+    labor_type: "TEMPORARY",
+    is_borrowed_id: true,
+    borrowed_holder_full_name: "  Nguyễn Văn A  ",
+    borrowed_holder_cccd: "0010 9500 0123",
+  });
+  assert.equal(attachParsed.ok, true);
+  if (attachParsed.ok) {
+    assert.equal(attachParsed.value.is_borrowed_id, true);
+    assert.equal(attachParsed.value.borrowed_holder_full_name, "Nguyễn Văn A");
+    assert.equal(attachParsed.value.borrowed_holder_cccd, "001095000123");
+    assert.equal("borrowed_reason" in attachParsed.value, false);
+  }
+
+  // Error classifier maps borrowed CCCD errors to 400
+  assert.equal(classifyWorkerIdentityRpcError({ code: "22023", message: "BORROWED_HOLDER_NAME_REQUIRED" }).code, "BORROWED_HOLDER_NAME_REQUIRED");
+  assert.equal(classifyWorkerIdentityRpcError({ code: "22023", message: "BORROWED_HOLDER_CCCD_INVALID" }).code, "BORROWED_HOLDER_CCCD_INVALID");
+  assert.equal(workerIdentityHttpStatusForError("BORROWED_HOLDER_NAME_REQUIRED"), 400);
+  assert.equal(workerIdentityHttpStatusForError("BORROWED_HOLDER_CCCD_INVALID"), 400);
+
+  // End-to-end postCreateWorkerProfile with allow_without_national_id=true (null national_id must not throw)
+  const createDeps = makeDeps(async () => ({
+    data: {
+      outcome: "CREATED",
+      created: true,
+      replayed: false,
+      profile: makeProfileSummary({
+        identity_status: "LEGACY_UNVERIFIED",
+        national_id_kind: null,
+        national_id: null,
+        national_id_masked: null,
+        cccd_ref: null,
+      }),
+    },
+    error: null,
+  }));
+  const createRes = await postCreateWorkerProfile(
+    makeRequest("/api/direct-entry/worker-profiles", {
+      method: "POST",
+      body: {
+        display_name: "Trần Văn B",
+        national_id: null,
+        allow_without_national_id: true,
+      },
+      headers: { "idempotency-key": "borrowed-create-no-id-1" },
+    }),
+    "true",
+    createDeps,
+  );
+  assert.equal(createRes.status, 201);
+
+  // End-to-end postAttachWorkerProject projects borrowed metadata from RPC
+  const deps = makeDeps(async () => ({
+    data: {
+      outcome: "CREATED",
+      created: true,
+      replayed: false,
+      worker_id: WORKER_ID,
+      worker_code: "NLD-0000001",
+      entry_id: ENTRY_ID,
+      employee_code: "hrp-2026-000132",
+      submission_id: SUBMISSION_ID,
+      submission_state: "SUBMITTED",
+      project_id: "proj_a",
+      first_work_date: "2026-12-20",
+      visible: true,
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "Nguyễn Văn A",
+      borrowed_holder_cccd_masked: "***0123",
+    },
+    error: null,
+  }));
+  const res = await postAttachWorkerProject(
+    makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}/projects`, {
+      method: "POST",
+      body: {
+        project_id: "proj_a",
+        first_work_date: "2026-12-20",
+        recruiter_id: RECRUITER_ID,
+        labor_type: "TEMPORARY",
+        is_borrowed_id: true,
+        borrowed_holder_full_name: "Nguyễn Văn A",
+        borrowed_holder_cccd: LEADING_ZERO_CCCD,
+      },
+      headers: { "idempotency-key": "borrowed-attach-1" },
+    }),
+    WORKER_ID,
+    "true",
+    deps,
+  );
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.is_borrowed_id, true);
+  assert.equal(body.borrowed_holder_full_name, "Nguyễn Văn A");
+  assert.equal(body.borrowed_holder_cccd_masked, "***0123");
+});

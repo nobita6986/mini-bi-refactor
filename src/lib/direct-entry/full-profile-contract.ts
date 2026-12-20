@@ -20,12 +20,12 @@ const ROOT_KEYS = new Set(["contract_version", "rows"]);
 const ROW_KEYS = new Set([
   "project_id", "first_work_date", "employee_code", "recruiter_id", "labor_type", "collaborator_id",
   "display_name", "worker", "general_note", "payment", "employment", "portrait_stage_id",
-  "document_stage_ids",
+  "document_stage_ids", "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd",
 ]);
 const SERVER_GENERATED_ROW_KEYS = new Set([
   "project_id", "first_work_date", "provider_type", "recruiter_id", "labor_type", "collaborator_id",
   "display_name", "worker", "general_note", "payment", "employment", "portrait_stage_id",
-  "document_stage_ids",
+  "document_stage_ids", "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd",
 ]);
 const WORKER_KEYS = new Set([
   "gender", "date_of_birth", "national_id", "national_id_issued_at",
@@ -77,6 +77,9 @@ export type FullProfileRpcRow = {
     leave_date: string;
     leave_reason_text: string;
   };
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd?: string | null;
 };
 
 export type ServerGeneratedFullProfileRpcRow = Omit<FullProfileRpcRow, "employee_code"> & {
@@ -428,8 +431,48 @@ export function parseFullProfilePayload(value: unknown): FullProfileParseResult 
       seenCodes.add(employee_code as string);
     }
 
+    let isBorrowedId: boolean | undefined;
+    let borrowedHolderFullName: string | null | undefined;
+    let borrowedHolderCccd: string | null | undefined;
+    if (item.is_borrowed_id !== undefined && item.is_borrowed_id !== null) {
+      if (typeof item.is_borrowed_id !== "boolean") {
+        issues.push({ code: "BATCH_INVALID", path: `${path}.is_borrowed_id` });
+      } else {
+        isBorrowedId = item.is_borrowed_id;
+      }
+    }
+    if (isBorrowedId === true) {
+      if (typeof item.borrowed_holder_full_name !== "string") {
+        issues.push({ code: "BORROWED_HOLDER_NAME_REQUIRED", path: `${path}.borrowed_holder_full_name` });
+      } else {
+        const normalizedName = item.borrowed_holder_full_name.normalize("NFC").trim().replace(/\s+/g, " ");
+        if (normalizedName.length < 1 || normalizedName.length > 256 || /[\u0000-\u001f\u007f]/.test(normalizedName)) {
+          issues.push({ code: "BORROWED_HOLDER_NAME_REQUIRED", path: `${path}.borrowed_holder_full_name` });
+        } else {
+          borrowedHolderFullName = normalizedName;
+        }
+      }
+      if (typeof item.borrowed_holder_cccd !== "string") {
+        issues.push({ code: "BORROWED_HOLDER_CCCD_INVALID", path: `${path}.borrowed_holder_cccd` });
+      } else {
+        const cleaned = item.borrowed_holder_cccd.replace(/[\s.-]+/g, "");
+        if (!/^[0-9]{12}$/.test(cleaned) || cleaned === "000000000000") {
+          issues.push({ code: "BORROWED_HOLDER_CCCD_INVALID", path: `${path}.borrowed_holder_cccd` });
+        } else {
+          borrowedHolderCccd = cleaned;
+        }
+      }
+    } else if (
+      (item.borrowed_holder_full_name !== undefined && item.borrowed_holder_full_name !== null &&
+        !(typeof item.borrowed_holder_full_name === "string" && item.borrowed_holder_full_name.trim() === "")) ||
+      (item.borrowed_holder_cccd !== undefined && item.borrowed_holder_cccd !== null &&
+        !(typeof item.borrowed_holder_cccd === "string" && item.borrowed_holder_cccd.trim() === ""))
+    ) {
+      issues.push({ code: "BATCH_INVALID", path });
+    }
+
     const worker = normalizeWorker(item.worker, `${path}.worker`, issues, {
-      requireCccd12: cccdRequired,
+      requireCccd12: cccdRequired && isBorrowedId !== true,
     });
     const generalNote = optionalText(item.general_note, `${path}.general_note`, 4000);
     if (generalNote.issue) issues.push(generalNote.issue);
@@ -466,6 +509,9 @@ export function parseFullProfilePayload(value: unknown): FullProfileParseResult 
       general_note: generalNote.value,
       payment,
       employment,
+      ...(isBorrowedId !== undefined ? { is_borrowed_id: isBorrowedId } : {}),
+      ...(borrowedHolderFullName !== undefined ? { borrowed_holder_full_name: borrowedHolderFullName } : {}),
+      ...(borrowedHolderCccd !== undefined ? { borrowed_holder_cccd: borrowedHolderCccd } : {}),
     };
     rows.push(generatedCodes
       ? { ...normalizedRow, provider_type: provider_type as "hrp" | "vendor" }

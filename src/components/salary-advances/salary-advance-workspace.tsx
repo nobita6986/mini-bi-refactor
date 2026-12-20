@@ -50,6 +50,8 @@ import {
   filterSelectableProjectWorkers,
   formatDateTimeVi,
   formatFileSizeBytes,
+  formatSalaryAdvanceBorrowedIdBadge,
+  formatSalaryAdvanceBorrowedIdReminder,
   formatVndAmount,
   formatWorkDateVi,
   formatWorkerRecruiterLabel,
@@ -2293,6 +2295,8 @@ export function SalaryAdvanceWorkspace() {
                         const itemWorkerElig = item.worker_eligibility
                           ? describeWorkerEligibility(item.worker_eligibility)
                           : null;
+                        const itemBorrowedBadge =
+                          formatSalaryAdvanceBorrowedIdBadge(item);
                         const attention = evaluateRequestAttentionForTab(
                           item,
                           currentTabConfig?.id ?? "pm"
@@ -2320,6 +2324,16 @@ export function SalaryAdvanceWorkspace() {
                                 Mã NV: {item.worker_employee_code} ·{" "}
                                 {item.project_display_name}
                               </div>
+                              {itemBorrowedBadge ? (
+                                <div className="mt-1">
+                                  <StatusBadge
+                                    tone="warning"
+                                    dataTestId={`salary-advance-row-borrowed-badge-${item.request_id}`}
+                                  >
+                                    {itemBorrowedBadge}
+                                  </StatusBadge>
+                                </div>
+                              ) : null}
                               {itemWorkerElig && !itemWorkerElig.isEligible ? (
                                 <div className="mt-1">
                                   <StatusBadge tone="danger">
@@ -2460,6 +2474,14 @@ export function SalaryAdvanceWorkspace() {
                       description={`Dự án: ${activeDetail.request.project_display_name} · Phiên bản dữ liệu v${activeDetail.request.version}`}
                     />
                     <div className="flex flex-wrap items-center gap-2">
+                      {formatSalaryAdvanceBorrowedIdBadge(activeDetail.request) ? (
+                        <StatusBadge
+                          tone="warning"
+                          dataTestId="salary-advance-detail-borrowed-badge"
+                        >
+                          {formatSalaryAdvanceBorrowedIdBadge(activeDetail.request)}
+                        </StatusBadge>
+                      ) : null}
                       <span data-testid="salary-advance-detail-payment-method">
                         <StatusBadge
                           tone={
@@ -2503,6 +2525,17 @@ export function SalaryAdvanceWorkspace() {
                       </StatusBadge>
                     </div>
                   </div>
+
+                  {formatSalaryAdvanceBorrowedIdReminder(activeDetail.request) ? (
+                    <div
+                      className="mt-3"
+                      data-testid="salary-advance-detail-borrowed-id-banner"
+                    >
+                      <StatusBanner tone="warning" title="Hồ sơ mượn CCCD">
+                        {formatSalaryAdvanceBorrowedIdReminder(activeDetail.request)}
+                      </StatusBanner>
+                    </div>
+                  ) : null}
 
                   {activeDetail.request.worker_eligibility &&
                   !describeWorkerEligibility(
@@ -2716,7 +2749,9 @@ export function SalaryAdvanceWorkspace() {
                       data-testid="salary-advance-detail-bank-destination"
                     >
                       <div className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                        Tài khoản ngân hàng chính chủ của NLĐ (đã khóa theo yêu cầu)
+                        {activeDetail.request.is_borrowed_id
+                          ? "Tài khoản ngân hàng nhận chuyển khoản (Mượn CCCD · STK người thân/chủ CCCD)"
+                          : "Tài khoản ngân hàng chính chủ của NLĐ (đã khóa theo yêu cầu)"}
                       </div>
                       <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div>
@@ -3051,8 +3086,12 @@ export function SalaryAdvanceWorkspace() {
                               <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
                                 1. Tài khoản ngân hàng nhận chuyển khoản
                               </span>
-                              <StatusBadge tone="success">
-                                Tài khoản chính chủ
+                              <StatusBadge
+                                tone={comparisonModel.isBorrowedId ? "warning" : "success"}
+                              >
+                                {comparisonModel.isBorrowedId
+                                  ? "Mượn CCCD · STK người thân/chủ CCCD"
+                                  : "Tài khoản chính chủ"}
                               </StatusBadge>
                             </div>
 
@@ -3087,7 +3126,9 @@ export function SalaryAdvanceWorkspace() {
                                 </div>
                                 <div>
                                   <dt className="text-xs text-[var(--color-text-secondary)]">
-                                    Chủ tài khoản (đã đối khớp chính chủ)
+                                    {comparisonModel.isBorrowedId
+                                      ? "Chủ tài khoản (STK người thân/chủ CCCD)"
+                                      : "Chủ tài khoản (đã đối khớp chính chủ)"}
                                   </dt>
                                   <dd className="font-semibold text-[var(--color-text-primary)]">
                                     {comparisonModel.paymentDestinationSnapshot
@@ -3310,6 +3351,17 @@ export function SalaryAdvanceWorkspace() {
                           Kế toán đối chiếu.
                         </p>
 
+                        {comparisonModel.borrowedIdReminder ? (
+                          <div
+                            className="mt-2"
+                            data-testid="salary-advance-upload-borrowed-id-banner"
+                          >
+                            <StatusBanner tone="warning" title="Lưu ý mượn CCCD (QLDA)">
+                              {comparisonModel.borrowedIdReminder}
+                            </StatusBanner>
+                          </div>
+                        ) : null}
+
                         {remainingEvidenceSlots <= 0 ? (
                           <div className="mt-2">
                             <StatusBanner tone="warning">
@@ -3449,6 +3501,17 @@ export function SalaryAdvanceWorkspace() {
                             ? "Kết luận đối chiếu ảnh của Kế toán dự án"
                             : "Kết luận đối chiếu chứng từ chuyển khoản của Kế toán dự án"}
                         </div>
+
+                        {comparisonModel.borrowedIdReminder ? (
+                          <div
+                            className="mt-2"
+                            data-testid="salary-advance-review-borrowed-id-banner"
+                          >
+                            <StatusBanner tone="warning" title="Lưu ý đối chiếu hồ sơ mượn CCCD">
+                              {comparisonModel.borrowedIdReminder}
+                            </StatusBanner>
+                          </div>
+                        ) : null}
 
                         {comparisonModel.confirmReviewedLockReason ? (
                           <div className="mt-2">
@@ -3927,11 +3990,18 @@ export function SalaryAdvanceWorkspace() {
                                 ({worker.employee_code})
                               </span>
                             </div>
-                            <StatusBadge
-                              tone={eligibility.isEligible ? "success" : "danger"}
-                            >
-                              {eligibility.isEligible ? "Đủ ĐK" : "Không đủ ĐK"}
-                            </StatusBadge>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {formatSalaryAdvanceBorrowedIdBadge(worker) ? (
+                                <StatusBadge tone="warning">
+                                  {formatSalaryAdvanceBorrowedIdBadge(worker)}
+                                </StatusBadge>
+                              ) : null}
+                              <StatusBadge
+                                tone={eligibility.isEligible ? "success" : "danger"}
+                              >
+                                {eligibility.isEligible ? "Đủ ĐK" : "Không đủ ĐK"}
+                              </StatusBadge>
+                            </div>
                           </div>
                           <div
                             className={`mt-0.5 text-xs leading-snug ${
@@ -3942,7 +4012,7 @@ export function SalaryAdvanceWorkspace() {
                           >
                             Ngày công đầu: {formatVnDate(worker.first_work_date)} ·{" "}
                             {eligibility.isEligible
-                              ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? "Có TK chính chủ" : "Chưa đủ TK chính chủ"}`
+                              ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? (worker.is_borrowed_id && !worker.bank_account?.is_self_owned ? "Cho phép CK (Mượn CCCD)" : "Có TK chính chủ") : "Chưa đủ TK chính chủ"}`
                               : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}
                           </div>
                         </li>
@@ -3979,6 +4049,13 @@ export function SalaryAdvanceWorkspace() {
 
           {selectedCreateWorker ? (
             <div className="flex flex-col gap-3">
+              {formatSalaryAdvanceBorrowedIdReminder(selectedCreateWorker) ? (
+                <div data-testid="salary-advance-create-borrowed-id-banner">
+                  <StatusBanner tone="warning" title="Hồ sơ mượn CCCD">
+                    {formatSalaryAdvanceBorrowedIdReminder(selectedCreateWorker)}
+                  </StatusBanner>
+                </div>
+              ) : null}
               <div
                 className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-sm"
                 data-testid="salary-advance-create-worker-work-info"

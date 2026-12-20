@@ -400,3 +400,44 @@ test("falls back to legacy directory RPCs only on missing filtered RPC error wit
   assert.deepEqual(failFiltered, { ok: false, kind: "unavailable" });
   assert.deepEqual(noFallbackCalls, ["worker_identity_list_workers_filtered"]);
 });
+
+test("PR #132 Borrowed CCCD: forwards p_borrowed_id_only=true and does not fall back to legacy RPC when borrowed_id_only is active", async () => {
+  const calls = [];
+  const repo = createWorkerDirectoryRepository(async (name, args) => {
+    calls.push({ name, args });
+    return {
+      data: {
+        ...payload,
+        items: [
+          {
+            ...payload.items[0],
+            is_borrowed_id: true,
+            borrowed_holder_full_name: "Nguyễn Văn A",
+            borrowed_holder_cccd_masked: "***1122",
+          },
+        ],
+      },
+      error: null,
+    };
+  });
+  const ok = await repo.listWorkers({ ...actor, ...query, scope: payload.scope, borrowed_id_only: true });
+  assert.equal(ok.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "worker_identity_list_workers_filtered");
+  assert.equal(calls[0].args.p_borrowed_id_only, true);
+  if (ok.ok) {
+    assert.equal(ok.data.items[0].is_borrowed_id, true);
+    assert.equal(ok.data.items[0].borrowed_holder_full_name, "Nguyễn Văn A");
+    assert.equal(ok.data.items[0].borrowed_holder_cccd_masked, "***1122");
+  }
+
+  // Must not fall back to legacy RPC when borrowed_id_only=true
+  const noFallbackCalls = [];
+  const missingRepo = createWorkerDirectoryRepository(async (name) => {
+    noFallbackCalls.push(name);
+    return { data: null, error: { code: "42883", message: "function does not exist" } };
+  });
+  const failed = await missingRepo.listWorkers({ ...actor, ...query, scope: payload.scope, borrowed_id_only: true });
+  assert.deepEqual(failed, { ok: false, kind: "unavailable" });
+  assert.deepEqual(noFallbackCalls, ["worker_identity_list_workers_filtered"]);
+});

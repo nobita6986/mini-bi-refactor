@@ -28,7 +28,7 @@ function slice(startMarker, endMarker) {
 }
 
 const pasteHandler = slice("const onStagedPaste = useCallback", "const onStagedUndo = useCallback");
-const deleteHandler = slice("const onPersistedDelete = useCallback", "const addFormRow = useCallback");
+const deleteHandler = slice("const onPersistedDelete = useCallback", "const onInitialCccdFilesAccepted = useCallback");
 const saveHandler = slice("const onStagedSave = useCallback", "const updateDate = useCallback");
 const updateRowHandler = slice("const updateRow = useCallback", "const fetchConflictCopy = useCallback");
 const spreadsheetEditHandler = slice(
@@ -54,7 +54,8 @@ test("draft status action sends no synthetic reason and leaves business leave fi
 test("live render spreadsheet grid va khoi tao 30 staged rows client-only", () => {
   assert.match(live, /<DirectEntrySpreadsheetGrid/);
   assert.match(live, /useState<SpreadsheetRowModel>\(\(\) => createSpreadsheetRowModel\(\)\)/);
-  assert.match(live, /const \[inputMode, setInputMode\] = useState<"form" \| "grid">\("grid"\)/);
+  assert.match(live, /data-input-mode="grid"/);
+  assert.doesNotMatch(live, /useState<"form" \| "grid">/);
   assert.equal(SPREADSHEET_INITIAL_ROW_COUNT, 30);
   assert.equal(SPREADSHEET_SPARE_ROW_COUNT, 10);
   assert.equal(SPREADSHEET_MAX_DATA_ROWS, 100);
@@ -110,7 +111,7 @@ test("paste rồi sửa field khác hủy one-shot undo trước mutation để 
 });
 
 test("validation chay tren staged rows va map issue ve dung o", () => {
-  assert.match(live, /\(isFormModeValidation \? buildFormProfileValidation : buildSpreadsheetValidation\)\(\{/);
+  assert.match(live, /buildSpreadsheetValidation\(\{/);
   assert.match(live, /rows: stagedModel\.rows,/);
   // P1.7-H07: UI su dung `stagedValidationForDisplay` (loai bo
   // PASTE_VALUE_REQUIRED khi user chua bam "Lưu cac dong hop le").

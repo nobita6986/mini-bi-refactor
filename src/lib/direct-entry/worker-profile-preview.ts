@@ -85,6 +85,9 @@ export type WorkerProfilePreviewRow = {
     recruiter_id: string | null;
     provider_type: "hrp" | "vendor" | null;
     collaborator_id?: string | null;
+    is_borrowed_id?: boolean;
+    borrowed_holder_full_name?: string | null;
+    borrowed_holder_cccd?: string | null;
   };
   labels: { project: string; recruiter: string; laborType: string };
   issues: WorkerProfileIssue[];

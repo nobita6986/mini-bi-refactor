@@ -356,6 +356,9 @@ export type SalaryAdvanceWorkerOption = {
   bank_ineligible_reason?: SalaryAdvanceBankIneligibleReason | null;
   bank_account?: SalaryAdvanceWorkerBankAccountInfo;
   advance_30d_summary?: SalaryAdvanceWorker30dSummary | null;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
 };
 
 export type SalaryAdvanceWorkerListResponse = {
@@ -415,6 +418,9 @@ export type SalaryAdvanceRequestSummary = {
   worker_provider_type?: SalaryAdvanceWorkerProviderType | null;
   worker_portrait: SalaryAdvanceWorkerPortraitMeta | null;
   worker_eligibility?: SalaryAdvanceWorkerEligibilitySummary;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
   requested_amount_vnd: string;
   payment_method?: SalaryAdvancePaymentMethod;
   payment_destination_snapshot?: SalaryAdvancePaymentDestinationSnapshot | null;

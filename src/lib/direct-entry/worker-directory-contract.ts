@@ -25,7 +25,7 @@ export const WORKER_DIRECTORY_MAX_PAGE_SIZE = 100;
 export const WORKER_DIRECTORY_QUERY_KEYS = [
   "scope", "project_id", "recruiter_id", "employment_status", "search",
   "first_work_date_from", "first_work_date_to", "provider_type", "labor_type",
-  "entry_id", "worker_id", "intake_confirmation_status",
+  "entry_id", "worker_id", "intake_confirmation_status", "borrowed_id_only",
   "cursor", "page_size",
 ] as const;
 
@@ -92,6 +92,7 @@ export type WorkerDirectoryQuery = {
   entry_id?: string | null;
   worker_id?: string | null;
   intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus | null;
+  borrowed_id_only?: boolean;
   cursor: string | null;
   page_size: number;
 };
@@ -157,6 +158,17 @@ export function projectWorkerDirectoryQuery(
   ) {
     return QUERY_INVALID;
   }
+  const rawBorrowedIdOnly = searchParams.get("borrowed_id_only");
+  let borrowedIdOnly: boolean | undefined;
+  if (rawBorrowedIdOnly !== null) {
+    if (rawBorrowedIdOnly === "true" || rawBorrowedIdOnly === "1") {
+      borrowedIdOnly = true;
+    } else if (rawBorrowedIdOnly === "false" || rawBorrowedIdOnly === "0") {
+      borrowedIdOnly = false;
+    } else {
+      return QUERY_INVALID;
+    }
+  }
   const rawCursor = searchParams.get("cursor");
   if (rawCursor !== null && !CURSOR.test(rawCursor)) return QUERY_INVALID;
   const rawSearch = searchParams.get("search");
@@ -193,6 +205,7 @@ export function projectWorkerDirectoryQuery(
       ...(rawIntakeStatus !== null
         ? { intake_confirmation_status: rawIntakeStatus as WorkerDirectoryIntakeConfirmationStatus }
         : {}),
+      ...(borrowedIdOnly !== undefined ? { borrowed_id_only: borrowedIdOnly } : {}),
       cursor: rawCursor,
       page_size: pageSize,
     },
@@ -273,6 +286,9 @@ export type WorkerDirectoryRow = {
   active_loan_out_project_name?: string | null;
   pending_loan_target_entry_id?: string | null;
   pending_loan_target_project_name?: string | null;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd_masked?: string | null;
   can_self_withdraw?: boolean;
   submission_id?: string | null;
   can_cancel_pending_intake?: boolean;
@@ -409,6 +425,9 @@ export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "active_loan_out_project_name",
   "pending_loan_target_entry_id",
   "pending_loan_target_project_name",
+  "is_borrowed_id",
+  "borrowed_holder_full_name",
+  "borrowed_holder_cccd_masked",
   "can_self_withdraw",
   "submission_id",
   "can_cancel_pending_intake",
@@ -442,6 +461,7 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
     "cccd_locked",
     "counts_for_recruitment_kpi",
     "loan_counts_for_recruitment_kpi",
+    "is_borrowed_id",
     "can_self_withdraw",
     "can_cancel_pending_intake",
   ] as const) {
@@ -501,6 +521,8 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
     "loan_home_project_name",
     "active_loan_out_project_name",
     "pending_loan_target_project_name",
+    "borrowed_holder_full_name",
+    "borrowed_holder_cccd_masked",
   ] as const) {
     if (Object.hasOwn(value, strOptKey) && value[strOptKey] !== null &&
         typeof value[strOptKey] !== "string") {
@@ -626,6 +648,15 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "pending_loan_target_project_name")
       ? { pending_loan_target_project_name: value.pending_loan_target_project_name as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "is_borrowed_id")
+      ? { is_borrowed_id: value.is_borrowed_id as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "borrowed_holder_full_name")
+      ? { borrowed_holder_full_name: value.borrowed_holder_full_name as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "borrowed_holder_cccd_masked")
+      ? { borrowed_holder_cccd_masked: value.borrowed_holder_cccd_masked as string | null }
       : {}),
     ...(Object.hasOwn(value, "can_self_withdraw")
       ? { can_self_withdraw: value.can_self_withdraw as boolean }

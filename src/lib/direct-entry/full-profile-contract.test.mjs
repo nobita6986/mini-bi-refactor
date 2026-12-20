@@ -309,3 +309,48 @@ test("general note remains omitted unless explicitly provided and bounded", () =
     general_note: { state: "unknown" },
   }])).ok, false);
 });
+
+test("PR #132 Borrowed CCCD: full-profile allows omitted own national_id when is_borrowed_id=true with valid holder info", () => {
+  const borrowedRow = {
+    ...baseRow,
+    worker: {
+      ...baseRow.worker,
+      national_id: { state: "omitted" },
+    },
+    is_borrowed_id: true,
+    borrowed_holder_full_name: "  Nguyễn Văn A  ",
+    borrowed_holder_cccd: "0010 9500 1122",
+  };
+  const parsed = parseFullProfilePayload(payload([borrowedRow]));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.payload.rows[0].is_borrowed_id, true);
+    assert.equal(parsed.payload.rows[0].borrowed_holder_full_name, "Nguyễn Văn A");
+    assert.equal(parsed.payload.rows[0].borrowed_holder_cccd, "001095001122");
+  }
+
+  // Missing holder name or bad holder CCCD fails closed
+  assert.equal(
+    parseFullProfilePayload(payload([{
+      ...borrowedRow,
+      borrowed_holder_full_name: "   ",
+    }])).ok,
+    false,
+  );
+  assert.equal(
+    parseFullProfilePayload(payload([{
+      ...borrowedRow,
+      borrowed_holder_cccd: "000000000000",
+    }])).ok,
+    false,
+  );
+  // is_borrowed_id=false with holder fields set fails closed
+  assert.equal(
+    parseFullProfilePayload(payload([{
+      ...baseRow,
+      is_borrowed_id: false,
+      borrowed_holder_full_name: "Nguyễn Văn A",
+    }])).ok,
+    false,
+  );
+});

@@ -155,7 +155,7 @@ function projectPrivilegedEditPaymentPatch(
 const BODY_KEYS = ["expected_entry_version", "patch", "reason"] as const;
 export const PRIVILEGED_EDIT_PATCH_KEYS = [
   "collaborator_id", "employee_code", "first_work_date", "labor_type", "project_id", "recruiter_id", "worker_details",
-  "employment_status", "payment",
+  "employment_status", "payment", "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd",
 ] as const;
 
 export type PrivilegedEditDependencies = {
@@ -260,9 +260,70 @@ export function projectPrivilegedEditRequest(body: unknown): PrivilegedEditReque
       };
     }
   }
+  let normalizedIsBorrowedId: boolean | undefined;
+  let normalizedBorrowedHolderName: string | null | undefined;
+  let normalizedBorrowedHolderCccd: string | null | undefined;
+  if (Object.hasOwn(patch, "is_borrowed_id")) {
+    if (typeof patch.is_borrowed_id !== "boolean") return null;
+    normalizedIsBorrowedId = patch.is_borrowed_id;
+  }
+  if (Object.hasOwn(patch, "borrowed_holder_full_name")) {
+    if (patch.borrowed_holder_full_name === null) {
+      normalizedBorrowedHolderName = null;
+    } else if (typeof patch.borrowed_holder_full_name === "string") {
+      const normalized = patch.borrowed_holder_full_name.normalize("NFC").trim().replace(/\s+/g, " ");
+      if (normalized.length === 0) {
+        normalizedBorrowedHolderName = null;
+      } else if (normalized.length > 256 || /[\u0000-\u001f\u007f]/.test(normalized)) {
+        return null;
+      } else {
+        normalizedBorrowedHolderName = normalized;
+      }
+    } else {
+      return null;
+    }
+  }
+  if (Object.hasOwn(patch, "borrowed_holder_cccd")) {
+    if (patch.borrowed_holder_cccd === null) {
+      normalizedBorrowedHolderCccd = null;
+    } else if (typeof patch.borrowed_holder_cccd === "string") {
+      const cleaned = patch.borrowed_holder_cccd.replace(/[\s.-]+/g, "");
+      if (cleaned.length === 0) {
+        normalizedBorrowedHolderCccd = null;
+      } else if (!/^[0-9]{12}$/.test(cleaned) || cleaned === "000000000000") {
+        return null;
+      } else {
+        normalizedBorrowedHolderCccd = cleaned;
+      }
+    } else {
+      return null;
+    }
+  }
+  if (normalizedIsBorrowedId === false) {
+    if (normalizedBorrowedHolderName !== undefined && normalizedBorrowedHolderName !== null) {
+      return null;
+    }
+    if (normalizedBorrowedHolderCccd !== undefined && normalizedBorrowedHolderCccd !== null) {
+      return null;
+    }
+  }
+  if (normalizedIsBorrowedId === true) {
+    if (normalizedBorrowedHolderName === null || normalizedBorrowedHolderCccd === null) {
+      return null;
+    }
+  }
   const normalizedPatch: Record<string, unknown> = { ...patch };
   if (normalizedCollaboratorId !== undefined) {
     normalizedPatch.collaborator_id = normalizedCollaboratorId;
+  }
+  if (normalizedIsBorrowedId !== undefined) {
+    normalizedPatch.is_borrowed_id = normalizedIsBorrowedId;
+  }
+  if (normalizedBorrowedHolderName !== undefined) {
+    normalizedPatch.borrowed_holder_full_name = normalizedBorrowedHolderName;
+  }
+  if (normalizedBorrowedHolderCccd !== undefined) {
+    normalizedPatch.borrowed_holder_cccd = normalizedBorrowedHolderCccd;
   }
   if (normalizedEmploymentStatus !== undefined) {
     normalizedPatch.employment_status = normalizedEmploymentStatus;

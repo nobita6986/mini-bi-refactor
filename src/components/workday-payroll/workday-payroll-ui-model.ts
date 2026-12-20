@@ -263,10 +263,85 @@ export function formatVndCompact(value: number | null | undefined): string {
   return `${Math.round(value).toLocaleString("vi-VN")}\u00A0₫`;
 }
 
+export type WorkdayRowBorrowedIdInfo = {
+  isBorrowedId: boolean;
+  holderFullName: string | null;
+  holderCccdMasked: string | null;
+  badgeLabel: string | null;
+};
+
+export function formatWorkdayBorrowedIdBadge(
+  holderFullName: string | null | undefined,
+  holderCccdMasked?: string | null | undefined,
+): string | null {
+  const cleanName = typeof holderFullName === "string" ? holderFullName.trim() : "";
+  if (!cleanName) return null;
+  const cleanMasked = typeof holderCccdMasked === "string" ? holderCccdMasked.trim() : "";
+  return cleanMasked
+    ? `Mượn CCCD: ${cleanName} (${cleanMasked})`
+    : `Mượn CCCD: ${cleanName}`;
+}
+
+export function extractRowBorrowedIdInfo(
+  row: Pick<
+    WorkdayImportRowRecord,
+    | "resolved_worker_id"
+    | "is_borrowed_id"
+    | "borrowed_holder_full_name"
+    | "borrowed_holder_cccd_masked"
+    | "match_candidates_json"
+  >,
+): WorkdayRowBorrowedIdInfo {
+  if (row.is_borrowed_id) {
+    const holderFullName = row.borrowed_holder_full_name?.trim() || null;
+    const holderCccdMasked = row.borrowed_holder_cccd_masked?.trim() || null;
+    return {
+      isBorrowedId: true,
+      holderFullName,
+      holderCccdMasked,
+      badgeLabel:
+        formatWorkdayBorrowedIdBadge(holderFullName, holderCccdMasked) ?? "Mượn CCCD",
+    };
+  }
+
+  const candidates = Array.isArray(row.match_candidates_json)
+    ? row.match_candidates_json
+    : [];
+  const matchedCandidate = row.resolved_worker_id
+    ? candidates.find((c) => c.worker_id === row.resolved_worker_id) ?? null
+    : null;
+  if (
+    matchedCandidate &&
+    (matchedCandidate.is_borrowed_id ||
+      matchedCandidate.signals?.includes("BORROWED_ID_MATCH"))
+  ) {
+    const holderFullName = matchedCandidate.borrowed_holder_full_name?.trim() || null;
+    const holderCccdMasked = matchedCandidate.borrowed_holder_cccd_masked?.trim() || null;
+    return {
+      isBorrowedId: true,
+      holderFullName,
+      holderCccdMasked,
+      badgeLabel:
+        formatWorkdayBorrowedIdBadge(holderFullName, holderCccdMasked) ?? "Mượn CCCD",
+    };
+  }
+
+  return {
+    isBorrowedId: false,
+    holderFullName: null,
+    holderCccdMasked: null,
+    badgeLabel: null,
+  };
+}
+
 export function sanitizeRowForDisplay(row: WorkdayImportRowRecord): {
   workerDisplayName: string;
   recruiterLabel: string;
   hasHoursWarning: boolean;
+  isBorrowedId: boolean;
+  borrowedIdBadgeLabel: string | null;
+  borrowedHolderFullName: string | null;
+  borrowedHolderCccdMasked: string | null;
 } {
   const recruiterLabel =
     row.recruiter_pool_code === "SYSTEM_POOL"
@@ -274,10 +349,20 @@ export function sanitizeRowForDisplay(row: WorkdayImportRowRecord): {
       : row.resolved_recruiter_name
         ? row.resolved_recruiter_name
         : row.recruiter_raw || "—";
+  const borrowed = extractRowBorrowedIdInfo(row);
+  // Keep worker B's real name primary when matched via a borrowed CCCD episode
+  const workerDisplayName =
+    borrowed.isBorrowedId && row.resolved_worker_name
+      ? row.resolved_worker_name
+      : row.worker_name_raw;
   return {
-    workerDisplayName: row.worker_name_raw,
+    workerDisplayName,
     recruiterLabel,
     hasHoursWarning: hasHoursAnomalyWarning(row.parse_issues),
+    isBorrowedId: borrowed.isBorrowedId,
+    borrowedIdBadgeLabel: borrowed.badgeLabel,
+    borrowedHolderFullName: borrowed.holderFullName,
+    borrowedHolderCccdMasked: borrowed.holderCccdMasked,
   };
 }
 

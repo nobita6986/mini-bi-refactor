@@ -436,3 +436,36 @@ test("projectWorkerDetail: chấp nhận address tới 1024 ký tự và chuẩn
     null,
   );
 });
+
+test("PR #132 Borrowed CCCD: projectWorkerDetail projects borrowed fields and fails closed on invalid shapes", () => {
+  const borrowed = projectWorkerDetail(
+    entryBody({
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "Nguyễn Văn A",
+      borrowed_holder_cccd_masked: "***1122",
+      borrowed_holder_cccd: "001095001122",
+    }),
+    ENTRY_ID,
+  );
+  assert.ok(borrowed);
+  assert.equal(borrowed.isBorrowedId, true);
+  assert.equal(borrowed.borrowedHolderFullName, "Nguyễn Văn A");
+  assert.equal(borrowed.borrowedHolderCccdMasked, "***1122");
+  assert.equal(borrowed.borrowedHolderCccd, "001095001122");
+
+  const maskedOnly = projectWorkerDetail(
+    entryBody({
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "Nguyễn Văn A",
+      borrowed_holder_cccd_masked: "***1122",
+    }),
+    ENTRY_ID,
+  );
+  assert.ok(maskedOnly);
+  assert.equal(maskedOnly.borrowedHolderCccd, undefined);
+
+  assert.equal(projectWorkerDetail(entryBody({ is_borrowed_id: "true" }), ENTRY_ID), null);
+  assert.equal(projectWorkerDetail(entryBody({ borrowed_holder_full_name: 99 }), ENTRY_ID), null);
+  assert.equal(projectWorkerDetail(entryBody({ borrowed_holder_cccd_masked: 99 }), ENTRY_ID), null);
+  assert.equal(projectWorkerDetail(entryBody({ borrowed_holder_cccd: "not-12-digits" }), ENTRY_ID), null);
+});

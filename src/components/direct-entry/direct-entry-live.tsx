@@ -5,7 +5,6 @@ import { AlertDialog, Dialog } from "radix-ui";
 
 import { DirectEntryPaymentEditor } from "@/components/direct-entry/direct-entry-payment-editor";
 import { DirectEntryDocumentEditor } from "@/components/direct-entry/direct-entry-document-editor";
-import { DirectEntryMultiEntryForm } from "@/components/direct-entry/direct-entry-multi-entry-form";
 import { DirectEntryInitialWorkerUploads } from "@/components/direct-entry/direct-entry-initial-worker-uploads";
 import { DirectEntrySubmittedDocumentManager } from "@/components/direct-entry/direct-entry-submitted-document-manager";
 import { DirectEntrySubmissionList, type SubmissionTransitionRequest,
@@ -46,7 +45,6 @@ import {
   resolveIntentKey,
   rowHasValidOfficialCccd,
   shortRef,
-  actionsForSubmission,
   transitionErrorMessage,
   type TransitionIntentKeyState,
 } from "@/lib/direct-entry/submission-lifecycle";
@@ -91,8 +89,6 @@ import {
 } from "@/components/direct-entry/direct-entry-spreadsheet-grid";
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import { buildSpreadsheetValidation } from "@/lib/direct-entry/direct-entry-grid-validation";
-import { buildFormProfileValidation } from "@/lib/direct-entry/form-profile-validation";
-import { getDefaultFormSaveUploadJobManager } from "@/lib/direct-entry/form-save-upload-job-manager";
 import {
   DRAFT_EDITABLE_GRID_FIELDS,
   applyLiveGridPaste,
@@ -129,7 +125,6 @@ import {
 import { buildCompanyDisplayNames } from "@/lib/display/company-display-name";
 import { findCatalogOptionByStoredValue } from "@/lib/direct-entry/catalog-search";
 import {
-  buildCccdRequiredFullProfileRequestBody,
   buildServerGeneratedFullProfileRequestBody,
   fullProfileErrorMessage,
   fullProfileIntentDigest,
@@ -352,11 +347,6 @@ export function DirectEntryLive({
   const inFlight = useRef(new Set<string>());
   const [submissions, setSubmissions] = useState<SubmissionReadItem[]>([]);
   const submissionsRef = useRef<SubmissionReadItem[]>([]);
-  const [lastSavedFormDraft, setLastSavedFormDraft] = useState<{
-    submissionId: string;
-    entryIds: readonly string[];
-  } | null>(null);
-  const [officialSubmitBusy, setOfficialSubmitBusy] = useState(false);
   const [editingDraftSubmissionId, setEditingDraftSubmissionId] = useState<string | null>(null);
   const [submissionQueue, setSubmissionQueue] = useState<SubmissionQueueFilter>("ACTIVE");
   const submissionQueueRef = useRef<SubmissionQueueFilter>("ACTIVE");
@@ -631,9 +621,6 @@ export function DirectEntryLive({
           );
         } else {
           setRows((current) => dropSubmissionRows(current, updated.submission_id));
-          setLastSavedFormDraft((current) =>
-            current?.submissionId === updated.submission_id ? null : current,
-          );
           setLifecycleMessage("");
           notify.success({
             title: "Đã gửi duyệt đợt " + shortRef(updated.submission_id) + " thành công.",
@@ -691,38 +678,6 @@ export function DirectEntryLive({
     }
     return missing;
   }, [rows, submissions]);
-
-  const submitOfficialFormDraft = useCallback(async (submissionId: string) => {
-    let submission = submissionsRef.current.find((item) => item.submission_id === submissionId);
-    if (!submission) {
-      await loadSubmissions("replace", "ACTIVE");
-      submission = submissionsRef.current.find((item) => item.submission_id === submissionId);
-    }
-    if (!submission || submission.state !== "DRAFT") {
-      setLifecycleMessage("Không tìm thấy bản nháp còn hiệu lực để gửi chính thức. Hãy tải lại danh sách.");
-      return;
-    }
-    if (blockedSubmissionIds.has(submissionId)) {
-      setLifecycleMessage("Còn hồ sơ chưa lưu trong đợt này. Hãy lưu nháp trước khi gửi chính thức.");
-      return;
-    }
-    if (
-      missingCccdSubmissionIds.has(submissionId) ||
-      officialSubmitCccdBlockReason(rowsRef.current, submissionId) !== null
-    ) {
-      setLifecycleMessage(MISSING_CCCD_SUBMIT_MESSAGE);
-      return;
-    }
-    const action = actionsForSubmission(submission).find((item) => item.target_state === "SUBMITTED");
-    if (!action) {
-      setLifecycleMessage("Bản nháp này hiện không được phép gửi chính thức.");
-      return;
-    }
-    const outcome = await runTransition({ submission, action });
-    if (outcome === "applied") {
-      setLastSavedFormDraft(null);
-    }
-  }, [blockedSubmissionIds, loadSubmissions, missingCccdSubmissionIds, runTransition]);
 
   const onPaymentEntryVersionChange = useCallback((rowId: string, entryVersion: number) => {
     invalidateStagedUndo();
@@ -838,11 +793,8 @@ export function DirectEntryLive({
   }, [fetchConflictCopy]);
 
   const [stagedModel, setStagedModel] = useState<SpreadsheetRowModel>(() => createSpreadsheetRowModel());
-  const [inputMode, setInputMode] = useState<"form" | "grid">("grid");
   const [workspaceMode, setWorkspaceMode] = useState<"two-step" | "legacy">("two-step");
   const [excelImportOpen, setExcelImportOpen] = useState(false);
-  const [visibleFormRowIds, setVisibleFormRowIds] = useState<string[]>(() =>
-    stagedModel.rows[0] ? [stagedModel.rows[0].clientRowId] : []);
   const [pendingInitialUploadsByEntryId, setPendingInitialUploadsByEntryId] = useState<
     Record<string, InitialWorkerUploadFiles>>({});
   const [stagedValidationTriggered, setStagedValidationTriggered] = useState(false);
@@ -889,7 +841,6 @@ export function DirectEntryLive({
       setStagedValidationTriggered(false);
       setEditingDraftSubmissionId(submission.submission_id);
       setWorkspaceMode("legacy");
-      setInputMode("grid");
       setSelectedClientRowIdInternal(refreshed[0]?.rowId ?? null);
       setLifecycleMessage("Đã tải lại " + refreshed.length + " dòng của bản nháp để sửa.");
     } catch {
@@ -1353,17 +1304,15 @@ export function DirectEntryLive({
   }, [currentCatalog]);
 
   // Validation tai cho: chi chay tren staged rows KHONG trong, va tai dung pipeline P1.6.
-  const isFormModeValidation =
-    inputMode === "form" && editingDraftSubmissionId === null && quickEditClientRowId === null;
   const stagedValidation = useMemo(
     () =>
-      (isFormModeValidation ? buildFormProfileValidation : buildSpreadsheetValidation)({
+      buildSpreadsheetValidation({
         rows: stagedModel.rows,
         referenceDate: today,
         catalogFor: stagedCatalogSource,
         existing: rows.map((row) => ({ employeeCode: row.employeeCode })),
       }),
-    [isFormModeValidation, rows, stagedCatalogSource, stagedModel, today],
+    [rows, stagedCatalogSource, stagedModel, today],
   );
 
   // W2S1: portrait staging cho CA bang nhap nhieu dong va quick-add — dung chung mot controller.
@@ -1574,7 +1523,14 @@ export function DirectEntryLive({
       },
       displayValues: Object.keys(placeholderValues).length > 0
         ? placeholderValues : undefined,
-      editableFields: ["provider_type", ...SPREADSHEET_WRITABLE_FIELD_KEYS, "collaborator_id"],
+      editableFields: [
+        "provider_type",
+        ...SPREADSHEET_WRITABLE_FIELD_KEYS,
+        "collaborator_id",
+        "is_borrowed_id",
+        "borrowed_holder_full_name",
+        "borrowed_holder_cccd",
+      ],
       employeeCode: row.cells.employee_code ?? "",
       displayName: row.cells.display_name ?? "",
       projectLabel: projectLabelFor(row.cells.project_id ?? ""),
@@ -1981,9 +1937,6 @@ export function DirectEntryLive({
         );
         submissionsRef.current = remainingSubmissions;
         setSubmissions(remainingSubmissions);
-        setLastSavedFormDraft((current) =>
-          current?.submissionId === submission.submission_id ? null : current,
-        );
         // Bo tham chieu UI dang tro toi dot vua xoa + rows cua dot do.
         setEditingDraftSubmissionId((current) =>
           current === submission.submission_id ? null : current);
@@ -2013,43 +1966,6 @@ export function DirectEntryLive({
       setBusySubmissionId(null);
     }
   }, [busySubmissionId, invalidateStagedUndo, loadSubmissions]);
-
-  const addFormRow = useCallback(() => {
-    const visible = new Set(visibleFormRowIds);
-    let nextModel = stagedModel;
-    let target = nextModel.rows.find((row) =>
-      !visible.has(row.clientRowId) && spreadsheetRowIsBlank(row));
-    if (!target && nextModel.rows.length < SPREADSHEET_MAX_DATA_ROWS) {
-      nextModel = ensureSpreadsheetRowCount(
-        nextModel,
-        nextModel.rows.length + 1,
-        firstActiveLaborTypeKey(currentCatalog?.labor_types),
-      );
-      target = nextModel.rows[nextModel.rows.length - 1];
-    }
-    if (!target) {
-      setStagedMessageWithTone("Đã đạt giới hạn 100 NLĐ trong một lượt nhập.", "info");
-      return;
-    }
-    invalidateStagedUndo();
-    nextModel = activateSpreadsheetRowLazyDefaults(
-      nextModel,
-      target.clientRowId,
-      new Date(),
-      firstActiveLaborTypeKey(currentCatalog?.labor_types),
-    );
-    setStagedModel(nextModel);
-    setVisibleFormRowIds((current) => current.includes(target!.clientRowId)
-      ? current : [...current, target!.clientRowId]);
-    setStagedMessageWithTone("", "");
-  }, [currentCatalog?.labor_types, invalidateStagedUndo, setStagedMessageWithTone, stagedModel,
-    visibleFormRowIds]);
-
-  const deleteFormRow = useCallback((clientRowId: string) => {
-    getDefaultFormSaveUploadJobManager().clearRowFiles(clientRowId);
-    onStagedDelete(clientRowId);
-    setVisibleFormRowIds((current) => current.filter((id) => id !== clientRowId));
-  }, [onStagedDelete]);
 
   const onInitialCccdFilesAccepted = useCallback((
     entryId: string,
@@ -2165,7 +2081,6 @@ export function DirectEntryLive({
         setEditingDraftSubmissionId(null);
         if (!hasStagedRows) setStagedModel(createSpreadsheetRowModel());
         setStagedValidationTriggered(false);
-        setInputMode("form");
         setSelectedClientRowId(null);
         if (!synced) {
           surfaceReloadSyncFailure();
@@ -2206,40 +2121,22 @@ export function DirectEntryLive({
       return;
     }
     const stageControllers = [portraitStages, cccdFrontStages, cccdBackStages, contractStages];
-    const formUploadJobManager = getDefaultFormSaveUploadJobManager();
-    if (inputMode === "form" && formUploadJobManager.hasInvalidSelectedFiles(savedClientRowIds)) {
-      setStagedMessageWithTone(
-        "Có tệp đính kèm không hợp lệ. Hãy thay tệp đúng định dạng/dung lượng hoặc bấm Hủy tệp trước khi lưu.",
-        "error",
-      );
-      return;
-    }
-    if (inputMode !== "form" && savedClientRowIds.some((rowId) => stageControllers.some(
+    if (savedClientRowIds.some((rowId) => stageControllers.some(
       (controller) => controller.slots.get(rowId)?.status === "staging"))) {
       setStagedMessageWithTone("Đang tải hồ sơ lên bản nháp. Chờ hoàn tất rồi hãy lưu các dòng.", "info");
       return;
     }
-    const body = inputMode === "form"
-      ? buildCccdRequiredFullProfileRequestBody(
-        validPreviewRows,
-        undefined,
-        "ON",
-        undefined,
-      )
-      : buildServerGeneratedFullProfileRequestBody(
-        validPreviewRows,
-        portraitStageIdsBySourceRow,
-        undefined,
-        documentStageIdsBySourceRow,
-      );
+    const body = buildServerGeneratedFullProfileRequestBody(
+      validPreviewRows,
+      portraitStageIdsBySourceRow,
+      undefined,
+      documentStageIdsBySourceRow,
+    );
     if (body === null) {
       setStagedMessageWithTone(fullProfileErrorMessage("BATCH_INVALID"), "error");
       return;
     }
-    const digest = await fullProfileIntentDigest(
-      body.rows,
-      inputMode === "form" ? body.contract_version : undefined,
-    );
+    const digest = await fullProfileIntentDigest(body.rows, undefined);
     if (digest === null) {
       setStagedMessageWithTone("Không tạo được dấu vết yêu cầu; hãy thử lại.", "error");
       return;
@@ -2250,11 +2147,9 @@ export function DirectEntryLive({
     stagedInFlight.current = true;
     setStagedBusy(true);
     setStagedMessageWithTone("", "");
-    const saveToastId = inputMode === "form" ? formUploadJobManager.beginSaveProgress() : null;
     try {
       const result = await postFullProfileBatch({
         rows: body.rows,
-        ...(inputMode === "form" ? { contractVersion: body.contract_version } : {}),
         idempotencyKey: resolved.key,
         fetchImpl: fetch,
       });
@@ -2273,7 +2168,6 @@ export function DirectEntryLive({
         const clearSavedStagedRows = () => {
           setStagedModel((current) => savedClientRowIds.reduce(
             (model, clientRowId) => deleteSpreadsheetRow(model, clientRowId), current));
-          setVisibleFormRowIds((current) => current.filter((clientRowId) => !savedRowSet.has(clientRowId)));
         };
         setStagedNotice("");
         setStagedRejection("");
@@ -2282,37 +2176,16 @@ export function DirectEntryLive({
         // selection cho persisted row tuong ung (việc mapping xem row index
         // hay tên đều bị hủy bỏ; chi dung entry_id server-issued).
         const savedEntryIds = result.entryIds;
-        if (inputMode === "form") {
-          setLastSavedFormDraft({ submissionId: result.submissionId, entryIds: savedEntryIds });
-        }
         const stagedToEntry = new Map<string, string>();
-        const savedEntriesForUpload: { clientRowId: string; entryId: string; initialEntryVersion: number }[] = [];
         for (let index = 0; index < savedClientRowIds.length; index += 1) {
           const cid = savedClientRowIds[index];
           const eid = savedEntryIds[index];
           if (cid !== undefined && eid !== undefined) {
             stagedToEntry.set(cid, eid);
-            savedEntriesForUpload.push({
-              clientRowId: cid,
-              entryId: eid,
-              initialEntryVersion: 1,
-            });
           }
         }
         // Chỉ bỏ các dòng được máy chủ xác nhận; dòng lỗi và stage của chúng vẫn ở lại để sửa.
         clearSavedStagedRows();
-        if (inputMode === "form") {
-          formUploadJobManager.startPostSaveUploadJob({
-            toastId: saveToastId,
-            savedEntries: savedEntriesForUpload,
-            onEntryUploaded: (uploadedEntryId, latestVersion) => {
-              onPaymentEntryVersionChange(uploadedEntryId, latestVersion);
-            },
-            onJobCompleted: () => {
-              void syncDraftsAndSubmissions();
-            },
-          });
-        }
         const invalidRowCount = stagedValidation.rows.filter((row) => !row.canProceed).length;
         setStagedValidationTriggered(invalidRowCount > 0);
         // The newly created row belongs to a newly created DRAFT submission.
@@ -2353,53 +2226,22 @@ export function DirectEntryLive({
       }
       if (result.kind === "retry") {
         void syncDraftsAndSubmissions();
-        formUploadJobManager.failSaveProgress(saveToastId, fullProfileErrorMessage(result.code), "warning");
         const documentPending = await reconcileStagedDocuments();
         setStagedMessage(documentPending ?? fullProfileErrorMessage(result.code));
         return;
       }
-      formUploadJobManager.failSaveProgress(saveToastId, fullProfileErrorMessage(result.code), "error");
       stagedIntent.current = clearIntentKey(stagedIntent.current, intent);
       setStagedMessageWithTone(fullProfileErrorMessage(result.code), "error");
     } finally {
       stagedInFlight.current = false;
       setStagedBusy(false);
     }
-  }, [editingDraftSubmissionId, hasActiveLaborTypes, inputMode, invalidateStagedUndo,
-    loadSubmissions, onPaymentEntryVersionChange, reloadDrafts,
+  }, [editingDraftSubmissionId, hasActiveLaborTypes, invalidateStagedUndo,
+    loadSubmissions, reloadDrafts,
     cccdBackStages, cccdFrontStages, contractStages, documentStageIdsBySourceRow,
     portraitStageIdsBySourceRow, portraitStages, reconcileStagedDocuments, saveRow,
     selectedClientRowId, setSelectedClientRowId, setStagedMessage, setStagedModel, stagedModel,
     setStagedMessageWithTone, stagedValidation, surfaceReloadSyncFailure, syncDraftsAndSubmissions]);
-
-  const onSubmitOfficial = useCallback(async () => {
-    if (officialSubmitBusy || stagedInFlight.current) return;
-    setOfficialSubmitBusy(true);
-    try {
-      const hasStagedRows = selectNonEmptySpreadsheetRows(stagedModel).length > 0;
-      const targetDraft = hasStagedRows ? await onStagedSave() : lastSavedFormDraft;
-      if (!targetDraft) {
-        if (!hasStagedRows) {
-          setStagedMessageWithTone("Chưa có hồ sơ hợp lệ để gửi chính thức.", "info");
-        }
-        return;
-      }
-      setStagedMessageWithTone("Đã lưu nháp. Đang chờ tải ảnh và tài liệu trước khi gửi chính thức…", "info");
-      const uploadsComplete = await getDefaultFormSaveUploadJobManager()
-        .waitForEntriesUploadCompletion(targetDraft.entryIds);
-      if (!uploadsComplete) {
-        setStagedMessageWithTone(
-          "Bản nháp đã được lưu nhưng có tệp chưa tải thành công. Hãy thử tải lại tệp trước khi gửi chính thức.",
-          "error",
-        );
-        return;
-      }
-      await submitOfficialFormDraft(targetDraft.submissionId);
-    } finally {
-      setOfficialSubmitBusy(false);
-    }
-  }, [lastSavedFormDraft, officialSubmitBusy, setStagedMessageWithTone,
-    stagedModel, submitOfficialFormDraft, onStagedSave]);
 
   /**
    * P1.7-H05-R1: nut "Lưu NLĐ" trong quick editor chi validate va gui DUNG ROW
@@ -2629,7 +2471,6 @@ export function DirectEntryLive({
             busySubmissionId={busySubmissionId}
             blockedSubmissionIds={blockedSubmissionIds}
             missingCccdSubmissionIds={missingCccdSubmissionIds}
-            officialSubmitLabel={inputMode === "form" ? "Gửi chính thức" : undefined}
             onLoadMore={() => void loadSubmissions("append")}
             onTransition={(input) => runTransition(input)}
             onEditDraft={(submission) => void reloadSubmissionDraft(submission)}
@@ -2672,7 +2513,7 @@ export function DirectEntryLive({
                 aria-pressed={workspaceMode === "two-step"}
                 onClick={() => setWorkspaceMode("two-step")}
               >
-                Nhập 2 bước (mới)
+                Nhập từng hồ sơ
               </button>
               <button
                 type="button"
@@ -2681,7 +2522,7 @@ export function DirectEntryLive({
                 aria-pressed={workspaceMode === "legacy"}
                 onClick={() => setWorkspaceMode("legacy")}
               >
-                Bảng nhập cũ (Lưới / Biểu mẫu)
+                Nhập hàng loạt
               </button>
             </div>
             <div className={intakeStyles.workspaceActionGroup}>
@@ -2735,7 +2576,7 @@ export function DirectEntryLive({
             hidden={workspaceMode !== "legacy"}
             data-testid="legacy-direct-entry-workspace"
           >
-          <section className={styles.gridSection} data-input-mode={inputMode}
+          <section className={styles.gridSection} data-input-mode="grid"
             aria-label="Bảng nhập liệu Direct Entry">
             {(() => {
               /**
@@ -2903,21 +2744,6 @@ export function DirectEntryLive({
                       </button>
                     </div>
                   </div>
-                  <div className={styles.inputModeSwitch}
-                    data-testid="contextual-action-right"
-                    role="group"
-                    aria-label="Cách nhập liệu">
-                    <button type="button" className={inputMode === "form" ? styles.primaryButton : styles.secondaryButton}
-                      data-testid="input-mode-form" aria-pressed={inputMode === "form"}
-                      disabled={stagedBusy} onClick={() => setInputMode("form")}>
-                      Biểu mẫu
-                    </button>
-                    <button type="button" className={inputMode === "grid" ? styles.primaryButton : styles.secondaryButton}
-                      data-testid="input-mode-grid" aria-pressed={inputMode === "grid"}
-                      disabled={stagedBusy} onClick={() => setInputMode("grid")}>
-                      Lưới
-                    </button>
-                  </div>
                 </div>
                 {ctaFor && (
                   <p className={styles.lifecycleStatus} role="status"
@@ -2993,36 +2819,6 @@ export function DirectEntryLive({
               }
             />
           </section>
-          {inputMode === "form" && editingDraftSubmissionId === null && (
-            <DirectEntryMultiEntryForm
-              model={stagedModel}
-              visibleRowIds={visibleFormRowIds}
-              validation={stagedValidationForDisplay}
-              catalog={currentCatalog}
-              busy={stagedBusy}
-              canSave={loadState === "ready" && stagedValidation.canSave && hasActiveLaborTypes}
-              message={stagedMessage}
-              messageTone={stagedTone}
-              portraitStages={portraitStages}
-              cccdFrontStages={cccdFrontStages}
-              cccdBackStages={cccdBackStages}
-              contractStages={contractStages}
-              officialEntryIds={selectNonEmptySpreadsheetRows(stagedModel).length > 0
-                ? []
-                : lastSavedFormDraft?.entryIds ?? []}
-              canSubmitOfficial={selectNonEmptySpreadsheetRows(stagedModel).length > 0
-                ? loadState === "ready" && stagedValidation.canSave && hasActiveLaborTypes
-                : lastSavedFormDraft !== null}
-              officialSubmitBusy={officialSubmitBusy}
-              onActivateRow={activateStagedRowLazyDefaults}
-              onChange={onMobileStagedChange}
-              onProviderTypeChange={onStagedProviderTypeChange}
-              onAddRow={addFormRow}
-              onDeleteRow={deleteFormRow}
-              onSave={() => void onStagedSave()}
-              onSubmitOfficial={() => void onSubmitOfficial()}
-            />
-          )}
           <DirectEntryInitialWorkerUploads
             pendingByEntryId={pendingInitialUploadsByEntryId}
             rows={rows}
@@ -3042,8 +2838,8 @@ export function DirectEntryLive({
             canUpload={capabilities.includes("document_upload")}
             canView={capabilities.includes("document_view")}
           />
-          <section className={styles.mobileSection} data-input-mode={inputMode}
-            aria-label="Biểu mẫu nhập NLĐ và danh sách bản nháp">
+          <section className={styles.mobileSection} data-input-mode="grid"
+            aria-label="Danh sách bản nháp và dòng đang nhập">
             {rows.length === 0 && <p>Chưa có bản nháp. Chọn “Thêm dòng” để bắt đầu.</p>}
             <ul className={styles.mobileList}>
               {rows.map((row) => (
@@ -3115,11 +2911,38 @@ export function DirectEntryLive({
                             onCommit={(iso) => onMobileStagedChange(
                               stagedRow.clientRowId, "first_work_date", iso)} />
                         </Field>
-                        <Field label={<><span>CCCD</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                        <Field label={<><span>CCCD</span>{cells.is_borrowed_id !== "true" && <span className={styles.requiredStar} aria-hidden="true"> *</span>}</>}>
                           <input type="text" inputMode="numeric" maxLength={12}
                             value={cells.national_id ?? ""}
                             onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "national_id")} />
                         </Field>
+                        <Field label="Mượn CCCD">
+                          <label className="inline-flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={cells.is_borrowed_id === "true"}
+                              onChange={(event) => onMobileStagedChange(
+                                stagedRow.clientRowId,
+                                "is_borrowed_id",
+                                event.currentTarget.checked ? "true" : "",
+                              )}
+                            />
+                            <span>NLĐ mượn CCCD của người khác</span>
+                          </label>
+                        </Field>
+                        {cells.is_borrowed_id === "true" && (
+                          <>
+                            <Field label={<><span>Họ tên người cho mượn</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                              <input value={cells.borrowed_holder_full_name ?? ""}
+                                onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "borrowed_holder_full_name")} />
+                            </Field>
+                            <Field label={<><span>Số CCCD người cho mượn</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                              <input type="text" inputMode="numeric" maxLength={12}
+                                value={cells.borrowed_holder_cccd ?? ""}
+                                onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "borrowed_holder_cccd")} />
+                            </Field>
+                          </>
+                        )}
                         <Field label={<><span>Dự án</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                           <select value={cells.project_id ?? ""}
                             onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "project_id")}>
@@ -3316,6 +3139,8 @@ export function DirectEntryLive({
                     collaborator_id: "CTV",
                     labor_type: "Loại hình LĐ",
                     provider_type: "Nguồn tuyển",
+                    borrowed_holder_full_name: "Tên người cho mượn",
+                    borrowed_holder_cccd: "CCCD người cho mượn",
                   };
                   return (
                     <ul className={styles.quickErrorList} role="alert"
@@ -3374,7 +3199,7 @@ export function DirectEntryLive({
                       onCommit={(iso) => onMobileStagedChange(
                         target.clientRowId, "first_work_date", iso)} />
                   </Field>
-                  <Field label={<><span>CCCD</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                  <Field label={<><span>CCCD</span>{target.cells.is_borrowed_id !== "true" && <span className={styles.requiredStar} aria-hidden="true"> *</span>}</>}>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -3384,6 +3209,42 @@ export function DirectEntryLive({
                       onChange={handleMobileStagedFieldChange(target.clientRowId, "national_id")}
                     />
                   </Field>
+                  <Field label="Mượn CCCD">
+                    <label className="inline-flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        data-testid="quick-edit-borrowed-id"
+                        checked={target.cells.is_borrowed_id === "true"}
+                        onChange={(event) => onMobileStagedChange(
+                          target.clientRowId,
+                          "is_borrowed_id",
+                          event.currentTarget.checked ? "true" : "",
+                        )}
+                      />
+                      <span>NLĐ mượn CCCD của người khác</span>
+                    </label>
+                  </Field>
+                  {target.cells.is_borrowed_id === "true" && (
+                    <>
+                      <Field label={<><span>Họ tên người cho mượn</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                        <input
+                          data-testid="quick-edit-borrowed-holder-name"
+                          value={target.cells.borrowed_holder_full_name ?? ""}
+                          onChange={handleMobileStagedFieldChange(target.clientRowId, "borrowed_holder_full_name")}
+                        />
+                      </Field>
+                      <Field label={<><span>Số CCCD người cho mượn</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={12}
+                          data-testid="quick-edit-borrowed-holder-cccd"
+                          value={target.cells.borrowed_holder_cccd ?? ""}
+                          onChange={handleMobileStagedFieldChange(target.clientRowId, "borrowed_holder_cccd")}
+                        />
+                      </Field>
+                    </>
+                  )}
                   <Field label={<><span>Họ và tên</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                     <input value={target.cells.display_name ?? ""}
                       onChange={handleMobileStagedFieldChange(target.clientRowId, "display_name")} />

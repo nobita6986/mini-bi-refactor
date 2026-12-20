@@ -130,6 +130,7 @@ function sanitizeMaskedCccd(value: string | null | undefined): string | null {
 type ScoredCandidate = Tier1MatchCandidateSummary & {
   has_cccd_name_mismatch: boolean;
   matched_via_temporary_loan: boolean;
+  matched_via_borrowed_id: boolean;
 };
 
 function scoreCandidateForRow(
@@ -143,32 +144,81 @@ function scoreCandidateForRow(
   );
   if (matchingEpisodes.length === 0) return null;
 
-  const nameMatch = scoreNameMatch(row, candNorm);
-  const cccdHashMatch =
+  const ownNameMatch = scoreNameMatch(row, candNorm);
+  const ownCccdHashMatch =
     Boolean(row.extracted_cccd_hash) &&
     Boolean(candidate.national_id_hash) &&
     row.extracted_cccd_hash === candidate.national_id_hash;
-
-  // Exclude totally unrelated candidates with neither name similarity nor CCCD match
-  if (nameMatch.points === 0 && !cccdHashMatch) return null;
 
   let best: ScoredCandidate | null = null;
   const attendanceDates = getCandidateProjectAttendanceDates(candidate, row.project_id);
 
   for (const ep of matchingEpisodes) {
-    let score = nameMatch.points;
-    const signals: Tier1MatchSignal[] = [];
-    if (nameMatch.signal) signals.push(nameMatch.signal);
+    const isBorrowedEpisode = ep.is_borrowed_id === true;
+    const borrowedHolderName =
+      isBorrowedEpisode && typeof ep.borrowed_holder_full_name === "string"
+        ? ep.borrowed_holder_full_name.trim()
+        : "";
+    const borrowedNameNorm = borrowedHolderName
+      ? normalizePayrollAliasKey(borrowedHolderName)
+      : "";
+    const borrowedNameMatch = borrowedNameNorm
+      ? scoreNameMatch(row, borrowedNameNorm)
+      : { points: 0, signal: null, similarForCccd: false };
+    const borrowedCccdHashMatch =
+      isBorrowedEpisode &&
+      Boolean(row.extracted_cccd_hash) &&
+      Boolean(ep.borrowed_holder_cccd_hash) &&
+      row.extracted_cccd_hash === ep.borrowed_holder_cccd_hash;
 
+    // Exclude totally unrelated episodes with neither own nor borrowed name/CCCD match
+    if (
+      ownNameMatch.points === 0 &&
+      !ownCccdHashMatch &&
+      borrowedNameMatch.points === 0 &&
+      !borrowedCccdHashMatch
+    ) {
+      continue;
+    }
+
+    const useBorrowedMatch =
+      isBorrowedEpisode &&
+      (borrowedCccdHashMatch || borrowedNameMatch.points > ownNameMatch.points);
+
+    let score = 0;
+    const signals: Tier1MatchSignal[] = [];
     let hasCccdNameMismatch = false;
-    if (cccdHashMatch) {
-      if (nameMatch.similarForCccd) {
-        score += 40;
-        signals.push("CCCD_HASH_MATCH");
-      } else {
-        score += 25;
-        signals.push("CCCD_NAME_MISMATCH");
-        hasCccdNameMismatch = true;
+
+    if (useBorrowedMatch) {
+      const effNameMatch =
+        borrowedNameMatch.points >= ownNameMatch.points ? borrowedNameMatch : ownNameMatch;
+      score = effNameMatch.points;
+      if (effNameMatch.signal) signals.push(effNameMatch.signal);
+      signals.push("BORROWED_ID_MATCH");
+
+      if (borrowedCccdHashMatch || ownCccdHashMatch) {
+        if (effNameMatch.similarForCccd) {
+          score += 40;
+          signals.push("CCCD_HASH_MATCH");
+        } else {
+          score += 25;
+          signals.push("CCCD_NAME_MISMATCH");
+          hasCccdNameMismatch = true;
+        }
+      }
+    } else {
+      score = ownNameMatch.points;
+      if (ownNameMatch.signal) signals.push(ownNameMatch.signal);
+
+      if (ownCccdHashMatch) {
+        if (ownNameMatch.similarForCccd) {
+          score += 40;
+          signals.push("CCCD_HASH_MATCH");
+        } else {
+          score += 25;
+          signals.push("CCCD_NAME_MISMATCH");
+          hasCccdNameMismatch = true;
+        }
       }
     }
 
@@ -215,11 +265,17 @@ function scoreCandidateForRow(
 
     const boundedScore = Math.max(0, Math.min(100, score));
     const safeCccd = sanitizeMaskedCccd(candidate.masked_cccd);
+    const safeBorrowedCccd = isBorrowedEpisode
+      ? sanitizeMaskedCccd(ep.borrowed_holder_cccd_masked)
+      : null;
     const summaryParts = [
       candidate.worker_code,
       candidate.full_name,
       ep.join_date ? `Vào ${ep.join_date}` : null,
       viaLoan ? "TEMPORARY_LOAN" : null,
+      isBorrowedEpisode && borrowedHolderName
+        ? `Mượn CCCD: ${borrowedHolderName}${safeBorrowedCccd ? ` (${safeBorrowedCccd})` : ""}`
+        : null,
       safeCccd,
     ].filter(Boolean);
 
@@ -229,11 +285,25 @@ function scoreCandidateForRow(
       score: boundedScore,
       signals,
       masked_summary: summaryParts.join(" · "),
+      ...(isBorrowedEpisode
+        ? {
+            is_borrowed_id: true,
+            borrowed_holder_full_name: borrowedHolderName || null,
+            borrowed_holder_cccd_masked: safeBorrowedCccd,
+          }
+        : {}),
       has_cccd_name_mismatch: hasCccdNameMismatch,
       matched_via_temporary_loan: viaLoan,
+      matched_via_borrowed_id: useBorrowedMatch,
     };
 
-    if (!best || candidateResult.score > best.score) {
+    if (
+      !best ||
+      candidateResult.score > best.score ||
+      (candidateResult.score === best.score &&
+        best.has_cccd_name_mismatch &&
+        !candidateResult.has_cccd_name_mismatch)
+    ) {
       best = candidateResult;
     }
   }
@@ -278,6 +348,7 @@ export function matchPayrollRowsTier1(
         candidates: [],
         has_cccd_name_mismatch: false,
         matched_via_temporary_loan: false,
+        matched_via_borrowed_id: false,
       };
     }
 
@@ -325,10 +396,20 @@ export function matchPayrollRowsTier1(
         score: c.score,
         signals: c.signals,
         masked_summary: c.masked_summary,
+        ...(c.is_borrowed_id
+          ? {
+              is_borrowed_id: true,
+              borrowed_holder_full_name: c.borrowed_holder_full_name ?? null,
+              borrowed_holder_cccd_masked: c.borrowed_holder_cccd_masked ?? null,
+            }
+          : {}),
       })),
       has_cccd_name_mismatch: Boolean(top1?.has_cccd_name_mismatch),
       matched_via_temporary_loan: Boolean(
         matchTier === "AUTO_DETERMINISTIC" && top1?.matched_via_temporary_loan,
+      ),
+      matched_via_borrowed_id: Boolean(
+        matchTier === "AUTO_DETERMINISTIC" && top1?.matched_via_borrowed_id,
       ),
     };
   });

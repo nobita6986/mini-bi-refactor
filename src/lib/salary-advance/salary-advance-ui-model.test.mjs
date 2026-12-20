@@ -23,6 +23,8 @@ import {
   fetchSalaryAdvanceWorkerHistoryPage,
   filterSelectableProjectWorkers,
   formatFileSizeBytes,
+  formatSalaryAdvanceBorrowedIdBadge,
+  formatSalaryAdvanceBorrowedIdReminder,
   formatTabBadgeDisplayText,
   formatVndAmount,
   formatWorkDateVi,
@@ -1553,6 +1555,131 @@ test("describeWorkerBankTransferEligibility, validateCreateSalaryAdvanceDraft, a
   assert.match(
     salaryAdvanceErrorMessage("SALARY_ADVANCE_EXPORT_INCOMPLETE"),
     /xuất Excel/
+  );
+});
+
+test("Borrowed CCCD episodes allow BANK_TRANSFER with non-self-owned bank account while keeping BANK_ACCOUNT_NOT_SELF_OWNED enforced for normal episodes", () => {
+  const borrowedWorkerWithRelativeBank = {
+    worker_entry_id: "33333333-3333-4333-8333-333333333399",
+    employee_code: "NV-B01",
+    display_name: "Trần Thị B",
+    first_work_date: "2026-10-01",
+    has_portrait: true,
+    employment_status: "ON",
+    active_on_project_count: 1,
+    has_duplicate_cccd: false,
+    is_eligible: true,
+    is_borrowed_id: true,
+    borrowed_holder_full_name: "Nguyễn Văn A",
+    borrowed_holder_cccd_masked: "***1234",
+    bank_transfer_eligible: true,
+    bank_ineligible_reason: null,
+    bank_account: {
+      has_bank_account: true,
+      bank_id: "VCB",
+      institution_name: "Vietcombank",
+      account_number: "0123456789",
+      account_number_masked: "******6789",
+      account_holder_name: "NGUYEN VAN A",
+      is_self_owned: false,
+    },
+  };
+
+  // Borrowed-ID episode allows BANK_TRANSFER even when account_holder_name != worker display_name
+  const borrowedBankView = describeWorkerBankTransferEligibility(
+    borrowedWorkerWithRelativeBank
+  );
+  assert.equal(borrowedBankView.canUseBankTransfer, true);
+  assert.equal(borrowedBankView.hasBankAccount, true);
+  assert.equal(borrowedBankView.isSelfOwned, false);
+  assert.equal(borrowedBankView.reasonCode, null);
+  assert.equal(borrowedBankView.blockingMessage, null);
+
+  // Both BANK_TRANSFER and CASH pass draft validation for borrowed-ID episode
+  for (const method of ["BANK_TRANSFER", "CASH"]) {
+    const draft = validateCreateSalaryAdvanceDraft({
+      projectId: "PRJ_NORTH",
+      hasActiveAccountant: true,
+      workerEntryId: borrowedWorkerWithRelativeBank.worker_entry_id,
+      selectedWorker: borrowedWorkerWithRelativeBank,
+      requestedAmountRaw: "2000000",
+      paymentMethod: method,
+      initialContent: "Ứng lương cho NLĐ mượn CCCD",
+    });
+    assert.equal(draft.ok, true, `Expected ${method} to be allowed for is_borrowed_id=true`);
+  }
+
+  // Borrowed-ID episode WITHOUT any bank account still blocks BANK_TRANSFER with BANK_ACCOUNT_MISSING
+  const borrowedWorkerNoBank = {
+    ...borrowedWorkerWithRelativeBank,
+    bank_transfer_eligible: false,
+    bank_ineligible_reason: "BANK_ACCOUNT_MISSING",
+    bank_account: {
+      has_bank_account: false,
+      bank_id: null,
+      institution_name: null,
+      account_number: null,
+      account_number_masked: null,
+      account_holder_name: null,
+      is_self_owned: false,
+    },
+  };
+  const noBankView = describeWorkerBankTransferEligibility(borrowedWorkerNoBank);
+  assert.equal(noBankView.canUseBankTransfer, false);
+  assert.equal(noBankView.reasonCode, "BANK_ACCOUNT_MISSING");
+
+  // Normal (is_borrowed_id = false) episode STILL blocks BANK_ACCOUNT_NOT_SELF_OWNED
+  const normalWorkerWithRelativeBank = {
+    ...borrowedWorkerWithRelativeBank,
+    is_borrowed_id: false,
+    borrowed_holder_full_name: null,
+    borrowed_holder_cccd_masked: null,
+    bank_transfer_eligible: false,
+    bank_ineligible_reason: "BANK_ACCOUNT_NOT_SELF_OWNED",
+  };
+  const normalBankView = describeWorkerBankTransferEligibility(
+    normalWorkerWithRelativeBank
+  );
+  assert.equal(normalBankView.canUseBankTransfer, false);
+  assert.equal(normalBankView.reasonCode, "BANK_ACCOUNT_NOT_SELF_OWNED");
+  const blockedNormalDraft = validateCreateSalaryAdvanceDraft({
+    projectId: "PRJ_NORTH",
+    hasActiveAccountant: true,
+    workerEntryId: normalWorkerWithRelativeBank.worker_entry_id,
+    selectedWorker: normalWorkerWithRelativeBank,
+    requestedAmountRaw: "2000000",
+    paymentMethod: "BANK_TRANSFER",
+    initialContent: "Ứng lương CK không chính chủ",
+  });
+  assert.equal(blockedNormalDraft.ok, false);
+
+  // Borrowed CCCD badge & relationship-proof reminder helpers + comparison panel projection
+  assert.equal(
+    formatSalaryAdvanceBorrowedIdBadge(borrowedWorkerWithRelativeBank),
+    "Mượn CCCD: Nguyễn Văn A (***1234)"
+  );
+  assert.equal(
+    formatSalaryAdvanceBorrowedIdReminder(borrowedWorkerWithRelativeBank),
+    "Mượn CCCD: Nguyễn Văn A (***1234) — cho phép CK qua STK người thân/chủ CCCD; QLDA cần tải kèm ảnh chứng minh mối quan hệ (tối đa 5 ảnh)"
+  );
+  assert.equal(formatSalaryAdvanceBorrowedIdBadge(normalWorkerWithRelativeBank), null);
+  assert.equal(formatSalaryAdvanceBorrowedIdReminder(normalWorkerWithRelativeBank), null);
+
+  const borrowedPanel = evaluateEvidenceComparisonPanel({
+    request: makeRequestSummary({
+      payment_method: "BANK_TRANSFER",
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "Nguyễn Văn A",
+      borrowed_holder_cccd_masked: "***1234",
+    }),
+    events: [],
+    evidence_versions: [],
+  });
+  assert.equal(borrowedPanel.isBorrowedId, true);
+  assert.equal(borrowedPanel.borrowedIdBadge, "Mượn CCCD: Nguyễn Văn A (***1234)");
+  assert.equal(
+    borrowedPanel.borrowedIdReminder,
+    "Mượn CCCD: Nguyễn Văn A (***1234) — cho phép CK qua STK người thân/chủ CCCD; QLDA cần tải kèm ảnh chứng minh mối quan hệ (tối đa 5 ảnh)"
   );
 });
 

@@ -97,6 +97,10 @@ export type WorkerDetailProjection = {
   activeLoanOutProjectName?: string | null;
   pendingLoanTargetEntryId?: string | null;
   pendingLoanTargetProjectName?: string | null;
+  isBorrowedId?: boolean;
+  borrowedHolderFullName?: string | null;
+  borrowedHolderCccdMasked?: string | null;
+  borrowedHolderCccd?: string | null;
   canSelfWithdraw?: boolean;
   documents: WorkerDetailDocument[];
   /** null khi actor thieu `document_view` (server khong tra du lieu portrait). */
@@ -371,11 +375,24 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
     "loan_home_project_name",
     "active_loan_out_project_name",
     "pending_loan_target_project_name",
+    "borrowed_holder_full_name",
+    "borrowed_holder_cccd_masked",
+    "borrowed_holder_cccd",
   ] as const) {
     if (Object.hasOwn(entry, strOptKey) && entry[strOptKey] !== null &&
         typeof entry[strOptKey] !== "string") {
       return null;
     }
+  }
+  if (Object.hasOwn(entry, "is_borrowed_id") && typeof entry.is_borrowed_id !== "boolean") {
+    return null;
+  }
+  if (
+    Object.hasOwn(entry, "borrowed_holder_cccd") &&
+    entry.borrowed_holder_cccd !== null &&
+    (typeof entry.borrowed_holder_cccd !== "string" || !/^[0-9]{12}$/.test(entry.borrowed_holder_cccd))
+  ) {
+    return null;
   }
   if (Object.hasOwn(entry, "counts_for_recruitment_kpi") &&
       typeof entry.counts_for_recruitment_kpi !== "boolean") {
@@ -445,6 +462,18 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
       : {}),
     ...(Object.hasOwn(entry, "pending_loan_target_project_name")
       ? { pendingLoanTargetProjectName: entry.pending_loan_target_project_name as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "is_borrowed_id")
+      ? { isBorrowedId: entry.is_borrowed_id as boolean }
+      : {}),
+    ...(Object.hasOwn(entry, "borrowed_holder_full_name")
+      ? { borrowedHolderFullName: entry.borrowed_holder_full_name as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "borrowed_holder_cccd_masked")
+      ? { borrowedHolderCccdMasked: entry.borrowed_holder_cccd_masked as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "borrowed_holder_cccd")
+      ? { borrowedHolderCccd: entry.borrowed_holder_cccd as string | null }
       : {}),
     ...(Object.hasOwn(entry, "can_self_withdraw")
       ? { canSelfWithdraw: entry.can_self_withdraw as boolean }

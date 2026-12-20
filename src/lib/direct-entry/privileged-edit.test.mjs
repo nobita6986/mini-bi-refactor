@@ -666,3 +666,64 @@ test("P0-2 #057: privileged edit accepts leave_reason: null when status !== OFF 
     assert.equal(deps.calls.length, 0);
   }
 });
+
+test("PR #132 Borrowed CCCD: privileged edit supports toggling, editing, clearing borrowed CCCD and maps validation errors", async () => {
+  // Enable borrowed CCCD
+  const enableProjected = projectPrivilegedEditRequest({
+    expected_entry_version: 5,
+    patch: {
+      is_borrowed_id: true,
+      borrowed_holder_full_name: "  Nguyễn Văn A  ",
+      borrowed_holder_cccd: "0010 9500 1122",
+    },
+  });
+  assert.deepEqual(enableProjected?.patch, {
+    is_borrowed_id: true,
+    borrowed_holder_full_name: "Nguyễn Văn A",
+    borrowed_holder_cccd: "001095001122",
+  });
+
+  // Disable borrowed CCCD passes is_borrowed_id: false (RPC clears holder fields)
+  const disableProjected = projectPrivilegedEditRequest({
+    expected_entry_version: 5,
+    patch: { is_borrowed_id: false },
+  });
+  assert.deepEqual(disableProjected?.patch, {
+    is_borrowed_id: false,
+  });
+
+  // Invalid combinations rejected
+  assert.equal(
+    projectPrivilegedEditRequest({
+      expected_entry_version: 5,
+      patch: { is_borrowed_id: true, borrowed_holder_full_name: "   ", borrowed_holder_cccd: "001095001122" },
+    }),
+    null,
+  );
+  assert.equal(
+    projectPrivilegedEditRequest({
+      expected_entry_version: 5,
+      patch: { is_borrowed_id: true, borrowed_holder_full_name: "Nguyễn Văn A", borrowed_holder_cccd: "000000000000" },
+    }),
+    null,
+  );
+  assert.equal(
+    projectPrivilegedEditRequest({
+      expected_entry_version: 5,
+      patch: { is_borrowed_id: false, borrowed_holder_full_name: "Nguyễn Văn A" },
+    }),
+    null,
+  );
+
+  // RPC error codes map cleanly
+  assert.deepEqual(classifyPrivilegedEditError({ code: "22023", message: "BORROWED_HOLDER_NAME_REQUIRED" }), {
+    ok: false,
+    kind: "invalid",
+    code: "BORROWED_HOLDER_NAME_REQUIRED",
+  });
+  assert.deepEqual(classifyPrivilegedEditError({ code: "22023", message: "BORROWED_HOLDER_CCCD_INVALID" }), {
+    ok: false,
+    kind: "invalid",
+    code: "BORROWED_HOLDER_CCCD_INVALID",
+  });
+});

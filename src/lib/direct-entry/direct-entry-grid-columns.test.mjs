@@ -34,17 +34,21 @@ const EXPECTED_KEYS = [
   "national_id_issued_place", "address", "phone", "provider_hint", "provider_type", "recruiter_id",
   "collaborator_id", "team_hint",
   "labor_type", "initial_status", "leave_date", "leave_reason_text", "general_note",
-  "account_number", "bank_name", "account_holder_name", "cccd_documents", "save_status",
-  "row_actions",
+  "account_number", "bank_name", "account_holder_name",
+  "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd",
+  "cccd_documents", "save_status", "row_actions",
 ];
 
-test("registry khoa dung thu tu vat ly cua P1.7 + CTV", () => {
-  assert.equal(DIRECT_ENTRY_GRID_COLUMNS.length, 29);
+test("registry khoa dung thu tu vat ly cua P1.7 + CTV + Mượn CCCD", () => {
+  assert.equal(DIRECT_ENTRY_GRID_COLUMNS.length, 32);
   assert.deepEqual(DIRECT_ENTRY_GRID_COLUMNS.map((column) => column.key), EXPECTED_KEYS);
   assert.equal(new Set(EXPECTED_KEYS).size, EXPECTED_KEYS.length);
   assert.equal(directEntryGridColumnIndex("project_id"), 1);
   assert.equal(directEntryGridColumnIndex("collaborator_id"), 16);
-  assert.equal(directEntryGridColumnIndex("row_actions"), 28);
+  assert.equal(directEntryGridColumnIndex("is_borrowed_id"), 26);
+  assert.equal(directEntryGridColumnIndex("borrowed_holder_full_name"), 27);
+  assert.equal(directEntryGridColumnIndex("borrowed_holder_cccd"), 28);
+  assert.equal(directEntryGridColumnIndex("row_actions"), 31);
   assert.equal(directEntryGridColumnIndex("unknown"), -1);
 });
 
@@ -86,11 +90,13 @@ test("default grid includes employment status and excludes the action rail", () 
   // còn trong template Excel mới.
   assert.deepEqual(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS, [
     "row_index", "project_id", "provider_type", "recruiter_id", "collaborator_id", "labor_type",
-    "first_work_date", "national_id", "display_name", "phone", "gender", "date_of_birth",
+    "first_work_date", "national_id", "display_name", "phone",
+    "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd",
+    "gender", "date_of_birth",
     "national_id_issued_at", "address", "initial_status", "account_number", "bank_name",
     "account_holder_name", "general_note",
   ]);
-  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.length, 19);
+  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.length, 22);
   // Bon cot ngay sau `Dự án`: Nguồn → Người tuyển / Vendor → CTV → Loại hình LĐ.
   const projectIndex = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("project_id");
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[projectIndex + 1], "provider_type");

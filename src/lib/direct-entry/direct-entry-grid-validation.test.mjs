@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildServerGeneratedFullProfileRequestBody,
+} from "./full-profile-batch.ts";
+import {
   SPREADSHEET_WRITE_COLUMNS,
   buildSpreadsheetValidation,
   serializeSpreadsheetRows,
@@ -284,4 +287,75 @@ test("strict 12-digit CCCD, Nguồn required, and CTV HRP-first rules apply to g
   assert.equal(ctvOk.canSave, true);
   assert.equal(ctvOk.preview?.rows[0]?.resolved.collaborator_id, "CTV001");
   assert.equal(ctvOk.preview?.rows[0]?.row.worker.national_id.value, "012345678901");
+});
+
+test("batch grid supports Borrowed CCCD: waives own national_id, requires holder name + 12-digit CCCD, serializes payload, and clears on disable", () => {
+  // 1. Missing borrowed holder name & invalid CCCD block save even though own national_id is omitted
+  let missingBorrowedModel = createSpreadsheetRowModel();
+  missingBorrowedModel = withRow(missingBorrowedModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Trần Thực Tế B",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+    national_id: "",
+    is_borrowed_id: "true",
+    borrowed_holder_full_name: "",
+    borrowed_holder_cccd: "12345",
+  });
+  const missingBorrowed = buildSpreadsheetValidation({
+    rows: missingBorrowedModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(missingBorrowed.canSave, false);
+  assert.equal(
+    missingBorrowed.cellIssues.some((issue) => issue.columnKey === "national_id"),
+    false,
+    "Borrowed CCCD row must NOT require worker B's own national_id",
+  );
+  assert.ok(missingBorrowed.cellIssues.some(
+    (issue) => issue.columnKey === "borrowed_holder_full_name" && issue.code === "BORROWED_HOLDER_NAME_REQUIRED",
+  ));
+  assert.ok(missingBorrowed.cellIssues.some(
+    (issue) => issue.columnKey === "borrowed_holder_cccd" && issue.code === "BORROWED_HOLDER_CCCD_INVALID",
+  ));
+
+  // 2. Valid borrowed CCCD row passes validation and serializes borrowed fields in full-profile batch body
+  let validBorrowedModel = createSpreadsheetRowModel();
+  validBorrowedModel = withRow(validBorrowedModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Trần Thực Tế B",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+    national_id: "",
+    is_borrowed_id: "true",
+    borrowed_holder_full_name: "Nguyễn Cho Mượn A",
+    borrowed_holder_cccd: "001095001234",
+  });
+  const validBorrowed = buildSpreadsheetValidation({
+    rows: validBorrowedModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(validBorrowed.canSave, true);
+  assert.equal(validBorrowed.preview?.rows[0]?.resolved.is_borrowed_id, true);
+  assert.equal(validBorrowed.preview?.rows[0]?.resolved.borrowed_holder_full_name, "Nguyễn Cho Mượn A");
+  assert.equal(validBorrowed.preview?.rows[0]?.resolved.borrowed_holder_cccd, "001095001234");
+
+  const body = buildServerGeneratedFullProfileRequestBody(validBorrowed.preview.rows);
+  assert.ok(body);
+  assert.equal(body.rows.length, 1);
+  assert.equal(body.rows[0].display_name, "Trần Thực Tế B");
+  assert.deepEqual(body.rows[0].worker.national_id, { state: "omitted" });
+  assert.equal(body.rows[0].is_borrowed_id, true);
+  assert.equal(body.rows[0].borrowed_holder_full_name, "Nguyễn Cho Mượn A");
+  assert.equal(body.rows[0].borrowed_holder_cccd, "001095001234");
+
+  // 3. Turning off is_borrowed_id clears holder name & CCCD automatically
+  const clearedModel = updateSpreadsheetRowCells(
+    validBorrowedModel,
+    validBorrowedModel.rows[0].clientRowId,
+    { is_borrowed_id: "" },
+  );
+  assert.equal(clearedModel.rows[0].cells.is_borrowed_id, "");
+  assert.equal(clearedModel.rows[0].cells.borrowed_holder_full_name, "");
+  assert.equal(clearedModel.rows[0].cells.borrowed_holder_cccd, "");
 });

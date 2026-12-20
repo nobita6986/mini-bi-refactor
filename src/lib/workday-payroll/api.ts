@@ -115,6 +115,7 @@ function sanitizeBatch<T extends WorkdayImportBatch>(batch: T): T {
 function sanitizeRow(row: WorkdayImportRowRecord): WorkdayImportRowRecord {
   const clone = { ...row } as Record<string, unknown>;
   delete clone.extracted_cccd_hash;
+  delete clone.borrowed_holder_cccd_hash;
   return clone as WorkdayImportRowRecord;
 }
 

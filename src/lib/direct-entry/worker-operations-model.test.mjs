@@ -1889,5 +1889,21 @@ test("PR104 Item 5.2: isPhoneLikeSearchQuery & isSensitiveWorkerSearchQuery prev
   }
 });
 
+test("PR #132 Borrowed CCCD: borrowedIdOnly filter emits borrowed_id_only=true and error copy maps borrowed codes", async () => {
+  const { privilegedEditErrorMessage } = await import("./worker-operations-model.ts");
+  assert.equal(EMPTY_WORKER_DIRECTORY_FILTERS.borrowedIdOnly, false);
+  assert.equal(hasActiveWorkerDirectoryFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS, borrowedIdOnly: true }), true);
+  assert.equal(
+    workersQuery({ scope: "managed", status: "", borrowedIdOnly: true, cursor: null }),
+    "?scope=managed&page_size=25&borrowed_id_only=true",
+  );
+  assert.equal(
+    workersQuery({ scope: "managed", status: "", borrowedIdOnly: false, cursor: null }).includes("borrowed_id_only"),
+    false,
+  );
+  assert.match(privilegedEditErrorMessage(400, "BORROWED_HOLDER_NAME_REQUIRED"), /người cho mượn/i);
+  assert.match(privilegedEditErrorMessage(400, "BORROWED_HOLDER_CCCD_INVALID"), /12 chữ số/);
+});
+
 
 

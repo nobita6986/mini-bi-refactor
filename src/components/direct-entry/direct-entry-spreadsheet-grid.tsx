@@ -219,6 +219,7 @@ export function spreadsheetSelectOptions(
       ? (catalogs?.collaborators ?? []).filter((option) => option.active !== false).map((option) => option.id)
       : [];
   }
+  if (columnKey === "is_borrowed_id") return ["", "true"];
   return null;
 }
 
@@ -262,6 +263,32 @@ function SelectCellEditor(
   };
   const commitBlur = () => props.onClose(true, false);
 
+  if (props.columnKey === "is_borrowed_id") {
+    return (
+      <select aria-label="Mượn CCCD" autoFocus value={value === "true" ? "true" : ""}
+        onChange={(event) => {
+          const next = event.currentTarget.value === "true" ? "true" : "";
+          props.onRowChange(
+            next === "true"
+              ? { ...props.row, cells: { ...props.row.cells, is_borrowed_id: "true" } }
+              : {
+                  ...props.row,
+                  cells: {
+                    ...props.row.cells,
+                    is_borrowed_id: "",
+                    borrowed_holder_full_name: "",
+                    borrowed_holder_cccd: "",
+                  },
+                },
+            true,
+          );
+        }}
+        onBlur={commitBlur}>
+        <option value="">Không</option>
+        <option value="true">Mượn CCCD</option>
+      </select>
+    );
+  }
   if (props.columnKey === "provider_type") {
     return (
       <select aria-label="Nguồn" autoFocus value={value}
@@ -756,7 +783,8 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
     const build = (column: DirectEntryGridColumn): Column<SpreadsheetGridRow> => {
       const editable = column.editor !== "readonly" && column.editor !== "action" &&
         (column.key === "provider_type" || column.key === "collaborator_id" ||
-          column.pasteMode === "write");
+          column.key === "is_borrowed_id" || column.key === "borrowed_holder_full_name" ||
+          column.key === "borrowed_holder_cccd" || column.pasteMode === "write");
       const headerLabel = column.required
         ? <span><span>{column.label}</span><span className={styles.requiredMark} aria-hidden="true"> *</span><span className={styles.srOnly}> (bắt buộc)</span></span>
         : column.label;
@@ -768,8 +796,37 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
 
       const renderCell = ({ row }: RenderCellProps<SpreadsheetGridRow>) => {
         const issue = issueFor(row, column.key);
+        if (column.key === "is_borrowed_id") {
+          const checked = row.cells.is_borrowed_id === "true";
+          const canToggle = isEditable(row, "is_borrowed_id");
+          return (
+            <label
+              className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <input
+                type="checkbox"
+                aria-label="Mượn CCCD"
+                data-testid={`grid-borrowed-id-${row.clientRowId}`}
+                checked={checked}
+                disabled={!canToggle}
+                onChange={(event) => {
+                  if (!canToggle) return;
+                  onCellsChange(row.clientRowId, {
+                    is_borrowed_id: event.currentTarget.checked ? "true" : "",
+                  });
+                }}
+              />
+              <span>{checked ? "Mượn" : "Không"}</span>
+            </label>
+          );
+        }
         const display = (() => {
           const status = row.cells.initial_status ?? "";
+          if (column.key === "borrowed_holder_full_name" || column.key === "borrowed_holder_cccd") {
+            if (row.cells.is_borrowed_id !== "true") return "—";
+            return row.cells[column.key] ?? "";
+          }
           if (column.key === "initial_status" &&
             ["ON", "OFF", "UNCONFIRMED", "PENDING"].includes(status)) {
             return status === "ON" ? "Đang làm việc" : workStatusUiLabel(status);
@@ -871,7 +928,9 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
       }
       return {
         key: column.key, name: headerLabel, width: scaledWidth, resizable: true,
-        editable: (row: SpreadsheetGridRow) => isEditable(row, column.key),
+        editable: (row: SpreadsheetGridRow) => isEditable(row, column.key) &&
+          ((column.key !== "borrowed_holder_full_name" && column.key !== "borrowed_holder_cccd") ||
+            row.cells.is_borrowed_id === "true"),
         renderCell,
         // P1.7-H07: dung `cellsTextEditor` thay vi `renderTextEditor` mac
         // dinh vi row model dat gia tri trong `row.cells[column.key]`, khong
@@ -886,7 +945,7 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
       .map((key) => directEntryGridColumn(key))
       .filter((column): column is DirectEntryGridColumn => column !== undefined);
     return dataColumns.map(build);
-  }, [catalogOptions, isEditable, issueFor, rowIndexOf, shortName, zoomFactor]);
+  }, [catalogOptions, isEditable, issueFor, onCellsChange, rowIndexOf, shortName, zoomFactor]);
 
   const onRowsChange = useCallback((next: SpreadsheetGridRow[]) => {
     for (const row of next) {

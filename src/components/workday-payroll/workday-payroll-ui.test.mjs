@@ -247,6 +247,7 @@ const {
   buildWorkdayRowsApiUrl,
   canViewWorkdayKpiTab,
   extractAiMatchSuggestions,
+  extractRowBorrowedIdInfo,
   filterProjectOptionsForActor,
   formatKpiRecruiterLabel,
   getVisibleWorkdayTabs,
@@ -872,5 +873,57 @@ describe("Workday Payroll Phase 5 AI Match & KPI Đạt công Tab", () => {
     assert.ok(kpiTabSrc.includes('sp.set("project_id"'));
     assert.equal(kpiTabSrc.includes('sp.set("periodId"'), false);
     assert.equal(kpiTabSrc.includes('sp.set("projectId"'), false);
+  });
+
+  it("renders compact Borrowed CCCD badge keeping worker B real name primary without leaking CCCD hash", () => {
+    const borrowedRow = makeSampleRow({
+      row_index: 7,
+      worker_name_raw: "Nguyễn Văn A (***1111)",
+      worker_name_norm: "nguyen van a",
+      resolved_worker_id: "55555555-5555-4555-8555-555555555599",
+      resolved_worker_code: "HRP-W-B01",
+      resolved_worker_name: "Trần Thị B",
+      match_tier: "AUTO_DETERMINISTIC",
+      match_score: 100,
+      match_candidates_json: [
+        {
+          worker_id: "55555555-5555-4555-8555-555555555599",
+          worker_code: "HRP-W-B01",
+          score: 100,
+          signals: ["NAME_EXACT", "BORROWED_ID_MATCH", "CCCD_HASH_MATCH", "PROJECT_EPISODE_MATCH"],
+          masked_summary: "HRP-W-B01 · Trần Thị B · Mượn CCCD: Nguyễn Văn A (***1111)",
+          is_borrowed_id: true,
+          borrowed_holder_full_name: "Nguyễn Văn A",
+          borrowed_holder_cccd_masked: "***1111",
+        },
+      ],
+    });
+
+    const info = extractRowBorrowedIdInfo(borrowedRow);
+    assert.equal(info.isBorrowedId, true);
+    assert.equal(info.holderFullName, "Nguyễn Văn A");
+    assert.equal(info.holderCccdMasked, "***1111");
+    assert.equal(info.badgeLabel, "Mượn CCCD: Nguyễn Văn A (***1111)");
+
+    const display = sanitizeRowForDisplay(borrowedRow);
+    assert.equal(display.workerDisplayName, "Trần Thị B");
+    assert.equal(display.isBorrowedId, true);
+    assert.equal(display.borrowedIdBadgeLabel, "Mượn CCCD: Nguyễn Văn A (***1111)");
+
+    const rowsHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: makeSampleManagerAccess({ can_manage_payroll: false, can_read_all_projects: true }),
+        initialTab: "rows",
+        initialPeriods: makeSamplePeriods(),
+        initialBatches: [makeSampleBatch({ status: "PUBLISHED" })],
+        initialRows: [borrowedRow],
+        initialRowsTotal: 1,
+        projects: [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+      }),
+    );
+    assert.ok(rowsHtml.includes("Trần Thị B"));
+    assert.ok(rowsHtml.includes("Mượn CCCD: Nguyễn Văn A (***1111)"));
+    assert.ok(rowsHtml.includes('data-testid="wp-row-borrowed-id-badge-7"'));
+    assert.equal(rowsHtml.includes("borrowed_reason"), false);
   });
 });
