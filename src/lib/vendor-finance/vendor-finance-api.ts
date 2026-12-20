@@ -2,6 +2,7 @@ import "server-only";
 
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
+import { invalidateHomeBodCache } from "../home/home-repository.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
 import {
   vendorFinanceAdminNavPredicate,
@@ -31,7 +32,10 @@ import {
   computeReserveEvidenceFingerprint,
   computeReverseEntryFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
+  computeReverseTaxSettlementFingerprint,
+  computeSettleTaxEntriesFingerprint,
   computeUpdateAccountingPeriodFingerprint,
+  computeUpdateEntryTaxFingerprint,
   computeUpdatePartnerTaxTypeFingerprint,
   parseApplySharedAdvanceOffsetBody,
   parseAssignProjectAccountantBody,
@@ -48,6 +52,7 @@ import {
   parseListAccountingPeriodsQuery,
   parseListProjectAccountantsAdminQuery,
   parseListSharedAdvanceMovementsQuery,
+  parseListTaxLedgerItemsQuery,
   parseListVendorFinanceEntriesQuery,
   parseListVendorFinanceVendorsQuery,
   parseListVendorReconciliationsQuery,
@@ -61,8 +66,11 @@ import {
   parseReopenAccountingPeriodBody,
   parseReserveVendorFinanceEvidenceBody,
   parseReverseSharedAdvanceMovementBody,
+  parseReverseTaxSettlementBody,
   parseReverseVendorFinanceEntryBody,
+  parseSettleTaxEntriesBody,
   parseUpdateAccountingPeriodBody,
+  parseUpdateVendorFinanceEntryTaxBody,
   parseUpdatePartnerTaxTypeBody,
   parseUuidParam,
   parseVendorIdParam,
@@ -645,6 +653,16 @@ export async function handlePostVendorFinanceEntry(
     due_date: parsedBody.value.due_date,
     reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
+    ...(parsedBody.value.apply_tax !== undefined ? { apply_tax: parsedBody.value.apply_tax } : {}),
+    ...(parsedBody.value.tax_rate_bps !== undefined
+      ? { tax_rate_bps: parsedBody.value.tax_rate_bps }
+      : {}),
+    ...(parsedBody.value.tax_amount_minor !== undefined
+      ? { tax_amount_minor: parsedBody.value.tax_amount_minor }
+      : {}),
+    ...(parsedBody.value.settle_tax_immediately !== undefined
+      ? { settle_tax_immediately: parsedBody.value.settle_tax_immediately }
+      : {}),
   });
 
   const saved = await dependencies.repository.recordEntry({
@@ -663,8 +681,19 @@ export async function handlePostVendorFinanceEntry(
     reason: parsedBody.value.reason,
     idempotency_key: parsedBody.value.idempotency_key,
     request_fingerprint: fingerprint,
+    ...(parsedBody.value.apply_tax !== undefined ? { apply_tax: parsedBody.value.apply_tax } : {}),
+    ...(parsedBody.value.tax_rate_bps !== undefined
+      ? { tax_rate_bps: parsedBody.value.tax_rate_bps }
+      : {}),
+    ...(parsedBody.value.tax_amount_minor !== undefined
+      ? { tax_amount_minor: parsedBody.value.tax_amount_minor }
+      : {}),
+    ...(parsedBody.value.settle_tax_immediately !== undefined
+      ? { settle_tax_immediately: parsedBody.value.settle_tax_immediately }
+      : {}),
   });
   if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
 
   return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
 }
@@ -766,6 +795,7 @@ export async function handlePostRecordVendorFinanceEntriesBatch(
     request_fingerprint: fingerprint,
   });
   if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
 
   return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
 }
@@ -927,8 +957,79 @@ export async function handlePostReverseVendorFinanceEntry(
     request_fingerprint: fingerprint,
   });
   if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
 
   return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
+}
+
+// -----------------------------------------------------------------------------
+// 6b. POST /api/vendor-finance/entries/[entryId]/tax (Owner Decision #4)
+// -----------------------------------------------------------------------------
+export async function handlePostUpdateVendorFinanceEntryTax(
+  request: Request,
+  entryId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
+  if (!actor.ok) return actor.response;
+
+  const parsedEntryId = parseUuidParam(entryId, "VENDOR_FINANCE_ENTRY_INVALID");
+  if (!parsedEntryId.ok) return vfinError(parsedEntryId.code);
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseUpdateVendorFinanceEntryTaxBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeUpdateEntryTaxFingerprint({
+    entry_id: parsedEntryId.id,
+    apply_tax: parsedBody.value.apply_tax,
+    tax_rate_bps: parsedBody.value.tax_rate_bps,
+    tax_amount_minor: parsedBody.value.tax_amount_minor,
+    settle_tax_immediately: parsedBody.value.settle_tax_immediately,
+    reason: parsedBody.value.reason,
+  });
+
+  const saved = await dependencies.repository.updateEntryTax({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    entry_id: parsedEntryId.id,
+    apply_tax: parsedBody.value.apply_tax,
+    tax_rate_bps: parsedBody.value.tax_rate_bps,
+    tax_amount_minor: parsedBody.value.tax_amount_minor,
+    settle_tax_immediately: parsedBody.value.settle_tax_immediately,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
+
+  return vfinOk(saved.data, 200);
 }
 
 // -----------------------------------------------------------------------------
@@ -1166,6 +1267,9 @@ export async function handlePostUpdatePartnerTaxType(
     partner_id: parsedVendorId.vendor_id,
     tax_type: parsedBody.value.tax_type,
     reason: parsedBody.value.reason,
+    ...(parsedBody.value.default_tax_rate_bps !== undefined
+      ? { default_tax_rate_bps: parsedBody.value.default_tax_rate_bps }
+      : {}),
   });
 
   const saved = await dependencies.repository.updatePartnerTaxType({
@@ -1174,11 +1278,15 @@ export async function handlePostUpdatePartnerTaxType(
     partner_kind: parsedBody.value.partner_kind,
     partner_id: parsedVendorId.vendor_id,
     tax_type: parsedBody.value.tax_type,
+    ...(parsedBody.value.default_tax_rate_bps !== undefined
+      ? { default_tax_rate_bps: parsedBody.value.default_tax_rate_bps }
+      : {}),
     reason: parsedBody.value.reason,
     idempotency_key: parsedBody.value.idempotency_key,
     request_fingerprint: fingerprint,
   });
   if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
 
   return vfinOk(saved.data, 200);
 }
@@ -1194,9 +1302,11 @@ async function fetchVendorFinanceMonthlyReport(
   | {
       ok: true;
       data: VendorFinanceMonthlyReportResponse;
+      period_mode?: "period" | "month" | "custom" | "all";
       month: string | null;
       from_date: string | null;
       to_date: string | null;
+      include_tax?: boolean;
     }
   | { ok: false; response: Response }
 > {
@@ -1219,6 +1329,7 @@ async function fetchVendorFinanceMonthlyReport(
   const result = await dependencies.repository.getMonthlyReport({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    ...(query.value.period_mode !== undefined ? { period_mode: query.value.period_mode } : {}),
     month: query.value.month,
     period_id: query.value.period_id,
     from_date: query.value.from_date,
@@ -1229,6 +1340,7 @@ async function fetchVendorFinanceMonthlyReport(
     partner_id: query.value.partner_id,
     partner_kind: query.value.partner_kind,
     tax_type: query.value.tax_type,
+    ...(query.value.tax_status !== undefined ? { tax_status: query.value.tax_status } : {}),
     contract_type: query.value.contract_type,
     group_by: query.value.group_by,
   });
@@ -1237,9 +1349,11 @@ async function fetchVendorFinanceMonthlyReport(
   return {
     ok: true,
     data: result.data,
+    period_mode: query.value.period_mode,
     month: query.value.month,
     from_date: query.value.from_date,
     to_date: query.value.to_date,
+    include_tax: query.value.include_tax,
   };
 }
 
@@ -1289,21 +1403,25 @@ export async function handleGetExportVendorFinanceMonthlyReport(
     return vfinError("VENDOR_FINANCE_EXPORT_ROW_CAP_EXCEEDED");
   }
 
-  const buildXlsx =
-    dependencies.buildMonthlyReportExportXlsx ?? buildVendorFinanceMonthlyReportExportXlsx;
   let xlsxBytes: Uint8Array;
   try {
-    xlsxBytes = await buildXlsx(fetched.data);
+    xlsxBytes = dependencies.buildMonthlyReportExportXlsx
+      ? await dependencies.buildMonthlyReportExportXlsx(fetched.data)
+      : await buildVendorFinanceMonthlyReportExportXlsx(fetched.data, {
+          includeTax: fetched.include_tax ?? true,
+        });
   } catch {
     console.error("[vendor-finance] monthly report export xlsx build failed");
     return vfinError("VENDOR_FINANCE_UNAVAILABLE");
   }
 
   const periodSlug =
-    fetched.month ??
-    fetched.data.period?.month ??
-    fetched.data.period?.period_code ??
-    (fetched.from_date && fetched.to_date ? `${fetched.from_date}_${fetched.to_date}` : null);
+    fetched.period_mode === "all" || fetched.data.period?.mode === "all"
+      ? "all-periods"
+      : fetched.month ??
+        fetched.data.period?.month ??
+        fetched.data.period?.period_code ??
+        (fetched.from_date && fetched.to_date ? `${fetched.from_date}_${fetched.to_date}` : null);
 
   return buildXlsxAttachmentResponse(
     xlsxBytes,
@@ -1897,12 +2015,17 @@ export async function handleGetExportVendorFinanceVendors(
   let xlsxBytes: Uint8Array;
   try {
     if (effectiveGroupBy === "project") {
-      const buildProjectXlsx =
-        dependencies.buildProjectExportXlsx ?? buildVendorFinanceProjectExportXlsx;
-      xlsxBytes = await buildProjectXlsx(result.data.projects ?? []);
+      xlsxBytes = dependencies.buildProjectExportXlsx
+        ? await dependencies.buildProjectExportXlsx(result.data.projects ?? [])
+        : await buildVendorFinanceProjectExportXlsx(result.data.projects ?? [], {
+            includeTax: query.value.include_tax ?? true,
+          });
     } else {
-      const buildXlsx = dependencies.buildExportXlsx ?? buildVendorFinanceExportXlsx;
-      xlsxBytes = await buildXlsx(result.data.vendors);
+      xlsxBytes = dependencies.buildExportXlsx
+        ? await dependencies.buildExportXlsx(result.data.vendors)
+        : await buildVendorFinanceExportXlsx(result.data.vendors, {
+            includeTax: query.value.include_tax ?? true,
+          });
     }
   } catch {
     console.error("[vendor-finance] vendor export xlsx build failed");
@@ -2653,5 +2776,174 @@ export async function handlePostDeleteAccountingPeriod(
   });
   if (!deleted.ok) return vfinError(deleted.code);
   return vfinOk(deleted.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 29. Tax Settlements & Tax Ledger (`GET/POST /api/vendor-finance/tax-settlements`,
+//     `POST /api/vendor-finance/tax-settlements/[settlementId]/reverse`)
+// -----------------------------------------------------------------------------
+export async function handleGetVendorFinanceTaxLedgerItems(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url) return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "view");
+  if (!actor.ok) return actor.response;
+
+  const query = parseListTaxLedgerItemsQuery(url);
+  if (!query.ok) return vfinError(query.code);
+
+  const result = await dependencies.repository.listTaxLedgerItems({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    tax_type: query.value.tax_type,
+    status: query.value.settlement_status,
+    partner_kind: query.value.partner_kind,
+    partner_id: query.value.partner_id,
+    project_id: query.value.project_id,
+    period_id: query.value.period_id,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
+    limit: query.value.limit,
+  });
+  if (!result.ok) return vfinError(result.code);
+  return vfinOk(result.data, 200);
+}
+
+export async function handlePostSettleVendorFinanceTaxEntries(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
+  if (!actor.ok) return actor.response;
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_BATCH_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseSettleTaxEntriesBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeSettleTaxEntriesFingerprint({
+    tax_type: parsedBody.value.tax_type,
+    entry_ids: parsedBody.value.entry_ids,
+    paid_date: parsedBody.value.paid_date,
+    period_id: parsedBody.value.period_id,
+    reference_document_no: parsedBody.value.reference_document_no,
+    reason: parsedBody.value.reason,
+  });
+
+  const saved = await dependencies.repository.settleTaxEntries({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    tax_type: parsedBody.value.tax_type,
+    entry_ids: parsedBody.value.entry_ids,
+    paid_date: parsedBody.value.paid_date,
+    period_id: parsedBody.value.period_id,
+    reference_document_no: parsedBody.value.reference_document_no,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
+
+  return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
+}
+
+export async function handlePostReverseVendorFinanceTaxSettlement(
+  request: Request,
+  settlementId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
+  if (!actor.ok) return actor.response;
+
+  const parsedSettlementId = parseUuidParam(
+    settlementId,
+    "VENDOR_FINANCE_TAX_SETTLEMENT_NOT_FOUND",
+  );
+  if (!parsedSettlementId.ok) return vfinError(parsedSettlementId.code);
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseReverseTaxSettlementBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeReverseTaxSettlementFingerprint({
+    settlement_id: parsedSettlementId.id,
+    paid_date: parsedBody.value.paid_date,
+    reason: parsedBody.value.reason,
+  });
+
+  const saved = await dependencies.repository.reverseTaxSettlement({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    settlement_id: parsedSettlementId.id,
+    paid_date: parsedBody.value.paid_date,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+  invalidateHomeBodCache();
+
+  return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
 }
 

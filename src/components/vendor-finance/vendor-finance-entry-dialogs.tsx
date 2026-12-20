@@ -21,6 +21,7 @@ import type {
   VendorFinancePartnerKind,
   VendorFinanceReconciliationProjection,
   VendorFinanceSharedAdvanceMovementProjection,
+  VendorFinanceTaxType,
 } from "@/lib/vendor-finance/vendor-finance-contract";
 import {
   applyRecordEntryDialogDraftEdit,
@@ -42,22 +43,32 @@ import {
   buildReverseEntryUrl,
   buildReverseSharedAdvanceMovementRequest,
   buildReverseVendorSharedAdvanceMovementUrl,
+  buildUpdateEntryTaxRequest,
+  buildUpdateEntryTaxUrl,
   buildVendorEntriesUrl,
   buildVendorReconciliationsUrl,
   canDismissRecordEntryDialog,
   classifyVendorFinanceError,
   computeReconciliationDifferencePreview,
+  computeTaxMinorFromRateBps,
+  computeTotalCostMinor,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_LABELS_VI,
   createClientIdempotencyKey,
   ENTRY_TYPE_DIRECTION_HINTS_VI,
   ENTRY_TYPE_LABELS_VI,
+  formatAggregatedVndMinor,
   formatFileSizeVi,
   formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxPayeeLabelVi,
+  formatTaxRateBpsInputString,
+  formatTaxRateBpsPercent,
   formatVietnamDateLabel,
   formatVndMinor,
   isDebtIncreasingEntryType,
+  isTaxEligibleEntryType,
+  normalizeNonNegativeVndInput,
   normalizePositiveVndInput,
   normalizeSignedVndInput,
   parseApplySharedAdvanceOffsetEnvelope,
@@ -69,6 +80,8 @@ import {
   parseRecordVendorRefundEnvelope,
   parseReverseEntryEnvelope,
   parseReverseSharedAdvanceMovementEnvelope,
+  parseTaxRatePercentToBps,
+  parseUpdateEntryTaxEnvelope,
   reloadLedgerForAmbiguousRetryVerification,
   resolveActiveProjectSubLedgerForRecord,
   SHARED_ADVANCE_MOVEMENT_TYPE_LABELS_VI,
@@ -93,6 +106,8 @@ export function RecordVendorEntryDialog({
   onOpenChange,
   vendorId,
   partnerKind = "VENDOR",
+  partnerTaxType = null,
+  partnerDefaultTaxRateBps = 0,
   vendorDisplayName,
   vendorActive,
   recordableProjects,
@@ -111,6 +126,8 @@ export function RecordVendorEntryDialog({
   onOpenChange: (open: boolean) => void;
   vendorId: string;
   partnerKind?: VendorFinancePartnerKind;
+  partnerTaxType?: VendorFinanceTaxType | null;
+  partnerDefaultTaxRateBps?: number;
   vendorDisplayName: string;
   vendorActive: boolean;
   recordableProjects: readonly VendorFinanceContextProjectOption[];
@@ -136,6 +153,8 @@ export function RecordVendorEntryDialog({
   const dateInputId = useId();
   const dueDateInputId = useId();
   const refDocInputId = useId();
+  const taxRateInputId = useId();
+  const taxAmountInputId = useId();
   const reasonInputId = useId();
   const fileInputId = useId();
   const notify = useNotify();
@@ -185,6 +204,14 @@ export function RecordVendorEntryDialog({
   const [effectiveDate, setEffectiveDate] = useState(defaultDate);
   const [dueDate, setDueDate] = useState("");
   const [referenceDocumentNo, setReferenceDocumentNo] = useState("");
+  const [applyTax, setApplyTax] = useState<boolean>(
+    () => partnerTaxType !== null && partnerDefaultTaxRateBps > 0,
+  );
+  const [taxRateInput, setTaxRateInput] = useState<string>(() =>
+    formatTaxRateBpsInputString(partnerDefaultTaxRateBps),
+  );
+  const [taxAmountOverrideInput, setTaxAmountOverrideInput] = useState<string>("");
+  const [settleTaxImmediately, setSettleTaxImmediately] = useState<boolean>(false);
   const [reason, setReason] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(() => createClientIdempotencyKey());
   const [ambiguousRetryLocked, setAmbiguousRetryLocked] = useState(false);
@@ -267,6 +294,10 @@ export function RecordVendorEntryDialog({
     setEffectiveDate(defaultDate);
     setDueDate("");
     setReferenceDocumentNo("");
+    setApplyTax(partnerTaxType !== null && partnerDefaultTaxRateBps > 0);
+    setTaxRateInput(formatTaxRateBpsInputString(partnerDefaultTaxRateBps));
+    setTaxAmountOverrideInput("");
+    setSettleTaxImmediately(false);
     setReason("");
     setIdempotencyKey(createClientIdempotencyKey());
     setAmbiguousRetryLocked(false);
@@ -280,6 +311,21 @@ export function RecordVendorEntryDialog({
     setEvidenceResumeState(null);
     setRetryingEvidence(false);
   };
+
+  const taxInitKey =
+    open && !ambiguousRetryLocked && !committedEntry
+      ? `${partnerTaxType ?? "NONE"}:${partnerDefaultTaxRateBps}`
+      : "";
+  const [prevTaxInitKey, setPrevTaxInitKey] = useState<string>("");
+  if (taxInitKey !== "" && taxInitKey !== prevTaxInitKey) {
+    setPrevTaxInitKey(taxInitKey);
+    setApplyTax(partnerTaxType !== null && partnerDefaultTaxRateBps > 0);
+    setTaxRateInput(formatTaxRateBpsInputString(partnerDefaultTaxRateBps));
+    setTaxAmountOverrideInput("");
+    setSettleTaxImmediately(false);
+  } else if (!open && prevTaxInitKey !== "") {
+    setPrevTaxInitKey("");
+  }
 
   const selectedProject =
     recordableProjects.find((p) => p.project_id === projectId) ?? null;
@@ -457,6 +503,37 @@ export function RecordVendorEntryDialog({
         }
       }
 
+      let recordTaxOptions: {
+        apply_tax?: boolean;
+        tax_rate_bps?: number | null;
+        tax_amount_input?: string | null;
+        settle_tax_immediately?: boolean;
+      } = {};
+      if (partnerTaxType !== null && isTaxEligibleEntryType(entryType)) {
+        if (!applyTax) {
+          recordTaxOptions = {
+            apply_tax: false,
+            tax_rate_bps: 0,
+            tax_amount_input: "0",
+            settle_tax_immediately: false,
+          };
+        } else {
+          const parsedRate = parseTaxRatePercentToBps(taxRateInput);
+          if (!parsedRate.ok) {
+            setErrorMsg(parsedRate.message);
+            return;
+          }
+          recordTaxOptions = {
+            apply_tax: true,
+            tax_rate_bps: parsedRate.bps,
+            tax_amount_input:
+              taxAmountOverrideInput.trim().length > 0 ? taxAmountOverrideInput : null,
+            settle_tax_immediately:
+              entryType !== "ADJUSTMENT_DECREASE" ? settleTaxImmediately : false,
+          };
+        }
+      }
+
       const built = buildRecordEntryRequest({
         partner_kind: partnerKind,
         project_id: projectId,
@@ -471,6 +548,7 @@ export function RecordVendorEntryDialog({
         idempotency_key: idempotencyKey,
         allowed_entry_types: effectiveNormalAllowedEntryTypes,
         current_subledger_payable_minor: preflightPayableMinor,
+        ...recordTaxOptions,
       });
       if (!built.ok) {
         setErrorMsg(built.message);
@@ -1601,6 +1679,205 @@ export function RecordVendorEntryDialog({
               </p>
             </div>
           </div>
+
+          {!isSettlementMode && isTaxEligibleEntryType(entryType) ? (
+            partnerTaxType !== null ? (
+              <div
+                data-testid="vfin-record-tax-section"
+                className="space-y-3 rounded-xl border border-primary/25 bg-primary/[0.03] p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-foreground select-none">
+                    <input
+                      type="checkbox"
+                      data-testid="vfin-record-apply-tax-checkbox"
+                      checked={applyTax}
+                      disabled={submitting || ambiguousRetryLocked}
+                      onChange={(e) => {
+                        setApplyTax(e.target.checked);
+                        if (!e.target.checked) {
+                          setSettleTaxImmediately(false);
+                        } else if (taxRateInput.trim() === "" || taxRateInput.trim() === "0") {
+                          setTaxRateInput(
+                            partnerDefaultTaxRateBps > 0
+                              ? formatTaxRateBpsInputString(partnerDefaultTaxRateBps)
+                              : partnerTaxType === "TNCN"
+                                ? "10"
+                                : "8",
+                          );
+                        }
+                        if (!ambiguousRetryLocked) {
+                          setIdempotencyKey(createClientIdempotencyKey());
+                        }
+                        setErrorMsg(null);
+                      }}
+                      className="h-4 w-4 rounded border-border accent-primary"
+                    />
+                    <span>
+                      Áp dụng Thuế {partnerTaxType} ({formatTaxPayeeLabelVi(partnerTaxType)})
+                    </span>
+                  </label>
+                  {applyTax ? (
+                    <div className="flex items-center gap-1">
+                      {(partnerTaxType === "VAT" ? ["8", "10", "0"] : ["10", "0"]).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          disabled={submitting || ambiguousRetryLocked}
+                          onClick={() => {
+                            setTaxRateInput(preset);
+                            setTaxAmountOverrideInput("");
+                            if (!ambiguousRetryLocked) {
+                              setIdempotencyKey(createClientIdempotencyKey());
+                            }
+                            setErrorMsg(null);
+                          }}
+                          className="rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-medium text-foreground hover:border-primary/50"
+                        >
+                          {preset}%
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                {applyTax ? (
+                  <>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={taxRateInputId}
+                          className="block text-xs font-semibold text-foreground"
+                        >
+                          Thuế suất (%)
+                        </label>
+                        <input
+                          id={taxRateInputId}
+                          data-testid="vfin-record-tax-rate-input"
+                          type="text"
+                          inputMode="decimal"
+                          maxLength={6}
+                          value={taxRateInput}
+                          disabled={submitting || ambiguousRetryLocked}
+                          onChange={(e) => {
+                            setTaxRateInput(e.target.value);
+                            if (!ambiguousRetryLocked) {
+                              setIdempotencyKey(createClientIdempotencyKey());
+                            }
+                            setErrorMsg(null);
+                          }}
+                          placeholder="Ví dụ: 8 hoặc 10"
+                          className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={taxAmountInputId}
+                          className="block text-xs font-semibold text-foreground"
+                        >
+                          Tiền thuế (VND — để trống tự tính theo %)
+                        </label>
+                        <input
+                          id={taxAmountInputId}
+                          data-testid="vfin-record-tax-amount-input"
+                          type="text"
+                          inputMode="numeric"
+                          value={taxAmountOverrideInput}
+                          disabled={submitting || ambiguousRetryLocked}
+                          onChange={(e) => {
+                            setTaxAmountOverrideInput(e.target.value);
+                            if (!ambiguousRetryLocked) {
+                              setIdempotencyKey(createClientIdempotencyKey());
+                            }
+                            setErrorMsg(null);
+                          }}
+                          placeholder="Tự tính từ số tiền gốc × %"
+                          className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground"
+                        />
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const rateRes = parseTaxRatePercentToBps(taxRateInput);
+                      const overrideTrimmed = taxAmountOverrideInput.trim();
+                      const overrideRes =
+                        overrideTrimmed.length > 0
+                          ? normalizeNonNegativeVndInput(overrideTrimmed)
+                          : null;
+                      const previewTaxMinor =
+                        overrideRes && overrideRes.ok
+                          ? overrideRes.canonical
+                          : parsedAmountPreview.ok && rateRes.ok
+                            ? computeTaxMinorFromRateBps(
+                                parsedAmountPreview.canonical,
+                                rateRes.bps,
+                              )
+                            : "0";
+                      const previewTotalMinor = parsedAmountPreview.ok
+                        ? computeTotalCostMinor(parsedAmountPreview.canonical, previewTaxMinor, true)
+                        : "0";
+                      const canImmediateSettle =
+                        entryType !== "ADJUSTMENT_DECREASE" &&
+                        BigInt(previewTaxMinor) > BigInt(0);
+                      return (
+                        <div className="space-y-2 border-t border-border/70 pt-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                            <span className="text-muted">
+                              Tiền thuế ghi nhận:{" "}
+                              <strong className="text-foreground">
+                                {formatAggregatedVndMinor(previewTaxMinor)}
+                              </strong>
+                            </span>
+                            <span className="text-muted">
+                              Tổng chi phí (Gốc + Thuế):{" "}
+                              <strong className="text-[var(--navy)]">
+                                {formatAggregatedVndMinor(previewTotalMinor)}
+                              </strong>
+                            </span>
+                          </div>
+                          {entryType !== "ADJUSTMENT_DECREASE" ? (
+                            <label className="inline-flex cursor-pointer items-center gap-2 font-sans text-xs text-foreground select-none">
+                              <input
+                                type="checkbox"
+                                data-testid="vfin-record-settle-tax-now-checkbox"
+                                checked={canImmediateSettle && settleTaxImmediately}
+                                disabled={
+                                  submitting || ambiguousRetryLocked || !canImmediateSettle
+                                }
+                                onChange={(e) => {
+                                  setSettleTaxImmediately(e.target.checked);
+                                  if (!ambiguousRetryLocked) {
+                                    setIdempotencyKey(createClientIdempotencyKey());
+                                  }
+                                }}
+                                className="h-4 w-4 rounded border-border accent-primary"
+                              />
+                              <span>
+                                {partnerTaxType === "VAT"
+                                  ? "Đã xuất HĐ VAT & thanh toán luôn khoản thuế này"
+                                  : "Đã nộp luôn khoản thuế TNCN này vào NSNN"}
+                              </span>
+                            </label>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted">
+                    Chứng từ này sẽ được ghi nhận với 0 ₫ tiền thuế (chỉ tính chi phí gốc đối tác).
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-border bg-surface-muted/40 px-3 py-2 text-xs text-muted">
+                Đối tác chưa được phân loại thuế (VAT / TNCN) nên chứng từ ghi nhận không tính thuế.
+                Bạn có thể bấm <strong>Chỉnh loại thuế</strong> cho đối tác trước hoặc bổ sung thuế
+                sau khi chứng từ còn trong Kỳ công nợ đang mở.
+              </div>
+            )
+          ) : null}
 
           <div className="space-y-1.5">
             <label htmlFor={reasonInputId} className="block text-sm font-medium text-foreground">
@@ -3318,6 +3595,396 @@ export function ReverseVendorSharedAdvanceMovementDialog({
             >
               <RotateCcw className="h-4 w-4" aria-hidden />
               Xác nhận hoàn tác
+            </Button>
+          </div>
+        </form>
+      )}
+    </FormDialog>
+  );
+}
+
+// =============================================================================
+// 8. Edit Entry Tax Dialog (Owner Decision #4: Update Tax on Open-Period Existing Entries)
+// =============================================================================
+export function EditEntryTaxDialog({
+  open,
+  onOpenChange,
+  entry,
+  partnerTaxType = null,
+  partnerDefaultTaxRateBps = 0,
+  onUpdated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  entry: VendorFinanceEntryProjection | null;
+  partnerTaxType?: VendorFinanceTaxType | null;
+  partnerDefaultTaxRateBps?: number;
+  onUpdated: () => void;
+}) {
+  const notify = useNotify();
+  const descriptionId = useId();
+  const rateInputId = useId();
+  const amountInputId = useId();
+  const reasonInputId = useId();
+
+  const effectiveTaxType: VendorFinanceTaxType | null =
+    entry?.tax_type ?? partnerTaxType ?? null;
+
+  const [applyTax, setApplyTax] = useState<boolean>(true);
+  const [taxRateInput, setTaxRateInput] = useState<string>("8");
+  const [taxAmountOverrideInput, setTaxAmountOverrideInput] = useState<string>("");
+  const [settleTaxImmediately, setSettleTaxImmediately] = useState<boolean>(false);
+  const [reason, setReason] = useState<string>("");
+  const [idempotencyKey, setIdempotencyKey] = useState(() => createClientIdempotencyKey());
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const editTaxInitKey =
+    open && entry ? `${entry.entry_id}:${effectiveTaxType ?? "NONE"}:${partnerDefaultTaxRateBps}` : "";
+  const [prevEditTaxInitKey, setPrevEditTaxInitKey] = useState<string>("");
+  if (open && entry && editTaxInitKey !== prevEditTaxInitKey) {
+    setPrevEditTaxInitKey(editTaxInitKey);
+    const existingTaxMinor = BigInt(entry.tax_amount_minor ?? "0");
+    const hasExistingTax = existingTaxMinor > BigInt(0);
+    setApplyTax(true);
+    const defaultBps =
+      (entry.tax_rate_bps ?? 0) > 0
+        ? (entry.tax_rate_bps ?? 0)
+        : partnerDefaultTaxRateBps > 0
+          ? partnerDefaultTaxRateBps
+          : effectiveTaxType === "TNCN"
+            ? 1000
+            : 800;
+    setTaxRateInput(formatTaxRateBpsInputString(defaultBps));
+    if (hasExistingTax) {
+      const autoFromBps = computeTaxMinorFromRateBps(entry.amount_minor, defaultBps);
+      setTaxAmountOverrideInput(
+        autoFromBps === entry.tax_amount_minor ? "" : (entry.tax_amount_minor ?? ""),
+      );
+    } else {
+      setTaxAmountOverrideInput("");
+    }
+    setSettleTaxImmediately(false);
+    setReason("");
+    setIdempotencyKey(createClientIdempotencyKey());
+    setErrorMsg(null);
+  } else if (!open && prevEditTaxInitKey !== "") {
+    setPrevEditTaxInitKey("");
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!entry || submitting || !effectiveTaxType) return;
+    setErrorMsg(null);
+
+    let parsedRateBps: number | null = 0;
+    if (applyTax) {
+      const rateRes = parseTaxRatePercentToBps(taxRateInput);
+      if (!rateRes.ok) {
+        setErrorMsg(rateRes.message);
+        return;
+      }
+      parsedRateBps = rateRes.bps;
+    }
+
+    const built = buildUpdateEntryTaxRequest({
+      apply_tax: applyTax,
+      tax_rate_bps: applyTax ? parsedRateBps : 0,
+      tax_amount_input: applyTax
+        ? taxAmountOverrideInput.trim().length > 0
+          ? taxAmountOverrideInput
+          : null
+        : "0",
+      settle_tax_immediately:
+        applyTax && entry.entry_type !== "ADJUSTMENT_DECREASE" ? settleTaxImmediately : false,
+      reason,
+      idempotency_key: idempotencyKey,
+    });
+    if (!built.ok) {
+      setErrorMsg(built.message);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(buildUpdateEntryTaxUrl(entry.entry_id), {
+        method: "POST",
+        headers: built.request.headers,
+        body: JSON.stringify(built.request.body),
+      });
+      const json: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const classified = classifyVendorFinanceError(json, res.status);
+        if (classified.shouldRotateIdempotencyKey) {
+          setIdempotencyKey(createClientIdempotencyKey());
+        }
+        setErrorMsg(classified.message);
+        setSubmitting(false);
+        return;
+      }
+      const parsed = parseUpdateEntryTaxEnvelope(json);
+      if (!parsed) {
+        setErrorMsg("Phản hồi cập nhật thuế chứng từ từ máy chủ không hợp lệ.");
+        setSubmitting(false);
+        return;
+      }
+      setSubmitting(false);
+      notify.success({
+        title: `Đã cập nhật thuế cho ${parsed.entry.document_no}`,
+        description: `Tiền thuế: ${formatVndMinor(parsed.entry.tax_amount_minor ?? "0")} (${formatTaxRateBpsPercent(parsed.entry.tax_rate_bps ?? 0)})`,
+      });
+      onUpdated();
+      onOpenChange(false);
+    } catch {
+      setErrorMsg("Mất kết nối mạng khi cập nhật thuế chứng từ.");
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (submitting) return;
+        onOpenChange(next);
+      }}
+      closeDisabled={submitting}
+      title={entry ? `Nhập / sửa thuế chứng từ ${entry.document_no}` : "Nhập / sửa thuế chứng từ"}
+      description="Áp dụng cho chứng từ phát sinh trong Kỳ công nợ đang mở và chưa tất toán thuế; giữ nguyên 100% số tiền công nợ gốc đối tác."
+      descriptionId={descriptionId}
+      dataTestId="vfin-edit-entry-tax-dialog"
+    >
+      {!entry ? null : !effectiveTaxType ? (
+        <div className="space-y-4">
+          <Alert tone="warning" title="Đối tác chưa được phân loại thuế">
+            <p>
+              Vui lòng cập nhật loại thuế (VAT hoặc TNCN) cho đối tác{" "}
+              <strong>{entry.partner_display_name_snapshot ?? entry.vendor_display_name_snapshot}</strong>{" "}
+              trước khi nhập thuế cho chứng từ cũ.
+            </p>
+          </Alert>
+          <div className="flex justify-end">
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              Đóng
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4" noValidate>
+          <div className="rounded-xl border border-border bg-surface-muted/50 p-3 text-xs space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="font-mono text-sm text-foreground">{entry.document_no}</strong>
+              <StatusBadge tone="info">
+                {effectiveTaxType} · {formatTaxPayeeLabelVi(effectiveTaxType)}
+              </StatusBadge>
+            </div>
+            <p className="text-muted">
+              {ENTRY_TYPE_LABELS_VI[entry.entry_type]} · Ngày thực hiện giao dịch:{" "}
+              <strong className="text-foreground">{formatVietnamDateLabel(entry.effective_date)}</strong>
+              {entry.period_label ? ` · ${entry.period_label}` : ""}
+            </p>
+            <p className="text-muted">
+              Chi phí gốc đối tác (không đổi):{" "}
+              <strong className="font-mono text-foreground">{formatVndMinor(entry.amount_minor)}</strong>
+            </p>
+          </div>
+
+          {errorMsg ? (
+            <Alert tone="error" role="alert" title="Không thể cập nhật thuế chứng từ">
+              <p>{errorMsg}</p>
+            </Alert>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-foreground select-none">
+              <input
+                type="checkbox"
+                data-testid="vfin-edit-entry-apply-tax-checkbox"
+                checked={applyTax}
+                disabled={submitting}
+                onChange={(e) => {
+                  setApplyTax(e.target.checked);
+                  if (!e.target.checked) setSettleTaxImmediately(false);
+                  setIdempotencyKey(createClientIdempotencyKey());
+                  setErrorMsg(null);
+                }}
+                className="h-4 w-4 rounded border-border accent-primary"
+              />
+              <span>Áp dụng Thuế {effectiveTaxType} cho chứng từ này</span>
+            </label>
+            {applyTax ? (
+              <div className="flex items-center gap-1">
+                {(effectiveTaxType === "VAT" ? ["8", "10", "0"] : ["10", "0"]).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setTaxRateInput(preset);
+                      setTaxAmountOverrideInput("");
+                      setIdempotencyKey(createClientIdempotencyKey());
+                      setErrorMsg(null);
+                    }}
+                    className="rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-xs font-medium text-foreground hover:border-primary/50"
+                  >
+                    {preset}%
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {applyTax ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor={rateInputId} className="block text-xs font-semibold text-foreground">
+                    Thuế suất (%)
+                  </label>
+                  <input
+                    id={rateInputId}
+                    data-testid="vfin-edit-entry-tax-rate-input"
+                    type="text"
+                    inputMode="decimal"
+                    maxLength={6}
+                    value={taxRateInput}
+                    disabled={submitting}
+                    onChange={(e) => {
+                      setTaxRateInput(e.target.value);
+                      setIdempotencyKey(createClientIdempotencyKey());
+                      setErrorMsg(null);
+                    }}
+                    className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor={amountInputId} className="block text-xs font-semibold text-foreground">
+                    Tiền thuế (VND — để trống tự tính theo %)
+                  </label>
+                  <input
+                    id={amountInputId}
+                    data-testid="vfin-edit-entry-tax-amount-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={taxAmountOverrideInput}
+                    disabled={submitting}
+                    onChange={(e) => {
+                      setTaxAmountOverrideInput(e.target.value);
+                      setIdempotencyKey(createClientIdempotencyKey());
+                      setErrorMsg(null);
+                    }}
+                    placeholder="Tự tính từ chi phí gốc × %"
+                    className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground"
+                  />
+                </div>
+              </div>
+
+              {(() => {
+                const rateRes = parseTaxRatePercentToBps(taxRateInput);
+                const overrideTrimmed = taxAmountOverrideInput.trim();
+                const overrideRes =
+                  overrideTrimmed.length > 0
+                    ? normalizeNonNegativeVndInput(overrideTrimmed)
+                    : null;
+                const previewTaxMinor =
+                  overrideRes && overrideRes.ok
+                    ? overrideRes.canonical
+                    : rateRes.ok
+                      ? computeTaxMinorFromRateBps(entry.amount_minor, rateRes.bps)
+                      : "0";
+                const previewTotalMinor = computeTotalCostMinor(
+                  entry.amount_minor,
+                  previewTaxMinor,
+                  true,
+                );
+                const canImmediateSettle =
+                  entry.entry_type !== "ADJUSTMENT_DECREASE" &&
+                  BigInt(previewTaxMinor) > BigInt(0);
+                return (
+                  <div className="rounded-xl border border-primary/25 bg-primary/[0.03] p-3 text-xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                      <span className="text-muted">
+                        Tiền thuế sau lưu:{" "}
+                        <strong className="text-foreground">
+                          {formatAggregatedVndMinor(previewTaxMinor)}
+                        </strong>
+                      </span>
+                      <span className="text-muted">
+                        Tổng chi phí (Gốc + Thuế):{" "}
+                        <strong className="text-[var(--navy)]">
+                          {formatAggregatedVndMinor(previewTotalMinor)}
+                        </strong>
+                      </span>
+                    </div>
+                    {entry.entry_type !== "ADJUSTMENT_DECREASE" ? (
+                      <label className="inline-flex cursor-pointer items-center gap-2 font-sans text-xs text-foreground select-none">
+                        <input
+                          type="checkbox"
+                          data-testid="vfin-edit-entry-settle-now-checkbox"
+                          checked={canImmediateSettle && settleTaxImmediately}
+                          disabled={submitting || !canImmediateSettle}
+                          onChange={(e) => {
+                            setSettleTaxImmediately(e.target.checked);
+                            setIdempotencyKey(createClientIdempotencyKey());
+                          }}
+                          className="h-4 w-4 rounded border-border accent-primary"
+                        />
+                        <span>
+                          {effectiveTaxType === "VAT"
+                            ? "Đã xuất HĐ VAT & thanh toán luôn khoản thuế này"
+                            : "Đã nộp luôn khoản thuế TNCN này vào NSNN"}
+                        </span>
+                      </label>
+                    ) : null}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Bỏ chọn áp dụng thuế sẽ đặt tiền thuế của chứng từ này về 0 ₫.
+            </p>
+          )}
+
+          <div className="space-y-1.5">
+            <label htmlFor={reasonInputId} className="block text-sm font-medium text-foreground">
+              Lý do nhập / cập nhật thuế <span className="text-rose-600">*</span>
+            </label>
+            <textarea
+              id={reasonInputId}
+              data-testid="vfin-edit-entry-tax-reason-input"
+              rows={2}
+              maxLength={VFIN_UI_MAX_REASON_LENGTH}
+              value={reason}
+              disabled={submitting}
+              onChange={(e) => {
+                setReason(e.target.value);
+                setIdempotencyKey(createClientIdempotencyKey());
+                setErrorMsg(null);
+              }}
+              placeholder="Ví dụ: Bổ sung thuế VAT 8% cho chứng từ trong kỳ đang mở…"
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => onOpenChange(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={submitting}
+              disabled={submitting}
+              data-testid="vfin-edit-entry-tax-submit-btn"
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden />
+              Lưu thông tin thuế
             </Button>
           </div>
         </form>

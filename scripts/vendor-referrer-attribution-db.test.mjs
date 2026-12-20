@@ -107,6 +107,8 @@ import {
   BRANCH_360_PHASE2_AND_3_ADDED_RPC_SIGNATURES,
   BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES,
   BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES,
+  VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES,
+  VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1850,6 +1852,10 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.branch360Phase4And5Applied
         ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.vendorFinanceTaxLedgerApplied
+        ? VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES.length -
+          VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

@@ -295,6 +295,10 @@ import {
   BRANCH_360_PHASE4_AND_5_MIGRATION_NAME,
   BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES,
   BRANCH_360_PHASE4_AND_5_INTERNAL_SIGNATURES,
+  VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME,
+  VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES,
+  VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES,
+  VENDOR_FINANCE_TAX_LEDGER_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1474,6 +1478,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(BRANCH_360_PHASE4_AND_5_MIGRATION_NAME)
           ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES
           : []),
+        ...(names.includes(VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME)
+          ? VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1489,6 +1496,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       );
       const branch360Phase2And3Applied = names.includes(
         BRANCH_360_PHASE2_AND_3_MIGRATION_NAME,
+      );
+      const vendorFinanceTaxLedgerApplied = names.includes(
+        VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME,
       );
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
@@ -1512,7 +1522,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (jobsContactPhoneAndFinanceFixesApplied &&
             JOBS_CONTACT_PHONE_AND_FINANCE_FIXES_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (branch360Phase2And3Applied &&
-            BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (vendorFinanceTaxLedgerApplied &&
+            VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1731,6 +1743,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(BRANCH_360_PHASE4_AND_5_MIGRATION_NAME)
             ? BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES
             : []),
+          ...(vendorFinanceTaxLedgerApplied
+            ? VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES
+            : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1779,6 +1794,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !branch360Phase2And3Applied ||
               !BRANCH_360_PHASE2_AND_3_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !vendorFinanceTaxLedgerApplied ||
+              !VENDOR_FINANCE_TAX_LEDGER_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -7264,6 +7284,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of BRANCH_360_PHASE4_AND_5_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 368 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME)) {
+                for (const sig of [
+                  ...VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES,
+                  ...VENDOR_FINANCE_TAX_LEDGER_INTERNAL_SIGNATURES,
+                ]) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 373 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

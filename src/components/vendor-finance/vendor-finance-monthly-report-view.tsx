@@ -12,6 +12,7 @@ import {
   Download,
   ExternalLink,
   Printer,
+  Receipt,
   RefreshCw,
   Settings2,
   X,
@@ -41,6 +42,7 @@ import type {
   VendorFinanceGroupBy,
   VendorFinanceMonthlyReportResponse,
   VendorFinanceMonthlyReportRow,
+  VendorFinanceMonthlyTaxStatusFilter,
   VendorFinancePartnerKindFilter,
   VendorFinanceTaxTypeFilter,
 } from "@/lib/vendor-finance/vendor-finance-contract";
@@ -52,6 +54,7 @@ import {
   buildVendorEntriesUrl,
   buildVendorFinanceContextUrl,
   classifyVendorFinanceError,
+  computeTotalCostMinor,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_FILTER_LABELS_VI,
   CONTRACT_TYPE_LABELS_VI,
@@ -68,6 +71,7 @@ import {
   isCanonicalUiVendorId,
   isUsableVendorFinanceExportBlob,
   isUuidString,
+  MONTHLY_TAX_STATUS_FILTER_LABELS_VI,
   parseMonthlyReportEnvelope,
   parseVendorEntriesPageEnvelope,
   parseVendorFinanceContextEnvelope,
@@ -79,6 +83,7 @@ import {
   validateUiCalendarMonth,
   VFIN_UI_CONTRACT_TYPE_FILTERS,
   VFIN_UI_GROUP_BY_OPTIONS,
+  VFIN_UI_MONTHLY_TAX_STATUS_FILTERS,
   VFIN_UI_PARTNER_KIND_FILTERS,
   VFIN_UI_REFERENCE_TOTAL_LABEL_VI,
   VFIN_UI_TAX_TYPE_FILTERS,
@@ -89,6 +94,7 @@ import {
   FinancePeriodFilterControls,
   type FinancePeriodFilterSelection,
 } from "./finance-accounting-periods-controls";
+import { VendorFinanceTaxSettlementDialog } from "./vendor-finance-tax-settlement-dialog";
 
 type DrilldownState = {
   loading: boolean;
@@ -114,6 +120,7 @@ const REPORT_TH_CLASS = `${DATA_TABLE_TH_CLASS} !px-2 !py-2.5 text-[11px] leadin
 const REPORT_TD_CLASS = `${DATA_TABLE_TD_CLASS} !px-2 !py-2.5 align-middle`;
 
 export function VendorFinanceMonthlyReportView({
+  initialCanRecord = false,
   initialCanManageProjectAssignments = false,
 }: {
   initialCanRecord?: boolean;
@@ -127,7 +134,10 @@ export function VendorFinanceMonthlyReportView({
   const contractTypeSelectId = useId();
   const partnerKindSelectId = useId();
   const taxTypeSelectId = useId();
+  const taxStatusSelectId = useId();
 
+  const initialPeriodModeParam =
+    searchParams.get("period_mode") ?? searchParams.get("periodMode") ?? "";
   const initialMonthParam = searchParams.get("month") ?? "";
   const initialPeriodIdParam = searchParams.get("period_id") ?? searchParams.get("periodId") ?? "";
   const initialFromDateParam = searchParams.get("from_date") ?? searchParams.get("fromDate") ?? "";
@@ -146,9 +156,16 @@ export function VendorFinanceMonthlyReportView({
   const initialPartnerKindParam =
     searchParams.get("partnerKind") ?? searchParams.get("partner_kind") ?? "";
   const initialTaxTypeParam = searchParams.get("taxType") ?? searchParams.get("tax_type") ?? "";
+  const initialTaxStatusParam =
+    searchParams.get("taxStatus") ?? searchParams.get("tax_status") ?? "";
   const initialGroupByParam = searchParams.get("groupBy") ?? searchParams.get("group_by") ?? "";
+  const initialIncludeTaxParam =
+    searchParams.get("includeTax") ?? searchParams.get("include_tax") ?? "";
 
   const [periodFilter, setPeriodFilter] = useState<FinancePeriodFilterSelection>(() => {
+    if (initialPeriodModeParam === "all") {
+      return { mode: "all" };
+    }
     if (isUuidString(initialPeriodIdParam)) {
       return { mode: "period", period_id: initialPeriodIdParam.toLowerCase() };
     }
@@ -181,6 +198,15 @@ export function VendorFinanceMonthlyReportView({
       ? (initialTaxTypeParam as VendorFinanceTaxTypeFilter)
       : "all",
   );
+  const [taxStatusFilter, setTaxStatusFilter] = useState<VendorFinanceMonthlyTaxStatusFilter>(() =>
+    (VFIN_UI_MONTHLY_TAX_STATUS_FILTERS as readonly string[]).includes(initialTaxStatusParam)
+      ? (initialTaxStatusParam as VendorFinanceMonthlyTaxStatusFilter)
+      : "all",
+  );
+  const [includeTax, setIncludeTax] = useState<boolean>(
+    () => initialIncludeTaxParam !== "0" && initialIncludeTaxParam !== "false",
+  );
+  const [taxSettlementOpen, setTaxSettlementOpen] = useState(false);
   const [contractTypeFilter, setContractTypeFilter] = useState<VendorFinanceContractTypeFilter>(
     () =>
       (VFIN_UI_CONTRACT_TYPE_FILTERS as readonly string[]).includes(initialContractTypeParam)
@@ -267,8 +293,10 @@ export function VendorFinanceMonthlyReportView({
       partner_id: vendorFilter,
       partner_kind: partnerKindFilter,
       tax_type: taxTypeFilter,
+      tax_status: taxStatusFilter,
       contract_type: contractTypeFilter,
       group_by: groupBy,
+      include_tax: includeTax,
     });
     const nextRelativeUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : "");
     const currentRelativeUrl = window.location.pathname + window.location.search;
@@ -282,8 +310,10 @@ export function VendorFinanceMonthlyReportView({
     vendorFilter,
     partnerKindFilter,
     taxTypeFilter,
+    taxStatusFilter,
     contractTypeFilter,
     groupBy,
+    includeTax,
   ]);
 
   // 2. Load Monthly / Period Debt Report
@@ -323,6 +353,7 @@ export function VendorFinanceMonthlyReportView({
 
       try {
         const url = buildMonthlyReportUrl({
+          period_mode: periodFilter.mode === "all" ? "all" : null,
           month: periodFilter.mode === "month" ? monthCheck.month : null,
           period_id: periodFilter.mode === "period" ? periodFilter.period_id : null,
           from_date: periodFilter.mode === "custom" ? periodFilter.from_date : null,
@@ -332,6 +363,7 @@ export function VendorFinanceMonthlyReportView({
           partner_id: vendorFilter || null,
           partner_kind: partnerKindFilter,
           tax_type: taxTypeFilter,
+          tax_status: taxStatusFilter,
           contract_type: contractTypeFilter,
           group_by: groupBy,
         });
@@ -380,6 +412,7 @@ export function VendorFinanceMonthlyReportView({
     vendorFilter,
     partnerKindFilter,
     taxTypeFilter,
+    taxStatusFilter,
     contractTypeFilter,
     groupBy,
     reloadNonce,
@@ -569,6 +602,11 @@ export function VendorFinanceMonthlyReportView({
     [contextData, partnerKindFilter],
   );
 
+  const canRecord = Boolean(
+    reportData?.allowed_actions.can_record ??
+      contextData?.allowed_actions.can_record ??
+      initialCanRecord,
+  );
   const canManage = reportData
     ? reportData.allowed_actions.can_manage_project_assignments
     : initialCanManageProjectAssignments;
@@ -582,13 +620,15 @@ export function VendorFinanceMonthlyReportView({
     ? summarizeMonthlyReportOpeningTotals(reportData.rows)
     : null;
   const periodDisplayLabel = reportData
-    ? reportData.period?.label
-      ? `${reportData.period.label} (${formatVietnamDateLabel(reportData.period.start_date)} – ${formatVietnamDateLabel(reportData.period.end_date)})`
-      : reportData.filters.month
-        ? `tháng ${reportData.filters.month}`
-        : reportData.filters.from_date && reportData.filters.to_date
-          ? `${formatVietnamDateLabel(reportData.filters.from_date)} – ${formatVietnamDateLabel(reportData.filters.to_date)}`
-          : "kỳ đã chọn"
+    ? reportData.filters.period_mode === "all"
+      ? "Tất cả các kỳ (Lũy kế)"
+      : reportData.period?.label
+        ? `${reportData.period.label} (${formatVietnamDateLabel(reportData.period.start_date)} – ${formatVietnamDateLabel(reportData.period.end_date)})`
+        : reportData.filters.month
+          ? `tháng ${reportData.filters.month}`
+          : reportData.filters.from_date && reportData.filters.to_date
+            ? `${formatVietnamDateLabel(reportData.filters.from_date)} – ${formatVietnamDateLabel(reportData.filters.to_date)}`
+            : "kỳ đã chọn"
     : "kỳ đã chọn";
   const projectFilterOptions = useMemo<CatalogFilterOption[]>(
     () =>
@@ -606,6 +646,7 @@ export function VendorFinanceMonthlyReportView({
     vendorFilter !== "" ||
     partnerKindFilter !== "ALL" ||
     taxTypeFilter !== "all" ||
+    taxStatusFilter !== "all" ||
     contractTypeFilter !== "all";
 
   const handleExportExcel = async () => {
@@ -615,6 +656,7 @@ export function VendorFinanceMonthlyReportView({
 
     try {
       const exportUrl = buildMonthlyReportExportUrl({
+        period_mode: reportData.filters.period_mode ?? (periodFilter.mode === "all" ? "all" : null),
         month: reportData.filters.month,
         period_id: reportData.filters.period_id ?? null,
         from_date: reportData.filters.from_date ?? null,
@@ -625,8 +667,10 @@ export function VendorFinanceMonthlyReportView({
         vendor_id: reportData.filters.vendor_id,
         partner_kind: reportData.filters.partner_kind ?? partnerKindFilter,
         tax_type: reportData.filters.tax_type ?? taxTypeFilter,
+        tax_status: reportData.filters.tax_status ?? taxStatusFilter,
         contract_type: reportData.filters.contract_type,
         group_by: reportData.filters.group_by ?? groupBy,
+        include_tax: includeTax,
       });
 
       const res = await fetch(exportUrl, {
@@ -709,6 +753,14 @@ export function VendorFinanceMonthlyReportView({
         title="Báo cáo công nợ Vendor / CTV theo Kỳ & Dự án"
         actions={
           <>
+            <Button
+              variant="secondary"
+              data-testid="vfin-report-open-tax-settlement-btn"
+              onClick={() => setTaxSettlementOpen(true)}
+            >
+              <Receipt className="h-4 w-4" aria-hidden />
+              {canRecord ? "Quản lý nộp / TT Thuế" : "Sổ đối chiếu Thuế"}
+            </Button>
             {canManagePeriods ? (
               <Button
                 variant="secondary"
@@ -890,6 +942,107 @@ export function VendorFinanceMonthlyReportView({
         </Card>
       </section>
 
+      {/* BoD Total Cost & Tax Backlog KPI Strip (Separate section preserving vfin-monthly-kpis guard) */}
+      <section
+        aria-label="Tổng chi phí và tồn đọng thuế VAT / TNCN theo phạm vi báo cáo"
+        className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+        data-testid="vfin-monthly-tax-kpis"
+      >
+        <Card className="space-y-1.5 border-primary/25 bg-surface p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium leading-snug text-muted">
+              Tổng chi phí kỳ ({includeTax ? "Có thuế" : "Chưa thuế"})
+            </p>
+            <label className="inline-flex cursor-pointer select-none items-center gap-1 rounded border border-border bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+              <input
+                type="checkbox"
+                data-testid="vfin-report-include-tax-checkbox"
+                checked={includeTax}
+                onChange={(e) => setIncludeTax(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-border text-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+              <span>Tính thuế</span>
+            </label>
+          </div>
+          <p
+            data-testid="vfin-monthly-kpi-total-cost"
+            className="break-words font-mono text-lg font-semibold leading-tight tracking-tight tabular-nums text-foreground"
+          >
+            {totals
+              ? formatAggregatedVndMinor(
+                  computeTotalCostMinor(
+                    totals.obligations_in_month_minor,
+                    totals.tax_in_month_minor,
+                    includeTax,
+                  ),
+                )
+              : "—"}
+          </p>
+          <p className="text-xs leading-snug text-muted">
+            {includeTax ? "Chi phí gốc phát sinh + Tiền thuế kỳ" : "Chỉ tính chi phí gốc đối tác"}
+          </p>
+        </Card>
+
+        <Card className="space-y-1.5 p-3.5">
+          <p className="text-xs font-medium leading-snug text-muted">Thuế phát sinh trong kỳ</p>
+          <p
+            data-testid="vfin-monthly-kpi-tax-in-month"
+            className="break-words font-mono text-lg font-semibold leading-tight tracking-tight tabular-nums text-foreground"
+          >
+            {totals ? formatVndMinor(totals.tax_in_month_minor ?? "0") : "—"}
+          </p>
+          <div className="space-y-0.5 text-xs leading-snug text-muted font-mono tabular-nums">
+            <p>VAT: {totals ? formatVndMinor(totals.vat_tax_in_month_minor ?? "0") : "—"}</p>
+            <p>TNCN: {totals ? formatVndMinor(totals.tncn_tax_in_month_minor ?? "0") : "—"}</p>
+          </div>
+        </Card>
+
+        <Card className="space-y-1.5 p-3.5">
+          <p className="text-xs font-medium leading-snug text-muted">Thuế đã TT / nộp trong kỳ</p>
+          <p
+            data-testid="vfin-monthly-kpi-tax-paid"
+            className="break-words font-mono text-lg font-semibold leading-tight tracking-tight tabular-nums text-emerald-700 dark:text-emerald-300"
+          >
+            {totals ? formatVndMinor(totals.tax_paid_in_month_minor ?? "0") : "—"}
+          </p>
+          <div className="space-y-0.5 text-xs leading-snug text-muted font-mono tabular-nums">
+            <p>VAT trả ĐT: {totals ? formatVndMinor(totals.vat_tax_paid_in_month_minor ?? "0") : "—"}</p>
+            <p>TNCN nộp NN: {totals ? formatVndMinor(totals.tncn_tax_paid_in_month_minor ?? "0") : "—"}</p>
+          </div>
+        </Card>
+
+        <Card className="space-y-1.5 p-3.5">
+          <p className="text-xs font-medium leading-snug text-muted">VAT chưa trả Đối tác cuối kỳ</p>
+          <p
+            data-testid="vfin-monthly-kpi-unpaid-vat"
+            className="break-words font-mono text-lg font-semibold leading-tight tracking-tight tabular-nums text-amber-700 dark:text-amber-300"
+          >
+            {totals ? formatVndMinor(totals.closing_unpaid_vat_minor ?? "0") : "—"}
+          </p>
+          <p className="text-xs leading-snug text-muted">Thuế VAT xuất HĐ trả cho Vendor / CTV</p>
+        </Card>
+
+        <Card className="space-y-1.5 p-3.5">
+          <p className="text-xs font-medium leading-snug text-muted">TNCN chưa nộp Nhà nước cuối kỳ</p>
+          <p
+            data-testid="vfin-monthly-kpi-unpaid-tncn"
+            className="break-words font-mono text-lg font-semibold leading-tight tracking-tight tabular-nums text-amber-700 dark:text-amber-300"
+          >
+            {totals ? formatVndMinor(totals.closing_unpaid_tncn_minor ?? "0") : "—"}
+          </p>
+          <p
+            data-testid="vfin-monthly-kpi-unpaid-tax-total"
+            className="text-xs leading-snug text-muted font-mono tabular-nums"
+          >
+            Tổng thuế tồn:{" "}
+            <strong className="text-foreground">
+              {totals ? formatVndMinor(totals.closing_unpaid_tax_minor ?? "0") : "—"}
+            </strong>{" "}
+            ({totals?.unpaid_tax_entry_count ?? 0} CT)
+          </p>
+        </Card>
+      </section>
+
       {totals &&
       (BigInt(totals.overdue_payable_minor ?? "0") > BigInt(0) ||
         (totals.overdue_entry_count ?? 0) > 0) ? (
@@ -969,6 +1122,7 @@ export function VendorFinanceMonthlyReportView({
                   setVendorFilter("");
                   setPartnerKindFilter("ALL");
                   setTaxTypeFilter("all");
+                  setTaxStatusFilter("all");
                   setContractTypeFilter("all");
                 }}
               >
@@ -984,12 +1138,12 @@ export function VendorFinanceMonthlyReportView({
             periods={contextData?.periods ?? []}
             selection={periodFilter}
             todayIso={contextData?.authorization_date ?? reportData?.authorization_date ?? ""}
-            allowAllOption={false}
+            allowAllOption
             allowMonthOption
             onChange={setPeriodFilter}
           />
 
-          <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
             <div className="flex min-w-0 flex-col justify-between gap-1.5">
               <label
                 htmlFor={partnerKindSelectId}
@@ -1035,6 +1189,30 @@ export function VendorFinanceMonthlyReportView({
                 {VFIN_UI_TAX_TYPE_FILTERS.map((opt) => (
                   <option key={opt} value={opt}>
                     {TAX_TYPE_FILTER_LABELS_VI[opt]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex min-w-0 flex-col justify-between gap-1.5">
+              <label
+                htmlFor={taxStatusSelectId}
+                className="block text-xs sm:text-sm font-semibold leading-snug text-foreground"
+              >
+                Trạng thái thuế
+              </label>
+              <select
+                id={taxStatusSelectId}
+                data-testid="vfin-monthly-tax-status-filter"
+                value={taxStatusFilter}
+                onChange={(e) =>
+                  setTaxStatusFilter(e.target.value as VendorFinanceMonthlyTaxStatusFilter)
+                }
+                className="h-11 sm:h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {VFIN_UI_MONTHLY_TAX_STATUS_FILTERS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {MONTHLY_TAX_STATUS_FILTER_LABELS_VI[opt]}
                   </option>
                 ))}
               </select>
@@ -1137,6 +1315,107 @@ export function VendorFinanceMonthlyReportView({
         </Card>
       ) : reportData ? (
         <div className="space-y-6">
+          {reportData.period_tax_summaries && reportData.period_tax_summaries.length > 0 ? (
+            <section
+              className="space-y-2.5"
+              aria-label="Tồn đọng Công nợ và Thuế qua các Kỳ"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-foreground">
+                  Tồn đọng Công nợ & Thuế qua các Kỳ (VAT trả Đối tác · TNCN nộp Nhà nước)
+                </h2>
+                <span className="text-xs text-muted">
+                  Theo dõi số thuế phát sinh, đã tất toán và còn tồn đọng theo từng kỳ công nợ gốc
+                </span>
+              </div>
+              <DataTableContainer dataTestId="vfin-monthly-period-tax-table">
+                <table className={DATA_TABLE_CLASS}>
+                  <thead className={DATA_TABLE_HEAD_CLASS}>
+                    <tr>
+                      <th scope="col" className={REPORT_TH_CLASS}>
+                        Kỳ công nợ
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        Phát sinh gốc
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        Thuế phát sinh
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        Tổng chi phí ({includeTax ? "Có thuế" : "Chưa thuế"})
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        Thuế đã TT / nộp
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        Công nợ gốc còn nợ
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        VAT chưa trả ĐT
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        TNCN chưa nộp NN
+                      </th>
+                      <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                        Tổng thuế tồn
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportData.period_tax_summaries.map((ps) => (
+                      <tr key={ps.period_key} className={DATA_TABLE_ROW_CLASS}>
+                        <td className={`${REPORT_TD_CLASS} whitespace-normal break-words`}>
+                          <p className="font-semibold text-foreground">{ps.period_label}</p>
+                          <p className="font-mono text-xs text-muted">
+                            {ps.start_date && ps.end_date
+                              ? `${formatVietnamDateLabel(ps.start_date)} – ${formatVietnamDateLabel(ps.end_date)}`
+                              : ps.period_code ?? "Chứng từ trước khi gắn kỳ"}
+                          </p>
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
+                          {formatVndMinor(ps.base_obligations_minor)}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
+                          {formatVndMinor(ps.tax_incurred_minor)}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
+                          {formatAggregatedVndMinor(
+                            computeTotalCostMinor(
+                              ps.base_obligations_minor,
+                              ps.tax_incurred_minor,
+                              includeTax,
+                            ),
+                          )}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap text-emerald-700 dark:text-emerald-300`}>
+                          {formatVndMinor(ps.tax_paid_minor)}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
+                          {formatVndMinor(ps.remaining_payable_minor)}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap text-amber-700 dark:text-amber-300`}>
+                          {formatVndMinor(ps.unpaid_vat_minor)}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap text-amber-700 dark:text-amber-300`}>
+                          {formatVndMinor(ps.unpaid_tncn_minor)}
+                        </td>
+                        <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
+                          {BigInt(ps.unpaid_tax_minor) > BigInt(0) ? (
+                            <StatusBadge tone="warning">
+                              {formatVndMinor(ps.unpaid_tax_minor)} ({ps.unpaid_tax_entry_count} CT)
+                            </StatusBadge>
+                          ) : (
+                            <span className="text-xs text-muted">0 ₫</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </DataTableContainer>
+            </section>
+          ) : null}
+
           {groupBy === "partner" ? (
             <section className="space-y-2.5" aria-label="Tổng hợp công nợ theo Vendor / CTV">
               <h2 className="text-base font-semibold text-foreground">
@@ -1162,6 +1441,12 @@ export function VendorFinanceMonthlyReportView({
                           Phát sinh kỳ
                         </th>
                         <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                          Thuế kỳ
+                        </th>
+                        <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                          Tổng chi phí
+                        </th>
+                        <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                           Đã TT & tạm ứng
                         </th>
                         <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
@@ -1169,6 +1454,9 @@ export function VendorFinanceMonthlyReportView({
                         </th>
                         <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                           Phải trả cuối kỳ
+                        </th>
+                        <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                          Thuế tồn (VAT / TNCN)
                         </th>
                         <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                           Dư ứng DA / Dùng chung
@@ -1225,6 +1513,18 @@ export function VendorFinanceMonthlyReportView({
                               {formatVndMinor(item.obligations_in_month_minor)}
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
+                              {formatVndMinor(item.tax_in_month_minor ?? "0")}
+                            </td>
+                            <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
+                              {formatAggregatedVndMinor(
+                                computeTotalCostMinor(
+                                  item.obligations_in_month_minor,
+                                  item.tax_in_month_minor,
+                                  includeTax,
+                                ),
+                              )}
+                            </td>
+                            <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
                               {formatVndMinor(item.paid_and_advanced_in_month_minor)}
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
@@ -1232,6 +1532,21 @@ export function VendorFinanceMonthlyReportView({
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
                               {formatVndMinor(item.closing_payable_minor)}
+                            </td>
+                            <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
+                              {BigInt(item.closing_unpaid_tax_minor ?? "0") > BigInt(0) ? (
+                                <div className="space-y-0.5">
+                                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                                    {formatVndMinor(item.closing_unpaid_tax_minor ?? "0")}
+                                  </p>
+                                  <p className="text-[11px] text-muted">
+                                    VAT: {formatVndMinor(item.closing_unpaid_vat_minor ?? "0")} · TNCN:{" "}
+                                    {formatVndMinor(item.closing_unpaid_tncn_minor ?? "0")}
+                                  </p>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted">0 ₫</span>
+                              )}
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums`}>
                               <div className="space-y-0.5">
@@ -1278,6 +1593,12 @@ export function VendorFinanceMonthlyReportView({
                             Phát sinh kỳ
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Thuế kỳ
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Tổng chi phí
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Đã TT & tạm ứng
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
@@ -1285,6 +1606,9 @@ export function VendorFinanceMonthlyReportView({
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Phải trả cuối kỳ
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Thuế tồn (VAT / TNCN)
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Dư ứng cuối kỳ
@@ -1309,6 +1633,18 @@ export function VendorFinanceMonthlyReportView({
                               {formatVndMinor(proj.obligations_in_month_minor)}
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
+                              {formatVndMinor(proj.tax_in_month_minor ?? "0")}
+                            </td>
+                            <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
+                              {formatAggregatedVndMinor(
+                                computeTotalCostMinor(
+                                  proj.obligations_in_month_minor,
+                                  proj.tax_in_month_minor,
+                                  includeTax,
+                                ),
+                              )}
+                            </td>
+                            <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
                               {formatVndMinor(proj.paid_and_advanced_in_month_minor)}
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
@@ -1316,6 +1652,21 @@ export function VendorFinanceMonthlyReportView({
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}>
                               {formatVndMinor(proj.closing_payable_minor)}
+                            </td>
+                            <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
+                              {BigInt(proj.closing_unpaid_tax_minor ?? "0") > BigInt(0) ? (
+                                <div className="space-y-0.5">
+                                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                                    {formatVndMinor(proj.closing_unpaid_tax_minor ?? "0")}
+                                  </p>
+                                  <p className="text-[11px] text-muted">
+                                    VAT: {formatVndMinor(proj.closing_unpaid_vat_minor ?? "0")} · TNCN:{" "}
+                                    {formatVndMinor(proj.closing_unpaid_tncn_minor ?? "0")}
+                                  </p>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted">0 ₫</span>
+                              )}
                             </td>
                             <td className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}>
                               {formatVndMinor(proj.closing_advance_minor)}
@@ -1365,6 +1716,12 @@ export function VendorFinanceMonthlyReportView({
                             Phát sinh kỳ
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Thuế kỳ
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Tổng chi phí
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Đã TT & tạm ứng
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
@@ -1372,6 +1729,9 @@ export function VendorFinanceMonthlyReportView({
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Phải trả cuối kỳ
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Thuế tồn
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Dư ứng cuối kỳ
@@ -1430,6 +1790,28 @@ export function VendorFinanceMonthlyReportView({
                               </span>
                             </td>
                             <td
+                              data-label="Thuế kỳ"
+                              className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}
+                            >
+                              <span className="whitespace-nowrap">
+                                {formatVndMinor(sum.tax_in_month_minor ?? "0")}
+                              </span>
+                            </td>
+                            <td
+                              data-label="Tổng chi phí"
+                              className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}
+                            >
+                              <span className="whitespace-nowrap">
+                                {formatAggregatedVndMinor(
+                                  computeTotalCostMinor(
+                                    sum.obligations_in_month_minor,
+                                    sum.tax_in_month_minor,
+                                    includeTax,
+                                  ),
+                                )}
+                              </span>
+                            </td>
+                            <td
                               data-label="Đã TT & tạm ứng"
                               className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}
                             >
@@ -1453,6 +1835,18 @@ export function VendorFinanceMonthlyReportView({
                               <span className="whitespace-nowrap">
                                 {formatVndMinor(sum.closing_payable_minor)}
                               </span>
+                            </td>
+                            <td
+                              data-label="Thuế tồn"
+                              className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}
+                            >
+                              {BigInt(sum.closing_unpaid_tax_minor ?? "0") > BigInt(0) ? (
+                                <span className="whitespace-nowrap font-semibold text-amber-700 dark:text-amber-300">
+                                  {formatVndMinor(sum.closing_unpaid_tax_minor ?? "0")}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-muted">0 ₫</span>
+                              )}
                             </td>
                             <td
                               data-label="Dư ứng cuối kỳ"
@@ -1503,6 +1897,12 @@ export function VendorFinanceMonthlyReportView({
                             Phát sinh (+)
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Thuế kỳ
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Tổng chi phí
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             TT & Tạm ứng (-)
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
@@ -1510,6 +1910,9 @@ export function VendorFinanceMonthlyReportView({
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Cuối kỳ
+                          </th>
+                          <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
+                            Thuế tồn
                           </th>
                           <th scope="col" className={`${REPORT_TH_CLASS} text-right whitespace-nowrap`}>
                             Lịch sử GD
@@ -1634,6 +2037,30 @@ export function VendorFinanceMonthlyReportView({
                                 </td>
 
                                 <td
+                                  data-label="Thuế kỳ"
+                                  className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}
+                                >
+                                  <span className="whitespace-nowrap">
+                                    {formatVndMinor(row.tax_in_month_minor ?? "0")}
+                                  </span>
+                                </td>
+
+                                <td
+                                  data-label="Tổng chi phí"
+                                  className={`${REPORT_TD_CLASS} text-right font-mono font-semibold tabular-nums whitespace-nowrap`}
+                                >
+                                  <span className="whitespace-nowrap">
+                                    {formatAggregatedVndMinor(
+                                      computeTotalCostMinor(
+                                        row.obligations_in_month_minor,
+                                        row.tax_in_month_minor,
+                                        includeTax,
+                                      ),
+                                    )}
+                                  </span>
+                                </td>
+
+                                <td
                                   data-label="TT & Tạm ứng (-)"
                                   className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums`}
                                 >
@@ -1682,6 +2109,19 @@ export function VendorFinanceMonthlyReportView({
                                 </td>
 
                                 <td
+                                  data-label="Thuế tồn"
+                                  className={`${REPORT_TD_CLASS} text-right font-mono tabular-nums whitespace-nowrap`}
+                                >
+                                  {BigInt(row.closing_unpaid_tax_minor ?? "0") > BigInt(0) ? (
+                                    <span className="whitespace-nowrap font-semibold text-amber-700 dark:text-amber-300">
+                                      {formatVndMinor(row.closing_unpaid_tax_minor ?? "0")}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-muted">0 ₫</span>
+                                  )}
+                                </td>
+
+                                <td
                                   data-card-actions="true"
                                   className={`${REPORT_TD_CLASS} text-right`}
                                 >
@@ -1713,7 +2153,7 @@ export function VendorFinanceMonthlyReportView({
 
                               {isExpanded ? (
                                 <tr className="bg-surface-muted/40">
-                                  <td colSpan={8} className="px-4 py-4">
+                                  <td colSpan={11} className="px-4 py-4">
                                     <div
                                       className="rounded-xl border border-border bg-surface p-4 space-y-3"
                                       data-testid="vfin-monthly-drilldown-panel"
@@ -2074,6 +2514,27 @@ export function VendorFinanceMonthlyReportView({
           onOpenChange={setPeriodManagerOpen}
           defaultToday={contextData?.authorization_date ?? reportData?.authorization_date ?? ""}
           onPeriodsChanged={() => setReloadNonce((n) => n + 1)}
+        />
+      ) : null}
+
+      {taxSettlementOpen ? (
+        <VendorFinanceTaxSettlementDialog
+          open={taxSettlementOpen}
+          onOpenChange={setTaxSettlementOpen}
+          contextData={contextData}
+          defaultToday={contextData?.authorization_date ?? reportData?.authorization_date ?? ""}
+          canRecord={canRecord}
+          initialTaxType={taxTypeFilter === "TNCN" ? "TNCN" : "VAT"}
+          initialProjectId={projectFilter || ""}
+          initialPartnerKind={
+            partnerKindFilter === "VENDOR" || partnerKindFilter === "COLLABORATOR"
+              ? partnerKindFilter
+              : "ALL"
+          }
+          initialPartnerId={vendorFilter || ""}
+          initialPeriodId={periodFilter.mode === "period" ? periodFilter.period_id : ""}
+          initialStatusFilter={taxStatusFilter === "settled" ? "PAID" : "UNPAID"}
+          onChanged={() => setReloadNonce((n) => n + 1)}
         />
       ) : null}
     </PageShell>

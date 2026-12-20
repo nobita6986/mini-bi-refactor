@@ -35,6 +35,7 @@ import {
   createClientIdempotencyKey,
   ENTRY_TYPE_LABELS_VI,
   formatSignedVndDelta,
+  formatTaxRateBpsPercent,
   formatVietnamDateLabel,
   formatVndMinor,
   parseEntriesBatchPreviewEnvelope,
@@ -648,6 +649,11 @@ export function VendorFinanceBulkImportDialog({
                   Kiểm tra máy chủ: {serverPreview.valid_rows}/{serverPreview.total_rows} đạt
                 </StatusBadge>
               ) : null}
+              {serverPreview && BigInt(serverPreview.total_tax_minor ?? "0") !== BigInt(0) ? (
+                <StatusBadge tone="warning">
+                  Tổng thuế lô: {formatVndMinor(serverPreview.total_tax_minor ?? "0")}
+                </StatusBadge>
+              ) : null}
             </div>
 
             {parsedWorkbook.warnings.length > 0 ? (
@@ -835,7 +841,23 @@ export function VendorFinanceBulkImportDialog({
                           </div>
                         </td>
                         <td className="px-2.5 py-2 text-right font-mono font-semibold whitespace-nowrap">
-                          {row.amount_minor ? formatVndMinor(row.amount_minor) : row.amount_raw || "—"}
+                          <div>
+                            {row.amount_minor ? formatVndMinor(row.amount_minor) : row.amount_raw || "—"}
+                          </div>
+                          {srv && BigInt(srv.tax_amount_minor ?? "0") > BigInt(0) ? (
+                            <div className="text-[11px] font-normal text-amber-700 dark:text-amber-300">
+                              Thuế {srv.tax_type ?? ""} ({formatTaxRateBpsPercent(srv.tax_rate_bps)}):{" "}
+                              {formatVndMinor(srv.tax_amount_minor ?? "0")}
+                            </div>
+                          ) : row.tax_amount_minor && BigInt(row.tax_amount_minor) > BigInt(0) ? (
+                            <div className="text-[11px] font-normal text-amber-700 dark:text-amber-300">
+                              Thuế: {formatVndMinor(row.tax_amount_minor)}
+                            </div>
+                          ) : typeof row.tax_rate_bps === "number" && row.tax_rate_bps > 0 ? (
+                            <div className="text-[11px] font-normal text-muted">
+                              Thuế: {formatTaxRateBpsPercent(row.tax_rate_bps)}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-2.5 py-2 whitespace-nowrap">
                           <div>{row.effective_date ? formatVietnamDateLabel(row.effective_date) : row.effective_date_raw || "—"}</div>

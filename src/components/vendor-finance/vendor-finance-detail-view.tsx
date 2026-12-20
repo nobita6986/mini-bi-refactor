@@ -9,8 +9,10 @@ import {
   Eye,
   ImagePlus,
   Layers,
+  Pencil,
   Plus,
   Printer,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Scale,
@@ -47,6 +49,7 @@ import type {
   VendorFinanceReconciliationsPageResponse,
   VendorFinanceSharedAdvanceMovementProjection,
   VendorFinanceSharedAdvanceMovementType,
+  VendorFinanceTaxType,
   VendorFinanceVendorDetailResponse,
 } from "@/lib/vendor-finance/vendor-finance-contract";
 import {
@@ -56,6 +59,7 @@ import {
   buildVendorReconciliationsUrl,
   buildVendorSharedAdvancesUrl,
   classifyVendorFinanceError,
+  computeTotalCostMinor,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_LABELS_VI,
   DUE_STATUS_FILTER_LABELS_VI,
@@ -63,6 +67,9 @@ import {
   formatDueStatusPresentation,
   formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxPayeeLabelVi,
+  formatTaxRateBpsPercent,
+  formatTaxSettlementPresentation,
   formatTaxTypeLabelVi,
   formatTimestampVi,
   formatVendorBalancePresentation,
@@ -98,6 +105,7 @@ import {
 import {
   ClassifyVendorSubLedgerDialog,
   CreateVendorReconciliationDialog,
+  EditEntryTaxDialog,
   FundVendorSharedAdvanceDialog,
   RecordVendorEntryDialog,
   RecordVendorRefundDialog,
@@ -108,6 +116,7 @@ import {
   VendorEvidenceAttachDialog,
   VendorEvidenceViewerDialog,
 } from "./vendor-finance-evidence-dialog";
+import { VendorFinanceTaxSettlementDialog } from "./vendor-finance-tax-settlement-dialog";
 
 const ENTRIES_PAGE_SIZE = 25;
 const RECONCILIATIONS_PAGE_SIZE = 15;
@@ -245,6 +254,13 @@ export function VendorFinanceDetailView({
   const [recordInitialType, setRecordInitialType] =
     useState<DialogRecordVendorFinanceEntryType | undefined>(undefined);
   const [reversingEntry, setReversingEntry] = useState<VendorFinanceEntryProjection | null>(null);
+  const [editingTaxEntry, setEditingTaxEntry] = useState<VendorFinanceEntryProjection | null>(null);
+  const [taxSettlementOpen, setTaxSettlementOpen] = useState(false);
+  const [taxSettlementPreset, setTaxSettlementPreset] = useState<{
+    initialTaxType?: VendorFinanceTaxType;
+    initialPreselectedEntryIds?: string[];
+    initialSettlementStatus?: "UNPAID" | "PAID" | "ALL";
+  }>({});
   const [reconcileDialogOpen, setReconcileDialogOpen] = useState(false);
   const [classifyingSubLedger, setClassifyingSubLedger] =
     useState<VendorFinanceDetailSubLedger | null>(null);
@@ -931,7 +947,16 @@ export function VendorFinanceDetailView({
               dataTestId="vfin-detail-tax-type-badge"
             >
               {formatTaxTypeLabelVi(vendor?.tax_type ?? null)}
+              {vendor?.tax_type
+                ? ` ${formatTaxRateBpsPercent(vendor?.default_tax_rate_bps ?? 0)} · ${formatTaxPayeeLabelVi(vendor.tax_type)}`
+                : ""}
             </StatusBadge>
+            {vendor && BigInt(vendor.unpaid_tax_minor ?? "0") > BigInt(0) ? (
+              <StatusBadge tone="warning" dot dataTestId="vfin-detail-unpaid-tax-badge">
+                Thuế tồn: {formatVndMinor(vendor.unpaid_tax_minor ?? "0")} (
+                {vendor.unpaid_tax_entry_count ?? 0} CT)
+              </StatusBadge>
+            ) : null}
             <span className="inline-flex items-center rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-xs text-muted">
               Mã {partnerKindLabel}: {vendorId}
             </span>
@@ -970,6 +995,24 @@ export function VendorFinanceDetailView({
               <RefreshCw className="h-4 w-4" aria-hidden />
               Làm mới
             </Button>
+
+            {vendor && canRecord ? (
+              <Button
+                variant="secondary"
+                data-testid="vfin-detail-open-tax-settlement-btn"
+                onClick={() => {
+                  setTaxSettlementPreset({
+                    initialTaxType: vendor.tax_type ?? "VAT",
+                    initialPreselectedEntryIds: [],
+                    initialSettlementStatus: "UNPAID",
+                  });
+                  setTaxSettlementOpen(true);
+                }}
+              >
+                <Receipt className="h-4 w-4" aria-hidden />
+                Quản lý nộp / TT Thuế
+              </Button>
+            ) : null}
 
             {vendor && canReconcile ? (
               <Button
@@ -1354,6 +1397,33 @@ export function VendorFinanceDetailView({
               <span className="text-muted">Đã hoàn tác: </span>
               <strong className="whitespace-nowrap font-mono tabular-nums text-foreground">
                 {vendor.totals.reversed_entry_count} bút toán
+              </strong>
+            </div>
+            <div>
+              <span className="text-muted">Thuế phát sinh: </span>
+              <strong
+                data-testid="vfin-detail-tax-incurred"
+                className="whitespace-nowrap font-mono tabular-nums text-foreground"
+              >
+                {formatVndMinor(vendor.totals.tax_incurred_minor ?? "0")}
+              </strong>
+            </div>
+            <div>
+              <span className="text-muted">Thuế đã TT / nộp: </span>
+              <strong
+                data-testid="vfin-detail-tax-paid"
+                className="whitespace-nowrap font-mono tabular-nums text-emerald-700 dark:text-emerald-300"
+              >
+                {formatVndMinor(vendor.totals.tax_paid_minor ?? "0")}
+              </strong>
+            </div>
+            <div>
+              <span className="text-muted">Thuế còn tồn: </span>
+              <strong
+                data-testid="vfin-detail-tax-unpaid"
+                className="whitespace-nowrap font-mono tabular-nums text-amber-700 dark:text-amber-300"
+              >
+                {formatVndMinor(vendor.totals.unpaid_tax_minor ?? vendor.unpaid_tax_minor ?? "0")}
               </strong>
             </div>
           </div>
@@ -1748,6 +1818,43 @@ export function VendorFinanceDetailView({
                           <p className="whitespace-nowrap text-xs text-muted">
                             Gốc: {formatVndMinor(entry.amount_minor)}
                           </p>
+                          {BigInt(entry.tax_amount_minor ?? "0") > BigInt(0) ? (
+                            <>
+                              <p
+                                data-testid="vfin-entry-tax-amount"
+                                className="whitespace-nowrap text-xs text-amber-700 dark:text-amber-300"
+                              >
+                                Thuế {entry.tax_type ?? ""} ({formatTaxRateBpsPercent(entry.tax_rate_bps)}):{" "}
+                                {formatVndMinor(entry.tax_amount_minor ?? "0")}
+                              </p>
+                              <p
+                                data-testid="vfin-entry-total-cost"
+                                className="whitespace-nowrap text-xs font-semibold text-foreground"
+                              >
+                                Tổng CP:{" "}
+                                {formatVndMinor(
+                                  computeTotalCostMinor(entry.amount_minor, entry.tax_amount_minor, true),
+                                )}
+                              </p>
+                              {(() => {
+                                const taxPres = formatTaxSettlementPresentation({
+                                  tax_settlement_status: entry.tax_settlement_status,
+                                  tax_type: entry.tax_type,
+                                  tax_paid_date: entry.tax_paid_date,
+                                });
+                                return (
+                                  <div className="flex flex-col items-end gap-0.5 pt-0.5">
+                                    <StatusBadge tone={taxPres.tone}>{taxPres.label}</StatusBadge>
+                                    {entry.tax_settlement_document_no ? (
+                                      <span className="text-[10px] text-muted">
+                                        {entry.tax_settlement_document_no}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                );
+                              })()}
+                            </>
+                          ) : null}
                         </div>
                       </td>
 
@@ -1816,6 +1923,37 @@ export function VendorFinanceDetailView({
                             >
                               <ImagePlus className="h-3.5 w-3.5" aria-hidden />
                               Đính kèm ảnh
+                            </Button>
+                          ) : null}
+
+                          {canRecord && entry.can_edit_tax ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              data-testid="vfin-edit-entry-tax-btn"
+                              onClick={() => setEditingTaxEntry(entry)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden />
+                              Nhập / sửa thuế
+                            </Button>
+                          ) : null}
+
+                          {canRecord && entry.can_settle_tax ? (
+                            <Button
+                              variant="soft"
+                              size="sm"
+                              data-testid="vfin-settle-entry-tax-btn"
+                              onClick={() => {
+                                setTaxSettlementPreset({
+                                  initialTaxType: entry.tax_type ?? vendor?.tax_type ?? "VAT",
+                                  initialPreselectedEntryIds: [entry.entry_id],
+                                  initialSettlementStatus: "UNPAID",
+                                });
+                                setTaxSettlementOpen(true);
+                              }}
+                            >
+                              <Receipt className="h-3.5 w-3.5" aria-hidden />
+                              TT / Nộp thuế
                             </Button>
                           ) : null}
 
@@ -2418,7 +2556,39 @@ export function VendorFinanceDetailView({
           defaultDate={detail?.authorization_date ?? ""}
           allowedEntryTypes={allowedEntryTypes}
           initialEntryType={recordInitialType}
+          partnerTaxType={vendor.tax_type ?? null}
+          partnerDefaultTaxRateBps={vendor.default_tax_rate_bps ?? 0}
           onDataChanged={triggerReloadAll}
+        />
+      ) : null}
+
+      {editingTaxEntry ? (
+        <EditEntryTaxDialog
+          open={Boolean(editingTaxEntry)}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setEditingTaxEntry(null);
+          }}
+          entry={editingTaxEntry}
+          partnerTaxType={vendor?.tax_type ?? null}
+          partnerDefaultTaxRateBps={vendor?.default_tax_rate_bps ?? 0}
+          onUpdated={triggerReloadAll}
+        />
+      ) : null}
+
+      {vendor && taxSettlementOpen ? (
+        <VendorFinanceTaxSettlementDialog
+          open={taxSettlementOpen}
+          onOpenChange={setTaxSettlementOpen}
+          contextData={contextData}
+          defaultToday={detail?.authorization_date ?? ""}
+          canRecord={canRecord}
+          initialTaxType={taxSettlementPreset.initialTaxType ?? vendor.tax_type ?? "VAT"}
+          initialPartnerKind={effectivePartnerKind}
+          initialPartnerId={vendor.vendor_id}
+          initialProjectId={selectedSubLedger?.project_id ?? scopeFilter.projectId ?? ""}
+          initialStatusFilter={taxSettlementPreset.initialSettlementStatus ?? "UNPAID"}
+          initialPreselectedEntryIds={taxSettlementPreset.initialPreselectedEntryIds}
+          onChanged={triggerReloadAll}
         />
       ) : null}
 

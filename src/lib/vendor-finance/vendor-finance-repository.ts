@@ -10,6 +10,7 @@ import {
   projectAccountingPeriodMutation,
   projectApplySharedAdvanceOffsetMutation,
   projectAssignProjectAccountantMutation,
+  projectBodTaxBacklogSummary,
   projectClassifySubLedgerMutation,
   projectCreateReconciliationMutation,
   projectEndProjectAccountantMutation,
@@ -25,7 +26,11 @@ import {
   projectRecordVendorRefundMutation,
   projectReverseEntryMutation,
   projectReverseSharedAdvanceMovementMutation,
+  projectReverseTaxSettlementMutation,
+  projectSettleTaxEntriesMutation,
   projectSharedAdvanceMovementsPage,
+  projectTaxLedgerItemsList,
+  projectUpdateEntryTaxMutation,
   projectUpdatePartnerTaxTypeResponse,
   projectVendorFinanceBatchPreviewResponse,
   projectVendorFinanceBatchRecordResponse,
@@ -51,6 +56,7 @@ import {
   type VendorFinanceBatchEntryInputItem,
   type VendorFinanceBatchPreviewResponse,
   type VendorFinanceBatchRecordResponse,
+  type VendorFinanceBodTaxBacklogSummary,
   type VendorFinanceClassifySubLedgerResponse,
   type VendorFinanceContractType,
   type VendorFinanceContractTypeFilter,
@@ -68,7 +74,9 @@ import {
   type VendorFinanceLedgerScope,
   type VendorFinanceListPeriodMode,
   type VendorFinanceListProjectAccountantsAdminResponse,
+  type VendorFinanceMonthlyPeriodMode,
   type VendorFinanceMonthlyReportResponse,
+  type VendorFinanceMonthlyTaxStatusFilter,
   type VendorFinanceOpeningApplyResponse,
   type VendorFinanceOpeningPreviewResponse,
   type VendorFinancePartnerKind,
@@ -78,10 +86,14 @@ import {
   type VendorFinanceReconciliationProjection,
   type VendorFinanceReconciliationsPageResponse,
   type VendorFinanceReverseSharedAdvanceMovementResponse,
+  type VendorFinanceReverseTaxSettlementResponse,
+  type VendorFinanceSettleTaxEntriesResponse,
   type VendorFinanceSharedAdvanceMovementProjection,
   type VendorFinanceSharedAdvanceMovementType,
   type VendorFinanceSharedAdvanceMovementsPageResponse,
   type VendorFinanceSingleEntryResponse,
+  type VendorFinanceTaxLedgerItemsResponse,
+  type VendorFinanceTaxLedgerStatusFilter,
   type VendorFinanceTaxType,
   type VendorFinanceTaxTypeFilter,
   type VendorFinanceUpdatePartnerTaxTypeResponse,
@@ -271,6 +283,25 @@ export type VendorFinanceRepository = {
       effective_date: string;
       due_date?: string | null;
       reference_document_no?: string | null;
+      apply_tax?: boolean | null;
+      tax_rate_bps?: number | null;
+      tax_amount_minor?: string | null;
+      settle_tax_immediately?: boolean;
+      reason: string;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<
+    VendorFinanceRepoResult<{ entry: VendorFinanceEntryProjection; replayed: boolean }>
+  >;
+
+  updateEntryTax(
+    input: VendorFinanceActorRef & {
+      entry_id: string;
+      apply_tax: boolean;
+      tax_rate_bps: number | null;
+      tax_amount_minor: string | null;
+      settle_tax_immediately: boolean;
       reason: string;
       idempotency_key: string;
       request_fingerprint: string;
@@ -439,14 +470,57 @@ export type VendorFinanceRepository = {
       partner_kind: VendorFinancePartnerKind;
       partner_id: string;
       tax_type: VendorFinanceTaxType | null;
+      default_tax_rate_bps?: number | null;
       reason: string | null;
       idempotency_key: string;
       request_fingerprint: string;
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceUpdatePartnerTaxTypeResponse>>;
 
+  listTaxLedgerItems(
+    input: VendorFinanceActorRef & {
+      tax_type?: "all" | VendorFinanceTaxType;
+      status?: VendorFinanceTaxLedgerStatusFilter;
+      partner_kind?: VendorFinancePartnerKindFilter;
+      partner_id?: string | null;
+      project_id?: string | null;
+      period_id?: string | null;
+      from_date?: string | null;
+      to_date?: string | null;
+      limit?: number;
+    },
+  ): Promise<VendorFinanceRepoResult<VendorFinanceTaxLedgerItemsResponse>>;
+
+  settleTaxEntries(
+    input: VendorFinanceActorRef & {
+      tax_type: VendorFinanceTaxType;
+      entry_ids: readonly string[];
+      paid_date: string;
+      reference_document_no: string | null;
+      period_id: string | null;
+      reason: string;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<VendorFinanceSettleTaxEntriesResponse>>;
+
+  reverseTaxSettlement(
+    input: VendorFinanceActorRef & {
+      settlement_id: string;
+      paid_date: string | null;
+      reason: string;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<VendorFinanceReverseTaxSettlementResponse>>;
+
+  getBodTaxBacklog(
+    actor: VendorFinanceActorRef,
+  ): Promise<VendorFinanceRepoResult<VendorFinanceBodTaxBacklogSummary | null>>;
+
   getMonthlyReport(
     input: VendorFinanceActorRef & {
+      period_mode?: VendorFinanceMonthlyPeriodMode | null;
       month: string | null;
       period_id?: string | null;
       from_date?: string | null;
@@ -457,6 +531,7 @@ export type VendorFinanceRepository = {
       partner_id?: string | null;
       partner_kind?: VendorFinancePartnerKindFilter;
       tax_type?: VendorFinanceTaxTypeFilter;
+      tax_status?: VendorFinanceMonthlyTaxStatusFilter;
       contract_type?: VendorFinanceContractTypeFilter;
       group_by?: VendorFinanceGroupBy;
     },
@@ -636,6 +711,19 @@ const KNOWN_RPC_TOKENS: ReadonlyArray<readonly [string, VendorFinanceErrorCode]>
   ["VENDOR_FINANCE_BATCH_ROW_INVALID", "VENDOR_FINANCE_BATCH_ROW_INVALID"],
   ["VENDOR_FINANCE_REFERENCE_DOC_INVALID", "VENDOR_FINANCE_REFERENCE_DOC_INVALID"],
   ["VENDOR_FINANCE_REVERSAL_DATE_INVALID", "VENDOR_FINANCE_REVERSAL_DATE_INVALID"],
+  ["VENDOR_FINANCE_TAX_SETTLEMENT_ALREADY_REVERSED", "VENDOR_FINANCE_TAX_SETTLEMENT_ALREADY_REVERSED"],
+  ["VENDOR_FINANCE_TAX_SETTLEMENT_ENTRY_INELIGIBLE", "VENDOR_FINANCE_TAX_SETTLEMENT_ENTRY_INELIGIBLE"],
+  ["VENDOR_FINANCE_TAX_SETTLEMENT_DUPLICATE_ENTRY", "VENDOR_FINANCE_TAX_SETTLEMENT_DUPLICATE_ENTRY"],
+  ["VENDOR_FINANCE_TAX_NOT_ALLOWED_ON_ENTRY_TYPE", "VENDOR_FINANCE_TAX_NOT_ALLOWED_ON_ENTRY_TYPE"],
+  ["VENDOR_FINANCE_IMMEDIATE_TAX_SETTLE_INVALID", "VENDOR_FINANCE_IMMEDIATE_TAX_SETTLE_INVALID"],
+  ["VENDOR_FINANCE_TAX_PAID_DATE_BEFORE_ENTRY", "VENDOR_FINANCE_TAX_PAID_DATE_BEFORE_ENTRY"],
+  ["VENDOR_FINANCE_ENTRY_TAX_ALREADY_SETTLED", "VENDOR_FINANCE_ENTRY_TAX_ALREADY_SETTLED"],
+  ["VENDOR_FINANCE_PARTNER_TAX_TYPE_REQUIRED", "VENDOR_FINANCE_PARTNER_TAX_TYPE_REQUIRED"],
+  ["VENDOR_FINANCE_TAX_SETTLEMENT_NOT_FOUND", "VENDOR_FINANCE_TAX_SETTLEMENT_NOT_FOUND"],
+  ["VENDOR_FINANCE_TAX_SETTLEMENT_EMPTY", "VENDOR_FINANCE_TAX_SETTLEMENT_EMPTY"],
+  ["VENDOR_FINANCE_TAX_ALREADY_SETTLED", "VENDOR_FINANCE_TAX_ALREADY_SETTLED"],
+  ["VENDOR_FINANCE_TAX_AMOUNT_INVALID", "VENDOR_FINANCE_TAX_AMOUNT_INVALID"],
+  ["VENDOR_FINANCE_TAX_RATE_INVALID", "VENDOR_FINANCE_TAX_RATE_INVALID"],
   ["VENDOR_FINANCE_PARTNER_KIND_INVALID", "VENDOR_FINANCE_PARTNER_KIND_INVALID"],
   ["VENDOR_FINANCE_TAX_TYPE_INVALID", "VENDOR_FINANCE_TAX_TYPE_INVALID"],
   ["VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED", "VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED"],
@@ -748,6 +836,9 @@ export function classifyVendorFinanceRpcError(
     return "VENDOR_FINANCE_AMOUNT_OVERFLOW";
   }
   if (error.code === "23505") {
+    if (trimmed.includes("vendor_finance_tax_settlement_items_active_entry_uidx")) {
+      return "VENDOR_FINANCE_TAX_ALREADY_SETTLED";
+    }
     if (trimmed.includes("overlap") || trimmed.includes("finance_accounting_periods")) {
       return "FINANCE_PERIOD_OVERLAP";
     }
@@ -1406,8 +1497,37 @@ export function createVendorFinanceRepository(
             ? { p_reference_document_no: input.reference_document_no }
             : {}),
           ...(input.period_id !== undefined ? { p_period_id: input.period_id } : {}),
+          ...(input.apply_tax !== undefined ? { p_apply_tax: input.apply_tax } : {}),
+          ...(input.tax_rate_bps !== undefined ? { p_tax_rate_bps: input.tax_rate_bps } : {}),
+          ...(input.tax_amount_minor !== undefined
+            ? { p_tax_amount_minor: input.tax_amount_minor }
+            : {}),
+          ...(input.settle_tax_immediately !== undefined
+            ? { p_settle_tax_immediately: input.settle_tax_immediately }
+            : {}),
         },
         projectRecordEntryMutation,
+      );
+    },
+
+    updateEntryTax(input) {
+      return callProjected(
+        "updateEntryTax",
+        "mutation",
+        "vendor_finance_update_entry_tax_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_entry_id: input.entry_id,
+          p_apply_tax: input.apply_tax,
+          p_tax_rate_bps: input.tax_rate_bps,
+          p_tax_amount_minor: input.tax_amount_minor,
+          p_settle_tax_immediately: input.settle_tax_immediately,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectUpdateEntryTaxMutation,
       );
     },
 
@@ -1431,6 +1551,14 @@ export function createVendorFinanceRepository(
             effective_date: item.effective_date,
             due_date: item.due_date,
             reference_document_no: item.reference_document_no,
+            ...(item.apply_tax !== undefined ? { apply_tax: item.apply_tax } : {}),
+            ...(item.tax_rate_bps !== undefined ? { tax_rate_bps: item.tax_rate_bps } : {}),
+            ...(item.tax_amount_minor !== undefined
+              ? { tax_amount_minor: item.tax_amount_minor }
+              : {}),
+            ...(item.settle_tax_immediately !== undefined
+              ? { settle_tax_immediately: item.settle_tax_immediately }
+              : {}),
             reason: item.reason,
           })),
         },
@@ -1458,6 +1586,14 @@ export function createVendorFinanceRepository(
             effective_date: item.effective_date,
             due_date: item.due_date,
             reference_document_no: item.reference_document_no,
+            ...(item.apply_tax !== undefined ? { apply_tax: item.apply_tax } : {}),
+            ...(item.tax_rate_bps !== undefined ? { tax_rate_bps: item.tax_rate_bps } : {}),
+            ...(item.tax_amount_minor !== undefined
+              ? { tax_amount_minor: item.tax_amount_minor }
+              : {}),
+            ...(item.settle_tax_immediately !== undefined
+              ? { settle_tax_immediately: item.settle_tax_immediately }
+              : {}),
             reason: item.reason,
           })),
           p_batch_reason: input.batch_reason,
@@ -1585,9 +1721,101 @@ export function createVendorFinanceRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
+          ...(input.default_tax_rate_bps !== undefined
+            ? { p_default_tax_rate_bps: input.default_tax_rate_bps }
+            : {}),
         },
         projectUpdatePartnerTaxTypeResponse,
       );
+    },
+
+    listTaxLedgerItems(input) {
+      return callProjected(
+        "listTaxLedgerItems",
+        "read",
+        "vendor_finance_list_tax_ledger_items_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_tax_type: input.tax_type ?? "all",
+          p_settlement_status: input.status ?? "UNPAID",
+          p_partner_kind: input.partner_kind ?? "ALL",
+          p_partner_id: input.partner_id ?? null,
+          p_project_id: input.project_id ?? null,
+          p_period_id: input.period_id ?? null,
+          p_from_date: input.from_date ?? null,
+          p_to_date: input.to_date ?? null,
+          p_limit: input.limit ?? 200,
+        },
+        projectTaxLedgerItemsList,
+      );
+    },
+
+    settleTaxEntries(input) {
+      return callProjected(
+        "settleTaxEntries",
+        "mutation",
+        "vendor_finance_settle_tax_entries_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_tax_type: input.tax_type,
+          p_entry_ids: [...input.entry_ids],
+          p_paid_date: input.paid_date,
+          p_reference_document_no: input.reference_document_no,
+          p_period_id: input.period_id,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectSettleTaxEntriesMutation,
+      );
+    },
+
+    reverseTaxSettlement(input) {
+      return callProjected(
+        "reverseTaxSettlement",
+        "mutation",
+        "vendor_finance_reverse_tax_settlement_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_settlement_id: input.settlement_id,
+          p_paid_date: input.paid_date,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectReverseTaxSettlementMutation,
+      );
+    },
+
+    async getBodTaxBacklog(actor) {
+      try {
+        resolvedRpc ??= serviceRoleRpc();
+        const result = await resolvedRpc("vendor_finance_get_bod_tax_backlog_v1", {
+          p_auth_subject: actor.auth_subject,
+          p_app_user_id: actor.app_user_id,
+        });
+        if (result.error) {
+          return {
+            ok: false,
+            code: classifyVendorFinanceRpcError(result.error, "read"),
+          };
+        }
+        if (result.data === null) {
+          return { ok: true, data: null };
+        }
+        const projected = projectBodTaxBacklogSummary(result.data);
+        if (!projected) {
+          console.error("[vendor-finance] getBodTaxBacklog returned non-canonical projection");
+          return { ok: false, code: "VENDOR_FINANCE_UNAVAILABLE" };
+        }
+        return { ok: true, data: projected };
+      } catch {
+        console.error("[vendor-finance] getBodTaxBacklog RPC failed");
+        return { ok: false, code: "VENDOR_FINANCE_UNAVAILABLE" };
+      }
     },
 
     getMonthlyReport(input) {
@@ -1615,6 +1843,10 @@ export function createVendorFinanceRepository(
           ...(input.to_date ? { p_to_date: input.to_date } : {}),
           ...(input.group_by && input.group_by !== "partner"
             ? { p_group_by: input.group_by }
+            : {}),
+          ...(input.period_mode ? { p_period_mode: input.period_mode } : {}),
+          ...(input.tax_status && input.tax_status !== "all"
+            ? { p_tax_status: input.tax_status }
             : {}),
         },
         projectMonthlyReport,

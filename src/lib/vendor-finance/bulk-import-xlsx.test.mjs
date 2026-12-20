@@ -307,4 +307,82 @@ test("SEC-20 & SEC-32: bulk-import escapes leading-whitespace formulas and parse
     () => parseVendorFinanceBulkWorkbook(overBuf),
     /vượt quá tối đa 500 dòng/,
   );
+
+  // Tax columns (% Thuế & Tiền thuế) parse into tax_rate_bps, tax_amount_minor, apply_tax, and api_item
+  const taxWb = new ExcelJS.Workbook();
+  const taxSheet = taxWb.addWorksheet("Import");
+  taxSheet.getRow(1).values = [
+    null,
+    "VD",
+    "Dự án",
+    "Kỳ công nợ",
+    "Loại hợp đồng",
+    "Loại bút toán",
+    "Số tiền",
+    "% Thuế",
+    "Tiền thuế",
+    "Ngày thực hiện giao dịch",
+    "Lý do",
+  ];
+  taxSheet.getRow(2).values = [
+    null,
+    "VND_ALPHA",
+    "PRJ_NORTH",
+    "P2026-12",
+    "Thời vụ",
+    "Ghi nhận phát sinh công nợ",
+    15_000_000,
+    "8%",
+    1_200_000,
+    "2026-12-15",
+    "Phí dịch vụ có VAT 8%",
+  ];
+  taxSheet.getRow(3).values = [
+    null,
+    "VND_ALPHA",
+    "PRJ_NORTH",
+    "P2026-12",
+    "Thời vụ",
+    "Ghi nhận phát sinh công nợ",
+    10_000_000,
+    "0%",
+    0,
+    "2026-12-16",
+    "Phí miễn thuế",
+  ];
+  const parsedTax = await parseVendorFinanceBulkWorkbook(await taxWb.xlsx.writeBuffer());
+  assert.equal(parsedTax.rows.length, 2);
+  assert.equal(parsedTax.rows[0].tax_rate_bps, 800);
+  assert.equal(parsedTax.rows[0].tax_amount_minor, "1200000");
+  assert.equal(parsedTax.rows[1].tax_rate_bps, 0);
+  assert.equal(parsedTax.rows[1].tax_amount_minor, "0");
+
+  // Negative Excel percentage-formatted numeric cell (-0.08 formatted as "-8%") must fail validation
+  const negTaxWb = new ExcelJS.Workbook();
+  const negTaxSheet = negTaxWb.addWorksheet("Import");
+  negTaxSheet.getRow(1).values = [
+    null,
+    "VD",
+    "Loại hợp đồng",
+    "Loại bút toán",
+    "Số tiền",
+    "% Thuế",
+    "Ngày thực hiện giao dịch",
+    "Lý do",
+  ];
+  negTaxSheet.getRow(2).values = [
+    null,
+    "VND_ALPHA",
+    "Thời vụ",
+    "Ghi nhận phát sinh công nợ",
+    10_000_000,
+    -0.08,
+    "2026-12-15",
+    "Negative tax rate cell",
+  ];
+  negTaxSheet.getCell("F2").numFmt = "0%";
+  const parsedNegTax = await parseVendorFinanceBulkWorkbook(await negTaxWb.xlsx.writeBuffer());
+  assert.equal(parsedNegTax.rows.length, 1);
+  assert.equal(parsedNegTax.rows[0].tax_rate_bps, null);
+  assert.ok(parsedNegTax.rows[0].parse_errors.some((e) => e.includes("% Thuế")));
 });
