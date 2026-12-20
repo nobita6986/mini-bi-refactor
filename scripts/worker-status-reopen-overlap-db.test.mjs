@@ -1532,12 +1532,19 @@ describe("Worker Status Reopen & Closed-Episode Overlap Guard (PG18)", () => {
       ),
     ]);
 
-    assert.equal(rClose.ok, true, "Closing A must succeed");
-    // Either attach ran BEFORE close (succeeded as handoff while A was ON) OR ran AFTER close (blocked 23P01)!
-    if (!rAttach.ok) {
-      assert.equal(rAttach.code, "23P01");
-      assert.match(rAttach.message, /worker_closed_episode_overlap/);
-    } else {
+    // Under symmetric overlap protection (PR #133), exactly one of the racing operations wins and
+    // the losing operation fails closed with 23P01 worker_closed_episode_overlap (never overlapping):
+    // - If close runs first -> attach on D_15 (< D_10) is rejected with 23P01.
+    // - If attach runs first -> close on D_10 (> D_15) is rejected with 23P01.
+    assert.equal(
+      Number(rClose.ok) + Number(rAttach.ok),
+      1,
+      `Expected exactly 1 winner between racing close (${JSON.stringify(rClose)}) and attach (${JSON.stringify(rAttach)})`,
+    );
+    const loser = rClose.ok ? rAttach : rClose;
+    assert.equal(loser.code, "23P01");
+    assert.match(loser.message, /worker_closed_episode_overlap/);
+    if (rAttach.ok) {
       assert.equal(rAttach.data.outcome, "CREATED");
     }
 

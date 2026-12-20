@@ -161,9 +161,13 @@ installHarness();
 const {
   WorkerReviewHoldsPanel,
   autoMergeSkipReasonUiLabel,
+  classifyReviewHoldSituation,
+  computeDefaultTransferOffboardDate,
   computeLegacyMergeFieldProposals,
+  dedupeOpenWorkerTransferHolds,
   defaultReviewHoldResolution,
   formatReviewHoldSourcesSummary,
+  isAutoResolvedNote,
   isReviewHoldResolutionPairValid,
   normalizeReviewHoldResolutionPair,
   projectReviewHoldsListPage,
@@ -377,8 +381,21 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
       target_entry_id: TARGET_ENTRY,
       can_confirm_target_now: false,
       source_entries: [
-        { ...makeHold().source_entries[0], would_create_cycle: true },
-        { ...makeHold().source_entries[1], would_create_cycle: false },
+        { ...makeHold().source_entries[0], latest_status: "ON", would_create_cycle: true },
+        { ...makeHold().source_entries[1], latest_status: "ON", would_create_cycle: false },
+      ],
+    }),
+    { resolution: "ASSIGN_SOURCE", confirmTargetEntry: false, sourceEntryId: SOURCE_B },
+  );
+  // PENDING source must NEVER be auto-selected for ASSIGN_SOURCE ("nhắc QLDA báo nghỉ")
+  assert.deepEqual(
+    defaultReviewHoldResolution({
+      hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+      target_entry_id: TARGET_ENTRY,
+      can_confirm_target_now: false,
+      source_entries: [
+        { ...makeHold().source_entries[0], latest_status: "ON", intake_confirmation_status: "PENDING" },
+        { ...makeHold().source_entries[1], latest_status: "ON", intake_confirmation_status: "CONFIRMED" },
       ],
     }),
     { resolution: "ASSIGN_SOURCE", confirmTargetEntry: false, sourceEntryId: SOURCE_B },
@@ -418,10 +435,10 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
   assert.match(
     reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"),
-    /Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước\./,
+    /Chưa thể xác nhận vì NLĐ vẫn đang làm ở dự án cũ/,
   );
   assert.match(reviewHoldResolveErrorMessage(409, "WORKER_IDENTITY_DUPLICATE_CCCD"), /Gắn vào hồ sơ gốc đã có/);
-  assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_TRANSFER_UNRESOLVED"), /chưa có đợt nguồn/);
+  assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_TRANSFER_UNRESOLVED"), /Hồ sơ tại dự án mới vẫn đang chờ xác nhận/);
   assert.match(reviewHoldResolveErrorMessage(400, "WORKER_REVIEW_HOLD_SOURCE_INVALID"), /không hợp lệ hoặc đã bị hủy/);
 
   // Status badge colors: ON=success(green), OFF=neutral(gray), UNCONFIRMED/PENDING=warning(amber), voided=danger
@@ -562,21 +579,20 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   });
   await handle.flush();
 
-  // Renders SOURCE_ENTRY_VOIDED label and candidate source entries with Đã hủy / Đang làm / Đã nghỉ badges
+  // Renders SOURCE_ENTRY_VOIDED label, voided & active ON sources, and HIDES already-OFF source B!
   const text = textOf(handle.tree);
   assert.match(text, /Đợt nguồn đã hủy — cần quyết định/);
-  assert.match(text, /· Mã đợt: hrp-2026-000555/);
+  assert.match(text, /Dự án mới.*Dự án C.*Mã đợt: hrp-2026-000555/);
   assert.match(text, /Mã đợt: hrp-2026-000099/);
   assert.match(text, /Mã đợt: hrp-2026-000101/);
-  assert.match(text, /Mã đợt: hrp-2026-000202/);
+  assert.doesNotMatch(text, /Mã đợt: hrp-2026-000202/);
   assert.match(text, /Dự án Cũ/);
   assert.match(text, /Đã hủy/);
   assert.match(text, /Dự án A/);
   assert.match(text, /Đang làm/);
-  assert.match(text, /Dự án B/);
-  assert.match(text, /Đã nghỉ/);
+  assert.doesNotMatch(text, /Dự án B/);
 
-  // Open dialog -> defaults to ASSIGN_SOURCE; CONFIRMED_TARGET option is disabled with clear helper text
+  // Open dialog -> simplified 1-click transfer modal: NO 3-option resolution dropdown, NO note textarea, NO redundant 1-item source select!
   const openBtn = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`,
   );
@@ -584,74 +600,47 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   openBtn.props.onClick({ currentTarget: null });
   await handle.flush();
 
-  const resSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+    ),
+    undefined,
+    "Transfer modal must NOT show the redundant 3-option resolution dropdown",
   );
-  assert.ok(resSelect);
-  assert.equal(resSelect.props.value, "ASSIGN_SOURCE");
-  const confirmOption = collectNodes(resSelect).find(
-    (n) => n.type === "option" && n.props.value === "CONFIRMED_TARGET",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-note",
+    ),
+    undefined,
+    "Transfer modal must NOT show the note textarea",
   );
-  assert.ok(confirmOption);
-  assert.equal(confirmOption.props.disabled, true);
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+    ),
+    undefined,
+    "Single confirmed active source auto-selects without a redundant 1-item dropdown",
+  );
 
-  const disabledHint = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-confirm-disabled-hint",
+  const actionHint = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-transfer-action-hint",
   );
-  assert.ok(disabledHint);
-  assert.match(
-    textOf(disabledHint),
-    /Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước\./,
-  );
+  assert.ok(actionHint);
+  assert.match(textOf(actionHint), /Gửi nhắc QLDA báo nghỉ/);
+  assert.match(textOf(actionHint), /Dự án A/);
   assert.doesNotMatch(textOf(handle.tree), /đang ON|\(ON\)/);
+  // Target context box renders clearly inside transfer modal
+  const dialogTarget = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-dialog-target",
+  );
+  assert.ok(dialogTarget);
+  assert.match(textOf(dialogTarget), /Dự án mới đang chờ xác nhận tiếp nhận/);
+  assert.match(textOf(dialogTarget), /Dự án C/);
   // Dates rendered in DD/MM/YYYY format (not raw ISO YYYY-MM-DD)
   assert.match(textOf(handle.tree), /01\/11\/2026/);
   assert.doesNotMatch(textOf(handle.tree), /2026-11-01/);
 
-  // Source dropdown excludes voided entry (only SOURCE_A and SOURCE_B)
-  const sourceSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-source-select",
-  );
-  assert.ok(sourceSelect);
-  const sourceOptions = collectNodes(sourceSelect).filter((n) => n.type === "option");
-  assert.deepEqual(
-    sourceOptions.map((o) => o.props.value),
-    [SOURCE_A, SOURCE_B],
-  );
-
-  // Action 3: KEPT_PENDING saves note and keeps item visible in OPEN list!
-  resSelect.props.onChange({ target: { value: "KEPT_PENDING" } });
-  await handle.flush();
-  const noteInput = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-note",
-  );
-  noteInput.props.onChange({ target: { value: "Chờ PM xác minh thêm" } });
-  await handle.flush();
-  collectNodes(handle.tree)
-    .find((n) => n.type === "form")
-    .props.onSubmit({ preventDefault() {} });
-  await handle.flush();
-
-  const keptReq = requests.filter((r) => r.method === "POST").at(-1);
-  assert.deepEqual(keptReq.body, {
-    resolution: "KEPT_PENDING",
-    confirm_target_entry: false,
-    note: "Chờ PM xác minh thêm",
-  });
-  assert.equal(resolvedCount, 0);
-  // Item remains visible in OPEN list with saved note!
-  assert.ok(
-    collectNodes(handle.tree).find(
-      (n) => n.props["data-testid"] === `worker-review-hold-item-${HOLD_ID}`,
-    ),
-  );
-  assert.match(textOf(handle.tree), /Chờ PM xác minh thêm/);
-
-  // Action 1: ASSIGN_SOURCE with ON source A -> sends ASSIGN_SOURCE without confirm_target_entry and notifies PM
-  collectNodes(handle.tree)
-    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
-    .props.onClick({ currentTarget: null });
-  await handle.flush();
+  // 1-click submit sends ASSIGN_SOURCE with SOURCE_A without confirm_target_entry and notifies PM!
   collectNodes(handle.tree)
     .find((n) => n.type === "form")
     .props.onSubmit({ preventDefault() {} });
@@ -663,7 +652,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
     source_entry_id: SOURCE_A,
   });
   assert.equal(resolvedCount, 1);
-  assert.match(notifications.success.at(-1).title, /gửi thông báo cho QLDA đợt nguồn cho nghỉ/);
+  assert.match(notifications.success.at(-1).title, /gửi thông báo nhắc QLDA dự án cũ bấm Cho nghỉ/);
 
   handle.unmount();
 });
@@ -735,21 +724,23 @@ test("WorkerReviewHoldsPanel enables CONFIRMED_TARGET when can_confirm_target_no
   openBtn.props.onClick({ currentTarget: null });
   await handle.flush();
 
-  const resSelect = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+    ),
+    undefined,
   );
-  assert.equal(resSelect.props.value, "CONFIRMED_TARGET");
-  const confirmOption = collectNodes(resSelect).find(
-    (n) => n.type === "option" && n.props.value === "CONFIRMED_TARGET",
+  const confirmSummary = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-summary",
   );
-  assert.equal(confirmOption.props.disabled, false);
-
-  const checkbox = collectNodes(handle.tree).find(
-    (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
+  assert.ok(confirmSummary, "CONFIRMED_TARGET renders a clear confirmation summary instead of a disabled checkbox");
+  assert.match(textOf(confirmSummary), /Xác nhận đợt mới hợp lệ tại Dự án C/);
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-confirm-target-checkbox",
+    ),
+    undefined,
   );
-  assert.ok(checkbox);
-  assert.equal(checkbox.props.checked, true);
-  assert.equal(checkbox.props.disabled, true);
 
   const form = collectNodes(handle.tree).find((n) => n.type === "form");
   assert.ok(form);
@@ -772,9 +763,17 @@ test("WorkerReviewHoldsPanel enables CONFIRMED_TARGET when can_confirm_target_no
   handle.unmount();
 });
 
-test("WorkerReviewHoldsPanel shows immediate confirmation feedback when ASSIGN_SOURCE targets an OFF source", async () => {
+test("WorkerReviewHoldsPanel shows source selector when >=2 confirmed active sources exist and submits chosen source", async () => {
   const requests = [];
-  let holds = [makeHold()];
+  let holds = [
+    makeHold({
+      active_cross_project_on_count: 2,
+      source_entries: [
+        { ...makeHold().source_entries[0], latest_status: "ON", intake_confirmation_status: "CONFIRMED" },
+        { ...makeHold().source_entries[1], latest_status: "ON", intake_confirmation_status: "CONFIRMED" },
+      ],
+    }),
+  ];
   globalThis.fetch = async (url, init) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -819,6 +818,7 @@ test("WorkerReviewHoldsPanel shows immediate confirmation feedback when ASSIGN_S
   const sourceSelect = collectNodes(handle.tree).find(
     (n) => n.props["data-testid"] === "worker-review-hold-source-select",
   );
+  assert.ok(sourceSelect, "Source select must render when >=2 confirmed active sources exist");
   sourceSelect.props.onChange({ target: { value: SOURCE_B } });
   await handle.flush();
 
@@ -841,8 +841,8 @@ test("WorkerReviewHoldsPanel disables would_create_cycle source options, skips t
   let resolvedCount = 0;
   const hold = makeHold({
     source_entries: [
-      { ...makeHold().source_entries[0], would_create_cycle: true },
-      { ...makeHold().source_entries[1], would_create_cycle: false },
+      { ...makeHold().source_entries[0], latest_status: "ON", would_create_cycle: true },
+      { ...makeHold().source_entries[1], latest_status: "ON", would_create_cycle: false },
     ],
   });
   globalThis.fetch = async (_url, init) => {
@@ -2044,4 +2044,436 @@ test("WorkerReviewHoldsPanel Auto-Merge dialog: preview across queue, error retr
     "utf8",
   );
   assert.doesNotMatch(reviewHoldsSource, /Mã đợt cũ/);
+});
+
+test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips, clean transfer cards, and auto-resolved actor label", async () => {
+  const readySit = classifyReviewHoldSituation(
+    makeHold({
+      can_confirm_target_now: true,
+      active_cross_project_on_count: 0,
+      source_entries: [
+        {
+          entry_id: SOURCE_B,
+          employee_code: "hrp-2026-000202",
+          project_id: "PRJ_B",
+          project_name: "Dự án B",
+          first_work_date: "2026-11-15",
+          leave_date: "2026-12-18",
+          latest_status: "OFF",
+          voided: false,
+        },
+      ],
+    }),
+  );
+  assert.equal(readySit.key, "READY_TO_CONFIRM");
+  assert.equal(readySit.primaryActionLabel, "Xác nhận tiếp nhận ngay");
+
+  const singleActiveHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000102",
+    target_project_name: "Actro Vina",
+    target_first_work_date: "2026-12-17",
+    target_created_by_display_name: "Nguyễn Quang Hải",
+    active_cross_project_on_count: 1,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        employee_code: "hrp-2026-005290",
+        project_id: "PRJ_VITALINK",
+        project_name: "Vitalink Việt Nam",
+        first_work_date: "2026-12-16",
+        created_by_display_name: "Hoàng Văn Khánh",
+        latest_status: "ON",
+        voided: false,
+        display_name: "Hoàng Thị In",
+        phone: "0347439644",
+      },
+      {
+        entry_id: SOURCE_B,
+        employee_code: "hrp-2026-002280",
+        project_id: "PRJ_COMPAL",
+        project_name: "Compal (Việt Nam)",
+        first_work_date: "2026-09-12",
+        leave_date: "2026-10-27",
+        latest_status: "OFF",
+        voided: false,
+      },
+    ],
+  });
+  const singleSit = classifyReviewHoldSituation(singleActiveHold);
+  assert.equal(singleSit.key, "SINGLE_ACTIVE_SOURCE");
+  assert.equal(singleSit.primaryActionLabel, "Xử lý chuyển dự án");
+  assert.equal(formatReviewHoldSourcesSummary(singleActiveHold), "Còn 1 dự án cũ đang làm");
+
+  const remindedSit = classifyReviewHoldSituation({
+    ...singleActiveHold,
+    target_transfer_source_entry_id: SOURCE_A,
+    updated_at: "2026-12-20T15:00:00.000Z",
+  });
+  assert.equal(remindedSit.key, "REMINDED_WAITING_OFF");
+  assert.equal(remindedSit.badgeLabel, "Đã nhắc QLDA — chờ nghỉ");
+  assert.match(remindedSit.guidanceText, /Cho nghỉ ngay/);
+
+  assert.equal(
+    computeDefaultTransferOffboardDate(
+      {
+        target_first_work_date: "2026-12-18",
+        source_entries: [
+          {
+            entry_id: SOURCE_A,
+            employee_code: null,
+            project_id: "PRJ_A",
+            project_name: "Vitalink",
+            first_work_date: "2026-12-11",
+            intake_confirmation_status: "PENDING",
+            latest_status: "ON",
+            voided: false,
+          },
+          {
+            entry_id: SOURCE_B,
+            employee_code: null,
+            project_id: "PRJ_B",
+            project_name: "Vina Union",
+            first_work_date: "2026-12-05",
+            intake_confirmation_status: "CONFIRMED",
+            latest_status: "ON",
+            voided: false,
+          },
+        ],
+      },
+      { entry_id: SOURCE_B, first_work_date: "2026-12-05" },
+      "2026-12-20",
+    ),
+    "2026-12-11",
+    "Default offboard date must clamp to earliest subsequent PENDING entry so DB trigger never rejects",
+  );
+
+  const multiHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000103",
+    active_cross_project_on_count: 2,
+    other_open_holds_for_worker_count: 1,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        employee_code: "hrp-2026-005056",
+        project_id: "PRJ_A",
+        project_name: "Vitalink",
+        first_work_date: "2026-12-11",
+        intake_confirmation_status: "PENDING",
+        latest_status: "ON",
+        voided: false,
+      },
+      {
+        entry_id: SOURCE_B,
+        employee_code: "hrp-2026-004770",
+        project_id: "PRJ_B",
+        project_name: "Vina Union",
+        first_work_date: "2026-12-05",
+        intake_confirmation_status: "CONFIRMED",
+        latest_status: "ON",
+        voided: false,
+      },
+      {
+        entry_id: SOURCE_VOIDED,
+        employee_code: "hrp-2026-001051",
+        project_id: "PRJ_AAC",
+        project_name: "AAC Technologies",
+        first_work_date: "2026-09-24",
+        leave_date: "2026-12-18",
+        latest_status: "OFF",
+        voided: false,
+      },
+    ],
+  });
+  const multiSit = classifyReviewHoldSituation(multiHold);
+  assert.equal(multiSit.key, "MULTI_ACTIVE_SOURCES");
+  assert.match(multiSit.guidanceText, /Hủy đợt chờ/);
+  assert.equal(
+    formatReviewHoldSourcesSummary(multiHold),
+    "1 dự án cũ đang làm · 1 đợt chờ xác nhận khác",
+  );
+
+  assert.equal(isAutoResolvedNote("[AUTO_CONFIRMED_ALL_SOURCES_OFF] Tự động"), true);
+  assert.equal(isAutoResolvedNote("Ghi chú thường"), false);
+
+  // Mount panel with 2 distinct open situations -> filter chips appear, OFF projects & personal-info noise are hidden on transfer cards
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("status=RESOLVED")) {
+      return Response.json(
+        {
+          ok: true,
+          total_count: 1,
+          limit: 50,
+          offset: 0,
+          items: [
+            makeHold({
+              hold_status: "RESOLVED",
+              resolved_by_user_id: null,
+              resolved_by_display_name: null,
+              resolved_at: "2026-12-20T12:00:00.000Z",
+              resolution_note: "[AUTO_CONFIRMED_ALL_SOURCES_OFF] Tự động xác nhận tiếp nhận vì toàn bộ đợt cũ đã báo nghỉ.",
+            }),
+          ],
+        },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      { ok: true, total_count: 2, limit: 50, offset: 0, items: [singleActiveHold, multiHold] },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { embeddedInTab: true });
+  await handle.flush();
+
+  const guide = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-quick-guide",
+  );
+  assert.ok(guide, "Collapsible quick-guide details must render");
+
+  const filterBar = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-situation-filters",
+  );
+  assert.ok(filterBar, "Situation filter chips must render when >=2 distinct open situations exist");
+
+  // Transfer card hides redundant personal info (SĐT / Ngày sinh) AND already-OFF projects (Compal / AAC)
+  const singleCard = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-item-${singleActiveHold.hold_id}`,
+  );
+  assert.ok(singleCard);
+  const singleText = textOf(singleCard);
+  assert.doesNotMatch(singleText, /0347439644/);
+  assert.doesNotMatch(singleText, /Compal/);
+  assert.match(singleText, /Người nhập: Hoàng Văn Khánh/);
+
+  const multiCard = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-item-${multiHold.hold_id}`,
+  );
+  assert.ok(multiCard);
+  assert.doesNotMatch(textOf(multiCard), /AAC Technologies/);
+  assert.match(textOf(multiCard), /Đợt chờ khác.*Chờ xác nhận/);
+
+  // Opening multiHold dialog: 1 confirmed active Vina Union (SOURCE_B) -> auto-selected (no redundant 1-item select!),
+  // PENDING Vitalink (SOURCE_A) shows "Mở đợt chờ" link, NO 3-option select, NO note textarea!
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${multiHold.hold_id}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+    ),
+    undefined,
+    "Only 1 confirmed active source (Vina Union) -> no redundant dropdown needed",
+  );
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+    ),
+    undefined,
+  );
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-note",
+    ),
+    undefined,
+  );
+  const dialogNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-resolve-dialog",
+  );
+  assert.match(textOf(dialogNode), /Vina Union/);
+  assert.match(textOf(dialogNode), /Mở đợt chờ/);
+  assert.match(textOf(dialogNode), /Gửi nhắc QLDA báo nghỉ/);
+
+  // Multi-hold badge renders on multiHold
+  const multiBadge = collectNodes(handle.tree).find(
+    (n) => n.props.dataTestId === `worker-review-hold-multi-hold-badge-${multiHold.hold_id}`,
+  );
+  assert.ok(multiBadge);
+  assert.match(textOf(multiBadge), /\+1 phiếu khác cùng NLĐ/);
+
+  // Clicking SINGLE_ACTIVE_SOURCE chip filters down to 1 card
+  const singleChip = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-situation-chip-SINGLE_ACTIVE_SOURCE",
+  );
+  singleChip.props.onClick();
+  await handle.flush();
+  const visibleCards = collectNodes(handle.tree).filter(
+    (n) => typeof n.props["data-testid"] === "string" && n.props["data-testid"].startsWith("worker-review-hold-item-"),
+  );
+  assert.equal(visibleCards.length, 1);
+  assert.equal(visibleCards[0].props["data-testid"], `worker-review-hold-item-${singleActiveHold.hold_id}`);
+
+  // Switching to RESOLVED shows "Hệ thống tự động xử lý" for auto-resolved holds
+  const statusSelect = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-status-filter",
+  );
+  statusSelect.props.onChange({ target: { value: "RESOLVED" } });
+  await handle.flush();
+  assert.match(textOf(handle.tree), /Người xử lý: Hệ thống tự động xử lý/);
+
+  handle.unmount();
+});
+
+test("PR #133 BoD direct actions: inline Cho nghỉ ngay calls privileged-edit and Hủy đợt chờ calls cancel-pending", async () => {
+  const SUB_PENDING = "99999999-9999-4999-8999-999999999999";
+  const bodHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000201",
+    target_submission_id: "77777777-7777-4777-8777-777777777777",
+    target_project_name: "Solum Vina",
+    target_first_work_date: "2026-12-18",
+    target_transfer_source_entry_id: SOURCE_B,
+    active_cross_project_on_count: 2,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        entry_version: 2,
+        submission_id: SUB_PENDING,
+        employee_code: "hrp-2026-005056",
+        project_id: "PRJ_A",
+        project_name: "Vitalink Việt Nam",
+        first_work_date: "2026-12-11",
+        intake_confirmation_status: "PENDING",
+        latest_status: "ON",
+        voided: false,
+      },
+      {
+        entry_id: SOURCE_B,
+        entry_version: 3,
+        submission_id: "88888888-8888-4888-8888-888888888888",
+        employee_code: "hrp-2026-004770",
+        project_id: "PRJ_B",
+        project_name: "Vina Union",
+        first_work_date: "2026-12-05",
+        intake_confirmation_status: "CONFIRMED",
+        latest_status: "ON",
+        voided: false,
+      },
+    ],
+  });
+
+  const calls = [];
+  let offboarded = false;
+  let cancelledPending = false;
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    calls.push({ url: href, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : null });
+    if (href.includes(`/api/direct-entry/entries/${SOURCE_B}/privileged-edit`)) {
+      offboarded = true;
+      return Response.json({ ok: true, entry_id: SOURCE_B, entry_version: 4 }, { status: 200 });
+    }
+    if (href.includes(`/api/direct-entry/intake-batches/${SUB_PENDING}/cancel-pending`)) {
+      cancelledPending = true;
+      return Response.json({ ok: true, cancelled_count: 1 }, { status: 200 });
+    }
+    if (offboarded && cancelledPending) {
+      return Response.json({ ok: true, total_count: 0, limit: 50, offset: 0, items: [] }, { status: 200 });
+    }
+    const nextItem = offboarded
+      ? {
+          ...bodHold,
+          active_cross_project_on_count: 1,
+          source_entries: [bodHold.source_entries[0]],
+        }
+      : bodHold;
+    return Response.json({ ok: true, total_count: 1, limit: 50, offset: 0, items: [nextItem] }, { status: 200 });
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { embeddedInTab: true });
+  await handle.flush();
+
+  // Card itself explicitly displays BOTH old active project row AND highlighted new target project row!
+  const targetCardRow = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-target-row-${bodHold.hold_id}`,
+  );
+  assert.ok(targetCardRow, "Transfer card must render dedicated highlighted Dự án mới row");
+  assert.match(textOf(targetCardRow), /Dự án mới.*Solum Vina.*Chờ xác nhận/);
+
+  // Open dialog -> footer shows "Gửi nhắc lại QLDA" and target box includes "Hủy đợt mới này"
+  const openBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${bodHold.hold_id}`,
+  );
+  openBtn.props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const cancelTargetBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-cancel-target-btn",
+  );
+  assert.ok(cancelTargetBtn, "Dialog target box must offer Hủy đợt mới này button for BoD");
+
+  const submitBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-submit",
+  );
+  assert.equal(textOf(submitBtn), "Gửi nhắc lại QLDA");
+
+  // 1) Click inline "Cho nghỉ ngay" on Vina Union -> confirm -> calls privileged-edit with expected_entry_version=3
+  const offBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-offboard-source-${SOURCE_B}`,
+  );
+  assert.ok(offBtn, "BoD direct Cho nghỉ ngay button must render on confirmed active source");
+  offBtn.props.onClick();
+  await handle.flush();
+
+  const confirmOffBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-offboard-confirm-btn",
+  );
+  assert.ok(confirmOffBtn);
+  await confirmOffBtn.props.onClick();
+  await handle.flush();
+
+  const privCall = calls.find((c) => c.url.includes(`/entries/${SOURCE_B}/privileged-edit`));
+  assert.ok(privCall, "Must POST privileged-edit to offboard Vina Union directly");
+  assert.equal(privCall.body.expected_entry_version, 3);
+  assert.equal(privCall.body.patch.employment_status.status, "OFF");
+  assert.equal(privCall.body.patch.employment_status.effective_date, "2026-12-11");
+
+  // 2) Dialog remains open on refreshed hold -> click inline "Hủy đợt chờ" on Vitalink -> calls cancel-pending -> auto-closes!
+  const cancelBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-cancel-pending-${SOURCE_A}`,
+  );
+  assert.ok(cancelBtn, "Direct Hủy đợt chờ button must render on pending source");
+  cancelBtn.props.onClick();
+  await handle.flush();
+
+  const confirmCancelBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-cancel-pending-confirm-btn",
+  );
+  assert.ok(confirmCancelBtn);
+  await confirmCancelBtn.props.onClick();
+  await handle.flush();
+
+  const cancelCall = calls.find((c) => c.url.includes(`/intake-batches/${SUB_PENDING}/cancel-pending`));
+  assert.ok(cancelCall, "Must POST cancel-pending for Vitalink");
+  assert.equal(cancelCall.body.entry_id, SOURCE_A);
+
+  // Deduplicating sibling OPEN transfer holds for same worker collapses 2 cards -> 1 card when sibling target is in primary source_entries
+  const siblingHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000202",
+    worker_id: bodHold.worker_id,
+    target_entry_id: SOURCE_A,
+    target_project_name: "Vitalink Việt Nam",
+    other_open_holds_for_worker_count: 1,
+    source_entries: [
+      { ...bodHold.source_entries[1] },
+      {
+        entry_id: bodHold.target_entry_id,
+        employee_code: bodHold.target_employee_code,
+        project_id: bodHold.target_project_id,
+        project_name: bodHold.target_project_name,
+        first_work_date: bodHold.target_first_work_date,
+        intake_confirmation_status: "PENDING",
+        latest_status: "ON",
+        voided: false,
+      },
+    ],
+  });
+  const deduped = dedupeOpenWorkerTransferHolds([bodHold, siblingHold]);
+  assert.equal(deduped.items.length, 1, "Same worker with 2 open transfer holds must render as 1 card");
+  assert.equal(deduped.items[0].hold_id, bodHold.hold_id);
+  assert.equal(deduped.mergedSiblingCountByHoldId.get(bodHold.hold_id), 1);
+
+  handle.unmount();
 });

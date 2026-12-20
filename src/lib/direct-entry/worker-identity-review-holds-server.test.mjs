@@ -215,6 +215,60 @@ test("getWorkerReviewHolds validates gate, query params (incl. offset), staff au
   );
   assert.equal(deniedRes.status, 403);
   assert.deepEqual(await deniedRes.json(), { ok: false, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" });
+
+  // PR #133 additive operator context fields pass through cleanly
+  const enrichedItem = makeHoldItem({
+    target_first_work_date: "2026-12-16",
+    target_created_by_display_name: "Nguyễn Thị Bích Thủy",
+    target_recruiter_display_name: "Nguyễn Thị Bích Thủy",
+    other_open_holds_for_worker_count: 1,
+    source_entries: [
+      {
+        entry_id: SOURCE_ENTRY_ID,
+        employee_code: "hrp-2026-000001",
+        project_id: "proj_a",
+        project_name: "Dự án A",
+        first_work_date: "2026-12-16",
+        leave_date: null,
+        intake_confirmation_status: "CONFIRMED",
+        created_by_display_name: "Nguyễn Quang Hải",
+        recruiter_display_name: "Ma Văn Long",
+        latest_status: "ON",
+        voided: false,
+      },
+      {
+        entry_id: SOURCE_ENTRY_ID_2,
+        employee_code: "hrp-2026-000000",
+        project_id: "proj_old",
+        project_name: "Dự án Cũ",
+        first_work_date: "2026-11-01",
+        leave_date: "2026-12-15",
+        intake_confirmation_status: "CONFIRMED",
+        created_by_display_name: "Hoàng Văn Khánh",
+        recruiter_display_name: "Hoàng Văn Khánh",
+        latest_status: "OFF",
+        voided: false,
+      },
+    ],
+  });
+  const enrichedRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds?status=OPEN"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: { ok: true, total_count: 1, limit: 50, offset: 0, items: [enrichedItem] },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(enrichedRes.status, 200);
+  const enrichedJson = await enrichedRes.json();
+  assert.equal(enrichedJson.items[0].target_first_work_date, "2026-12-16");
+  assert.equal(enrichedJson.items[0].target_created_by_display_name, "Nguyễn Thị Bích Thủy");
+  assert.equal(enrichedJson.items[0].other_open_holds_for_worker_count, 1);
+  assert.equal(enrichedJson.items[0].source_entries[0].created_by_display_name, "Nguyễn Quang Hải");
+  assert.equal(enrichedJson.items[0].source_entries[1].leave_date, "2026-12-15");
 });
 
 test("postResolveWorkerReviewHold enforces UUID, CSRF, payload validation, and calls resolve RPC", async () => {

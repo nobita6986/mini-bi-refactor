@@ -1812,8 +1812,8 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(prevBefore.body.data.kpi.working_count, 2);
     assert.equal(curBefore.body.data.kpi.hired_in_period_count, 0);
 
-    // Offboard A today (current month) -> B auto-confirms -> prev month stays 1, current month becomes +1!
-    assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: aCross.entry_id })).status, 200);
+    // Offboard A today (current month, leave_date = PREV_MONTH_TRANSFER_DATE <= B.first_work_date) -> B auto-confirms today -> prev month stays 1, current month becomes +1!
+    assert.equal((await httpOffboardEntry({ actor: ADMIN, entryId: aCross.entry_id, effectiveDate: PREV_MONTH_TRANSFER_DATE })).status, 200);
     const stBCross = await readEntryState(bCross.entry_id);
     assert.equal(stBCross.intake_confirmation_status, "CONFIRMED");
     assert.ok(stBCross.intake_confirmed_at);
@@ -2007,7 +2007,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(invalidAssign.status, 400);
     assert.equal(invalidAssign.body.code, "WORKER_REVIEW_HOLD_SOURCE_INVALID");
 
-    // ASSIGN_SOURCE choosing still-ON epA -> links C->A, notifies PM_A, keeps C PENDING (+0), marks hold RESOLVED
+    // ASSIGN_SOURCE choosing still-ON epA -> links C->A, notifies PM_A, keeps C PENDING (+0), and KEEPS hold OPEN until PM_A marks OFF!
     const assigned = await readJsonResponse(
       await postResolveWorkerReviewHold(
         jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
@@ -2021,7 +2021,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(assigned.status, 200);
-    assert.equal(assigned.body.hold_status, "RESOLVED");
+    assert.equal(assigned.body.hold_status, "OPEN");
     assert.equal(assigned.body.resolution, "ASSIGN_SOURCE");
     assert.equal(assigned.body.assigned_source_entry_id, epA.entry_id);
     assert.equal(assigned.body.source_current_status, "ON");
@@ -2029,6 +2029,25 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(assigned.body.target_intake_confirmation_status, "PENDING");
     assert.equal(assigned.body.target_intake_confirmed_at, null);
     assert.ok((assigned.body.notifications_enqueued_count ?? 0) >= 1);
+
+    // Hold stays visible in OPEN list with target_transfer_source_entry_id populated while epA is still ON
+    const openAfter = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    const openHoldAfterRemind = openAfter.body.items.find((h) => h.hold_id === hold.hold_id);
+    assert.ok(openHoldAfterRemind, "Hold must remain visible in OPEN list until epA goes OFF");
+    assert.equal(openHoldAfterRemind.target_transfer_source_entry_id, epA.entry_id);
+
+    // PM_A offboards epA -> epC auto-confirms (+1) AND hold auto-closes to RESOLVED!
+    assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn" })).status, 200);
+    const stCConfirmed = await readEntryState(epC.entry_id);
+    assert.equal(stCConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stCConfirmed.intake_confirmed_at);
+
+    const resolvedList = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=RESOLVED"), "true", holdDeps(ADMIN)),
+    );
+    assert.equal(resolvedList.body.items.some((h) => h.hold_id === hold.hold_id), true);
 
     // Re-resolving already-resolved hold returns 409
     const doubleResolve = await readJsonResponse(
@@ -2043,21 +2062,6 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(doubleResolve.status, 409);
-
-    const openAfter = await readJsonResponse(
-      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
-    );
-    assert.equal(openAfter.body.items.some((h) => h.hold_id === hold.hold_id), false);
-    const resolvedList = await readJsonResponse(
-      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=RESOLVED"), "true", holdDeps(ADMIN)),
-    );
-    assert.equal(resolvedList.body.items.some((h) => h.hold_id === hold.hold_id && h.resolved_by_user_id === ADMIN.app), true);
-
-    // PM_A offboards epA -> epC auto-confirms (+1)!
-    assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn" })).status, 200);
-    const stCConfirmed = await readEntryState(epC.entry_id);
-    assert.equal(stCConfirmed.intake_confirmation_status, "CONFIRMED");
-    assert.ok(stCConfirmed.intake_confirmed_at);
 
     // Hold target C2: offboarding while PENDING is blocked (409 INTAKE_PENDING_CANNOT_OFFBOARD); resolve blocked while A2/B2 are ON; succeeds once BOTH A2 and B2 are OFF, then PM_C offboards C2 cleanly
     const wOff = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Song Song Nghỉ Trước Đối Chiếu" });
@@ -2087,34 +2091,34 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(blockedOffC2.status, 409);
     assert.equal(blockedOffC2.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
 
-    // Offboard both A2 and B2 -> active_cross_project_on_count drops to 0 -> can_confirm_target_now = true
+    // Offboard both A2 and B2 -> active_cross_project_on_count drops to 0 -> PR #133 auto-resolves holdC2 & confirms C2 immediately!
     assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA2.entry_id, leaveReason: "A2 nghỉ" })).status, 200);
     assert.equal((await httpOffboardEntry({ actor: PM_B, entryId: epB2.entry_id, leaveReason: "B2 nghỉ" })).status, 200);
 
     const openC2 = await readJsonResponse(
       await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
     );
-    const holdC2 = openC2.body.items.find((h) => h.hold_id === epC2.reconciliation_hold_id);
-    assert.equal(holdC2?.active_cross_project_on_count, 0);
-    assert.equal(holdC2?.can_confirm_target_now, true);
-
-    const resolvedOff = await readJsonResponse(
-      await postResolveWorkerReviewHold(
-        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${epC2.reconciliation_hold_id}/resolve`, {
-          resolution: "CONFIRMED_TARGET",
-          note: "NLĐ đã đi làm ở C trước khi nghỉ",
-          confirm_target_entry: true,
-        }),
-        epC2.reconciliation_hold_id,
-        "true",
-        holdDeps(ADMIN),
-      ),
+    assert.equal(
+      openC2.body.items.some((h) => h.hold_id === epC2.reconciliation_hold_id),
+      false,
+      "Cleared AMBIGUOUS hold must auto-resolve out of OPEN queue once both A2 and B2 are OFF",
     );
-    assert.equal(resolvedOff.status, 200);
-    assert.equal(resolvedOff.body.hold_status, "RESOLVED");
-    assert.equal(resolvedOff.body.target_entry_confirmed, true);
-    assert.equal(resolvedOff.body.target_intake_confirmation_status, "CONFIRMED");
-    assert.ok(resolvedOff.body.target_intake_confirmed_at);
+
+    const resolvedC2 = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=RESOLVED"), "true", holdDeps(ADMIN)),
+    );
+    const autoHoldC2 = resolvedC2.body.items.find((h) => h.hold_id === epC2.reconciliation_hold_id);
+    assert.ok(autoHoldC2, "Auto-resolved hold must appear in RESOLVED list");
+    assert.equal(autoHoldC2.hold_status, "RESOLVED");
+    assert.equal(autoHoldC2.resolved_by_user_id, null);
+    assert.match(
+      autoHoldC2.resolution_note ?? "",
+      /^\[(AUTO_CONFIRMED_ALL_SOURCES_OFF|AUTO_CLOSED_TARGET_CONFIRMED)\]/,
+    );
+
+    const stC2Confirmed = await readEntryState(epC2.entry_id);
+    assert.equal(stC2Confirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stC2Confirmed.intake_confirmed_at);
 
     assert.equal((await httpOffboardEntry({ actor: PM_C, entryId: epC2.entry_id, leaveReason: "NLĐ nghỉ ở C sau khi hold được đối chiếu" })).status, 200);
     const stC2Final = await readEntryState(epC2.entry_id);
@@ -2305,7 +2309,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(resAB.status, 200);
-    assert.equal(resAB.body.hold_status, "RESOLVED");
+    assert.equal(resAB.body.hold_status, "OPEN");
 
     const resBC = await readJsonResponse(
       await postResolveWorkerReviewHold(
@@ -2320,7 +2324,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       ),
     );
     assert.equal(resBC.status, 200);
-    assert.equal(resBC.body.hold_status, "RESOLVED");
+    assert.equal(resBC.body.hold_status, "OPEN");
 
     const openCycleList = await readJsonResponse(
       await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
@@ -3222,29 +3226,33 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       [extraHoldIds],
     );
 
-    // 11d. Transfer hold: picking OFF source while another cross-project ON source exists -> HTTP 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
+    // 11d. Transfer hold: picking OFF source (cross-project) while other cross-project ON sources remain -> HTTP 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
     const wBypass = await httpCreateProfile({ displayName: "Bùi Chặn Lách OFF" });
     const bA = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
-    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
-    const bC = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
-    assert.ok(bC.reconciliation_hold_id);
-    await httpOffboardEntry({ entryId: bA.entry_id, leaveReason: "Nghỉ A" });
+    const bB = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    await httpOffboardEntry({ entryId: bA.entry_id, effectiveDate: YESTERDAY_VN, leaveReason: "Nghỉ A" });
+    await httpOffboardEntry({ entryId: bB.entry_id, effectiveDate: TODAY_VN, leaveReason: "Nghỉ B" });
+    // Now PRJ_C is CONFIRMED ON, bA (PRJ_A) is OFF; attach PRJ_A (PENDING ON) + PRJ_B (OPEN AMBIGUOUS hold blocked by PRJ_C & PRJ_A)
+    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_A, firstWorkDate: TODAY_VN, recruiterId: REC_PM_A });
+    const bB2 = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    assert.ok(bB2.reconciliation_hold_id);
 
     const blockedOff = await readJsonResponse(
       await postResolveWorkerReviewHold(
-        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${bC.reconciliation_hold_id}/resolve`, {
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${bB2.reconciliation_hold_id}/resolve`, {
           resolution: "ASSIGN_SOURCE",
           source_entry_id: bA.entry_id,
-          note: "Thử chọn A đã OFF khi B đang ON",
+          note: "Thử chọn A đã OFF khi C & A2 đang ON",
         }),
-        bC.reconciliation_hold_id,
+        bB2.reconciliation_hold_id,
         "true",
         holdDeps(ADMIN),
       ),
     );
     assert.equal(blockedOff.status, 409);
     assert.equal(blockedOff.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
-    assert.equal((await readEntryState(bC.entry_id)).intake_confirmation_status, "PENDING");
+    assert.equal((await readEntryState(bB2.entry_id)).intake_confirmation_status, "PENDING");
 
     // 11e. Accent-insensitive Vietnamese search + offboarded counts + pre-pagination only_unattached=true
     const unattached = await httpCreateProfile({ displayName: "Đỗ Chưa Gắn Dự Án" });

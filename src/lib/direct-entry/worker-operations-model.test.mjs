@@ -1852,7 +1852,7 @@ test("PR #104 Track A/B: canActorFlexibleStatusEdit & sanitized reopen/overlap m
 
   assert.match(
     privilegedEditErrorMessage(409, "WORKER_CLOSED_EPISODE_OVERLAP"),
-    /trùng với một đợt đã nghỉ việc trước đó/,
+    /chồng lấn với đợt khác của người lao động/,
   );
   assert.match(
     privilegedEditErrorMessage(400, "WORKER_EDIT_REASON_REQUIRED"),
