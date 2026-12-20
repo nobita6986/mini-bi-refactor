@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   SALARY_ADVANCE_MISSING_PORTRAIT_WARNING,
   SALARY_ADVANCE_NON_ACCOUNTING_NOTICE,
   buildEvidencePhotoPreviewUrl,
@@ -10,6 +11,7 @@ import {
   buildWorkerPortraitPreviewUrl,
   canAccessSalaryAdvanceContext,
   countActionableRequestsForTab,
+  countCurrentCycleEvidencePhotos,
   countOpenRequestsForPmTab,
   createLatestRequestTracker,
   decideSalaryAdvancePageAccess,
@@ -52,8 +54,10 @@ import {
   updateTabBadgeCappedForTab,
   updateTabBadgeCountsForTab,
   uploadSalaryAdvanceEvidence,
+  uploadSalaryAdvanceEvidenceBatch,
   validateCreateSalaryAdvanceDraft,
   validateEvidenceFilePreflight,
+  validateEvidenceFilesPreflight,
   validateEvidenceReviewInput,
   validateMessageInput,
   validateTransitionActionInput,
@@ -2116,4 +2120,111 @@ test("formatWorkDateVi, formatWorkerRecruiterLabel, sanitizeWorker30dSummary, fo
     assert.equal(fetchedPreCreateHistory.data.request_id, null);
     assert.equal(fetchedPreCreateHistory.data.total_count, 2);
   }
+});
+
+test("multi-photo evidence upload enforces max 5 photos per submission cycle, resets quota after retake, and chains versions sequentially", async () => {
+  assert.equal(SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS, 5);
+
+  const mkFile = (idx, type = "image/jpeg", size = 1024) =>
+    Object.assign(new Blob([new Uint8Array(size)], { type }), {
+      name: `photo-${idx}.jpg`,
+    });
+
+  assert.equal(validateEvidenceFilesPreflight([], 0).ok, false);
+  assert.equal(
+    validateEvidenceFilesPreflight([mkFile(1), mkFile(2), mkFile(3), mkFile(4), mkFile(5)], 0).ok,
+    true
+  );
+  assert.equal(
+    validateEvidenceFilesPreflight([mkFile(1), mkFile(2), mkFile(3), mkFile(4), mkFile(5), mkFile(6)], 0).ok,
+    false
+  );
+  assert.equal(validateEvidenceFilesPreflight([mkFile(1), mkFile(2)], 4).ok, false);
+  assert.equal(validateEvidenceFilesPreflight([mkFile(1)], 4).ok, true);
+  assert.equal(validateEvidenceFilesPreflight([mkFile(1)], 5).ok, false);
+
+  // countCurrentCycleEvidencePhotos resets after latest EVIDENCE_RETAKE_REQUESTED event
+  const detailBeforeRetake = {
+    evidence_versions: [
+      { event_id: "ev-1", evidence_version: 1 },
+      { event_id: "ev-2", evidence_version: 2 },
+    ],
+    events: [
+      { event_id: "ev-1", event_seq: 2, event_type: "EVIDENCE_UPLOADED" },
+      { event_id: "ev-2", event_seq: 3, event_type: "EVIDENCE_UPLOADED" },
+    ],
+  };
+  assert.equal(countCurrentCycleEvidencePhotos(detailBeforeRetake), 2);
+
+  const detailAfterRetake = {
+    evidence_versions: [
+      { event_id: "ev-1", evidence_version: 1 },
+      { event_id: "ev-2", evidence_version: 2 },
+      { event_id: "ev-4", evidence_version: 3 },
+    ],
+    events: [
+      { event_id: "ev-1", event_seq: 2, event_type: "EVIDENCE_UPLOADED" },
+      { event_id: "ev-2", event_seq: 3, event_type: "EVIDENCE_UPLOADED" },
+      { event_id: "ev-3", event_seq: 4, event_type: "EVIDENCE_RETAKE_REQUESTED" },
+      { event_id: "ev-4", event_seq: 5, event_type: "EVIDENCE_UPLOADED" },
+    ],
+  };
+  assert.equal(countCurrentCycleEvidencePhotos(detailAfterRetake), 1);
+
+  // uploadSalaryAdvanceEvidenceBatch chains expectedVersion 3 -> 4 -> 5 across 3 photos
+  const reservedVersions = [];
+  let currentServerVersion = 3;
+  const progressCalls = [];
+  const batchRes = await uploadSalaryAdvanceEvidenceBatch({
+    requestId: "11111111-1111-4111-8111-111111111111",
+    expectedVersion: 3,
+    files: [mkFile(1), mkFile(2), mkFile(3)],
+    captionNote: "Đã trao tiền mặt",
+    computeSha256Hex: async () => "a".repeat(64),
+    onProgress: (cur, tot) => progressCalls.push(`${cur}/${tot}`),
+    fetchImpl: async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith("/evidence/reserve")) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        reservedVersions.push(body.expected_version);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              upload_id: `upl-${reservedVersions.length}`,
+              expected_version: body.expected_version,
+              upload: { url: "https://storage.local/put", method: "PUT", headers: {} },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (urlStr === "https://storage.local/put") {
+        return new Response(null, { status: 200 });
+      }
+      if (urlStr.endsWith("/finalize")) {
+        currentServerVersion += 1;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              request: makeRequestSummary({ version: currentServerVersion }),
+              events: [],
+              evidence_versions: [],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${urlStr}`);
+    },
+  });
+
+  assert.equal(batchRes.ok, true);
+  if (batchRes.ok) {
+    assert.equal(batchRes.uploadedCount, 3);
+    assert.equal(batchRes.data.request.version, 6);
+  }
+  assert.deepEqual(reservedVersions, [3, 4, 5]);
+  assert.deepEqual(progressCalls, ["1/3", "2/3", "3/3"]);
 });

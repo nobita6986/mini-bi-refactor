@@ -37,7 +37,9 @@ import type {
 import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
   buildSalaryAdvanceExportUrl,
+  SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   canAccessSalaryAdvanceContext,
+  countCurrentCycleEvidencePhotos,
   createLatestRequestTracker,
   describeWorkerBankTransferEligibility,
   describeWorkerEligibility,
@@ -72,9 +74,9 @@ import {
   sortEventsChronologically,
   updateTabBadgeCappedForTab,
   updateTabBadgeCountsForTab,
-  uploadSalaryAdvanceEvidence,
+  uploadSalaryAdvanceEvidenceBatch,
   validateCreateSalaryAdvanceDraft,
-  validateEvidenceFilePreflight,
+  validateEvidenceFilesPreflight,
   validateEvidenceReviewInput,
   validateMessageInput,
   validateTransitionActionInput,
@@ -290,13 +292,17 @@ export function SalaryAdvanceWorkspace() {
   const [transitionError, setTransitionError] = useState<string | null>(null);
   const [transitionSubmitting, setTransitionSubmitting] = useState(false);
 
-  // Evidence upload state (PM)
-  const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
+  // Evidence upload state (PM — up to 5 photos per submission cycle)
+  const [evidenceFiles, setEvidenceFiles] = useState<File[]>([]);
   const [evidenceCaptionNote, setEvidenceCaptionNote] = useState<string>("");
   const [evidenceUploadError, setEvidenceUploadError] = useState<string | null>(
     null
   );
   const [evidenceUploading, setEvidenceUploading] = useState(false);
+  const [evidenceUploadProgress, setEvidenceUploadProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Evidence review state (Accountant)
@@ -342,12 +348,6 @@ export function SalaryAdvanceWorkspace() {
   const transitionIdempotencyKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-act")
   );
-  const evidenceReserveKeyRef = useRef<string>(
-    newSalaryAdvanceIdempotencyKey("sa-ev-res")
-  );
-  const evidenceFinalizeKeyRef = useRef<string>(
-    newSalaryAdvanceIdempotencyKey("sa-ev-fin")
-  );
   const evidenceReviewKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-ev-rev")
   );
@@ -384,6 +384,11 @@ export function SalaryAdvanceWorkspace() {
       setTransitionError(null);
       setMessageError(null);
       setEvidenceUploadError(null);
+      setEvidenceFiles([]);
+      setEvidenceUploadProgress(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       setEvidenceReviewError(null);
       setHistoryDialogOpen(false);
       setHistoryDialogTarget(null);
@@ -1680,59 +1685,79 @@ export function SalaryAdvanceWorkspace() {
     }
   };
 
+  const currentCycleEvidenceCount = activeDetail
+    ? countCurrentCycleEvidencePhotos(activeDetail)
+    : 0;
+  const remainingEvidenceSlots = Math.max(
+    0,
+    SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS - currentCycleEvidenceCount
+  );
+
   const handleEvidenceFileSelection = (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     setEvidenceUploadError(null);
-    const chosen = event.target.files?.[0] ?? null;
-    if (!chosen) {
-      setEvidenceFile(null);
+    const chosenList = Array.from(event.target.files ?? []);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    if (chosenList.length === 0) {
       return;
     }
 
-    const preflight = validateEvidenceFilePreflight(chosen);
+    const merged = [...evidenceFiles, ...chosenList];
+    const preflight = validateEvidenceFilesPreflight(
+      merged,
+      currentCycleEvidenceCount
+    );
     if (!preflight.ok) {
       setEvidenceUploadError(preflight.message);
-      setEvidenceFile(null);
       return;
     }
 
-    setEvidenceFile(chosen);
-    evidenceReserveKeyRef.current =
-      newSalaryAdvanceIdempotencyKey("sa-ev-res");
-    evidenceFinalizeKeyRef.current =
-      newSalaryAdvanceIdempotencyKey("sa-ev-fin");
+    setEvidenceFiles(merged);
+  };
+
+  const handleRemoveSelectedEvidenceFile = (indexToRemove: number) => {
+    setEvidenceUploadError(null);
+    setEvidenceFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
   const handleUploadEvidenceSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!activeDetail || !evidenceFile) {
+    if (!activeDetail || evidenceFiles.length === 0) {
       setEvidenceUploadError(
-        "Vui lòng chọn tệp ảnh NLĐ nhận tiền mặt (JPEG hoặc PNG)."
+        `Vui lòng chọn từ 1 đến ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} tệp ảnh (JPEG hoặc PNG).`
       );
       return;
     }
     const targetRequest = activeDetail.request;
+    const filesToUpload = [...evidenceFiles];
 
     setEvidenceUploadError(null);
     setEvidenceUploading(true);
+    setEvidenceUploadProgress({ current: 1, total: filesToUpload.length });
 
     try {
-      const result = await uploadSalaryAdvanceEvidence({
+      const result = await uploadSalaryAdvanceEvidenceBatch({
         requestId: targetRequest.request_id,
         expectedVersion: targetRequest.version,
-        file: evidenceFile,
+        files: filesToUpload,
+        existingCountInCycle: currentCycleEvidenceCount,
         captionNote: evidenceCaptionNote,
-        reserveIdempotencyKey: evidenceReserveKeyRef.current,
-        finalizeIdempotencyKey: evidenceFinalizeKeyRef.current,
+        onProgress: (current, total) => {
+          if (selectedRequestIdRef.current === targetRequest.request_id) {
+            setEvidenceUploadProgress({ current, total });
+          }
+        },
       });
 
       if (!result.ok) {
-        if (isSalaryAdvanceConflictError(result.status, result.code)) {
-          evidenceReserveKeyRef.current =
-            newSalaryAdvanceIdempotencyKey("sa-ev-res");
-          evidenceFinalizeKeyRef.current =
-            newSalaryAdvanceIdempotencyKey("sa-ev-fin");
+        if (result.latestData) {
+          applyMutationDetailResponse(result.latestData);
+          if (selectedRequestIdRef.current === targetRequest.request_id) {
+            setEvidenceFiles((prev) => prev.slice(result.uploadedCount));
+          }
         }
         const failureOutcome = resolveScopedMutationFailureOutcome({
           targetRequestId: targetRequest.request_id,
@@ -1745,7 +1770,7 @@ export function SalaryAdvanceWorkspace() {
           !failureOutcome.shouldUpdateSelectedRequestUi ||
           selectedRequestIdRef.current !== targetRequest.request_id
         ) {
-          if (failureOutcome.shouldReloadRequestList) {
+          if (failureOutcome.shouldReloadRequestList || result.uploadedCount > 0) {
             await loadRequests({ includeBadge: true });
           }
           return;
@@ -1755,15 +1780,14 @@ export function SalaryAdvanceWorkspace() {
           return;
         }
         setEvidenceUploadError(failureOutcome.errorMessage);
+        if (result.uploadedCount > 0) {
+          await loadRequests({ includeBadge: true });
+        }
         return;
       }
 
-      evidenceReserveKeyRef.current =
-        newSalaryAdvanceIdempotencyKey("sa-ev-res");
-      evidenceFinalizeKeyRef.current =
-        newSalaryAdvanceIdempotencyKey("sa-ev-fin");
       if (selectedRequestIdRef.current === targetRequest.request_id) {
-        setEvidenceFile(null);
+        setEvidenceFiles([]);
         setEvidenceCaptionNote("");
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
@@ -1772,9 +1796,12 @@ export function SalaryAdvanceWorkspace() {
 
       applyMutationDetailResponse(result.data);
       notify.success({
-        title: "Đã tải lên ảnh nhận tiền mặt",
+        title:
+          result.uploadedCount > 1
+            ? `Đã tải lên ${result.uploadedCount} ảnh minh chứng`
+            : "Đã tải lên ảnh minh chứng",
         description:
-          "Ảnh NLĐ nhận tiền mặt đã được lưu và chuyển sang trạng thái chờ Kế toán đối chiếu.",
+          "Ảnh minh chứng đã được lưu và chuyển sang trạng thái chờ Kế toán đối chiếu.",
       });
       await loadRequests({ includeBadge: true });
     } catch {
@@ -1785,6 +1812,7 @@ export function SalaryAdvanceWorkspace() {
       }
     } finally {
       setEvidenceUploading(false);
+      setEvidenceUploadProgress(null);
     }
   };
 
@@ -3178,20 +3206,62 @@ export function SalaryAdvanceWorkspace() {
                                     onError={() => setEvidenceImgError(true)}
                                   />
                                 ) : (
-                                  <div className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
-                                    <p>Không tải được ảnh minh chứng.</p>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="mt-2"
-                                      onClick={() => setEvidenceImgError(false)}
-                                    >
-                                      Tải lại ảnh
-                                    </Button>
+                                    <div className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
+                                      <p>Không tải được ảnh minh chứng.</p>
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="mt-2"
+                                        onClick={() => setEvidenceImgError(false)}
+                                      >
+                                        Tải lại ảnh
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {comparisonModel.evidenceVersions.length > 1 ? (
+                                  <div
+                                    className="mt-2.5 flex flex-wrap items-center gap-2"
+                                    data-testid="salary-advance-evidence-thumbnails"
+                                  >
+                                    {comparisonModel.evidenceVersions.map((ver) => {
+                                      const isSelectedVer =
+                                        ver.evidenceVersion ===
+                                        comparisonModel.selectedEvidence
+                                          ?.evidenceVersion;
+                                      return (
+                                        <button
+                                          key={ver.evidenceVersion}
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedEvidenceVersion(
+                                              ver.evidenceVersion
+                                            );
+                                            setEvidenceImgError(false);
+                                          }}
+                                          aria-pressed={isSelectedVer}
+                                          className={`group relative overflow-hidden rounded-lg border p-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                                            isSelectedVer
+                                              ? "border-primary ring-2 ring-primary/30"
+                                              : "border-[var(--color-border)] hover:border-primary/60"
+                                          }`}
+                                          title={`Ảnh #${ver.evidenceVersion}${ver.isCurrent ? " (Mới nhất)" : ""}`}
+                                        >
+                                          <img
+                                            src={ver.previewUrl}
+                                            alt={`Ảnh minh chứng #${ver.evidenceVersion}`}
+                                            className="h-12 w-12 rounded object-cover"
+                                          />
+                                          <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[10px] font-semibold text-white">
+                                            #{ver.evidenceVersion}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
                                   </div>
-                                )}
-                              </div>
-                            </>
+                                ) : null}
+                              </>
                           ) : (
                             <div className="mt-3 flex min-h-[240px] flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-center">
                               <p className="text-sm font-medium text-[var(--color-text-primary)]">
@@ -3219,15 +3289,37 @@ export function SalaryAdvanceWorkspace() {
                         className="mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
                         data-testid="salary-advance-evidence-upload-form"
                       >
-                        <div className="text-sm font-semibold text-[var(--color-text-primary)]">
-                          {comparisonModel.requiresWorkerPortraitComparison
-                            ? "Tải lên ảnh NLĐ nhận tiền mặt (QLDA)"
-                            : "Tải lên chứng từ chuyển khoản (Bill)"}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-sm font-semibold text-[var(--color-text-primary)]">
+                            {comparisonModel.requiresWorkerPortraitComparison
+                              ? "Tải lên ảnh NLĐ nhận tiền mặt (QLDA)"
+                              : "Tải lên chứng từ chuyển khoản (Bill)"}
+                          </div>
+                          <StatusBadge
+                            tone={remainingEvidenceSlots > 0 ? "info" : "warning"}
+                            dataTestId="salary-advance-evidence-quota-badge"
+                          >
+                            {currentCycleEvidenceCount + evidenceFiles.length}/
+                            {SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh
+                          </StatusBadge>
                         </div>
                         <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-                          Chỉ chấp nhận tệp JPEG hoặc PNG, tối đa 10 MB. Tệp sẽ
-                          được lưu thành phiên bản mới để Kế toán đối chiếu.
+                          Chọn tối đa{" "}
+                          <strong>{SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh</strong>{" "}
+                          (JPEG hoặc PNG, mỗi ảnh tối đa 10 MB) cho mỗi đợt gửi để
+                          Kế toán đối chiếu.
                         </p>
+
+                        {remainingEvidenceSlots <= 0 ? (
+                          <div className="mt-2">
+                            <StatusBanner tone="warning">
+                              Đã đạt giới hạn tối đa{" "}
+                              {SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh cho đợt gửi
+                              hiện tại. Nếu cần thay ảnh mới, Kế toán cần bấm «Yêu
+                              cầu chụp/gửi lại ảnh».
+                            </StatusBanner>
+                          </div>
+                        ) : null}
 
                         {evidenceUploadError ? (
                           <div className="mt-2">
@@ -3243,18 +3335,52 @@ export function SalaryAdvanceWorkspace() {
                               htmlFor="salary-advance-evidence-file-input"
                               className="text-xs font-medium text-[var(--color-text-secondary)]"
                             >
-                              Chọn tệp ảnh (JPEG / PNG) (*)
+                              Chọn tệp ảnh (JPEG / PNG · tối đa{" "}
+                              {remainingEvidenceSlots} ảnh thêm) (*)
                             </label>
                             <input
                               ref={fileInputRef}
                               id="salary-advance-evidence-file-input"
                               data-testid="salary-advance-evidence-file-input"
                               type="file"
+                              multiple
                               accept="image/jpeg,image/png"
                               onChange={handleEvidenceFileSelection}
-                              disabled={evidenceUploading}
+                              disabled={
+                                evidenceUploading ||
+                                remainingEvidenceSlots - evidenceFiles.length <= 0
+                              }
                               className="text-xs text-[var(--color-text-primary)]"
                             />
+                            {evidenceFiles.length > 0 ? (
+                              <ul
+                                className="mt-1.5 flex flex-col gap-1"
+                                data-testid="salary-advance-evidence-selected-list"
+                              >
+                                {evidenceFiles.map((file, idx) => (
+                                  <li
+                                    key={`${file.name}-${file.size}-${idx}`}
+                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 text-xs"
+                                  >
+                                    <span className="truncate text-[var(--color-text-primary)]">
+                                      {idx + 1}. {file.name} (
+                                      {formatFileSizeBytes(file.size)})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={evidenceUploading}
+                                      onClick={() =>
+                                        handleRemoveSelectedEvidenceFile(idx)
+                                      }
+                                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-500/10 disabled:opacity-50"
+                                      aria-label={`Bỏ ảnh ${file.name}`}
+                                    >
+                                      Bỏ
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
                           </div>
 
                           <div className="flex flex-col gap-1">
@@ -3291,12 +3417,22 @@ export function SalaryAdvanceWorkspace() {
                             variant="primary"
                             size="sm"
                             loading={evidenceUploading}
-                            disabled={!evidenceFile || evidenceUploading}
+                            disabled={
+                              evidenceFiles.length === 0 ||
+                              evidenceUploading ||
+                              remainingEvidenceSlots <= 0
+                            }
                             data-testid="salary-advance-upload-evidence-btn"
                           >
-                            {comparisonModel.requiresWorkerPortraitComparison
-                              ? "Tải ảnh nhận tiền lên"
-                              : "Tải chứng từ chuyển khoản lên"}
+                            {evidenceUploadProgress
+                              ? `Đang tải ảnh ${evidenceUploadProgress.current}/${evidenceUploadProgress.total}…`
+                              : comparisonModel.requiresWorkerPortraitComparison
+                                ? evidenceFiles.length > 1
+                                  ? `Tải ${evidenceFiles.length} ảnh nhận tiền lên`
+                                  : "Tải ảnh nhận tiền lên"
+                                : evidenceFiles.length > 1
+                                  ? `Tải ${evidenceFiles.length} chứng từ lên`
+                                  : "Tải chứng từ chuyển khoản lên"}
                           </Button>
                         </div>
                       </form>

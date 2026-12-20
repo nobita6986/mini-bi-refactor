@@ -52,12 +52,12 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "flex flex-col gap-2.5 sm:flex-row sm:justify-between",
-        description ? "sm:items-start" : "sm:items-center",
+        "flex flex-wrap justify-between gap-x-4 gap-y-2.5",
+        description ? "items-start" : "items-center",
         className,
       )}
     >
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-[min(100%,18rem)] flex-1 space-y-1">
         {eyebrow ? (
           <p className="text-xs font-medium uppercase tracking-wider text-primary">
             {eyebrow}
@@ -76,7 +76,7 @@ export function PageHeader({
         ) : null}
       </div>
       {actions ? (
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           {actions}
         </div>
       ) : null}

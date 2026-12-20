@@ -6,6 +6,7 @@ import {
 import {
   SALARY_ADVANCE_EVIDENCE_MAX_BYTES,
   SALARY_ADVANCE_HISTORY_PERIOD_MODES,
+  SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   SALARY_ADVANCE_PAYMENT_METHODS,
   isSelfOwnedBankAccountNameMatch,
   type SalaryAdvanceActorContext,
@@ -40,6 +41,168 @@ import {
   type SalaryAdvanceWorkerOption,
   type SalaryAdvanceWorkerProviderType,
 } from "./salary-advance-contract.ts";
+
+export { SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS };
+
+export function countCurrentCycleEvidencePhotos(
+  detail: Pick<SalaryAdvanceRequestDetail, "evidence_versions" | "events">
+): number {
+  const events = detail.events ?? [];
+  let latestRetakeSeq = -1;
+  for (const ev of events) {
+    if (
+      ev.event_type === "EVIDENCE_RETAKE_REQUESTED" &&
+      ev.event_seq > latestRetakeSeq
+    ) {
+      latestRetakeSeq = ev.event_seq;
+    }
+  }
+  if (latestRetakeSeq < 0) {
+    return detail.evidence_versions.length;
+  }
+  const uploadedAfterRetakeIds = new Set(
+    events
+      .filter(
+        (ev) =>
+          ev.event_type === "EVIDENCE_UPLOADED" &&
+          ev.event_seq > latestRetakeSeq
+      )
+      .map((ev) => ev.event_id)
+  );
+  return detail.evidence_versions.filter((ver) =>
+    uploadedAfterRetakeIds.has(ver.event_id)
+  ).length;
+}
+
+export function validateEvidenceFilesPreflight(
+  files: ReadonlyArray<{ type: string; size: number; name?: string }>,
+  existingCountInCycle = 0
+):
+  | {
+      ok: true;
+      files: Array<{ mimeType: SalaryAdvanceEvidenceMimeType; sizeBytes: number }>;
+    }
+  | { ok: false; message: string } {
+  const safeExisting = Math.max(0, Math.trunc(existingCountInCycle));
+  if (files.length === 0) {
+    return {
+      ok: false,
+      message: "Vui lòng chọn ít nhất 1 tệp ảnh (JPEG hoặc PNG).",
+    };
+  }
+  const remaining = Math.max(0, SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS - safeExisting);
+  if (remaining <= 0) {
+    return {
+      ok: false,
+      message: `Đã đạt giới hạn tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh minh chứng cho đợt gửi hiện tại.`,
+    };
+  }
+  if (files.length > remaining) {
+    return {
+      ok: false,
+      message:
+        safeExisting > 0
+          ? `Tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh minh chứng cho mỗi đợt gửi (hiện đã tải ${safeExisting}/${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS}, chỉ chọn thêm tối đa ${remaining} ảnh).`
+          : `Chỉ được chọn tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh minh chứng cho mỗi lần gửi.`,
+    };
+  }
+  const validated: Array<{
+    mimeType: SalaryAdvanceEvidenceMimeType;
+    sizeBytes: number;
+  }> = [];
+  for (let idx = 0; idx < files.length; idx += 1) {
+    const res = validateEvidenceFilePreflight(files[idx]);
+    if (!res.ok) {
+      const label = files[idx].name?.trim() || `Ảnh #${idx + 1}`;
+      return {
+        ok: false,
+        message: `${label}: ${res.message}`,
+      };
+    }
+    validated.push({ mimeType: res.mimeType, sizeBytes: res.sizeBytes });
+  }
+  return { ok: true, files: validated };
+}
+
+export async function uploadSalaryAdvanceEvidenceBatch(params: {
+  requestId: string;
+  expectedVersion: number;
+  files: ReadonlyArray<Blob & { type: string; size: number; name?: string }>;
+  existingCountInCycle?: number;
+  captionNote?: string | null;
+  fetchImpl?: typeof fetch;
+  computeSha256Hex?: (file: Blob) => Promise<string>;
+  onProgress?: (current: number, total: number) => void;
+}): Promise<
+  | {
+      ok: true;
+      data: SalaryAdvanceMutationDetailResponse;
+      uploadedCount: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      message: string;
+      uploadedCount: number;
+      latestData: SalaryAdvanceMutationDetailResponse | null;
+    }
+> {
+  const preflight = validateEvidenceFilesPreflight(
+    params.files,
+    params.existingCountInCycle ?? 0
+  );
+  if (!preflight.ok) {
+    return {
+      ok: false,
+      status: 400,
+      code: "SALARY_ADVANCE_PAYLOAD_INVALID",
+      message: preflight.message,
+      uploadedCount: 0,
+      latestData: null,
+    };
+  }
+
+  let nextExpectedVersion = params.expectedVersion;
+  let latestData: SalaryAdvanceMutationDetailResponse | null = null;
+  let uploadedCount = 0;
+
+  for (let idx = 0; idx < params.files.length; idx += 1) {
+    params.onProgress?.(idx + 1, params.files.length);
+    const res = await uploadSalaryAdvanceEvidence({
+      requestId: params.requestId,
+      expectedVersion: nextExpectedVersion,
+      file: params.files[idx],
+      captionNote: params.captionNote,
+      reserveIdempotencyKey: newSalaryAdvanceIdempotencyKey("sa-ev-res"),
+      finalizeIdempotencyKey: newSalaryAdvanceIdempotencyKey("sa-ev-fin"),
+      fetchImpl: params.fetchImpl,
+      computeSha256Hex: params.computeSha256Hex,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        code: res.code,
+        message:
+          uploadedCount > 0
+            ? `Đã tải ${uploadedCount}/${params.files.length} ảnh, lỗi ở ảnh #${idx + 1}: ${res.message}`
+            : res.message,
+        uploadedCount,
+        latestData,
+      };
+    }
+    uploadedCount += 1;
+    latestData = res.data;
+    nextExpectedVersion = res.data.request.version;
+  }
+
+  return {
+    ok: true,
+    data: latestData as SalaryAdvanceMutationDetailResponse,
+    uploadedCount,
+  };
+}
 
 export type SalaryAdvancePageAccessDecision =
   | "NOT_FOUND"
@@ -187,6 +350,7 @@ export type SalaryAdvanceComparisonPanelModel = {
     reviewState: SalaryAdvanceEvidenceReviewState;
     uploadedAt: string;
     uploadedByDisplayName: string | null;
+    previewUrl: string;
   }>;
   canUploadEvidence: boolean;
   canReviewEvidence: boolean;
@@ -1374,6 +1538,10 @@ export function evaluateEvidenceComparisonPanel(
         uploadedAt: item.uploaded_at,
         uploadedByDisplayName: resolveSalaryAdvanceActorDisplayName(
           item.uploaded_by_display_name
+        ),
+        previewUrl: buildEvidencePhotoPreviewUrl(
+          request.request_id,
+          item.evidence_version
         ),
       };
     }),

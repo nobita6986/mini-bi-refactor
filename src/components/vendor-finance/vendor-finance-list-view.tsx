@@ -6,7 +6,6 @@ import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
-  BarChart3,
   Building2,
   CalendarClock,
   ChevronDown,
@@ -17,7 +16,6 @@ import {
   RefreshCw,
   Scale,
   Search,
-  Settings2,
   Upload,
   Wallet,
   X,
@@ -42,6 +40,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { VendorFinanceSubnav } from "@/components/vendor-finance/vendor-finance-subnav";
 import {
   FinanceAccountingPeriodManagerDialog,
   FinancePeriodFilterControls,
@@ -1251,72 +1250,64 @@ export function VendorFinanceListView({
           <>
             <Button
               variant="secondary"
+              size="sm"
               disabled={loading}
               onClick={() => setReloadNonce((n) => n + 1)}
             >
-              <RefreshCw className="h-4 w-4" aria-hidden />
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               Làm mới
             </Button>
             {canManagePeriods ? (
               <Button
                 variant="secondary"
+                size="sm"
                 data-testid="vfin-open-period-manager-btn"
                 onClick={() => setPeriodManagerOpen(true)}
               >
-                <CalendarClock className="h-4 w-4" aria-hidden />
+                <CalendarClock className="h-3.5 w-3.5" aria-hidden />
                 Quản lý kỳ công nợ
               </Button>
             ) : null}
             <Button
               variant="secondary"
+              size="sm"
               data-testid="vfin-open-tax-settlement-btn"
               disabled={loading}
               onClick={() => openTaxSettlementDialogFor()}
             >
-              <Receipt className="h-4 w-4" aria-hidden />
+              <Receipt className="h-3.5 w-3.5" aria-hidden />
               Quản lý nộp / TT Thuế
             </Button>
             {canRecord ? (
               <Button
                 variant="secondary"
+                size="sm"
                 data-testid="vfin-bulk-import-open-btn"
                 disabled={loading}
                 onClick={() => setBulkImportOpen(true)}
               >
-                <Upload className="h-4 w-4" aria-hidden />
+                <Upload className="h-3.5 w-3.5" aria-hidden />
                 Nhập Excel hàng loạt
               </Button>
             ) : null}
             <Button
               variant="secondary"
+              size="sm"
               data-testid="vfin-export-excel-btn"
               disabled={loading || exporting}
               loading={exporting}
               onClick={() => void handleExportExcel()}
             >
-              <Download className="h-4 w-4" aria-hidden />
+              <Download className="h-3.5 w-3.5" aria-hidden />
               {exporting ? "Đang xuất Excel…" : "Xuất Excel"}
             </Button>
-            <Link
-              href="/finance/reports"
-              data-testid="vfin-monthly-report-cta"
-              className={buttonClasses({ variant: "secondary", size: "md" })}
-            >
-              <BarChart3 className="h-4 w-4" aria-hidden />
-              Báo cáo công nợ kỳ
-            </Link>
-            {canManageProjectAssignments ? (
-              <Link
-                href="/finance/project-assignments"
-                data-testid="vfin-governance-cta"
-                className={buttonClasses({ variant: "secondary", size: "md" })}
-              >
-                <Settings2 className="h-4 w-4" aria-hidden />
-                Phân công & vai trò
-              </Link>
-            ) : null}
           </>
         }
+      />
+
+      <VendorFinanceSubnav
+        active="vendors"
+        canManageProjectAssignments={canManageProjectAssignments}
       />
 
       {summary && BigInt(summary.total_overdue_payable_minor ?? "0") > ZERO_BIGINT ? (
