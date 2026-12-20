@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -2407,20 +2407,33 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       /REVIEW_HOLD_SOURCE_STILL_ACTIVE/,
     );
 
-    // Once B is also OFF (active_cross_project_on_count=0), assigning ALREADY-OFF source A confirms C immediately!
+    // Once B is also OFF (active_cross_project_on_count=0), PR #133 auto-resolves the AMBIGUOUS hold
+    // and auto-confirms C immediately (0 PM notifications); calling assign_review_hold_source afterward returns PT409 REVIEW_HOLD_ALREADY_RESOLVED.
     await markEntryOff({ actor: PM_B, entryId: sB.entry_id, leaveReason: "B cũng đã nghỉ trước khi gán nguồn" });
-    const assignedOff = await serviceRpc(
+    const stCAutoConfirmed = await readEntryState(sC.entry_id);
+    assert.equal(stCAutoConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stCAutoConfirmed.intake_confirmed_at);
+    const { rows: [autoHoldRow] } = await setup.query(
+      `select hold_status, resolved_by_user_id, resolution_note
+         from public.worker_identity_review_holds
+        where hold_id = $1::uuid`,
+      [sC.reconciliation_hold_id],
+    );
+    assert.equal(autoHoldRow.hold_status, "RESOLVED");
+    assert.equal(autoHoldRow.resolved_by_user_id, null);
+    assert.match(autoHoldRow.resolution_note ?? "", /^\[AUTO_CONFIRMED_ALL_SOURCES_OFF\]/);
+    const { rows: [cAutoNotifCount] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_identity_transfer_notifications where target_entry_id = $1::uuid",
+      [sC.entry_id],
+    );
+    assert.equal(cAutoNotifCount.cnt, 0);
+    await expectRpcError(
       "worker_identity_assign_review_hold_source",
       [ADMIN.app, sC.reconciliation_hold_id, sA.entry_id, "Cả A và B đã OFF"],
       ["uuid", "uuid", "uuid", "text"],
+      "PT409",
+      /REVIEW_HOLD_ALREADY_RESOLVED/,
     );
-    assert.equal(assignedOff.hold_status, "RESOLVED");
-    assert.equal(assignedOff.assigned_source_entry_id, sA.entry_id);
-    assert.equal(assignedOff.source_current_status, "OFF");
-    assert.equal(assignedOff.target_entry_confirmed, true);
-    assert.equal(assignedOff.target_intake_confirmation_status, "CONFIRMED");
-    assert.ok(assignedOff.target_intake_confirmed_at);
-    assert.equal(assignedOff.notifications_enqueued_count, 0);
 
     // --- Fix #2: REVOKED worker_account_entry_links must NOT be auto-re-linked on subsequent triggers ---
     const wRev = await createWorkerProfile({ displayName: "Lê T0 Revoked Link Guard" });
@@ -3289,17 +3302,171 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.equal(stCAfterReject.intake_confirmation_status, "PENDING", "Target C must remain PENDING");
     assert.equal(stCAfterReject.transfer_source_entry_id, null);
 
-    // Once Source B is also marked OFF, picking OFF Source A succeeds and confirms C
+    // Once Source B is also marked OFF (0 active cross-project ON sources left), PR #133 auto-resolves
+    // holdId and confirms C immediately; subsequent manual assign_review_hold_source fails closed with REVIEW_HOLD_ALREADY_RESOLVED.
     await markEntryOff({ entryId: srcB.entry_id, leaveReason: "Kết thúc B", reason: "Mark B OFF too" });
-    const assigned = await serviceRpc(
+    const stCAutoConfirmed = await readEntryState(tgtC.entry_id);
+    assert.equal(stCAutoConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stCAutoConfirmed.intake_confirmed_at);
+    const { rows: [resolvedHold15] } = await setup.query(
+      `select hold_status, resolved_by_user_id, resolution_note
+         from public.worker_identity_review_holds
+        where hold_id = $1::uuid`,
+      [holdId],
+    );
+    assert.equal(resolvedHold15.hold_status, "RESOLVED");
+    assert.equal(resolvedHold15.resolved_by_user_id, null);
+    assert.match(resolvedHold15.resolution_note ?? "", /^\[AUTO_CONFIRMED_ALL_SOURCES_OFF\]/);
+    await expectRpcError(
       "worker_identity_assign_review_hold_source",
       [ADMIN.app, holdId, srcA.entry_id, "Cả A và B đều đã OFF"],
       ["uuid", "uuid", "uuid", "text"],
+      "PT409",
+      /REVIEW_HOLD_ALREADY_RESOLVED/,
     );
-    assert.equal(assigned.ok, true);
-    assert.equal(assigned.hold_status, "RESOLVED");
-    assert.equal(assigned.target_entry_confirmed, true);
-    assert.equal(assigned.target_intake_confirmation_status, "CONFIRMED");
+  });
+
+  it("18. PR #133: auto-resolve on unlinked source void, multi-hold barrier & enriched operator context fields", async () => {
+    // 18a: Unlinked blocking source voided -> remaining AMBIGUOUS_MULTI_SOURCE_TRANSFER auto-confirms
+    const wpVoid = await createWorkerProfile({ displayName: "Phạm Tự Động Hủy Nguồn Trùng" });
+    const vA = await attachProject({ workerId: wpVoid.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    const vB = await attachProject({ actor: PM_B, workerId: wpVoid.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const vC = await attachProject({ workerId: wpVoid.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.ok(vC.reconciliation_hold_id);
+
+    // Mark vA OFF -> vB auto-confirms (1-to-1 transfer); vC still has 1 active ON (vB) so hold stays OPEN
+    await markEntryOff({ entryId: vA.entry_id, leaveReason: "A nghỉ", reason: "Off vA" });
+    assert.equal((await readEntryState(vB.entry_id)).intake_confirmation_status, "CONFIRMED");
+    assert.equal((await readEntryState(vC.entry_id)).intake_confirmation_status, "PENDING");
+
+    // Verify enriched operator context fields from worker_identity_list_review_holds_paged while OPEN
+    const paged = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 0],
+      ["uuid", "text", "integer", "integer"],
+    );
+    const holdVC = paged.items.find((h) => h.hold_id === vC.reconciliation_hold_id);
+    assert.ok(holdVC, "vC hold should be listed while vB is still ON");
+    assert.equal(holdVC.target_first_work_date, TODAY_VN);
+    assert.ok(typeof holdVC.target_created_by_display_name === "string" && holdVC.target_created_by_display_name.length > 0);
+    assert.ok(typeof holdVC.target_recruiter_display_name === "string" && holdVC.target_recruiter_display_name.length > 0);
+    assert.equal(holdVC.other_open_holds_for_worker_count, 0);
+    const srcRowA = holdVC.source_entries.find((s) => s.entry_id === vA.entry_id);
+    const srcRowB = holdVC.source_entries.find((s) => s.entry_id === vB.entry_id);
+    assert.equal(srcRowA?.latest_status, "OFF");
+    assert.equal(srcRowA?.leave_date, TODAY_VN);
+    assert.equal(srcRowB?.latest_status, "ON");
+    assert.equal(srcRowB?.leave_date, null);
+    assert.equal(srcRowB?.intake_confirmation_status, "CONFIRMED");
+    assert.ok(typeof srcRowB?.created_by_display_name === "string" && srcRowB.created_by_display_name.length > 0);
+
+    // Void unlinked duplicate vB -> vC now has 0 cross-project ON sources -> auto-confirms & auto-resolves!
+    const crVoidB = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        PM_B.auth,
+        PM_B.app,
+        JSON.stringify([{ entry_id: vB.entry_id, target_kind: "ENTRY_VOID", expected_version: 1, proposal: {} }]),
+        "Hủy đợt B nhập trùng",
+        nextKey("pr133_void_b"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    await serviceRpc(
+      "direct_entry_approve_change_request",
+      [ADMIN.auth, ADMIN.app, crVoidB.request_id, 1, "Duyệt hủy B", nextKey("pr133_void_b_app")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    const stVCAfterVoid = await readEntryState(vC.entry_id);
+    assert.equal(stVCAfterVoid.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stVCAfterVoid.intake_confirmed_at);
+    const { rows: [resolvedVC] } = await setup.query(
+      "select hold_status, resolved_by_user_id, resolution_note from public.worker_identity_review_holds where hold_id = $1::uuid",
+      [vC.reconciliation_hold_id],
+    );
+    assert.equal(resolvedVC.hold_status, "RESOLVED");
+    assert.equal(resolvedVC.resolved_by_user_id, null);
+    assert.match(resolvedVC.resolution_note ?? "", /^\[AUTO_CONFIRMED_ALL_SOURCES_OFF\]/);
+
+    // 18b: Multi-hold barrier on same worker: 2 OPEN AMBIGUOUS holds report other_open_holds_for_worker_count=1
+    // and neither prematurely auto-resolves when only A goes OFF (B, C, D remain).
+    const wpMulti = await createWorkerProfile({ displayName: "Hoàng Đa Phiếu Chờ" });
+    const mA = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    const mB = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    const mC = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    // Create a second OPEN AMBIGUOUS hold on PRJ_A again (distinct from PRJ_B/PRJ_C) after marking mA OFF?
+    // First mark mA OFF -> mB auto-confirms; mC stays OPEN (blocked by mB). Now attach mD on PRJ_A -> mD ALSO opens OPEN AMBIGUOUS hold!
+    await markEntryOff({ entryId: mA.entry_id, leaveReason: "mA nghỉ", reason: "Off mA" });
+    assert.equal((await readEntryState(mB.entry_id)).intake_confirmation_status, "CONFIRMED");
+    assert.equal((await readEntryState(mC.entry_id)).intake_confirmation_status, "PENDING");
+    const mD = await attachProject({ workerId: wpMulti.workerId, projectId: PRJ_A, firstWorkDate: TODAY_VN, recruiterId: REC_PM_A });
+    assert.ok(mD.reconciliation_hold_id, "mD must open a second OPEN AMBIGUOUS hold while mB & mC are ON");
+
+    // Offboard mB -> both mC and mD still block each other, so NEITHER auto-resolves!
+    await markEntryOff({ entryId: mB.entry_id, leaveReason: "mB nghỉ", reason: "Off mB" });
+    assert.equal((await readEntryState(mC.entry_id)).intake_confirmation_status, "PENDING");
+    assert.equal((await readEntryState(mD.entry_id)).intake_confirmation_status, "PENDING");
+
+    const pagedMulti = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 0],
+      ["uuid", "text", "integer", "integer"],
+    );
+    const holdMC = pagedMulti.items.find((h) => h.hold_id === mC.reconciliation_hold_id);
+    const holdMD = pagedMulti.items.find((h) => h.hold_id === mD.reconciliation_hold_id);
+    assert.equal(holdMC?.other_open_holds_for_worker_count, 1);
+    assert.equal(holdMD?.other_open_holds_for_worker_count, 1);
+    assert.equal(holdMC?.active_cross_project_on_count, 1);
+    assert.equal(holdMD?.active_cross_project_on_count, 1);
+
+    // 18c: Historical legacy multi-CONFIRMED ON cleanup idempotency (Migration #375 Step 4a)
+    // Simulate 2 legacy pre-08/12 CONFIRMED ON episodes (by forcing older ep2 CONFIRMED directly under sync GUC),
+    // re-run the Migration #375 DO block twice, and verify older ep1 is auto-OFFed (leave_date = ep2.first_work_date - 1)
+    // while newest ep2 stays ON and replay is a clean no-op.
+    const wpLeg = await createWorkerProfile({ displayName: "Trần Tồn Đọng Lịch Sử" });
+    const legOld = await attachProject({ workerId: wpLeg.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    const legNew = await attachProject({ workerId: wpLeg.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    await setup.query(
+      `do $$
+       begin
+         perform pg_catalog.set_config('app.worker_identity_transfer_sync', 'true', true);
+         update public.direct_entries
+            set intake_confirmation_status = 'CONFIRMED',
+                intake_confirmed_at = now(),
+                transfer_source_entry_id = null
+          where entry_id = '${legNew.entry_id}'::uuid;
+         perform pg_catalog.set_config('app.worker_identity_transfer_sync', '', true);
+       end $$;`,
+    );
+    assert.equal((await readEntryState(legOld.entry_id)).latest_status, "ON");
+    assert.equal((await readEntryState(legNew.entry_id)).latest_status, "ON");
+
+    const mig375Sql = await readFile(
+      path.join(MIGRATION_DIR, "20261220203000_review_holds_auto_resolve_and_operator_context.sql"),
+      "utf8",
+    );
+    const doIdx = mig375Sql.indexOf("do $do$");
+    assert.ok(doIdx >= 0, "Migration #375 DO block must exist");
+    const mig375DoBlock = mig375Sql.slice(doIdx);
+
+    // Run twice to verify both cleanup behavior and strict idempotency
+    await setup.query(mig375DoBlock);
+    await setup.query(mig375DoBlock);
+
+    const stLegOld = await readEntryState(legOld.entry_id);
+    const stLegNew = await readEntryState(legNew.entry_id);
+    assert.equal(stLegOld.latest_status, "OFF", "Older legacy CONFIRMED ON episode must be auto-OFFed");
+    assert.equal(stLegNew.latest_status, "ON", "Latest legacy CONFIRMED ON episode must remain ON");
+    const { rows: [offEv] } = await setup.query(
+      `select leave_date::text, leave_reason_text
+         from public.direct_entry_employment_status_events
+        where entry_id = $1::uuid and status = 'OFF'
+        order by version desc limit 1`,
+      [legOld.entry_id],
+    );
+    assert.ok(offEv, "OFF status event must be recorded for older legacy episode");
+    assert.match(offEv.leave_reason_text, /^\[AUTO_OFF_LEGACY_DUPLICATE_ON\]/);
+    assert.ok(offEv.leave_date < YESTERDAY_VN, `Expected leave_date (${offEv.leave_date}) < kept first_work_date (${YESTERDAY_VN})`);
   });
 
   it("16. UAT Hotfix: Vietnamese accent-insensitive fuzzy search, exact CCCD/code, offboarded counts & pre-pagination only_unattached", async () => {

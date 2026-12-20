@@ -2087,34 +2087,31 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(blockedOffC2.status, 409);
     assert.equal(blockedOffC2.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
 
-    // Offboard both A2 and B2 -> active_cross_project_on_count drops to 0 -> can_confirm_target_now = true
+    // Offboard both A2 and B2 -> active_cross_project_on_count drops to 0 -> PR #133 auto-resolves holdC2 & confirms C2 immediately!
     assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA2.entry_id, leaveReason: "A2 nghỉ" })).status, 200);
     assert.equal((await httpOffboardEntry({ actor: PM_B, entryId: epB2.entry_id, leaveReason: "B2 nghỉ" })).status, 200);
 
     const openC2 = await readJsonResponse(
       await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
     );
-    const holdC2 = openC2.body.items.find((h) => h.hold_id === epC2.reconciliation_hold_id);
-    assert.equal(holdC2?.active_cross_project_on_count, 0);
-    assert.equal(holdC2?.can_confirm_target_now, true);
-
-    const resolvedOff = await readJsonResponse(
-      await postResolveWorkerReviewHold(
-        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${epC2.reconciliation_hold_id}/resolve`, {
-          resolution: "CONFIRMED_TARGET",
-          note: "NLĐ đã đi làm ở C trước khi nghỉ",
-          confirm_target_entry: true,
-        }),
-        epC2.reconciliation_hold_id,
-        "true",
-        holdDeps(ADMIN),
-      ),
+    assert.equal(
+      openC2.body.items.some((h) => h.hold_id === epC2.reconciliation_hold_id),
+      false,
+      "Cleared AMBIGUOUS hold must auto-resolve out of OPEN queue once both A2 and B2 are OFF",
     );
-    assert.equal(resolvedOff.status, 200);
-    assert.equal(resolvedOff.body.hold_status, "RESOLVED");
-    assert.equal(resolvedOff.body.target_entry_confirmed, true);
-    assert.equal(resolvedOff.body.target_intake_confirmation_status, "CONFIRMED");
-    assert.ok(resolvedOff.body.target_intake_confirmed_at);
+
+    const resolvedC2 = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=RESOLVED"), "true", holdDeps(ADMIN)),
+    );
+    const autoHoldC2 = resolvedC2.body.items.find((h) => h.hold_id === epC2.reconciliation_hold_id);
+    assert.ok(autoHoldC2, "Auto-resolved hold must appear in RESOLVED list");
+    assert.equal(autoHoldC2.hold_status, "RESOLVED");
+    assert.equal(autoHoldC2.resolved_by_user_id, null);
+    assert.match(autoHoldC2.resolution_note ?? "", /^\[AUTO_CONFIRMED_ALL_SOURCES_OFF\]/);
+
+    const stC2Confirmed = await readEntryState(epC2.entry_id);
+    assert.equal(stC2Confirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stC2Confirmed.intake_confirmed_at);
 
     assert.equal((await httpOffboardEntry({ actor: PM_C, entryId: epC2.entry_id, leaveReason: "NLĐ nghỉ ở C sau khi hold được đối chiếu" })).status, 200);
     const stC2Final = await readEntryState(epC2.entry_id);

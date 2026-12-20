@@ -59,6 +59,10 @@ export type ReviewHoldSourceEntry = {
   project_id: string | null;
   project_name: string | null;
   first_work_date: string | null;
+  leave_date?: string | null;
+  intake_confirmation_status?: "PENDING" | "CONFIRMED" | null;
+  created_by_display_name?: string | null;
+  recruiter_display_name?: string | null;
   created_at?: string | null;
   latest_status: string | null;
   voided: boolean;
@@ -90,7 +94,11 @@ export type ReviewHoldItem = {
   target_employee_code: string | null;
   target_project_id: string | null;
   target_project_name: string | null;
+  target_first_work_date?: string | null;
+  target_created_by_display_name?: string | null;
+  target_recruiter_display_name?: string | null;
   target_intake_confirmation_status: "PENDING" | "CONFIRMED" | null;
+  other_open_holds_for_worker_count?: number;
   source_entry_ids: string[];
   source_entries: ReviewHoldSourceEntry[];
   proposed_fields?: Record<string, string | null>;
@@ -215,6 +223,155 @@ function hasUnlinkedLegacySourceEntries(
   item: Pick<ReviewHoldItem, "source_entries">,
 ): boolean {
   return item.source_entries.some((entry) => !entry.voided && !entry.worker_id);
+}
+
+export type ReviewHoldSituationKey =
+  | "READY_TO_CONFIRM"
+  | "SAME_DAY_DUPLICATE_CHECK"
+  | "SINGLE_ACTIVE_SOURCE"
+  | "MULTI_ACTIVE_SOURCES"
+  | "LEGACY_PROFILE_MERGE";
+
+export type ReviewHoldSituation = {
+  key: ReviewHoldSituationKey;
+  filterLabel: string;
+  badgeLabel: string;
+  badgeTone: "success" | "warning" | "danger" | "info" | "neutral";
+  guidanceTitle: string;
+  guidanceText: string;
+  primaryActionLabel: string;
+};
+
+const REVIEW_HOLD_SITUATION_ORDER: readonly ReviewHoldSituationKey[] = [
+  "READY_TO_CONFIRM",
+  "SAME_DAY_DUPLICATE_CHECK",
+  "SINGLE_ACTIVE_SOURCE",
+  "MULTI_ACTIVE_SOURCES",
+  "LEGACY_PROFILE_MERGE",
+];
+
+function formatProjectActorLabel(
+  projectName: string | null | undefined,
+  actorName: string | null | undefined,
+): string {
+  const proj = projectName?.trim() || "dự án liên quan";
+  const actor = actorName?.trim();
+  return actor ? `${proj} (nhập bởi ${actor})` : proj;
+}
+
+export function classifyReviewHoldSituation(
+  item: Pick<
+    ReviewHoldItem,
+    | "hold_reason"
+    | "target_project_name"
+    | "target_first_work_date"
+    | "target_created_by_display_name"
+    | "active_cross_project_on_count"
+    | "can_confirm_target_now"
+    | "other_open_holds_for_worker_count"
+    | "source_entries"
+  >,
+): ReviewHoldSituation {
+  if (isLegacyReviewHoldReason(item.hold_reason)) {
+    return {
+      key: "LEGACY_PROFILE_MERGE",
+      filterLabel: "Hồ sơ cũ",
+      badgeLabel: "Cần xác minh hồ sơ cũ",
+      badgeTone: "info",
+      guidanceTitle: "Việc cần làm — Hợp nhất hồ sơ cũ",
+      guidanceText:
+        "Kiểm tra họ tên, ngày sinh và SĐT giữa các đợt cùng CCCD, rồi bấm Xác minh & hợp nhất để gắn về 1 hồ sơ gốc NLD-.",
+      primaryActionLabel: "Xác minh & hợp nhất",
+    };
+  }
+
+  const targetProjLabel = formatProjectActorLabel(
+    item.target_project_name,
+    item.target_created_by_display_name,
+  );
+  const activeSources = item.source_entries.filter(
+    (entry) => !entry.voided && entry.latest_status?.trim().toUpperCase() === "ON",
+  );
+
+  if (item.can_confirm_target_now) {
+    const isSourceVoided = item.hold_reason === "SOURCE_ENTRY_VOIDED";
+    return {
+      key: "READY_TO_CONFIRM",
+      filterLabel: "Sẵn sàng xác nhận",
+      badgeLabel: "Sẵn sàng xác nhận",
+      badgeTone: "success",
+      guidanceTitle: "Việc cần làm — Đã đủ điều kiện xác nhận",
+      guidanceText: isSourceVoided
+        ? `Đợt nguồn trước đã bị hủy và không còn dự án nào đang làm. Nếu NLĐ đang làm thực tế tại ${targetProjLabel}, bấm Xác nhận tiếp nhận ngay.`
+        : `Toàn bộ đợt trước ở dự án khác đã nghỉ. Bấm Xác nhận tiếp nhận ngay để mở khóa đợt tại ${targetProjLabel}.`,
+      primaryActionLabel: "Xác nhận tiếp nhận ngay",
+    };
+  }
+
+  const sameDayActiveSource =
+    item.target_first_work_date
+      ? activeSources.find(
+          (entry) =>
+            entry.first_work_date !== null &&
+            entry.first_work_date === item.target_first_work_date,
+        )
+      : undefined;
+
+  if (sameDayActiveSource) {
+    const srcLabel = formatProjectActorLabel(
+      sameDayActiveSource.project_name ?? sameDayActiveSource.project_id,
+      sameDayActiveSource.created_by_display_name,
+    );
+    return {
+      key: "SAME_DAY_DUPLICATE_CHECK",
+      filterLabel: "Nghi trùng ngày",
+      badgeLabel: "Nghi trùng ngày vào làm",
+      badgeTone: "danger",
+      guidanceTitle: "Việc cần làm — Kiểm tra nhập trùng cùng ngày",
+      guidanceText: `Cả ${srcLabel} và ${targetProjLabel} đều có ngày vào làm ${formatVnDate(item.target_first_work_date)}. Liên hệ 2 người nhập để xác nhận NLĐ thực tế đi làm ở dự án nào, sau đó hủy đợt nhập nhầm hoặc bấm Cho nghỉ ở dự án cũ.`,
+      primaryActionLabel: "Kiểm tra & xử lý",
+    };
+  }
+
+  const activeCount = Math.max(item.active_cross_project_on_count, activeSources.length);
+  if (activeCount <= 1 && activeSources.length === 1) {
+    const onlySource = activeSources[0];
+    const srcLabel = formatProjectActorLabel(
+      onlySource.project_name ?? onlySource.project_id,
+      onlySource.created_by_display_name,
+    );
+    return {
+      key: "SINGLE_ACTIVE_SOURCE",
+      filterLabel: "Còn 1 DA cũ",
+      badgeLabel: "Còn 1 dự án cũ đang làm",
+      badgeTone: "warning",
+      guidanceTitle: "Việc cần làm — Gắn nguồn & nhắc QLDA cũ",
+      guidanceText: `Chỉ còn 1 dự án đang làm là ${srcLabel}. Bấm Gắn nguồn & nhắc QLDA cũ để gửi thông báo cho QLDA bấm Cho nghỉ; khi đợt cũ chuyển sang Đã nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
+      primaryActionLabel: "Gắn nguồn & nhắc QLDA cũ",
+    };
+  }
+
+  const activeProjectNames = activeSources
+    .map((entry) => entry.project_name ?? entry.project_id ?? "Dự án khác")
+    .slice(0, 3)
+    .join(", ");
+  const multiHoldHint =
+    (item.other_open_holds_for_worker_count ?? 0) > 0
+      ? ` NLĐ này còn ${item.other_open_holds_for_worker_count} phiếu đối chiếu khác đang mở — nên xử lý từ đợt cũ nhất đến mới nhất.`
+      : "";
+  return {
+    key: "MULTI_ACTIVE_SOURCES",
+    filterLabel: "Nhiều DA cũ",
+    badgeLabel: `Còn ${activeCount} dự án cũ đang làm`,
+    badgeTone: "warning",
+    guidanceTitle: "Việc cần làm — Xác minh nhiều dự án đang làm",
+    guidanceText: `NLĐ đang có ${activeCount} đợt còn trạng thái Đang làm (${activeProjectNames || "nhiều dự án"}). Xác nhận với các QLDA liên quan để cho nghỉ hoặc hủy các đợt không còn làm; khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
+    primaryActionLabel: "Xử lý đối chiếu",
+  };
+}
+
+export function isAutoResolvedNote(note: string | null | undefined): boolean {
+  return typeof note === "string" && note.trim().startsWith("[AUTO_");
 }
 
 function formatHoldReasonLabel(reason: string): string {
@@ -507,6 +664,34 @@ function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] |
       project_id: typeof item.project_id === "string" ? item.project_id : null,
       project_name: typeof item.project_name === "string" ? item.project_name : null,
       first_work_date: typeof item.first_work_date === "string" ? item.first_work_date : null,
+      ...(item.leave_date !== undefined
+        ? { leave_date: typeof item.leave_date === "string" ? item.leave_date : null }
+        : {}),
+      ...(item.intake_confirmation_status !== undefined
+        ? {
+            intake_confirmation_status:
+              item.intake_confirmation_status === "PENDING" ||
+              item.intake_confirmation_status === "CONFIRMED"
+                ? item.intake_confirmation_status
+                : null,
+          }
+        : {}),
+      ...(item.created_by_display_name !== undefined
+        ? {
+            created_by_display_name:
+              typeof item.created_by_display_name === "string"
+                ? item.created_by_display_name
+                : null,
+          }
+        : {}),
+      ...(item.recruiter_display_name !== undefined
+        ? {
+            recruiter_display_name:
+              typeof item.recruiter_display_name === "string"
+                ? item.recruiter_display_name
+                : null,
+          }
+        : {}),
       ...(item.created_at !== undefined
         ? { created_at: typeof item.created_at === "string" ? item.created_at : null }
         : {}),
@@ -601,9 +786,15 @@ export function defaultReviewHoldResolution(
     };
   }
   if (isTransferReviewHoldReason(item.hold_reason) && item.target_entry_id !== null) {
-    const firstAssignable = item.source_entries.find(
-      (entry) => !entry.voided && !entry.would_create_cycle,
+    const firstActiveAssignable = item.source_entries.find(
+      (entry) =>
+        !entry.voided &&
+        !entry.would_create_cycle &&
+        entry.latest_status?.trim().toUpperCase() === "ON",
     );
+    const firstAssignable =
+      firstActiveAssignable ??
+      item.source_entries.find((entry) => !entry.voided && !entry.would_create_cycle);
     if (item.can_confirm_target_now) {
       return {
         resolution: "CONFIRMED_TARGET",
@@ -881,7 +1072,36 @@ export function projectReviewHoldsListPage(payload: unknown): ReviewHoldsListPag
       target_project_id: typeof raw.target_project_id === "string" ? raw.target_project_id : null,
       target_project_name:
         typeof raw.target_project_name === "string" ? raw.target_project_name : null,
+      ...(raw.target_first_work_date !== undefined
+        ? {
+            target_first_work_date:
+              typeof raw.target_first_work_date === "string"
+                ? raw.target_first_work_date
+                : null,
+          }
+        : {}),
+      ...(raw.target_created_by_display_name !== undefined
+        ? {
+            target_created_by_display_name:
+              typeof raw.target_created_by_display_name === "string"
+                ? raw.target_created_by_display_name
+                : null,
+          }
+        : {}),
+      ...(raw.target_recruiter_display_name !== undefined
+        ? {
+            target_recruiter_display_name:
+              typeof raw.target_recruiter_display_name === "string"
+                ? raw.target_recruiter_display_name
+                : null,
+          }
+        : {}),
       target_intake_confirmation_status: targetStatus,
+      ...(typeof raw.other_open_holds_for_worker_count === "number" &&
+      Number.isSafeInteger(raw.other_open_holds_for_worker_count) &&
+      raw.other_open_holds_for_worker_count >= 0
+        ? { other_open_holds_for_worker_count: raw.other_open_holds_for_worker_count }
+        : {}),
       source_entry_ids: [...raw.source_entry_ids],
       source_entries: sourceEntries,
       ...(proposedFields !== undefined ? { proposed_fields: proposedFields } : {}),
@@ -1091,6 +1311,7 @@ export function WorkerReviewHoldsPanel({
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   const expanded = embeddedInTab ? true : (userExpanded ?? defaultExpanded);
   const [statusFilter, setStatusFilter] = useState<ReviewHoldStatusFilter>("OPEN");
+  const [situationFilter, setSituationFilter] = useState<"ALL" | ReviewHoldSituationKey>("ALL");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<ReviewHoldItem[]>([]);
@@ -1772,6 +1993,28 @@ export function WorkerReviewHoldsPanel({
   const rangeEnd = offset + items.length;
   const hasPrevPage = offset > 0;
   const hasNextPage = offset + pageLimit < totalCount;
+  const situationCounts = new Map<ReviewHoldSituationKey, { label: string; count: number }>();
+  if (statusFilter === "OPEN") {
+    for (const item of items) {
+      const sit = classifyReviewHoldSituation(item);
+      const existing = situationCounts.get(sit.key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        situationCounts.set(sit.key, { label: sit.filterLabel, count: 1 });
+      }
+    }
+  }
+  const activeSituationFilter: "ALL" | ReviewHoldSituationKey =
+    statusFilter === "OPEN" &&
+    situationFilter !== "ALL" &&
+    situationCounts.has(situationFilter)
+      ? situationFilter
+      : "ALL";
+  const visibleItems =
+    activeSituationFilter === "ALL"
+      ? items
+      : items.filter((item) => classifyReviewHoldSituation(item).key === activeSituationFilter);
   const autoMergePreviewSkippedSummary = autoMergePreview
     ? summarizeAutoMergeSkippedReasons(autoMergePreview.skipped_items)
     : [];
@@ -1843,6 +2086,7 @@ export function WorkerReviewHoldsPanel({
                 onChange={(event) => {
                   const nextFilter = event.target.value as ReviewHoldStatusFilter;
                   setOffset(0);
+                  setSituationFilter("ALL");
                   setStatusFilter(nextFilter);
                 }}
               >
@@ -1871,6 +2115,77 @@ export function WorkerReviewHoldsPanel({
               Tải lại
             </button>
           </div>
+
+          <details
+            className={styles.guideDetails}
+            data-testid="worker-review-holds-quick-guide"
+          >
+            <summary className={styles.guideSummary}>
+              Hướng dẫn nhanh cách xử lý đối chiếu & chuyển dự án
+            </summary>
+            <div className={styles.guideContent}>
+              <ul className={styles.guideList}>
+                <li>
+                  <strong>Tự động xác nhận:</strong> Khi toàn bộ đợt ở dự án khác đã chuyển sang{" "}
+                  <strong>Đã nghỉ</strong> (hoặc bị hủy do nhập trùng), hệ thống sẽ{" "}
+                  <strong>tự động xác nhận đợt mới và đóng phiếu</strong> mà không cần thao tác tay.
+                </li>
+                <li>
+                  <strong>Còn 1 dự án cũ đang làm:</strong> Bấm{" "}
+                  <strong>Gắn nguồn & nhắc QLDA cũ</strong> để gửi thông báo cho QLDA dự án cũ bấm
+                  Cho nghỉ. Nếu 2 dự án <strong>trùng ngày vào làm</strong>, gọi xác nhận với 2 QLDA
+                  để hủy đợt nhập nhầm.
+                </li>
+                <li>
+                  <strong>Còn từ 2 dự án cũ đang làm:</strong> Liên hệ lần lượt từng QLDA cũ cho nghỉ
+                  hoặc hủy đợt nhập trùng. Nếu 1 NLĐ có nhiều phiếu cùng mở, xử lý từ đợt cũ nhất đến
+                  mới nhất.
+                </li>
+                <li>
+                  <strong>Hồ sơ cũ thiếu/trùng CCCD:</strong> Dùng <strong>Hợp nhất tự động</strong>{" "}
+                  (xử lý hàng loạt) hoặc <strong>Xác minh & hợp nhất</strong> trên từng phiếu.
+                </li>
+              </ul>
+            </div>
+          </details>
+
+          {statusFilter === "OPEN" && situationCounts.size >= 2 ? (
+            <div
+              className={styles.situationFilterRow}
+              role="group"
+              aria-label="Lọc nhanh theo tình huống xử lý"
+              data-testid="worker-review-holds-situation-filters"
+            >
+              <button
+                type="button"
+                aria-pressed={activeSituationFilter === "ALL"}
+                className={`${styles.situationChip}${
+                  activeSituationFilter === "ALL" ? ` ${styles.situationChipActive}` : ""
+                }`}
+                onClick={() => setSituationFilter("ALL")}
+              >
+                Tất cả ({items.length})
+              </button>
+              {REVIEW_HOLD_SITUATION_ORDER.filter((key) => situationCounts.has(key)).map((key) => {
+                const entry = situationCounts.get(key)!;
+                const isActive = activeSituationFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`worker-review-holds-situation-chip-${key}`}
+                    aria-pressed={isActive}
+                    className={`${styles.situationChip}${
+                      isActive ? ` ${styles.situationChipActive}` : ""
+                    }`}
+                    onClick={() => setSituationFilter(key)}
+                  >
+                    {entry.label} ({entry.count})
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           {autoMergeResult ? (
             <div
@@ -1963,12 +2278,26 @@ export function WorkerReviewHoldsPanel({
               </div>
 
               <ul className={styles.holdList}>
-                {items.map((item) => {
+                {visibleItems.map((item) => {
                   const cccdDisplay = item.national_id ?? item.national_id_masked ?? "—";
                   const targetStatusLabel = intakeConfirmationStatusUiLabel(
                     item.target_intake_confirmation_status,
                   );
                   const isLegacy = isLegacyReviewHoldReason(item.hold_reason);
+                  const situation = classifyReviewHoldSituation(item);
+                  const guidanceToneClass =
+                    situation.badgeTone === "success"
+                      ? styles.guidanceSuccess
+                      : situation.badgeTone === "danger"
+                        ? styles.guidanceDanger
+                        : situation.badgeTone === "info"
+                          ? styles.guidanceInfo
+                          : styles.guidanceWarning;
+                  const resolvedActorLabel =
+                    item.resolved_by_display_name ??
+                    (isAutoResolvedNote(item.resolution_note)
+                      ? "Hệ thống tự động xử lý"
+                      : "Không xác định");
                   return (
                     <li
                       key={item.hold_id}
@@ -1977,9 +2306,29 @@ export function WorkerReviewHoldsPanel({
                     >
                       <div className={styles.holdTop}>
                         <div className={styles.badgeRow}>
-                          <StatusBadge tone={item.hold_status === "OPEN" ? "warning" : "neutral"}>
-                            {formatHoldReasonLabel(item.hold_reason)}
+                          <StatusBadge
+                            tone={item.hold_status === "OPEN" ? situation.badgeTone : "neutral"}
+                          >
+                            {item.hold_status === "OPEN" && !isLegacy
+                              ? situation.badgeLabel
+                              : formatHoldReasonLabel(item.hold_reason)}
                           </StatusBadge>
+                          {item.hold_status === "OPEN" &&
+                          item.hold_reason === "SOURCE_ENTRY_VOIDED" ? (
+                            <StatusBadge tone="neutral">
+                              {formatHoldReasonLabel(item.hold_reason)}
+                            </StatusBadge>
+                          ) : null}
+                          {item.hold_status === "OPEN" &&
+                          !isLegacy &&
+                          (item.other_open_holds_for_worker_count ?? 0) > 0 ? (
+                            <StatusBadge
+                              tone="info"
+                              dataTestId={`worker-review-hold-multi-hold-badge-${item.hold_id}`}
+                            >
+                              +{item.other_open_holds_for_worker_count} phiếu khác cùng NLĐ
+                            </StatusBadge>
+                          ) : null}
                           {item.hold_status === "OPEN" &&
                           isLegacy &&
                           item.existing_canonical_worker_id ? (
@@ -2019,13 +2368,23 @@ export function WorkerReviewHoldsPanel({
                               className={primaryBtn}
                               onClick={(event) => openResolveDialog(item, event.currentTarget)}
                             >
-                              {isLegacy ? "Xác minh & hợp nhất" : "Xử lý đối chiếu"}
+                              {situation.primaryActionLabel}
                             </button>
                           ) : (
                             <StatusBadge tone="success">Đã xử lý</StatusBadge>
                           )}
                         </div>
                       </div>
+
+                      {item.hold_status === "OPEN" && !isLegacy ? (
+                        <div
+                          className={`${styles.guidanceCallout} ${guidanceToneClass}`}
+                          data-testid={`worker-review-hold-guidance-${item.hold_id}`}
+                        >
+                          <span className={styles.guidanceTitle}>{situation.guidanceTitle}</span>
+                          <p className={styles.guidanceBody}>{situation.guidanceText}</p>
+                        </div>
+                      ) : null}
 
                       <dl className={styles.metaGrid}>
                         <div>
@@ -2034,10 +2393,16 @@ export function WorkerReviewHoldsPanel({
                         </div>
                         {!isLegacy ? (
                           <div>
-                            <dt>Dự án tiếp nhận</dt>
+                            <dt>Dự án tiếp nhận (đợt mới)</dt>
                             <dd>
                               {item.target_project_name ?? "—"}
                               {item.target_employee_code ? ` · Mã đợt: ${item.target_employee_code}` : ""}
+                              {item.target_first_work_date
+                                ? ` · Vào làm: ${formatVnDate(item.target_first_work_date)}`
+                                : ""}
+                              {item.target_created_by_display_name
+                                ? ` · Người nhập: ${item.target_created_by_display_name}`
+                                : ""}
                               {targetStatusLabel ? ` (${targetStatusLabel})` : ""}
                             </dd>
                           </div>
@@ -2064,11 +2429,15 @@ export function WorkerReviewHoldsPanel({
                           {item.source_entries.map((source) => {
                             const badge = reviewHoldSourceBadge(source);
                             const hasPersonalDetails =
-                              Boolean(source.display_name) ||
-                              Boolean(source.date_of_birth) ||
-                              Boolean(source.gender) ||
-                              Boolean(source.phone) ||
-                              Boolean(source.address);
+                              isLegacy &&
+                              (Boolean(source.display_name) ||
+                                Boolean(source.date_of_birth) ||
+                                Boolean(source.gender) ||
+                                Boolean(source.phone) ||
+                                Boolean(source.address));
+                            const showRecruiterSeparately =
+                              Boolean(source.recruiter_display_name) &&
+                              source.recruiter_display_name !== source.created_by_display_name;
                             return (
                               <li key={source.entry_id} className={styles.sourceRow}>
                                 <div className={styles.sourceMeta}>
@@ -2085,8 +2454,28 @@ export function WorkerReviewHoldsPanel({
                                       Vào làm: {formatVnDate(source.first_work_date)}
                                     </span>
                                   ) : null}
+                                  {!isLegacy && source.leave_date ? (
+                                    <span className="font-mono text-xs text-muted">
+                                      Đã nghỉ: {formatVnDate(source.leave_date)}
+                                    </span>
+                                  ) : null}
+                                  {!isLegacy && source.created_by_display_name ? (
+                                    <span className="text-xs text-muted">
+                                      Người nhập: {source.created_by_display_name}
+                                    </span>
+                                  ) : null}
+                                  {!isLegacy && showRecruiterSeparately ? (
+                                    <span className="text-xs text-muted">
+                                      Tuyển bởi: {source.recruiter_display_name}
+                                    </span>
+                                  ) : null}
                                 </div>
-                                <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {!isLegacy && source.intake_confirmation_status === "PENDING" ? (
+                                    <StatusBadge tone="warning">Chờ xác nhận</StatusBadge>
+                                  ) : null}
+                                  <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                </div>
                                 {hasPersonalDetails ? (
                                   <div className={styles.sourceDetails}>
                                     {source.display_name ? (
@@ -2115,7 +2504,7 @@ export function WorkerReviewHoldsPanel({
 
                       {item.hold_status === "RESOLVED" ? (
                         <p className="text-xs text-muted">
-                          Người xử lý: {item.resolved_by_display_name ?? "Không xác định"}
+                          Người xử lý: {resolvedActorLabel}
                           {item.resolved_at ? ` · ${formatVnDateTime(item.resolved_at)}` : ""}
                           {item.resolution_note ? ` · Ghi chú: ${item.resolution_note}` : ""}
                         </p>
@@ -2216,7 +2605,17 @@ export function WorkerReviewHoldsPanel({
                                 ) : null}
                                 {source.first_work_date ? (
                                   <span className="font-mono text-xs text-muted">
-                                    {formatVnDate(source.first_work_date)}
+                                    Vào làm: {formatVnDate(source.first_work_date)}
+                                  </span>
+                                ) : null}
+                                {source.leave_date ? (
+                                  <span className="font-mono text-xs text-muted">
+                                    Đã nghỉ: {formatVnDate(source.leave_date)}
+                                  </span>
+                                ) : null}
+                                {source.created_by_display_name ? (
+                                  <span className="text-xs text-muted">
+                                    Người nhập: {source.created_by_display_name}
                                   </span>
                                 ) : null}
                               </div>

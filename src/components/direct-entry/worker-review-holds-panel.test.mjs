@@ -161,9 +161,11 @@ installHarness();
 const {
   WorkerReviewHoldsPanel,
   autoMergeSkipReasonUiLabel,
+  classifyReviewHoldSituation,
   computeLegacyMergeFieldProposals,
   defaultReviewHoldResolution,
   formatReviewHoldSourcesSummary,
+  isAutoResolvedNote,
   isReviewHoldResolutionPairValid,
   normalizeReviewHoldResolutionPair,
   projectReviewHoldsListPage,
@@ -2044,4 +2046,192 @@ test("WorkerReviewHoldsPanel Auto-Merge dialog: preview across queue, error retr
     "utf8",
   );
   assert.doesNotMatch(reviewHoldsSource, /Mã đợt cũ/);
+});
+
+test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips, clean transfer cards, and auto-resolved actor label", async () => {
+  const readySit = classifyReviewHoldSituation(
+    makeHold({
+      can_confirm_target_now: true,
+      active_cross_project_on_count: 0,
+      source_entries: [
+        {
+          entry_id: SOURCE_B,
+          employee_code: "hrp-2026-000202",
+          project_id: "PRJ_B",
+          project_name: "Dự án B",
+          first_work_date: "2026-11-15",
+          leave_date: "2026-12-18",
+          latest_status: "OFF",
+          voided: false,
+        },
+      ],
+    }),
+  );
+  assert.equal(readySit.key, "READY_TO_CONFIRM");
+  assert.equal(readySit.primaryActionLabel, "Xác nhận tiếp nhận ngay");
+
+  const sameDayHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000101",
+    target_project_name: "Jahwa Vina",
+    target_first_work_date: "2026-12-16",
+    target_created_by_display_name: "Nguyễn Thị Bích Thủy",
+    active_cross_project_on_count: 1,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        employee_code: "hrp-2026-005281",
+        project_id: "PRJ_SOLUM",
+        project_name: "Solum Vina",
+        first_work_date: "2026-12-16",
+        created_by_display_name: "Nguyễn Quang Hải",
+        latest_status: "ON",
+        voided: false,
+        display_name: "Chu Thị Mị",
+        phone: "0347439644",
+      },
+    ],
+  });
+  const sameDaySit = classifyReviewHoldSituation(sameDayHold);
+  assert.equal(sameDaySit.key, "SAME_DAY_DUPLICATE_CHECK");
+  assert.match(sameDaySit.guidanceText, /Solum Vina \(nhập bởi Nguyễn Quang Hải\)/);
+  assert.match(sameDaySit.guidanceText, /Jahwa Vina \(nhập bởi Nguyễn Thị Bích Thủy\)/);
+
+  const singleActiveHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000102",
+    target_project_name: "Actro Vina",
+    target_first_work_date: "2026-12-17",
+    active_cross_project_on_count: 1,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        employee_code: "hrp-2026-005290",
+        project_id: "PRJ_VITALINK",
+        project_name: "Vitalink Việt Nam",
+        first_work_date: "2026-12-16",
+        created_by_display_name: "Hoàng Văn Khánh",
+        latest_status: "ON",
+        voided: false,
+      },
+    ],
+  });
+  const singleSit = classifyReviewHoldSituation(singleActiveHold);
+  assert.equal(singleSit.key, "SINGLE_ACTIVE_SOURCE");
+  assert.equal(singleSit.primaryActionLabel, "Gắn nguồn & nhắc QLDA cũ");
+
+  const multiHold = makeHold({
+    hold_id: "11111111-1111-4111-8111-000000000103",
+    active_cross_project_on_count: 2,
+    other_open_holds_for_worker_count: 1,
+    can_confirm_target_now: false,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        employee_code: "hrp-2026-005056",
+        project_id: "PRJ_A",
+        project_name: "Vitalink",
+        first_work_date: "2026-12-11",
+        intake_confirmation_status: "PENDING",
+        latest_status: "ON",
+        voided: false,
+      },
+      {
+        entry_id: SOURCE_B,
+        employee_code: "hrp-2026-004770",
+        project_id: "PRJ_B",
+        project_name: "Vina Union",
+        first_work_date: "2026-12-05",
+        intake_confirmation_status: "CONFIRMED",
+        latest_status: "ON",
+        voided: false,
+      },
+    ],
+  });
+  const multiSit = classifyReviewHoldSituation(multiHold);
+  assert.equal(multiSit.key, "MULTI_ACTIVE_SOURCES");
+  assert.match(multiSit.guidanceText, /còn 1 phiếu đối chiếu khác đang mở/);
+
+  assert.equal(isAutoResolvedNote("[AUTO_CONFIRMED_ALL_SOURCES_OFF] Tự động"), true);
+  assert.equal(isAutoResolvedNote("Ghi chú thường"), false);
+
+  // Mount panel with 3 distinct open situations -> filter chips appear, personal-info noise is hidden on transfer cards, quick guide exists
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("status=RESOLVED")) {
+      return Response.json(
+        {
+          ok: true,
+          total_count: 1,
+          limit: 50,
+          offset: 0,
+          items: [
+            makeHold({
+              hold_status: "RESOLVED",
+              resolved_by_user_id: null,
+              resolved_by_display_name: null,
+              resolved_at: "2026-12-20T12:00:00.000Z",
+              resolution_note: "[AUTO_CONFIRMED_ALL_SOURCES_OFF] Tự động xác nhận tiếp nhận vì toàn bộ đợt cũ đã báo nghỉ.",
+            }),
+          ],
+        },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      { ok: true, total_count: 3, limit: 50, offset: 0, items: [sameDayHold, singleActiveHold, multiHold] },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { embeddedInTab: true });
+  await handle.flush();
+
+  const guide = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-quick-guide",
+  );
+  assert.ok(guide, "Collapsible quick-guide details must render");
+
+  const filterBar = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-situation-filters",
+  );
+  assert.ok(filterBar, "Situation filter chips must render when >=2 distinct open situations exist");
+
+  // Transfer card hides redundant personal info (SĐT / Ngày sinh) from source row while showing operator context
+  const sameDayCard = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-item-${sameDayHold.hold_id}`,
+  );
+  assert.ok(sameDayCard);
+  const sameDayText = textOf(sameDayCard);
+  assert.doesNotMatch(sameDayText, /0347439644/);
+  assert.match(sameDayText, /Người nhập: Nguyễn Quang Hải/);
+  assert.match(sameDayText, /Nghi trùng ngày vào làm/);
+
+  // Multi-hold badge renders on multiHold
+  const multiBadge = collectNodes(handle.tree).find(
+    (n) => n.props.dataTestId === `worker-review-hold-multi-hold-badge-${multiHold.hold_id}`,
+  );
+  assert.ok(multiBadge);
+  assert.match(textOf(multiBadge), /\+1 phiếu khác cùng NLĐ/);
+
+  // Clicking SAME_DAY_DUPLICATE_CHECK chip filters down to 1 card
+  const sameDayChip = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-situation-chip-SAME_DAY_DUPLICATE_CHECK",
+  );
+  sameDayChip.props.onClick();
+  await handle.flush();
+  const visibleCards = collectNodes(handle.tree).filter(
+    (n) => typeof n.props["data-testid"] === "string" && n.props["data-testid"].startsWith("worker-review-hold-item-"),
+  );
+  assert.equal(visibleCards.length, 1);
+  assert.equal(visibleCards[0].props["data-testid"], `worker-review-hold-item-${sameDayHold.hold_id}`);
+
+  // Switching to RESOLVED shows "Hệ thống tự động xử lý" for auto-resolved holds
+  const statusSelect = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-status-filter",
+  );
+  statusSelect.props.onChange({ target: { value: "RESOLVED" } });
+  await handle.flush();
+  assert.match(textOf(handle.tree), /Người xử lý: Hệ thống tự động xử lý/);
+
+  handle.unmount();
 });

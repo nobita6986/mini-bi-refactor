@@ -62,6 +62,10 @@ export type WorkerReviewHoldSourceEntry = {
   project_id: string | null;
   project_name: string | null;
   first_work_date: string | null;
+  leave_date?: string | null;
+  intake_confirmation_status?: WorkerIntakeConfirmationStatus | null;
+  created_by_display_name?: string | null;
+  recruiter_display_name?: string | null;
   created_at?: string | null;
   latest_status: string | null;
   voided: boolean;
@@ -93,7 +97,11 @@ export type WorkerReviewHoldItem = {
   target_employee_code: string | null;
   target_project_id: string | null;
   target_project_name: string | null;
+  target_first_work_date?: string | null;
+  target_created_by_display_name?: string | null;
+  target_recruiter_display_name?: string | null;
   target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
+  other_open_holds_for_worker_count?: number;
   source_entry_ids: string[];
   source_entries: WorkerReviewHoldSourceEntry[];
   proposed_fields?: Record<string, string | null>;
@@ -460,6 +468,13 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       !isNullableString(item.project_id ?? null) ||
       !isNullableString(item.project_name ?? null) ||
       !isNullableString(item.first_work_date ?? null) ||
+      (item.leave_date !== undefined && !isNullableString(item.leave_date)) ||
+      (item.intake_confirmation_status !== undefined &&
+        !isNullableConfirmationStatus(item.intake_confirmation_status)) ||
+      (item.created_by_display_name !== undefined &&
+        !isNullableString(item.created_by_display_name)) ||
+      (item.recruiter_display_name !== undefined &&
+        !isNullableString(item.recruiter_display_name)) ||
       (item.created_at !== undefined && !isNullableString(item.created_at)) ||
       !isNullableString(item.latest_status ?? null) ||
       typeof item.voided !== "boolean" ||
@@ -488,6 +503,16 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       project_id: (item.project_id ?? null) as string | null,
       project_name: (item.project_name ?? null) as string | null,
       first_work_date: (item.first_work_date ?? null) as string | null,
+      ...(item.leave_date !== undefined ? { leave_date: item.leave_date } : {}),
+      ...(item.intake_confirmation_status !== undefined
+        ? { intake_confirmation_status: item.intake_confirmation_status }
+        : {}),
+      ...(item.created_by_display_name !== undefined
+        ? { created_by_display_name: item.created_by_display_name }
+        : {}),
+      ...(item.recruiter_display_name !== undefined
+        ? { recruiter_display_name: item.recruiter_display_name }
+        : {}),
       ...(item.created_at !== undefined ? { created_at: item.created_at } : {}),
       latest_status: (item.latest_status ?? null) as string | null,
       voided: item.voided,
@@ -544,7 +569,14 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     !isNullableString(raw.target_employee_code ?? null) ||
     !isNullableString(raw.target_project_id ?? null) ||
     !isNullableString(raw.target_project_name ?? null) ||
+    (raw.target_first_work_date !== undefined && !isNullableString(raw.target_first_work_date)) ||
+    (raw.target_created_by_display_name !== undefined &&
+      !isNullableString(raw.target_created_by_display_name)) ||
+    (raw.target_recruiter_display_name !== undefined &&
+      !isNullableString(raw.target_recruiter_display_name)) ||
     !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
+    (raw.other_open_holds_for_worker_count !== undefined &&
+      !isNonNegativeSafeInt(raw.other_open_holds_for_worker_count)) ||
     !isUuidArray(raw.source_entry_ids) ||
     sourceEntries === null ||
     (raw.proposed_fields !== undefined && proposedFields === null) ||
@@ -586,8 +618,20 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     target_employee_code: (raw.target_employee_code ?? null) as string | null,
     target_project_id: (raw.target_project_id ?? null) as string | null,
     target_project_name: (raw.target_project_name ?? null) as string | null,
+    ...(raw.target_first_work_date !== undefined
+      ? { target_first_work_date: raw.target_first_work_date }
+      : {}),
+    ...(raw.target_created_by_display_name !== undefined
+      ? { target_created_by_display_name: raw.target_created_by_display_name }
+      : {}),
+    ...(raw.target_recruiter_display_name !== undefined
+      ? { target_recruiter_display_name: raw.target_recruiter_display_name }
+      : {}),
     target_intake_confirmation_status: (raw.target_intake_confirmation_status ??
       null) as WorkerIntakeConfirmationStatus | null,
+    ...(raw.other_open_holds_for_worker_count !== undefined
+      ? { other_open_holds_for_worker_count: raw.other_open_holds_for_worker_count }
+      : {}),
     source_entry_ids: [...raw.source_entry_ids],
     source_entries: sourceEntries,
     ...(proposedFields ? { proposed_fields: proposedFields } : {}),
