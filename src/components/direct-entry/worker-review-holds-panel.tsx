@@ -266,6 +266,26 @@ export function getDisplayedReviewHoldSources(
   return activeOnly;
 }
 
+export function isPendingReviewHoldSource(
+  entry: Pick<ReviewHoldSourceEntry, "voided" | "latest_status" | "intake_confirmation_status">,
+): boolean {
+  return (
+    !entry.voided &&
+    entry.latest_status?.trim().toUpperCase() === "ON" &&
+    entry.intake_confirmation_status === "PENDING"
+  );
+}
+
+export function isConfirmedActiveReviewHoldSource(
+  entry: Pick<ReviewHoldSourceEntry, "voided" | "latest_status" | "intake_confirmation_status">,
+): boolean {
+  return (
+    !entry.voided &&
+    entry.latest_status?.trim().toUpperCase() === "ON" &&
+    entry.intake_confirmation_status !== "PENDING"
+  );
+}
+
 function formatProjectActorLabel(
   projectName: string | null | undefined,
   actorName: string | null | undefined,
@@ -305,9 +325,9 @@ export function classifyReviewHoldSituation(
     item.target_project_name,
     item.target_created_by_display_name,
   );
-  const activeSources = item.source_entries.filter(
-    (entry) => !entry.voided && entry.latest_status?.trim().toUpperCase() === "ON",
-  );
+  const confirmedActiveSources = item.source_entries.filter(isConfirmedActiveReviewHoldSource);
+  const pendingOtherSources = item.source_entries.filter(isPendingReviewHoldSource);
+  const activeSources = [...confirmedActiveSources, ...pendingOtherSources];
 
   if (item.can_confirm_target_now) {
     const isSourceVoided = item.hold_reason === "SOURCE_ENTRY_VOIDED";
@@ -324,9 +344,46 @@ export function classifyReviewHoldSituation(
     };
   }
 
+  if (confirmedActiveSources.length === 0 && pendingOtherSources.length > 0) {
+    const pendingNames = pendingOtherSources
+      .map((entry) => entry.project_name ?? entry.project_id ?? "Dự án khác")
+      .slice(0, 3)
+      .join(", ");
+    return {
+      key: "MULTI_ACTIVE_SOURCES",
+      filterLabel: "Chờ hủy đợt trùng",
+      badgeLabel: `Còn ${pendingOtherSources.length} đợt chờ khác`,
+      badgeTone: "warning",
+      guidanceTitle: "Việc cần làm — Hủy đợt chờ không đi làm",
+      guidanceText: `Không còn dự án cũ đang làm chính thức, nhưng NLĐ đang có ${pendingOtherSources.length} đợt chờ xác nhận khác (${pendingNames}). Đợt chờ không thể báo nghỉ — hãy mở đợt NLĐ không vào làm để bấm Hủy đợt chờ, sau đó hệ thống tự xác nhận ${targetProjLabel}.`,
+      primaryActionLabel: "Xem & xử lý",
+    };
+  }
+
+  if (confirmedActiveSources.length === 1 && pendingOtherSources.length > 0) {
+    const confirmedSrc = confirmedActiveSources[0];
+    const confirmedLabel = formatProjectActorLabel(
+      confirmedSrc.project_name ?? confirmedSrc.project_id,
+      confirmedSrc.created_by_display_name,
+    );
+    const pendingNames = pendingOtherSources
+      .map((entry) => entry.project_name ?? entry.project_id ?? "Dự án khác")
+      .slice(0, 3)
+      .join(", ");
+    return {
+      key: "MULTI_ACTIVE_SOURCES",
+      filterLabel: "Nhiều hồ sơ song song",
+      badgeLabel: `1 đang làm · ${pendingOtherSources.length} đợt chờ khác`,
+      badgeTone: "warning",
+      guidanceTitle: "Việc cần làm — Nhắc dự án cũ báo nghỉ & rà đợt chờ khác",
+      guidanceText: `NLĐ đang làm chính thức tại ${confirmedLabel} và đồng thời có ${pendingOtherSources.length} đợt chờ xác nhận khác (${pendingNames}). Bấm Nhắc QLDA cũ báo nghỉ cho dự án đang làm chính thức; còn đợt chờ không đi làm cần bấm Hủy đợt chờ (không báo nghỉ).`,
+      primaryActionLabel: "Xử lý chuyển dự án",
+    };
+  }
+
   const activeCount = Math.max(item.active_cross_project_on_count, activeSources.length);
-  if (activeCount <= 1 && activeSources.length === 1) {
-    const onlySource = activeSources[0];
+  if (activeCount <= 1 && confirmedActiveSources.length === 1) {
+    const onlySource = confirmedActiveSources[0];
     const srcLabel = formatProjectActorLabel(
       onlySource.project_name ?? onlySource.project_id,
       onlySource.created_by_display_name,
@@ -334,15 +391,15 @@ export function classifyReviewHoldSituation(
     return {
       key: "SINGLE_ACTIVE_SOURCE",
       filterLabel: "Còn 1 DA đang làm",
-      badgeLabel: "Còn 1 dự án khác đang làm",
+      badgeLabel: "Còn 1 dự án cũ đang làm",
       badgeTone: "warning",
       guidanceTitle: "Việc cần làm — Nhắc QLDA dự án cũ báo nghỉ",
-      guidanceText: `Chỉ còn 1 dự án khác đang làm là ${srcLabel}. Bấm Nhắc QLDA cũ báo nghỉ để gửi thông báo cho QLDA bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
+      guidanceText: `Chỉ còn 1 dự án cũ đang làm chính thức là ${srcLabel}. Bấm Nhắc QLDA cũ báo nghỉ để gửi thông báo cho QLDA bấm Cho nghỉ; khi dự án cũ báo nghỉ, hệ thống sẽ tự xác nhận ${targetProjLabel}.`,
       primaryActionLabel: "Nhắc QLDA cũ báo nghỉ",
     };
   }
 
-  const activeProjectNames = activeSources
+  const activeProjectNames = confirmedActiveSources
     .map((entry) => entry.project_name ?? entry.project_id ?? "Dự án khác")
     .slice(0, 3)
     .join(", ");
@@ -356,8 +413,8 @@ export function classifyReviewHoldSituation(
     badgeLabel: `Còn ${activeCount} dự án khác đang làm`,
     badgeTone: "warning",
     guidanceTitle: "Việc cần làm — Xác minh nhiều dự án đang làm",
-    guidanceText: `NLĐ đang có ${activeCount} dự án khác còn trạng thái Đang làm (${activeProjectNames || "nhiều dự án"}). Xác nhận với các QLDA liên quan để cho nghỉ hoặc hủy các đợt không còn làm; khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
-    primaryActionLabel: "Xử lý đối chiếu",
+    guidanceText: `NLĐ đang có ${activeCount} dự án khác đang hoạt động (${activeProjectNames || "nhiều dự án"}). Xác nhận với các QLDA liên quan để bấm Cho nghỉ (với dự án đang làm chính thức) hoặc Hủy đợt chờ (với đợt chờ xác nhận); khi không còn dự án nào chặn, đợt mới sẽ tự xác nhận.${multiHoldHint}`,
+    primaryActionLabel: "Xử lý chuyển dự án",
   };
 }
 
@@ -427,7 +484,7 @@ function summarizeAutoMergeSkippedReasons(
 }
 
 export function reviewHoldSourceBadge(
-  entry: Pick<ReviewHoldSourceEntry, "latest_status" | "voided">,
+  entry: Pick<ReviewHoldSourceEntry, "latest_status" | "voided" | "intake_confirmation_status">,
 ): {
   label: string;
   tone: "danger" | "warning" | "success" | "neutral";
@@ -436,6 +493,9 @@ export function reviewHoldSourceBadge(
     return { label: "Đã hủy", tone: "danger" };
   }
   const normalized = entry.latest_status?.trim().toUpperCase();
+  if (normalized === "ON" && entry.intake_confirmation_status === "PENDING") {
+    return { label: "Đợt chờ xác nhận", tone: "warning" };
+  }
   if (normalized === "ON") {
     return { label: "Đang làm", tone: "success" };
   }
@@ -461,10 +521,18 @@ export function formatReviewHoldSourcesSummary(
   >,
 ): string {
   if (isTransferReviewHoldReason(item.hold_reason)) {
+    const confirmedCount = item.source_entries.filter(isConfirmedActiveReviewHoldSource).length;
+    const pendingCount = item.source_entries.filter(isPendingReviewHoldSource).length;
     const activeBlocking = item.active_cross_project_on_count;
     const voidedTransferCount = item.source_entries.filter((entry) => entry.voided).length;
+    if (confirmedCount > 0 && pendingCount > 0) {
+      return `${confirmedCount} dự án cũ đang làm · ${pendingCount} đợt chờ xác nhận khác`;
+    }
+    if (confirmedCount === 0 && pendingCount > 0) {
+      return `${pendingCount} đợt chờ xác nhận khác (cần Hủy đợt chờ không đúng)`;
+    }
     if (activeBlocking > 0) {
-      return `Còn ${activeBlocking} dự án khác đang làm`;
+      return `Còn ${activeBlocking} dự án cũ đang làm`;
     }
     if (voidedTransferCount > 0) {
       return "Dự án cũ đã hủy · Không còn dự án nào đang làm";
@@ -786,15 +854,25 @@ export function defaultReviewHoldResolution(
     };
   }
   if (isTransferReviewHoldReason(item.hold_reason) && item.target_entry_id !== null) {
-    const firstActiveAssignable = item.source_entries.find(
+    const firstConfirmedActiveAssignable = item.source_entries.find(
       (entry) =>
         !entry.voided &&
         !entry.would_create_cycle &&
+        entry.intake_confirmation_status !== "PENDING" &&
         entry.latest_status?.trim().toUpperCase() === "ON",
     );
-    const firstAssignable =
-      firstActiveAssignable ??
-      item.source_entries.find((entry) => !entry.voided && !entry.would_create_cycle);
+    const hasAnyActiveOn = item.source_entries.some(
+      (entry) => !entry.voided && entry.latest_status?.trim().toUpperCase() === "ON",
+    );
+    const firstNonPendingOffAssignable = !hasAnyActiveOn
+      ? item.source_entries.find(
+          (entry) =>
+            !entry.voided &&
+            !entry.would_create_cycle &&
+            entry.intake_confirmation_status !== "PENDING",
+        )
+      : undefined;
+    const firstAssignable = firstConfirmedActiveAssignable ?? firstNonPendingOffAssignable;
     if (item.can_confirm_target_now) {
       return {
         resolution: "CONFIRMED_TARGET",
@@ -1697,9 +1775,7 @@ export function WorkerReviewHoldsPanel({
     setResolution(normalized.resolution);
     setConfirmTargetEntry(normalized.confirm_target_entry);
     if (normalized.resolution === "ASSIGN_SOURCE" && selectedSourceEntryId === "" && activeHold) {
-      const firstAssignable = activeHold.source_entries.find(
-        (entry) => !entry.voided && !entry.would_create_cycle,
-      );
+      const firstAssignable = assignableSources.find((entry) => !entry.would_create_cycle);
       setSelectedSourceEntryId(firstAssignable?.entry_id ?? "");
     }
     setSubmitError(null);
@@ -1936,11 +2012,16 @@ export function WorkerReviewHoldsPanel({
   const allNonVoidedSources = activeHold
     ? activeHold.source_entries.filter((entry) => !entry.voided)
     : [];
-  const activeOnSources = allNonVoidedSources.filter(
-    (entry) => entry.latest_status?.trim().toUpperCase() === "ON",
-  );
-  const assignableSources =
-    activeIsTransferHold && activeOnSources.length > 0 ? activeOnSources : allNonVoidedSources;
+  const confirmedActiveOnSources = allNonVoidedSources.filter(isConfirmedActiveReviewHoldSource);
+  const pendingOtherDialogSources = allNonVoidedSources.filter(isPendingReviewHoldSource);
+  const activeOnSources = [...confirmedActiveOnSources, ...pendingOtherDialogSources];
+  const assignableSources = activeIsTransferHold
+    ? confirmedActiveOnSources.length > 0
+      ? confirmedActiveOnSources
+      : activeOnSources.length === 0
+        ? allNonVoidedSources.filter((entry) => entry.intake_confirmation_status !== "PENDING")
+        : []
+    : allNonVoidedSources;
   const activeDialogSources = activeHold ? getDisplayedReviewHoldSources(activeHold) : [];
   const selectedSourceEntry =
     assignableSources.find(
@@ -2483,9 +2564,6 @@ export function WorkerReviewHoldsPanel({
                                   ) : null}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  {!isLegacy && source.intake_confirmation_status === "PENDING" ? (
-                                    <StatusBadge tone="warning">Chờ xác nhận</StatusBadge>
-                                  ) : null}
                                   <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
                                 </div>
                                 {hasPersonalDetails ? (
@@ -2623,53 +2701,118 @@ export function WorkerReviewHoldsPanel({
                   ) : null}
 
                   {!activeIsLegacyHold && activeDialogSources.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-muted">
-                        Các dự án khác đang làm ({activeDialogSources.length})
-                      </span>
-                      <ul
-                        className={styles.sourceList}
-                        data-testid="worker-review-hold-dialog-sources"
-                      >
-                        {activeDialogSources.map((source) => {
-                          const badge = reviewHoldSourceBadge(source);
-                          return (
-                            <li key={source.entry_id} className={styles.sourceRow}>
-                              <div className={styles.sourceMeta}>
-                                <strong className="text-foreground">
-                                  {source.project_name ?? source.project_id ?? "Không rõ dự án"}
-                                </strong>
-                                {source.employee_code ? (
-                                  <span className="font-mono text-xs text-muted">
-                                    Mã đợt: {source.employee_code}
-                                  </span>
-                                ) : null}
-                                {source.first_work_date ? (
-                                  <span className="font-mono text-xs text-muted">
-                                    Vào làm: {formatVnDate(source.first_work_date)}
-                                  </span>
-                                ) : null}
-                                {source.leave_date ? (
-                                  <span className="font-mono text-xs text-muted">
-                                    Đã nghỉ: {formatVnDate(source.leave_date)}
-                                  </span>
-                                ) : null}
-                                {source.created_by_display_name ? (
-                                  <span className="text-xs text-muted">
-                                    Người nhập: {source.created_by_display_name}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                                {!source.voided && source.intake_confirmation_status === "PENDING" ? (
-                                  <StatusBadge tone="warning">Chờ xác nhận</StatusBadge>
-                                ) : null}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                    <div className="space-y-3" data-testid="worker-review-hold-dialog-sources">
+                      {confirmedActiveOnSources.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-xs font-medium text-muted">
+                            Dự án cũ đang làm chính thức — có thể nhắc QLDA báo nghỉ (
+                            {confirmedActiveOnSources.length})
+                          </span>
+                          <ul className={styles.sourceList}>
+                            {confirmedActiveOnSources.map((source) => {
+                              const badge = reviewHoldSourceBadge(source);
+                              return (
+                                <li key={source.entry_id} className={styles.sourceRow}>
+                                  <div className={styles.sourceMeta}>
+                                    <strong className="text-foreground">
+                                      {source.project_name ?? source.project_id ?? "Không rõ dự án"}
+                                    </strong>
+                                    {source.employee_code ? (
+                                      <span className="font-mono text-xs text-muted">
+                                        Mã đợt: {source.employee_code}
+                                      </span>
+                                    ) : null}
+                                    {source.first_work_date ? (
+                                      <span className="font-mono text-xs text-muted">
+                                        Vào làm: {formatVnDate(source.first_work_date)}
+                                      </span>
+                                    ) : null}
+                                    {source.created_by_display_name ? (
+                                      <span className="text-xs text-muted">
+                                        Người nhập: {source.created_by_display_name}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {pendingOtherDialogSources.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-xs font-medium text-amber-800 dark:text-amber-200">
+                            Đợt chờ xác nhận khác — không báo nghỉ, chỉ Hủy đợt chờ nếu không đi làm
+                            ({pendingOtherDialogSources.length})
+                          </span>
+                          <ul className={styles.sourceList}>
+                            {pendingOtherDialogSources.map((source) => {
+                              const badge = reviewHoldSourceBadge(source);
+                              return (
+                                <li key={source.entry_id} className={styles.sourceRow}>
+                                  <div className={styles.sourceMeta}>
+                                    <strong className="text-foreground">
+                                      {source.project_name ?? source.project_id ?? "Không rõ dự án"}
+                                    </strong>
+                                    {source.employee_code ? (
+                                      <span className="font-mono text-xs text-muted">
+                                        Mã đợt: {source.employee_code}
+                                      </span>
+                                    ) : null}
+                                    {source.first_work_date ? (
+                                      <span className="font-mono text-xs text-muted">
+                                        Vào làm: {formatVnDate(source.first_work_date)}
+                                      </span>
+                                    ) : null}
+                                    {source.created_by_display_name ? (
+                                      <span className="text-xs text-muted">
+                                        Người nhập: {source.created_by_display_name}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {confirmedActiveOnSources.length === 0 &&
+                      pendingOtherDialogSources.length === 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-xs font-medium text-muted">
+                            Dự án liên quan ({activeDialogSources.length})
+                          </span>
+                          <ul className={styles.sourceList}>
+                            {activeDialogSources.map((source) => {
+                              const badge = reviewHoldSourceBadge(source);
+                              return (
+                                <li key={source.entry_id} className={styles.sourceRow}>
+                                  <div className={styles.sourceMeta}>
+                                    <strong className="text-foreground">
+                                      {source.project_name ?? source.project_id ?? "Không rõ dự án"}
+                                    </strong>
+                                    {source.employee_code ? (
+                                      <span className="font-mono text-xs text-muted">
+                                        Mã đợt: {source.employee_code}
+                                      </span>
+                                    ) : null}
+                                    {source.first_work_date ? (
+                                      <span className="font-mono text-xs text-muted">
+                                        Vào làm: {formatVnDate(source.first_work_date)}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -2712,11 +2855,31 @@ export function WorkerReviewHoldsPanel({
                         data-testid="worker-review-hold-confirm-disabled-hint"
                         className="rounded-lg border border-amber-500/40 bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                       >
-                        Chưa thể xác nhận vào{" "}
-                        <strong>{activeHold.target_project_name ?? "dự án mới"}</strong> vì NLĐ vẫn
-                        đang trạng thái <strong>Đang làm</strong> ở dự án cũ. Hãy chọn dự án cũ bên
-                        dưới để gửi yêu cầu cho QLDA bấm Cho nghỉ — sau khi dự án cũ báo nghỉ, hệ
-                        thống sẽ tự động xác nhận tiếp nhận.
+                        {confirmedActiveOnSources.length === 0 && pendingOtherDialogSources.length > 0 ? (
+                          <>
+                            Chưa thể xác nhận vào{" "}
+                            <strong>{activeHold.target_project_name ?? "dự án mới"}</strong> vì NLĐ
+                            đang có <strong>đợt chờ xác nhận khác</strong>. Đợt chờ không thể báo
+                            nghỉ — hãy mở đợt không đúng để bấm <strong>Hủy đợt chờ</strong>.
+                          </>
+                        ) : pendingOtherDialogSources.length > 0 ? (
+                          <>
+                            Chưa thể xác nhận vào{" "}
+                            <strong>{activeHold.target_project_name ?? "dự án mới"}</strong> vì NLĐ
+                            vẫn đang làm chính thức ở dự án cũ và có đợt chờ xác nhận khác. Chỉ có
+                            thể nhắc <strong>dự án cũ đang làm chính thức</strong> bấm Cho nghỉ;
+                            với <strong>đợt chờ xác nhận</strong> không đi làm, cần bấm{" "}
+                            <strong>Hủy đợt chờ</strong>.
+                          </>
+                        ) : (
+                          <>
+                            Chưa thể xác nhận vào{" "}
+                            <strong>{activeHold.target_project_name ?? "dự án mới"}</strong> vì NLĐ
+                            vẫn đang làm chính thức ở dự án cũ. Chọn dự án cũ bên dưới để gửi yêu
+                            cầu QLDA bấm Cho nghỉ — sau khi dự án cũ báo nghỉ, hệ thống sẽ tự động
+                            xác nhận tiếp nhận.
+                          </>
+                        )}
                       </p>
                     ) : null}
                   </div>
@@ -3097,7 +3260,7 @@ export function WorkerReviewHoldsPanel({
                   ) : resolution === "ASSIGN_SOURCE" ? (
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor={sourceSelectId} className="text-sm font-medium text-navy">
-                        Chọn dự án cũ cần nhắc QLDA báo nghỉ
+                        Chọn dự án cũ đang làm để nhắc QLDA báo nghỉ
                       </label>
                       {assignableSources.length > 0 ? (
                         <>

@@ -516,6 +516,7 @@ begin
            )
          )
          and st.status = 'ON'
+         and e.intake_confirmation_status = 'PENDING'
          and e.first_work_date >= p_candidate_start
          and e.first_work_date < p_candidate_end
        order by e.first_work_date asc, e.entry_id asc
@@ -558,7 +559,7 @@ begin
   end if;
 
   v_leave_date := coalesce(new.leave_date, new.effective_date);
-  if v_leave_date is null then
+  if v_leave_date is null or v_leave_date > public.direct_entry_authorization_date() then
     return new;
   end if;
 
@@ -620,6 +621,7 @@ begin
            e.worker_id
          ) = v_canonical_worker_id
      and st.status = 'ON'
+     and e.intake_confirmation_status = 'PENDING'
      and e.first_work_date >= v_self.first_work_date
      and e.first_work_date < v_leave_date
    order by e.first_work_date asc, e.entry_id asc

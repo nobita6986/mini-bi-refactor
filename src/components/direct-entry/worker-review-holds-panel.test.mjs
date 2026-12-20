@@ -379,8 +379,21 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
       target_entry_id: TARGET_ENTRY,
       can_confirm_target_now: false,
       source_entries: [
-        { ...makeHold().source_entries[0], would_create_cycle: true },
-        { ...makeHold().source_entries[1], would_create_cycle: false },
+        { ...makeHold().source_entries[0], latest_status: "ON", would_create_cycle: true },
+        { ...makeHold().source_entries[1], latest_status: "ON", would_create_cycle: false },
+      ],
+    }),
+    { resolution: "ASSIGN_SOURCE", confirmTargetEntry: false, sourceEntryId: SOURCE_B },
+  );
+  // PENDING source must NEVER be auto-selected for ASSIGN_SOURCE ("nhắc QLDA báo nghỉ")
+  assert.deepEqual(
+    defaultReviewHoldResolution({
+      hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+      target_entry_id: TARGET_ENTRY,
+      can_confirm_target_now: false,
+      source_entries: [
+        { ...makeHold().source_entries[0], latest_status: "ON", intake_confirmation_status: "PENDING" },
+        { ...makeHold().source_entries[1], latest_status: "ON", intake_confirmation_status: "CONFIRMED" },
       ],
     }),
     { resolution: "ASSIGN_SOURCE", confirmTargetEntry: false, sourceEntryId: SOURCE_B },
@@ -602,7 +615,7 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   assert.ok(disabledHint);
   assert.match(
     textOf(disabledHint),
-    /Chưa thể xác nhận vào Dự án C vì NLĐ vẫn đang trạng thái Đang làm ở dự án cũ/,
+    /Chưa thể xác nhận vào Dự án C vì NLĐ vẫn đang làm chính thức ở dự án cũ/,
   );
   assert.doesNotMatch(textOf(handle.tree), /đang ON|\(ON\)/);
   // Target context box renders clearly inside transfer modal
@@ -2128,7 +2141,7 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   const singleSit = classifyReviewHoldSituation(singleActiveHold);
   assert.equal(singleSit.key, "SINGLE_ACTIVE_SOURCE");
   assert.equal(singleSit.primaryActionLabel, "Nhắc QLDA cũ báo nghỉ");
-  assert.equal(formatReviewHoldSourcesSummary(singleActiveHold), "Còn 1 dự án khác đang làm");
+  assert.equal(formatReviewHoldSourcesSummary(singleActiveHold), "Còn 1 dự án cũ đang làm");
 
   const multiHold = makeHold({
     hold_id: "11111111-1111-4111-8111-000000000103",
@@ -2170,8 +2183,11 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   });
   const multiSit = classifyReviewHoldSituation(multiHold);
   assert.equal(multiSit.key, "MULTI_ACTIVE_SOURCES");
-  assert.match(multiSit.guidanceText, /còn 1 phiếu đối chiếu khác đang mở/);
-  assert.equal(formatReviewHoldSourcesSummary(multiHold), "Còn 2 dự án khác đang làm");
+  assert.match(multiSit.guidanceText, /Hủy đợt chờ/);
+  assert.equal(
+    formatReviewHoldSourcesSummary(multiHold),
+    "1 dự án cũ đang làm · 1 đợt chờ xác nhận khác",
+  );
 
   assert.equal(isAutoResolvedNote("[AUTO_CONFIRMED_ALL_SOURCES_OFF] Tự động"), true);
   assert.equal(isAutoResolvedNote("Ghi chú thường"), false);
@@ -2232,6 +2248,25 @@ test("PR #133: classifyReviewHoldSituation, quick-guide, situation filter chips,
   );
   assert.ok(multiCard);
   assert.doesNotMatch(textOf(multiCard), /AAC Technologies/);
+  assert.match(textOf(multiCard), /Đợt chờ xác nhận/);
+
+  // Opening multiHold dialog: ONLY confirmed active Vina Union (SOURCE_B) is in the offboard-reminder dropdown;
+  // PENDING Vitalink (SOURCE_A) is NOT selectable for "báo nghỉ"!
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${multiHold.hold_id}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+  const multiSourceSelect = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+  );
+  assert.ok(multiSourceSelect);
+  assert.equal(multiSourceSelect.props.value, SOURCE_B);
+  const multiSourceOptions = collectNodes(multiSourceSelect).filter((n) => n.type === "option");
+  assert.deepEqual(
+    multiSourceOptions.map((o) => o.props.value),
+    [SOURCE_B],
+    "PENDING Vitalink must be excluded from offboard-reminder dropdown",
+  );
 
   // Multi-hold badge renders on multiHold
   const multiBadge = collectNodes(handle.tree).find(
