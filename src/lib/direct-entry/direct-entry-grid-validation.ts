@@ -141,6 +141,12 @@ export function spreadsheetValidationIssueMessage(
   if (field === "national_id" && code === "PASTE_NATIONAL_ID_INVALID") {
     return "CCCD phải gồm đúng 12 chữ số (giữ số 0 đầu, không chấp nhận 000000000000).";
   }
+  if (code === "BORROWED_HOLDER_NAME_REQUIRED") {
+    return "Vui lòng nhập họ tên người cho mượn CCCD.";
+  }
+  if (code === "BORROWED_HOLDER_CCCD_INVALID") {
+    return "Số CCCD người cho mượn phải gồm đúng 12 chữ số (không chấp nhận 000000000000).";
+  }
   return workerProfileIssueMessage(code);
 }
 
@@ -208,13 +214,41 @@ export function buildSpreadsheetValidation(input: {
       extraIssues.push(profileIssue("PASTE_CATALOG_MISSING", "error", previewRow.sourceRow, "recruiter_id"));
     }
 
+    const isBorrowedId = (staged.cells.is_borrowed_id ?? "") === "true";
+    const borrowedHolderFullName = (staged.cells.borrowed_holder_full_name ?? "").trim();
+    const borrowedHolderCccd = (staged.cells.borrowed_holder_cccd ?? "").trim();
     const rawNationalId = (staged.cells.national_id ?? "").trim();
     const hasBlockedNationalIdError = extraIssues.some(
       (item) =>
         item.field === "national_id" &&
         (item.code === "PASTE_FORMULA_CELL" || item.code === "PASTE_TEXT_TOO_LONG"),
     );
-    if (!hasBlockedNationalIdError) {
+    if (isBorrowedId) {
+      // Mượn CCCD: bỏ bắt buộc CCCD riêng của NLĐ; bắt buộc đủ Họ tên + CCCD 12 số người cho mượn.
+      for (let i = extraIssues.length - 1; i >= 0; i -= 1) {
+        if (extraIssues[i]?.field === "national_id" && extraIssues[i]?.code === "PASTE_VALUE_REQUIRED") {
+          extraIssues.splice(i, 1);
+        }
+      }
+      if (!hasBlockedNationalIdError && rawNationalId !== "" &&
+          (!/^[0-9]{12}$/.test(rawNationalId) || rawNationalId === "000000000000")) {
+        if (!extraIssues.some(
+          (item) => item.field === "national_id" && item.code === "PASTE_NATIONAL_ID_INVALID",
+        )) {
+          extraIssues.push(profileIssue("PASTE_NATIONAL_ID_INVALID", "error", previewRow.sourceRow, "national_id"));
+        }
+      }
+      if (borrowedHolderFullName.length === 0 || borrowedHolderFullName.length > 256) {
+        extraIssues.push(
+          profileIssue("BORROWED_HOLDER_NAME_REQUIRED", "error", previewRow.sourceRow, "borrowed_holder_full_name"),
+        );
+      }
+      if (!/^[0-9]{12}$/.test(borrowedHolderCccd) || borrowedHolderCccd === "000000000000") {
+        extraIssues.push(
+          profileIssue("BORROWED_HOLDER_CCCD_INVALID", "error", previewRow.sourceRow, "borrowed_holder_cccd"),
+        );
+      }
+    } else if (!hasBlockedNationalIdError) {
       if (rawNationalId === "") {
         if (!extraIssues.some((item) => item.field === "national_id")) {
           extraIssues.push(profileIssue("PASTE_VALUE_REQUIRED", "error", previewRow.sourceRow, "national_id"));
@@ -231,6 +265,9 @@ export function buildSpreadsheetValidation(input: {
     const resolved = {
       ...previewRow.resolved,
       collaborator_id: staged.providerType === "ctv" ? resolvedCollaboratorId : null,
+      is_borrowed_id: isBorrowedId,
+      borrowed_holder_full_name: isBorrowedId ? borrowedHolderFullName : null,
+      borrowed_holder_cccd: isBorrowedId ? borrowedHolderCccd : null,
     };
     return {
       ...previewRow,

@@ -119,7 +119,7 @@ test("grid columns and spreadsheet row model handle 3 sources and clear CTV on s
   const colIdx = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("collaborator_id");
   const recIdx = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("recruiter_id");
   assert.equal(colIdx, recIdx + 1);
-  assert.equal(DIRECT_ENTRY_GRID_COLUMNS.length, 29);
+  assert.equal(DIRECT_ENTRY_GRID_COLUMNS.length, 32);
 
   const recruiters = [
     { id: HRP_RECRUITER_ID, label: "An", provider_type: "hrp" },

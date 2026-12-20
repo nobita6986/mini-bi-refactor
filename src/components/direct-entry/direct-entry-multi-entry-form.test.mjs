@@ -68,26 +68,18 @@ function createBaseStagedRow(overrides = {}) {
   };
 }
 
-test("multi-entry form reuses the staged row model, validation, and server catalog", () => {
-  assert.match(live, /inputMode === "form" && editingDraftSubmissionId === null/);
-  assert.match(live, /<DirectEntryMultiEntryForm/);
-  assert.match(form, /model: SpreadsheetRowModel/);
-  assert.match(form, /validation: SpreadsheetValidation/);
-  assert.match(form, /catalog: DraftCatalog \| null/);
-  assert.match(form, /onChange\(rowId, field, event\.currentTarget\.value\)/);
-  assert.match(form, /onProviderTypeChange\(rowId/);
+test("legacy Biểu mẫu UI is retired from DirectEntryLive in favor of Nhập từng hồ sơ and Nhập hàng loạt", () => {
+  assert.equal(live.includes("<DirectEntryMultiEntryForm"), false);
+  assert.equal(live.includes('data-testid="input-mode-form"'), false);
+  assert.match(live, /data-testid="workspace-mode-two-step"[\s\S]*?Nhập từng hồ sơ/);
+  assert.match(live, /data-testid="workspace-mode-legacy"[\s\S]*?Nhập hàng loạt/);
+  assert.match(form, /export function FormDocumentUploadSlot/);
 });
 
-test("Form official submit saves staged rows first, waits for their background files, and submits without duplicate preflight", () => {
-  assert.match(form, /className=\{styles\.secondaryButton\} data-testid="form-save-valid-rows"[\s\S]*?Lưu nháp/);
-  assert.match(form, /data-testid="form-submit-official"[\s\S]*?Gửi chính thức/);
-  assert.match(live, /onSave=\{\(\) => void onStagedSave\(\)\}/);
-  assert.match(live, /const targetDraft = hasStagedRows \? await onStagedSave\(\) : lastSavedFormDraft/);
-  assert.match(live, /waitForEntriesUploadCompletion\(targetDraft\.entryIds\)/);
-  assert.match(live, /submitOfficialFormDraft\(targetDraft\.submissionId\)/);
+test("DirectEntryLive saves batch grid rows cleanly without duplicate preflight dialogs", () => {
+  assert.match(live, /onClick=\{\(\) => void onStagedSave\(\)\}/);
   assert.doesNotMatch(live, /onStagedSave\(true\)/);
   assert.doesNotMatch(live, /preflightBeforeSubmit|duplicate-cccd-preflight|DirectEntryDuplicateCccdDialog/);
-  assert.match(form, /Đang lưu và gửi…/);
 });
 
 test("Form submission waits only for uploads bound to the submitted entries and stops on a failed job", () => {
@@ -325,13 +317,8 @@ test("Requirement 3: File slots display selected file names and clear statuses f
 });
 
 test("Requirements 4 & 4.1: Save worker profile first, upload files in background across screen navigation with global toast progress, and retry failed files without re-creating worker profile", async () => {
-  // Verify direct-entry-live.tsx saves Form rows without pre-save stage IDs and starts background job
-  assert.match(
-    live,
-    /inputMode === "form"\s*\?\s*buildCccdRequiredFullProfileRequestBody\(\s*validPreviewRows,\s*undefined,\s*"ON",\s*undefined,\s*\)/,
-  );
-  assert.match(live, /formUploadJobManager\.beginSaveProgress\(\)/);
-  assert.match(live, /formUploadJobManager\.startPostSaveUploadJob\(/);
+  // Verify upload job manager supports post-save uploads across route navigation without re-creating profiles
+  assert.match(live, /buildServerGeneratedFullProfileRequestBody\(/);
 
   const notifyStore = createNotifyStore();
   const apiCalls = [];

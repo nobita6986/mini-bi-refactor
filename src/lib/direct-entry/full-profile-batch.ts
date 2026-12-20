@@ -86,6 +86,9 @@ export type FullProfileRequestRow = {
   portrait_stage_id?: string;
   /** Stage CCCD/Hợp đồng theo đúng loại; chỉ chứa ID tạm do máy chủ cấp. */
   document_stage_ids?: Partial<Record<DocumentType, string>>;
+  is_borrowed_id?: boolean;
+  borrowed_holder_full_name?: string | null;
+  borrowed_holder_cccd?: string | null;
 };
 
 export type FullProfileRequestBody = {
@@ -232,6 +235,13 @@ export function buildFullProfileRow(
     ...(portraitStageId === undefined ? {} : { portrait_stage_id: portraitStageId }),
     ...(documentStageIds && Object.keys(documentStageIds).length > 0
       ? { document_stage_ids: documentStageIds } : {}),
+    ...(row.resolved.is_borrowed_id === true
+      ? {
+          is_borrowed_id: true,
+          borrowed_holder_full_name: row.resolved.borrowed_holder_full_name ?? null,
+          borrowed_holder_cccd: row.resolved.borrowed_holder_cccd ?? null,
+        }
+      : {}),
   };
 }
 

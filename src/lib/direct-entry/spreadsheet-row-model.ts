@@ -41,7 +41,13 @@ export const SPREADSHEET_WRITABLE_FIELD_KEYS: readonly string[] = Object.freeze(
     .map((field) => field.key),
 );
 
-const WRITABLE_FIELD_KEYS = new Set([...SPREADSHEET_WRITABLE_FIELD_KEYS, "collaborator_id"]);
+const WRITABLE_FIELD_KEYS = new Set([
+  ...SPREADSHEET_WRITABLE_FIELD_KEYS,
+  "collaborator_id",
+  "is_borrowed_id",
+  "borrowed_holder_full_name",
+  "borrowed_holder_cccd",
+]);
 
 export type SpreadsheetStagedRow = {
   /** Client-only stable identity. It is never a server entry identifier. */
@@ -122,7 +128,10 @@ export function spreadsheetRowIsBlank(
   now: Date = new Date(),
 ): boolean {
   if ((row.collaboratorId ?? "").trim().length > 0 ||
-      (row.cells.collaborator_id ?? "").trim().length > 0) return false;
+      (row.cells.collaborator_id ?? "").trim().length > 0 ||
+      row.cells.is_borrowed_id === "true" ||
+      (row.cells.borrowed_holder_full_name ?? "").trim().length > 0 ||
+      (row.cells.borrowed_holder_cccd ?? "").trim().length > 0) return false;
   const today = spreadsheetDefaultFirstWorkDate(now);
   return SPREADSHEET_WRITABLE_FIELD_KEYS.every((key) => {
     const value = (row.cells[key] ?? "").trim();
@@ -331,9 +340,16 @@ export function updateSpreadsheetRowCells(
     if (row.clientRowId !== clientRowId) return row;
     const clearingRecruiter =
       Object.hasOwn(patch, "recruiter_id") && (patch.recruiter_id ?? "").trim() === "";
+    const disablingBorrowedId =
+      Object.hasOwn(patch, "is_borrowed_id") && patch.is_borrowed_id !== "true";
     const nextCells = { ...row.cells, ...patch };
     if (clearingRecruiter) {
       nextCells.collaborator_id = "";
+    }
+    if (disablingBorrowedId) {
+      nextCells.is_borrowed_id = "";
+      nextCells.borrowed_holder_full_name = "";
+      nextCells.borrowed_holder_cccd = "";
     }
     return {
       ...row,
