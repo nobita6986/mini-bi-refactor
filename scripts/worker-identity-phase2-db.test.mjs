@@ -2561,7 +2561,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(opBLookupDraftOnly.status, "EXISTING_PROFILE");
     assert.equal(opBLookupDraftOnly.profile.episode_count, 0);
     assert.equal(opBLookupDraftOnly.profile.active_episodes.length, 0);
-    assert.equal(opBLookupDraftOnly.profile.allowed_actions.can_intake_edit, true);
+    assert.equal(opBLookupDraftOnly.profile.allowed_actions.can_intake_edit, false);
+    assert.equal(opBLookupDraftOnly.profile.pii_redacted, true);
 
     // After attaching a SUBMITTED episode on PRJ_1, OP_B can view profile, sees ONLY SUBMITTED episode (not OP_A's DRAFT)
     const opASubmittedEp = await serviceRpc(
@@ -2940,7 +2941,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     );
     assert.equal(opB9aLookup.status, "EXISTING_PROFILE");
     assert.equal(opB9aLookup.profile.worker_id, w9aId);
-    assert.equal(opB9aLookup.profile.allowed_actions.can_intake_edit, true);
+    assert.equal(opB9aLookup.profile.allowed_actions.can_intake_edit, false);
+    assert.equal(opB9aLookup.profile.pii_redacted, true);
     assert.equal(opB9aLookup.profile.episode_count, 0);
     assert.equal(opB9aLookup.profile.active_episodes.length, 0);
 

@@ -1845,7 +1845,7 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
       employmentStatus: "ON",
     });
 
-    // Out-of-scope intake operator (PM_B) looks up by CCCD -> phone is masked (03****2856), address redacted (SEC-02), can_intake_edit=true
+    // Out-of-scope intake operator (PM_B) looks up by CCCD -> phone is masked (03****2856), address redacted (SEC-02), pii_redacted=true, can_intake_edit=false
     const outLookup = await serviceRpc(
       "worker_identity_lookup_by_cccd",
       [PM_B.auth, PM_B.app, wMask.cccd],
@@ -1854,8 +1854,9 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     assert.equal(outLookup.status, "EXISTING_PROFILE");
     assert.equal(outLookup.profile.phone, "03****2856");
     assert.equal(outLookup.profile.phone_masked, true);
+    assert.equal(outLookup.profile.pii_redacted, true);
     assert.equal(outLookup.profile.address, null);
-    assert.equal(outLookup.profile.allowed_actions.can_intake_edit, true);
+    assert.equal(outLookup.profile.allowed_actions.can_intake_edit, false);
 
     // Out-of-scope duplicate create replay -> EXISTING_PROFILE also masks phone
     const dupCreate = await serviceRpc(

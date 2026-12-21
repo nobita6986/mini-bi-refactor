@@ -2362,3 +2362,48 @@ test("PR #132 Borrowed CCCD: create profile allows null national_id only with al
   assert.equal(body.borrowed_holder_full_name, "Nguyễn Văn A");
   assert.equal(body.borrowed_holder_cccd_masked, "***0123");
 });
+
+test("PR #134: lookup projects pii_redacted and can_intake_edit=false for out-of-scope cross-project profiles", async () => {
+  const deps = makeDeps(async () => ({
+    data: {
+      status: "EXISTING_PROFILE",
+      cccd_ref: "CCCD#deadbeef",
+      national_id: LEADING_ZERO_CCCD,
+      national_id_masked: "001******123",
+      profile: makeProfileSummary({
+        date_of_birth: null,
+        phone: "09****567",
+        phone_masked: true,
+        pii_redacted: true,
+        address: null,
+        national_id_issued_at: null,
+        national_id_issued_place: null,
+        allowed_actions: {
+          can_intake_edit: false,
+          can_privileged_edit: false,
+          can_privileged_edit_cccd: false,
+          can_attach_project: true,
+        },
+        episode_count: 0,
+        active_episodes: [],
+      }),
+      reconciliation: null,
+    },
+    error: null,
+  }));
+
+  const res = await postWorkerProfileLookup(
+    makeRequest("/api/direct-entry/worker-profiles/lookup", {
+      method: "POST",
+      body: { national_id: LEADING_ZERO_CCCD },
+    }),
+    "true",
+    deps,
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.status, "EXISTING_PROFILE");
+  assert.equal(body.profile.pii_redacted, true);
+  assert.equal(body.profile.allowed_actions.can_intake_edit, false);
+  assert.equal(body.profile.allowed_actions.can_attach_project, true);
+});

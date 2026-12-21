@@ -2575,6 +2575,18 @@ export function WorkerIntakeTwoStep({
                 </div>
               </div>
 
+              {lookupState.profile.pii_redacted === true && (
+                <div
+                  className={`${styles.alertBox} ${styles.alertInfo}`}
+                  role="status"
+                  data-testid="intake-existing-pii-redacted-hint"
+                >
+                  Hồ sơ đã có tại dự án khác nên thông tin cá nhân đang được ẩn để bảo mật và sẽ
+                  giữ nguyên từ hồ sơ gốc. Bấm <strong>Dùng hồ sơ này</strong> để gắn vào dự án
+                  trước, sau đó bạn có thể xem đầy đủ và cập nhật thông tin nếu cần.
+                </div>
+              )}
+
               <dl className={styles.detailGrid}>
                 <div>
                   <dt>Số CCCD</dt>
@@ -2586,7 +2598,13 @@ export function WorkerIntakeTwoStep({
                 </div>
                 <div>
                   <dt>Ngày sinh</dt>
-                  <dd>{formatVnDate(lookupState.profile.date_of_birth)}</dd>
+                  <dd>
+                    {lookupState.profile.date_of_birth
+                      ? formatVnDate(lookupState.profile.date_of_birth)
+                      : lookupState.profile.pii_redacted === true
+                        ? "Đã ẩn (khác dự án)"
+                        : "—"}
+                  </dd>
                 </div>
                 <div>
                   <dt>Giới tính</dt>
@@ -2595,7 +2613,8 @@ export function WorkerIntakeTwoStep({
                 <div>
                   <dt>Số điện thoại</dt>
                   <dd data-testid="intake-existing-phone">
-                    {lookupState.profile.phone || "—"}
+                    {lookupState.profile.phone ||
+                      (lookupState.profile.pii_redacted === true ? "Đã ẩn (khác dự án)" : "—")}
                     {lookupState.profile.phone_masked === true ? (
                       <span
                         data-testid="intake-existing-phone-masked-hint"
@@ -2608,11 +2627,20 @@ export function WorkerIntakeTwoStep({
                 </div>
                 <div>
                   <dt>Ngày cấp CCCD</dt>
-                  <dd>{formatVnDate(lookupState.profile.national_id_issued_at)}</dd>
+                  <dd>
+                    {lookupState.profile.national_id_issued_at
+                      ? formatVnDate(lookupState.profile.national_id_issued_at)
+                      : lookupState.profile.pii_redacted === true
+                        ? "Đã ẩn (khác dự án)"
+                        : "—"}
+                  </dd>
                 </div>
                 <div>
                   <dt>Địa chỉ</dt>
-                  <dd>{lookupState.profile.address || "—"}</dd>
+                  <dd>
+                    {lookupState.profile.address ||
+                      (lookupState.profile.pii_redacted === true ? "Đã ẩn (khác dự án)" : "—")}
+                  </dd>
                 </div>
               </dl>
 

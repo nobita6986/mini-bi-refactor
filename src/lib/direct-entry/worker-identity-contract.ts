@@ -286,6 +286,7 @@ export type WorkerProfileSummary = {
   gender: string | null;
   phone: string | null;
   phone_masked?: boolean;
+  pii_redacted?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id: string | null;
@@ -336,6 +337,7 @@ export type WorkerSearchItem = {
   gender: string | null;
   phone: string | null;
   phone_masked?: boolean;
+  pii_redacted?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id_masked: string | null;
@@ -1499,6 +1501,7 @@ function projectProfileBase(value: Record<string, unknown>) {
     !isNullableString(value.gender) ||
     !isNullableString(value.phone) ||
     (value.phone_masked !== undefined && typeof value.phone_masked !== "boolean") ||
+    (value.pii_redacted !== undefined && typeof value.pii_redacted !== "boolean") ||
     !isNullableString(value.address) ||
     nationalIdKind === undefined ||
     !isNullableString(value.national_id) ||
@@ -1525,6 +1528,9 @@ function projectProfileBase(value: Record<string, unknown>) {
     phone: value.phone,
     ...(typeof value.phone_masked === "boolean"
       ? { phone_masked: value.phone_masked }
+      : {}),
+    ...(typeof value.pii_redacted === "boolean"
+      ? { pii_redacted: value.pii_redacted }
       : {}),
     address: value.address,
     national_id_kind: nationalIdKind,

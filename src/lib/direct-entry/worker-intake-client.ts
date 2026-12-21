@@ -133,7 +133,8 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   ACTOR_NOT_AVAILABLE: "Tài khoản hiện không thể thực hiện thao tác này.",
   WORKER_IDENTITY_ACCESS_DENIED: "Bạn không có quyền truy cập hồ sơ người lao động.",
   WORKER_IDENTITY_INTAKE_DENIED: "Bạn không có quyền tạo hoặc chỉnh sửa hồ sơ người lao động.",
-  WORKER_PROFILE_ACCESS_DENIED: "Bạn không có quyền xem hồ sơ người lao động này.",
+  WORKER_PROFILE_ACCESS_DENIED:
+    "Hồ sơ gốc này thuộc dự án khác nên bạn chưa thể xem chi tiết hoặc chỉnh sửa thông tin cá nhân tại bước này. Hãy gắn người lao động vào dự án trước rồi cập nhật sau nếu cần.",
   WORKER_CCCD_IMMUTABLE_IN_INTAKE:
     "Không thể sửa số CCCD trong luồng tiếp nhận. Hãy dùng chức năng Sửa thông tin NLĐ có phân quyền.",
   PROJECT_SCOPE_DENIED: "Bạn không có quyền thêm người lao động vào dự án đã chọn.",
