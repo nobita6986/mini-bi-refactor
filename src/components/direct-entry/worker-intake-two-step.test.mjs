@@ -2144,6 +2144,114 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
     );
     assert.ok(successBadge);
     assert.equal(textOf(successBadge), "Mượn CCCD: Nguyễn Văn A (***7890)");
+
+    // PR #134: Out-of-scope redacted profile hides "Sửa thông tin cá nhân", explains redaction, and allows proceeding to Step 2
+    const REDACTED_WORKER_ID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
+    const REDACTED_CCCD = "026207009731";
+    const prevFetchRedacted = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === "/api/direct-entry/worker-profiles/lookup" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.national_id === REDACTED_CCCD) {
+          return Response.json(
+            {
+              ok: true,
+              status: "EXISTING_PROFILE",
+              cccd_ref: "ref-redacted-134",
+              national_id: REDACTED_CCCD,
+              national_id_masked: "026******731",
+              reconciliation: null,
+              profile: {
+                worker_id: REDACTED_WORKER_ID,
+                worker_code: "NLD-0003853",
+                identity_status: "VERIFIED",
+                display_name: "Hồ Văn Minh",
+                date_of_birth: null,
+                gender: "MALE",
+                phone: "096****248",
+                phone_masked: true,
+                pii_redacted: true,
+                address: null,
+                national_id_kind: "CCCD_12",
+                national_id: REDACTED_CCCD,
+                national_id_masked: "026******731",
+                cccd_ref: "ref-redacted-134",
+                national_id_issued_at: null,
+                national_id_issued_place: null,
+                version: 2,
+                cccd_locked: true,
+                created_at: "2026-12-01T00:00:00.000Z",
+                updated_at: "2026-12-01T00:00:00.000Z",
+                allowed_actions: {
+                  can_intake_edit: false,
+                  can_privileged_edit: false,
+                  can_privileged_edit_cccd: false,
+                  can_attach_project: true,
+                },
+                episode_count: 0,
+                active_episodes: [],
+                loan_home_candidates: [],
+                active_other_projects: [
+                  {
+                    entry_id: "99999999-8888-4777-8666-555555555555",
+                    project_id: "PRJ_VAL",
+                    project_name: "Công Ty Tnhh Valuetronics Việt Nam",
+                    first_work_date: "2026-12-01",
+                  },
+                ],
+              },
+            },
+            { status: 200 },
+          );
+        }
+      }
+      return prevFetchRedacted(url, init);
+    };
+
+    const redactedMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-21",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialProjectId: PROJECT_B,
+    });
+    const getRedactedNodes = () => collectNodes(redactedMount.inst.tree);
+    getRedactedNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-cccd-input")
+      .props.onChange({ currentTarget: { value: REDACTED_CCCD } });
+    await redactedMount.flush();
+
+    assert.equal(
+      getRedactedNodes().find((n) => n.props?.["data-testid"] === "intake-inline-edit-btn"),
+      undefined,
+      "PR #134: out-of-scope redacted profile must hide Sửa thông tin cá nhân button",
+    );
+    const redactedHint = getRedactedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-existing-pii-redacted-hint",
+    );
+    assert.ok(redactedHint, "PR #134: must show redacted cross-project profile explanation");
+    assert.ok(textOf(redactedHint).includes("Hồ sơ đã có tại dự án khác"));
+    assert.ok(textOf(redactedMount.inst.tree).includes("Đã ẩn (khác dự án)"));
+    const useExistingBtn = getRedactedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-use-existing-btn",
+    );
+    assert.ok(
+      useExistingBtn,
+      "PR #134: Dùng hồ sơ này button must remain available for cross-project attach",
+    );
+
+    // PR #134: Step 2 keeps transfer warning ("Lưu ý chuyển dự án") via active_other_projects
+    // while hiding Temporary Loan radio selector when loan_home_candidates is empty.
+    useExistingBtn.props.onClick();
+    await redactedMount.flush();
+    const step2Text = textOf(redactedMount.inst.tree);
+    assert.ok(step2Text.includes("Lưu ý chuyển dự án:"));
+    assert.ok(step2Text.includes("Công Ty Tnhh Valuetronics Việt Nam"));
+    assert.equal(
+      getRedactedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-assignment-kind-group"),
+      undefined,
+      "PR #134: Temporary Loan radio selector must stay hidden when loan_home_candidates is []",
+    );
   } finally {
     for (const inst of mounts) {
       inst.unmounted = true;

@@ -235,6 +235,13 @@ export type WorkerIdentityAllowedActions = {
 
 export type WorkerAssignmentKind = "STANDARD" | "TEMPORARY_LOAN";
 
+export type WorkerActiveOtherProject = {
+  entry_id: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+};
+
 export type WorkerLoanHomeCandidate = {
   entry_id: string;
   project_id: string;
@@ -286,6 +293,7 @@ export type WorkerProfileSummary = {
   gender: string | null;
   phone: string | null;
   phone_masked?: boolean;
+  pii_redacted?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id: string | null;
@@ -301,6 +309,7 @@ export type WorkerProfileSummary = {
   episode_count: number;
   active_episodes: WorkerIdentityEpisodeSummary[];
   loan_home_candidates?: WorkerLoanHomeCandidate[];
+  active_other_projects?: WorkerActiveOtherProject[];
 };
 
 export type WorkerLookupReconciliation = {
@@ -336,6 +345,7 @@ export type WorkerSearchItem = {
   gender: string | null;
   phone: string | null;
   phone_masked?: boolean;
+  pii_redacted?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id_masked: string | null;
@@ -1499,6 +1509,7 @@ function projectProfileBase(value: Record<string, unknown>) {
     !isNullableString(value.gender) ||
     !isNullableString(value.phone) ||
     (value.phone_masked !== undefined && typeof value.phone_masked !== "boolean") ||
+    (value.pii_redacted !== undefined && typeof value.pii_redacted !== "boolean") ||
     !isNullableString(value.address) ||
     nationalIdKind === undefined ||
     !isNullableString(value.national_id) ||
@@ -1525,6 +1536,9 @@ function projectProfileBase(value: Record<string, unknown>) {
     phone: value.phone,
     ...(typeof value.phone_masked === "boolean"
       ? { phone_masked: value.phone_masked }
+      : {}),
+    ...(typeof value.pii_redacted === "boolean"
+      ? { pii_redacted: value.pii_redacted }
       : {}),
     address: value.address,
     national_id_kind: nationalIdKind,
@@ -1580,6 +1594,33 @@ function projectLoanHomeCandidates(value: unknown): WorkerLoanHomeCandidate[] | 
   return out;
 }
 
+function projectActiveOtherProjects(
+  value: unknown,
+): WorkerActiveOtherProject[] | null | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const out: WorkerActiveOtherProject[] = [];
+  for (const item of value) {
+    if (
+      !isRecord(item) ||
+      !isUuid(item.entry_id) ||
+      typeof item.project_id !== "string" ||
+      item.project_id.length === 0 ||
+      typeof item.project_name !== "string" ||
+      typeof item.first_work_date !== "string"
+    ) {
+      return null;
+    }
+    out.push({
+      entry_id: item.entry_id,
+      project_id: item.project_id,
+      project_name: item.project_name,
+      first_work_date: item.first_work_date,
+    });
+  }
+  return out;
+}
+
 export function projectWorkerProfileSummary(value: unknown): WorkerProfileSummary | null {
   if (!isRecord(value) || !Array.isArray(value.active_episodes)) return null;
   const base = projectProfileBase(value);
@@ -1592,10 +1633,13 @@ export function projectWorkerProfileSummary(value: unknown): WorkerProfileSummar
   }
   const loanHomeCandidates = projectLoanHomeCandidates(value.loan_home_candidates);
   if (loanHomeCandidates === null) return null;
+  const activeOtherProjects = projectActiveOtherProjects(value.active_other_projects);
+  if (activeOtherProjects === null) return null;
   return {
     ...base,
     active_episodes: activeEpisodes,
     ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
+    ...(activeOtherProjects !== undefined ? { active_other_projects: activeOtherProjects } : {}),
   };
 }
 
@@ -1822,6 +1866,8 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
   }
   const loanHomeCandidates = projectLoanHomeCandidates(value.loan_home_candidates);
   if (loanHomeCandidates === null) return null;
+  const activeOtherProjects = projectActiveOtherProjects(value.active_other_projects);
+  if (activeOtherProjects === null) return null;
   let revisions: WorkerProfileRevision[] | null = null;
   if (value.revisions !== null) {
     if (!Array.isArray(value.revisions)) return null;
@@ -1838,6 +1884,7 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
     merged_from_worker_id: value.merged_from_worker_id,
     episodes,
     ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
+    ...(activeOtherProjects !== undefined ? { active_other_projects: activeOtherProjects } : {}),
     revisions,
   };
 }
