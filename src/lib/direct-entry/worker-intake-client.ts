@@ -171,7 +171,8 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
     "Khoảng thời gian làm việc bị chồng lấn với đợt khác của người lao động (ngày nghỉ không được vượt quá ngày vào làm ở dự án mới, và ngày vào mới không được trùng đợt đã nghỉ).",
   ATTACH_PAYLOAD_INVALID: "Thông tin gắn dự án chưa đầy đủ hoặc không hợp lệ.",
   WORKER_PROFILE_PAYLOAD_INVALID: "Dữ liệu hồ sơ chưa hợp lệ.",
-  ASSIGNMENT_KIND_INVALID: "Hình thức điều động không hợp lệ.",
+  ASSIGNMENT_KIND_INVALID:
+    "Hình thức điều động không hợp lệ hoặc tính năng điều động tăng cường đang tạm ẩn.",
   LOAN_HOME_ENTRY_INVALID: "Đợt làm việc dự án chính không hợp lệ.",
   LOAN_INTERNAL_HRP_ONLY:
     "Điều động tăng cường tạm thời chỉ áp dụng cho nguồn tuyển HRP trực tiếp (không áp dụng Vendor/CTV).",
@@ -831,6 +832,7 @@ export function profileSummaryFromDetail(detail: WorkerProfileDetail): WorkerPro
     gender: detail.gender,
     phone: detail.phone,
     ...(typeof detail.phone_masked === "boolean" ? { phone_masked: detail.phone_masked } : {}),
+    ...(typeof detail.pii_redacted === "boolean" ? { pii_redacted: detail.pii_redacted } : {}),
     address: detail.address,
     national_id_kind: detail.national_id_kind,
     national_id: detail.national_id,
@@ -847,6 +849,9 @@ export function profileSummaryFromDetail(detail: WorkerProfileDetail): WorkerPro
     active_episodes: activeEpisodes,
     ...(detail.loan_home_candidates !== undefined
       ? { loan_home_candidates: detail.loan_home_candidates }
+      : {}),
+    ...(detail.active_other_projects !== undefined
+      ? { active_other_projects: detail.active_other_projects }
       : {}),
   };
 }

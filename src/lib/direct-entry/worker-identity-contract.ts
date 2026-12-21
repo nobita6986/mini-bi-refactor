@@ -235,6 +235,13 @@ export type WorkerIdentityAllowedActions = {
 
 export type WorkerAssignmentKind = "STANDARD" | "TEMPORARY_LOAN";
 
+export type WorkerActiveOtherProject = {
+  entry_id: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+};
+
 export type WorkerLoanHomeCandidate = {
   entry_id: string;
   project_id: string;
@@ -302,6 +309,7 @@ export type WorkerProfileSummary = {
   episode_count: number;
   active_episodes: WorkerIdentityEpisodeSummary[];
   loan_home_candidates?: WorkerLoanHomeCandidate[];
+  active_other_projects?: WorkerActiveOtherProject[];
 };
 
 export type WorkerLookupReconciliation = {
@@ -1586,6 +1594,33 @@ function projectLoanHomeCandidates(value: unknown): WorkerLoanHomeCandidate[] | 
   return out;
 }
 
+function projectActiveOtherProjects(
+  value: unknown,
+): WorkerActiveOtherProject[] | null | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const out: WorkerActiveOtherProject[] = [];
+  for (const item of value) {
+    if (
+      !isRecord(item) ||
+      !isUuid(item.entry_id) ||
+      typeof item.project_id !== "string" ||
+      item.project_id.length === 0 ||
+      typeof item.project_name !== "string" ||
+      typeof item.first_work_date !== "string"
+    ) {
+      return null;
+    }
+    out.push({
+      entry_id: item.entry_id,
+      project_id: item.project_id,
+      project_name: item.project_name,
+      first_work_date: item.first_work_date,
+    });
+  }
+  return out;
+}
+
 export function projectWorkerProfileSummary(value: unknown): WorkerProfileSummary | null {
   if (!isRecord(value) || !Array.isArray(value.active_episodes)) return null;
   const base = projectProfileBase(value);
@@ -1598,10 +1633,13 @@ export function projectWorkerProfileSummary(value: unknown): WorkerProfileSummar
   }
   const loanHomeCandidates = projectLoanHomeCandidates(value.loan_home_candidates);
   if (loanHomeCandidates === null) return null;
+  const activeOtherProjects = projectActiveOtherProjects(value.active_other_projects);
+  if (activeOtherProjects === null) return null;
   return {
     ...base,
     active_episodes: activeEpisodes,
     ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
+    ...(activeOtherProjects !== undefined ? { active_other_projects: activeOtherProjects } : {}),
   };
 }
 
@@ -1828,6 +1866,8 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
   }
   const loanHomeCandidates = projectLoanHomeCandidates(value.loan_home_candidates);
   if (loanHomeCandidates === null) return null;
+  const activeOtherProjects = projectActiveOtherProjects(value.active_other_projects);
+  if (activeOtherProjects === null) return null;
   let revisions: WorkerProfileRevision[] | null = null;
   if (value.revisions !== null) {
     if (!Array.isArray(value.revisions)) return null;
@@ -1844,6 +1884,7 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
     merged_from_worker_id: value.merged_from_worker_id,
     episodes,
     ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
+    ...(activeOtherProjects !== undefined ? { active_other_projects: activeOtherProjects } : {}),
     revisions,
   };
 }

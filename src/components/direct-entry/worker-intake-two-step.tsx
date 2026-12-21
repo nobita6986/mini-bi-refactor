@@ -2048,6 +2048,20 @@ export function WorkerIntakeTwoStep({
       seen.add(ep.entry_id);
       combined.push(ep);
     }
+    for (const ep of draft.selectedProfile.active_other_projects ?? []) {
+      if (
+        (!draft.step2Form.project_id || ep.project_id !== draft.step2Form.project_id) &&
+        !seen.has(ep.entry_id)
+      ) {
+        seen.add(ep.entry_id);
+        combined.push({
+          entry_id: ep.entry_id,
+          project_id: ep.project_id,
+          project_name: ep.project_name,
+          first_work_date: ep.first_work_date,
+        });
+      }
+    }
     for (const ep of draft.selectedProfile.active_episodes) {
       if (
         ep.employment_status === "ON" &&

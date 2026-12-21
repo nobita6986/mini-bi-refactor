@@ -19,14 +19,57 @@ import {
   parseWorkerIdParam,
   parseWorkerLookupRequest,
   parseWorkerSearchRequest,
+  type WorkerActiveOtherProject,
   type WorkerIdentityErrorCode,
+  type WorkerLoanHomeCandidate,
 } from "./worker-identity-contract.ts";
 import type { WorkerIdentityRepository } from "./worker-identity-repository.ts";
 
 export type WorkerIdentityApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: WorkerIdentityRepository;
+  temporaryLoanEnabled?: boolean;
 };
+
+/**
+ * Temporary Loan ("Điều động tăng cường") intake gate.
+ * Default OFF (`false`) until explicitly re-enabled via `DIRECT_ENTRY_TEMPORARY_LOAN_ENABLED=true`.
+ * When OFF:
+ *  - Profile lookup/detail/create/edit responses emit `loan_home_candidates: []` so Web, Android,
+ *    and iOS immediately hide the Temporary Loan option without requiring a mobile app release.
+ *  - Minimal active-project hints are preserved in `active_other_projects` so Web still renders
+ *    the cross-project transfer warning ("Lưu ý chuyển dự án").
+ *  - Attach-project requests with `assignment_kind = "TEMPORARY_LOAN"` are rejected with 400.
+ */
+export function isTemporaryLoanEnabled(
+  dependencies?: Pick<WorkerIdentityApiDependencies, "temporaryLoanEnabled">,
+): boolean {
+  if (typeof dependencies?.temporaryLoanEnabled === "boolean") {
+    return dependencies.temporaryLoanEnabled;
+  }
+  return process.env.DIRECT_ENTRY_TEMPORARY_LOAN_ENABLED === "true";
+}
+
+function applyTemporaryLoanPolicyToProfile<
+  T extends {
+    loan_home_candidates?: WorkerLoanHomeCandidate[];
+    active_other_projects?: WorkerActiveOtherProject[];
+  },
+>(profile: T, temporaryLoanEnabled: boolean): T {
+  if (temporaryLoanEnabled) return profile;
+  const rawCandidates = profile.loan_home_candidates ?? [];
+  const activeOtherProjects: WorkerActiveOtherProject[] = rawCandidates.map((cand) => ({
+    entry_id: cand.entry_id,
+    project_id: cand.project_id,
+    project_name: cand.project_name,
+    first_work_date: cand.first_work_date,
+  }));
+  return {
+    ...profile,
+    loan_home_candidates: [],
+    ...(activeOtherProjects.length > 0 ? { active_other_projects: activeOtherProjects } : {}),
+  };
+}
 
 type OpaqueLogRecord = {
   action: string;
@@ -184,7 +227,14 @@ export async function postWorkerProfileLookup(
     });
     return failJson(outcome.code, outcome.status);
   }
-  return noStoreJson({ ok: true, ...outcome.data }, 200);
+  const loanEnabled = isTemporaryLoanEnabled(dependencies);
+  const data = outcome.data.profile
+    ? {
+        ...outcome.data,
+        profile: applyTemporaryLoanPolicyToProfile(outcome.data.profile, loanEnabled),
+      }
+    : outcome.data;
+  return noStoreJson({ ok: true, ...data }, 200);
 }
 
 /* ---------- 2. POST /api/direct-entry/worker-profiles/search ---------- */
@@ -271,7 +321,12 @@ export async function postCreateWorkerProfile(
     return failJson(outcome.code, outcome.status);
   }
   const status = outcome.data.outcome === "CREATED" && !outcome.data.replayed ? 201 : 200;
-  return noStoreJson({ ok: true, ...outcome.data }, status);
+  const loanEnabled = isTemporaryLoanEnabled(dependencies);
+  const data = {
+    ...outcome.data,
+    profile: applyTemporaryLoanPolicyToProfile(outcome.data.profile, loanEnabled),
+  };
+  return noStoreJson({ ok: true, ...data }, status);
 }
 
 /* ---------- 4. GET /api/direct-entry/worker-profiles/[workerId] ---------- */
@@ -315,7 +370,11 @@ export async function getWorkerProfileDetail(
     });
     return failJson(outcome.code, outcome.status);
   }
-  return noStoreJson({ ok: true, profile: outcome.data }, 200);
+  const loanEnabled = isTemporaryLoanEnabled(dependencies);
+  return noStoreJson(
+    { ok: true, profile: applyTemporaryLoanPolicyToProfile(outcome.data, loanEnabled) },
+    200,
+  );
 }
 
 /* ---------- 5. PATCH /api/direct-entry/worker-profiles/[workerId] ---------- */
@@ -365,7 +424,12 @@ export async function patchWorkerProfileIntake(
     });
     return failJson(outcome.code, outcome.status);
   }
-  return noStoreJson({ ok: true, ...outcome.data }, 200);
+  const loanEnabled = isTemporaryLoanEnabled(dependencies);
+  const data = {
+    ...outcome.data,
+    profile: applyTemporaryLoanPolicyToProfile(outcome.data.profile, loanEnabled),
+  };
+  return noStoreJson({ ok: true, ...data }, 200);
 }
 
 /* ---------- 6. POST /api/direct-entry/worker-profiles/[workerId]/privileged-edit ---------- */
@@ -421,7 +485,12 @@ export async function postWorkerProfilePrivilegedEdit(
     });
     return failJson(outcome.code, outcome.status);
   }
-  return noStoreJson({ ok: true, ...outcome.data }, 200);
+  const loanEnabled = isTemporaryLoanEnabled(dependencies);
+  const data = {
+    ...outcome.data,
+    profile: applyTemporaryLoanPolicyToProfile(outcome.data.profile, loanEnabled),
+  };
+  return noStoreJson({ ok: true, ...data }, 200);
 }
 
 /* ---------- 7. POST /api/direct-entry/worker-profiles/[workerId]/projects ---------- */
@@ -449,6 +518,9 @@ export async function postAttachWorkerProject(
 
   const parsed = parseAttachProjectRequest(body.value);
   if (!parsed.ok) return failJson(parsed.code, 400);
+  if (!isTemporaryLoanEnabled(dependencies) && parsed.value.assignment_kind === "TEMPORARY_LOAN") {
+    return failJson("ASSIGNMENT_KIND_INVALID", 400);
+  }
 
   const session = await resolveWorkerIdentityActor("attach_project", dependencies);
   if (!session.ok) return session.response;

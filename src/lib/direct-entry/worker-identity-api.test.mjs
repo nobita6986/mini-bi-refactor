@@ -2033,33 +2033,36 @@ test("15. 0-KPI loan lock: vendor/CTV home attribution allowed only for 0-KPI lo
 
   // loan_home_candidates preserves the 8 attribution fields and nulls them when absent.
   const VENDOR_HOME_ENTRY = "b1000000-0000-4000-8000-000000000002";
-  const detailDeps = makeDeps(async () => ({
-    data: makeProfileDetail({
-      loan_home_candidates: [
-        {
-          entry_id: ENTRY_ID,
-          project_id: "proj_alpha",
-          project_name: "Dự Án Alpha",
-          first_work_date: "2026-12-01",
-          recruiter_id: RECRUITER_ID,
-          recruiter_display_name: "CTV Trần B",
-          provider_type: "hrp",
-          team_id: TEAM_ID,
-          collaborator_id: "CTV_01",
-          collaborator_display_name: "Trần B",
-          vendor_id: null,
-          vendor_display_name: null,
-        },
-        {
-          entry_id: VENDOR_HOME_ENTRY,
-          project_id: "proj_gamma",
-          project_name: "Dự Án Gamma",
-          first_work_date: "2026-11-01",
-        },
-      ],
-    }),
-    error: null,
-  }));
+  const detailDeps = {
+    ...makeDeps(async () => ({
+      data: makeProfileDetail({
+        loan_home_candidates: [
+          {
+            entry_id: ENTRY_ID,
+            project_id: "proj_alpha",
+            project_name: "Dự Án Alpha",
+            first_work_date: "2026-12-01",
+            recruiter_id: RECRUITER_ID,
+            recruiter_display_name: "CTV Trần B",
+            provider_type: "hrp",
+            team_id: TEAM_ID,
+            collaborator_id: "CTV_01",
+            collaborator_display_name: "Trần B",
+            vendor_id: null,
+            vendor_display_name: null,
+          },
+          {
+            entry_id: VENDOR_HOME_ENTRY,
+            project_id: "proj_gamma",
+            project_name: "Dự Án Gamma",
+            first_work_date: "2026-11-01",
+          },
+        ],
+      }),
+      error: null,
+    })),
+    temporaryLoanEnabled: true,
+  };
   const detailRes = await getWorkerProfileDetail(
     makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}`, { method: "GET" }),
     WORKER_ID,
@@ -2099,22 +2102,25 @@ test("15. 0-KPI loan lock: vendor/CTV home attribution allowed only for 0-KPI lo
     },
   ]);
   // Never leaks phone/CCCD-like extras placed on a candidate.
-  const leakyDeps = makeDeps(async () => ({
-    data: makeProfileDetail({
-      loan_home_candidates: [
-        {
-          entry_id: ENTRY_ID,
-          project_id: "proj_alpha",
-          project_name: "Dự Án Alpha",
-          first_work_date: "2026-12-01",
-          provider_type: "ctv",
-          recruiter_phone: "0901234567",
-          national_id: LEADING_ZERO_CCCD,
-        },
-      ],
-    }),
-    error: null,
-  }));
+  const leakyDeps = {
+    ...makeDeps(async () => ({
+      data: makeProfileDetail({
+        loan_home_candidates: [
+          {
+            entry_id: ENTRY_ID,
+            project_id: "proj_alpha",
+            project_name: "Dự Án Alpha",
+            first_work_date: "2026-12-01",
+            provider_type: "ctv",
+            recruiter_phone: "0901234567",
+            national_id: LEADING_ZERO_CCCD,
+          },
+        ],
+      }),
+      error: null,
+    })),
+    temporaryLoanEnabled: true,
+  };
   const leakyRes = await getWorkerProfileDetail(
     makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}`, { method: "GET" }),
     WORKER_ID,
@@ -2141,10 +2147,13 @@ test("15. 0-KPI loan lock: vendor/CTV home attribution allowed only for 0-KPI lo
     }),
     WORKER_ID,
     "true",
-    makeDeps(async () => ({
-      data: null,
-      error: { code: "22023", message: "LOAN_ZERO_KPI_RECRUITER_LOCKED" },
-    })),
+    {
+      ...makeDeps(async () => ({
+        data: null,
+        error: { code: "22023", message: "LOAN_ZERO_KPI_RECRUITER_LOCKED" },
+      })),
+      temporaryLoanEnabled: true,
+    },
   );
   assert.equal(lockedRes.status, 400);
   assert.deepEqual(await lockedRes.json(), { ok: false, code: "LOAN_ZERO_KPI_RECRUITER_LOCKED" });
@@ -2406,4 +2415,79 @@ test("PR #134: lookup projects pii_redacted and can_intake_edit=false for out-of
   assert.equal(body.profile.pii_redacted, true);
   assert.equal(body.profile.allowed_actions.can_intake_edit, false);
   assert.equal(body.profile.allowed_actions.can_attach_project, true);
+});
+
+test("PR #134: Temporary Loan is disabled by default — hides loan_home_candidates, keeps active_other_projects, and blocks TEMPORARY_LOAN attach", async () => {
+  const deps = makeDeps(async () => ({
+    data: {
+      status: "EXISTING_PROFILE",
+      cccd_ref: "CCCD#deadbeef",
+      national_id: LEADING_ZERO_CCCD,
+      national_id_masked: "001******123",
+      profile: makeProfileSummary({
+        loan_home_candidates: [
+          {
+            entry_id: ENTRY_ID,
+            project_id: "proj_val",
+            project_name: "Công Ty Tnhh Valuetronics Việt Nam",
+            first_work_date: "2026-12-01",
+            recruiter_id: RECRUITER_ID,
+            recruiter_display_name: "Đỗ Tuấn Anh",
+            provider_type: "hrp",
+            team_id: TEAM_ID,
+            collaborator_id: null,
+            collaborator_display_name: null,
+            vendor_id: null,
+            vendor_display_name: null,
+          },
+        ],
+      }),
+      reconciliation: null,
+    },
+    error: null,
+  }));
+
+  const lookupRes = await postWorkerProfileLookup(
+    makeRequest("/api/direct-entry/worker-profiles/lookup", {
+      method: "POST",
+      body: { national_id: LEADING_ZERO_CCCD },
+    }),
+    "true",
+    deps,
+  );
+  assert.equal(lookupRes.status, 200);
+  const lookupBody = await lookupRes.json();
+  assert.deepEqual(lookupBody.profile.loan_home_candidates, []);
+  assert.deepEqual(lookupBody.profile.active_other_projects, [
+    {
+      entry_id: ENTRY_ID,
+      project_id: "proj_val",
+      project_name: "Công Ty Tnhh Valuetronics Việt Nam",
+      first_work_date: "2026-12-01",
+    },
+  ]);
+
+  // Reject TEMPORARY_LOAN attach when disabled (without calling RPC)
+  const callsBeforeAttach = deps.calls.length;
+  const attachRes = await postAttachWorkerProject(
+    makeRequest(`/api/direct-entry/worker-profiles/${WORKER_ID}/projects`, {
+      method: "POST",
+      body: {
+        project_id: "proj_target",
+        first_work_date: "2026-12-21",
+        recruiter_id: RECRUITER_ID,
+        labor_type: "TEMPORARY",
+        employment_status: "ON",
+        assignment_kind: "TEMPORARY_LOAN",
+        loan_home_entry_id: ENTRY_ID,
+      },
+      headers: { "idempotency-key": "loan-disabled-1" },
+    }),
+    WORKER_ID,
+    "true",
+    deps,
+  );
+  assert.equal(attachRes.status, 400);
+  assert.deepEqual(await attachRes.json(), { ok: false, code: "ASSIGNMENT_KIND_INVALID" });
+  assert.equal(deps.calls.length, callsBeforeAttach);
 });

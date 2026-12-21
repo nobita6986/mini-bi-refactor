@@ -2192,6 +2192,14 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
                 episode_count: 0,
                 active_episodes: [],
                 loan_home_candidates: [],
+                active_other_projects: [
+                  {
+                    entry_id: "99999999-8888-4777-8666-555555555555",
+                    project_id: "PRJ_VAL",
+                    project_name: "Công Ty Tnhh Valuetronics Việt Nam",
+                    first_work_date: "2026-12-01",
+                  },
+                ],
               },
             },
             { status: 200 },
@@ -2224,9 +2232,25 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
     assert.ok(redactedHint, "PR #134: must show redacted cross-project profile explanation");
     assert.ok(textOf(redactedHint).includes("Hồ sơ đã có tại dự án khác"));
     assert.ok(textOf(redactedMount.inst.tree).includes("Đã ẩn (khác dự án)"));
+    const useExistingBtn = getRedactedNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-use-existing-btn",
+    );
     assert.ok(
-      getRedactedNodes().find((n) => n.props?.["data-testid"] === "intake-use-existing-btn"),
+      useExistingBtn,
       "PR #134: Dùng hồ sơ này button must remain available for cross-project attach",
+    );
+
+    // PR #134: Step 2 keeps transfer warning ("Lưu ý chuyển dự án") via active_other_projects
+    // while hiding Temporary Loan radio selector when loan_home_candidates is empty.
+    useExistingBtn.props.onClick();
+    await redactedMount.flush();
+    const step2Text = textOf(redactedMount.inst.tree);
+    assert.ok(step2Text.includes("Lưu ý chuyển dự án:"));
+    assert.ok(step2Text.includes("Công Ty Tnhh Valuetronics Việt Nam"));
+    assert.equal(
+      getRedactedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-assignment-kind-group"),
+      undefined,
+      "PR #134: Temporary Loan radio selector must stay hidden when loan_home_candidates is []",
     );
   } finally {
     for (const inst of mounts) {
