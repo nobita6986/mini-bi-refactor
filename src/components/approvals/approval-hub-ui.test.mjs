@@ -320,6 +320,7 @@ const {
   formatReconBatchStatusLabel,
   isDynamicEngineInboxItem,
   isWorkdayReconTemplate,
+  matchesVietnameseSearch,
   parseApprovalHubTabParam,
   parseSimpleRunIfExpression,
   resolveApprovalSourceLabel,
@@ -1428,6 +1429,115 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
     assert.ok(draftAndArchivedHtml.includes("Hiện bản lưu trữ (1)"));
     assert.equal(draftAndArchivedHtml.includes("Bản cũ đã lưu trữ"), false);
     assert.ok(draftAndArchivedHtml.includes('data-testid="builder-delete-version-btn"'));
+
+    // Vietnamese accent-insensitive multi-token search
+    assert.equal(matchesVietnameseSearch("quy", ["Nguyễn Quỳnh Dung", "HRP0049"]), true);
+    assert.equal(matchesVietnameseSearch("quy", ["Nguyễn Thị Như Quỳnh", "HRP0045"]), true);
+    assert.equal(matchesVietnameseSearch("quy", ["Hoàng Thị Lệ Quyên", "HRP0024"]), true);
+    assert.equal(matchesVietnameseSearch("vu lien", ["Vũ Thị Liên", "HRP0068"]), true);
+    assert.equal(matchesVietnameseSearch("0068", ["Vũ Thị Liên", "HRP0068"]), true);
+    assert.equal(matchesVietnameseSearch("thuận", ["Nguyễn Đức Thuận", "HRP0063"]), true);
+    assert.equal(matchesVietnameseSearch("thuan", ["Nguyễn Đức Thuận", "HRP0063"]), true);
+
+    // 55+ users list does NOT truncate past 40, empty SPECIFIC_USERS does NOT flash top red banner,
+    // selected users render in top chips bar with "Lưu ... thành nhóm để tái sử dụng",
+    // and CUSTOM_GROUP renders group member chips + management buttons.
+    const manyUsers = Array.from({ length: 55 }, (_, i) => ({
+      app_user_id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      display_name: i === 54 ? "Vũ Thị Liên" : `An Nhân Sự ${String(i + 1).padStart(2, "0")}`,
+      employee_code: i === 54 ? "HRP0068" : `HRP${String(i + 100)}`,
+      department_name: i === 54 ? "Phòng Kế toán" : "Phòng Kinh doanh",
+    }));
+    const emptySpecificNode = createEmptyWorkflowNode(1);
+    emptySpecificNode.node_key = "step_pick_users";
+    emptySpecificNode.title = "Kế toán giải ngân chi phí";
+    emptySpecificNode.requires_bod_role = true;
+    emptySpecificNode.assignee_policy = { source: "SPECIFIC_USERS", user_ids: [] };
+
+    const emptySpecificHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: { users: manyUsers, groups: [], module_roles: [], departments: [], custom_groups: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222228",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 5,
+            title: "Nháp chọn nhân sự",
+            status: "DRAFT",
+            nodes_json: [emptySpecificNode],
+            published_at: null,
+            created_at: "2026-12-22T15:00:00.000Z",
+            updated_at: "2026-12-22T15:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.equal(emptySpecificHtml.includes('data-testid="builder-validation-banner"'), false);
+    assert.ok(emptySpecificHtml.includes("Chưa chọn nhân sự"));
+    assert.ok(emptySpecificHtml.includes("Vũ Thị Liên"));
+    assert.ok(emptySpecificHtml.includes("Hiển thị tất cả 55 nhân sự"));
+
+    const selectedSpecificNode = createEmptyWorkflowNode(1);
+    selectedSpecificNode.node_key = "step_selected_users";
+    selectedSpecificNode.title = "Kế toán giải ngân chi phí";
+    selectedSpecificNode.requires_bod_role = true;
+    selectedSpecificNode.assignee_policy = {
+      source: "SPECIFIC_USERS",
+      user_ids: [manyUsers[54].app_user_id, manyUsers[0].app_user_id],
+    };
+    const customGroupId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const customGroupNode = createEmptyWorkflowNode(2);
+    customGroupNode.node_key = "step_custom_group";
+    customGroupNode.title = "Tổ thẩm định mua sắm";
+    customGroupNode.assignee_policy = {
+      source: "CUSTOM_GROUP",
+      custom_group_id: customGroupId,
+    };
+    const selectedUsersHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: {
+          users: manyUsers,
+          groups: [],
+          module_roles: [],
+          departments: [],
+          custom_groups: [
+            {
+              custom_group_id: customGroupId,
+              name: "Nhóm Kế toán chi",
+              description: "Chuyên trách chi ngân",
+              member_app_user_ids: [manyUsers[54].app_user_id],
+              members: [
+                {
+                  app_user_id: manyUsers[54].app_user_id,
+                  display_name: "Vũ Thị Liên",
+                  employee_code: "HRP0068",
+                },
+              ],
+              updated_at: "2026-12-22T15:00:00.000Z",
+            },
+          ],
+        },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222229",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 6,
+            title: "Nháp chọn nhóm",
+            status: "DRAFT",
+            nodes_json: [selectedSpecificNode, customGroupNode],
+            published_at: null,
+            created_at: "2026-12-22T15:00:00.000Z",
+            updated_at: "2026-12-22T15:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.ok(selectedUsersHtml.includes('data-testid="node-0-primary-users-selected-chips"'));
+    assert.ok(selectedUsersHtml.includes("Đã chọn (2)"));
+    assert.ok(selectedUsersHtml.includes("Lưu 2 người này thành nhóm để tái sử dụng"));
+    assert.ok(selectedUsersHtml.includes("Nhóm: Nhóm Kế toán chi (1 người)"));
     assert.ok(draftAndArchivedHtml.includes("Xóa phiên bản này"));
 
     // WORKDAY_RECONCILIATION shows Project dropdown (with project names) & Compensation input

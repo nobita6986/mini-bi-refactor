@@ -305,6 +305,8 @@ import {
   WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES,
   APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_MIGRATION_NAME,
   APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES,
+  APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME,
+  APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1490,6 +1492,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_MIGRATION_NAME)
           ? APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES
           : []),
+        ...(names.includes(APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME)
+          ? APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1757,6 +1762,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_MIGRATION_NAME)
             ? APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES
+            : []),
+          ...(names.includes(APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME)
+            ? APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -7453,6 +7461,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 379 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME)) {
+                for (const sig of APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 380 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

@@ -5,15 +5,20 @@ import {
   ArrowDown,
   ArrowUp,
   Copy,
+  PenLine,
   Play,
   Plus,
   Rocket,
   Save,
   Trash2,
+  Users,
+  X,
 } from "lucide-react";
 
 import type {
   ApprovalAssigneeDirectory,
+  ApprovalDirectoryCustomGroup,
+  ApprovalDirectoryUser,
   ApprovalDryRunResult,
   ApprovalTemplate,
   ApprovalWorkflowVersion,
@@ -49,11 +54,198 @@ import {
   formatDryRunFallbackNotice,
   formatDryRunSkipReason,
   formatWorkflowVersionStatusLabel,
+  matchesVietnameseSearch,
   parseSimpleRunIfExpression,
   unwrapSavedWorkflowVersion,
   type UiApprovalAssigneeSource,
 } from "./approval-hub-ui-model";
 import styles from "./approval-hub.module.css";
+
+function UserMultiPicker({
+  users,
+  selectedIds,
+  onChange,
+  placeholder,
+  testIdPrefix,
+}: {
+  users: readonly ApprovalDirectoryUser[];
+  selectedIds: readonly string[];
+  onChange: (nextIds: string[]) => void;
+  placeholder: string;
+  testIdPrefix: string;
+}) {
+  const [search, setSearch] = useState("");
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const userById = useMemo(
+    () => new Map(users.map((u) => [u.app_user_id, u])),
+    [users],
+  );
+
+  const selectedUsers = useMemo(
+    () =>
+      selectedIds.map(
+        (id) =>
+          userById.get(id) ?? {
+            app_user_id: id,
+            display_name: id,
+            employee_code: null,
+            department_name: null,
+          },
+      ),
+    [selectedIds, userById],
+  );
+
+  const sortedAndFilteredUsers = useMemo(() => {
+    const matched = users.filter((u) =>
+      matchesVietnameseSearch(search, [
+        u.display_name,
+        u.employee_code,
+        u.department_name,
+      ]),
+    );
+    return [...matched].sort((a, b) => {
+      const aSel = selectedSet.has(a.app_user_id) ? 0 : 1;
+      const bSel = selectedSet.has(b.app_user_id) ? 0 : 1;
+      if (aSel !== bSel) return aSel - bSel;
+      return (a.display_name ?? a.app_user_id).localeCompare(
+        b.display_name ?? b.app_user_id,
+        "vi",
+      );
+    });
+  }, [users, search, selectedSet]);
+
+  const toggleUser = (userId: string, checked: boolean) => {
+    if (checked) {
+      if (selectedSet.has(userId)) return;
+      onChange([...selectedIds, userId]);
+    } else {
+      onChange(selectedIds.filter((id) => id !== userId));
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      {selectedUsers.length > 0 ? (
+        <div
+          data-testid={`${testIdPrefix}-selected-chips`}
+          className="rounded-lg border border-primary/25 bg-[var(--selected-bg)] p-2 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[var(--navy)]">
+              Đã chọn ({selectedUsers.length})
+            </span>
+            <button
+              type="button"
+              className="text-[11px] font-medium text-muted hover:text-rose-600 hover:underline"
+              onClick={() => onChange([])}
+            >
+              Bỏ chọn tất cả
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {selectedUsers.map((u) => (
+              <span
+                key={u.app_user_id}
+                className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs"
+              >
+                <span>{u.display_name || u.app_user_id}</span>
+                {u.employee_code ? (
+                  <span className="text-[10px] text-muted tabular-nums">
+                    {u.employee_code}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label={`Bỏ chọn ${u.display_name || u.app_user_id}`}
+                  className="ml-0.5 rounded-full p-0.5 text-muted hover:bg-rose-50 hover:text-rose-600"
+                  onClick={() => toggleUser(u.app_user_id, false)}
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="text-[11px] text-amber-700">
+          Chưa chọn nhân sự — hãy tích chọn ít nhất 1 người bên dưới.
+        </p>
+      )}
+
+      <div className="flex items-center gap-2">
+        <input
+          type="search"
+          data-testid={`${testIdPrefix}-search`}
+          className={styles.filterControl}
+          placeholder={placeholder}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      <div className="flex items-center justify-between px-0.5 text-[11px] text-muted">
+        <span>
+          {search.trim()
+            ? `Tìm thấy ${sortedAndFilteredUsers.length} / ${users.length} nhân sự`
+            : `Hiển thị tất cả ${users.length} nhân sự`}
+        </span>
+        {search.trim() ? (
+          <button
+            type="button"
+            className="font-medium text-primary hover:underline"
+            onClick={() => setSearch("")}
+          >
+            Xóa từ khóa
+          </button>
+        ) : null}
+      </div>
+
+      <div
+        data-testid={`${testIdPrefix}-list`}
+        className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface p-2"
+      >
+        {sortedAndFilteredUsers.length === 0 ? (
+          <p className="py-3 text-center text-xs text-muted">
+            Không tìm thấy nhân sự khớp với &ldquo;{search.trim()}&rdquo;.
+          </p>
+        ) : (
+          sortedAndFilteredUsers.map((u) => {
+            const checked = selectedSet.has(u.app_user_id);
+            return (
+              <label
+                key={u.app_user_id}
+                className={
+                  checked
+                    ? "flex cursor-pointer items-center gap-2 rounded bg-[var(--selected-bg)] px-2 py-1.5 text-xs"
+                    : "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-surface-hover"
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => toggleUser(u.app_user_id, e.target.checked)}
+                />
+                <span className="truncate font-medium text-foreground">
+                  {u.display_name || u.app_user_id}
+                </span>
+                {u.employee_code ? (
+                  <span className="text-[11px] text-muted tabular-nums">
+                    {u.employee_code}
+                  </span>
+                ) : null}
+                {u.department_name ? (
+                  <span className="ml-auto truncate text-[10px] text-muted">
+                    {u.department_name}
+                  </span>
+                ) : null}
+              </label>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
 
 function AssigneePolicyEditor({
   idPrefix,
@@ -62,6 +254,9 @@ function AssigneePolicyEditor({
   allowNone = false,
   directory,
   onChange,
+  onSaveCustomGroup,
+  onDeleteCustomGroup,
+  groupBusy = false,
 }: {
   idPrefix: string;
   label: string;
@@ -69,23 +264,43 @@ function AssigneePolicyEditor({
   allowNone?: boolean;
   directory: ApprovalAssigneeDirectory;
   onChange: (next: ApprovalAssigneePolicy | null) => void;
+  onSaveCustomGroup?: (input: {
+    custom_group_id: string | null;
+    name: string;
+    description: string | null;
+    member_app_user_ids: string[];
+  }) => Promise<ApprovalDirectoryCustomGroup | null>;
+  onDeleteCustomGroup?: (customGroupId: string) => Promise<boolean>;
+  groupBusy?: boolean;
 }) {
   const { shortName } = useOrgBranding();
   const source = (policy?.source ?? "") as UiApprovalAssigneeSource | "";
-  const [userSearch, setUserSearch] = useState("");
-  const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return directory.users.slice(0, 40);
-    return directory.users
-      .filter(
-        (u) =>
-          (u.display_name ?? "").toLowerCase().includes(q) ||
-          (u.employee_code ?? "").toLowerCase().includes(q),
-      )
-      .slice(0, 40);
-  }, [directory.users, userSearch]);
+  const customGroups = useMemo(
+    () => directory.custom_groups ?? [],
+    [directory.custom_groups],
+  );
+
+  const [quickSaveOpen, setQuickSaveOpen] = useState(false);
+  const [quickGroupName, setQuickGroupName] = useState("");
+  const [groupEditorMode, setGroupEditorMode] = useState<"create" | "edit" | null>(null);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editorName, setEditorName] = useState("");
+  const [editorDescription, setEditorDescription] = useState("");
+  const [editorMemberIds, setEditorMemberIds] = useState<string[]>([]);
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
+
+  const selectedCustomGroup = useMemo(
+    () =>
+      policy?.source === "CUSTOM_GROUP" && policy.custom_group_id
+        ? customGroups.find((g) => g.custom_group_id === policy.custom_group_id) ?? null
+        : null,
+    [policy, customGroups],
+  );
 
   const handleSourceChange = (nextSource: string) => {
+    setQuickSaveOpen(false);
+    setGroupEditorMode(null);
+    setConfirmDeleteGroupId(null);
     if (!nextSource) {
       onChange(null);
       return;
@@ -93,6 +308,12 @@ function AssigneePolicyEditor({
     const typed = nextSource as UiApprovalAssigneeSource;
     if (typed === "SPECIFIC_USERS") {
       onChange({ source: "SPECIFIC_USERS", user_ids: policy?.user_ids ?? [] });
+    } else if (typed === "CUSTOM_GROUP") {
+      const firstCustom = customGroups[0];
+      onChange({
+        source: "CUSTOM_GROUP",
+        ...(firstCustom ? { custom_group_id: firstCustom.custom_group_id } : {}),
+      });
     } else if (typed === "USER_GROUP") {
       const firstGroup = directory.groups[0];
       onChange({
@@ -112,8 +333,60 @@ function AssigneePolicyEditor({
     }
   };
 
+  const openCreateGroup = () => {
+    setGroupEditorMode("create");
+    setEditingGroupId(null);
+    setEditorName("");
+    setEditorDescription("");
+    setEditorMemberIds([]);
+    setConfirmDeleteGroupId(null);
+  };
+
+  const openEditGroup = (group: ApprovalDirectoryCustomGroup) => {
+    setGroupEditorMode("edit");
+    setEditingGroupId(group.custom_group_id);
+    setEditorName(group.name);
+    setEditorDescription(group.description ?? "");
+    setEditorMemberIds([...group.member_app_user_ids]);
+    setConfirmDeleteGroupId(null);
+  };
+
+  const handleQuickSaveAsGroup = async () => {
+    if (!onSaveCustomGroup || !policy?.user_ids?.length) return;
+    const trimmed = quickGroupName.trim();
+    if (!trimmed) return;
+    const saved = await onSaveCustomGroup({
+      custom_group_id: null,
+      name: trimmed,
+      description: null,
+      member_app_user_ids: policy.user_ids,
+    });
+    if (saved) {
+      setQuickSaveOpen(false);
+      setQuickGroupName("");
+      onChange({ source: "CUSTOM_GROUP", custom_group_id: saved.custom_group_id });
+    }
+  };
+
+  const handleSubmitGroupEditor = async () => {
+    if (!onSaveCustomGroup) return;
+    const trimmed = editorName.trim();
+    if (!trimmed || editorMemberIds.length === 0) return;
+    const saved = await onSaveCustomGroup({
+      custom_group_id: groupEditorMode === "edit" ? editingGroupId : null,
+      name: trimmed,
+      description: editorDescription.trim() || null,
+      member_app_user_ids: editorMemberIds,
+    });
+    if (saved) {
+      setGroupEditorMode(null);
+      setEditingGroupId(null);
+      onChange({ source: "CUSTOM_GROUP", custom_group_id: saved.custom_group_id });
+    }
+  };
+
   return (
-    <div className="space-y-2 rounded-xl border border-border bg-surface-muted p-3">
+    <div className="space-y-2.5 rounded-xl border border-border bg-surface-muted p-3">
       <div className={styles.filterField}>
         <label htmlFor={`${idPrefix}-source`} className={styles.filterLabel}>
           {label}
@@ -135,44 +408,261 @@ function AssigneePolicyEditor({
 
       {policy?.source === "SPECIFIC_USERS" ? (
         <div className="space-y-2">
-          <input
-            type="search"
-            className={styles.filterControl}
-            placeholder={`Tìm nhân sự theo tên hoặc mã ${shortName}...`}
-            value={userSearch}
-            onChange={(e) => setUserSearch(e.target.value)}
+          <UserMultiPicker
+            users={directory.users}
+            selectedIds={policy.user_ids ?? []}
+            onChange={(nextIds) =>
+              onChange({ source: "SPECIFIC_USERS", user_ids: nextIds })
+            }
+            placeholder={`Tìm gần đúng theo tên, phòng ban hoặc mã ${shortName} (không cần gõ dấu)...`}
+            testIdPrefix={`${idPrefix}-users`}
           />
-          <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface p-2">
-            {filteredUsers.map((u) => {
-              const checked = (policy.user_ids ?? []).includes(u.app_user_id);
-              return (
-                <label
-                  key={u.app_user_id}
-                  className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-surface-hover"
-                >
+
+          {onSaveCustomGroup && (policy.user_ids?.length ?? 0) > 0 ? (
+            <div className="border-t border-border/70 pt-2">
+              {quickSaveOpen ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) => {
-                      const prevIds = policy.user_ids ?? [];
-                      const nextIds = e.target.checked
-                        ? [...prevIds, u.app_user_id]
-                        : prevIds.filter((id) => id !== u.app_user_id);
-                      onChange({ source: "SPECIFIC_USERS", user_ids: nextIds });
-                    }}
+                    type="text"
+                    data-testid={`${idPrefix}-quick-group-name`}
+                    className={`${styles.filterControl} flex-1 min-w-[180px]`}
+                    placeholder="Tên nhóm (VD: Nhóm Kế toán chi)"
+                    value={quickGroupName}
+                    onChange={(e) => setQuickGroupName(e.target.value)}
                   />
-                  <span className="truncate font-medium text-foreground">
-                    {u.display_name || u.app_user_id}
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={groupBusy}
+                    disabled={!quickGroupName.trim()}
+                    data-testid={`${idPrefix}-quick-group-save-btn`}
+                    onClick={() => void handleQuickSaveAsGroup()}
+                  >
+                    Lưu nhóm
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setQuickSaveOpen(false);
+                      setQuickGroupName("");
+                    }}
+                  >
+                    Hủy
+                  </Button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid={`${idPrefix}-save-as-group-btn`}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                  onClick={() => setQuickSaveOpen(true)}
+                >
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    Lưu {policy.user_ids?.length} người này thành nhóm để tái sử dụng
                   </span>
-                  {u.employee_code ? (
-                    <span className="text-[11px] text-muted tabular-nums">
-                      {u.employee_code}
-                    </span>
-                  ) : null}
-                </label>
-              );
-            })}
+                </button>
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {policy?.source === "CUSTOM_GROUP" ? (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label={`${label} - Nhóm người duyệt tùy chọn`}
+              data-testid={`${idPrefix}-custom-group-select`}
+              className={`${styles.filterControl} flex-1 min-w-[200px]`}
+              value={policy.custom_group_id ?? ""}
+              onChange={(e) => {
+                setConfirmDeleteGroupId(null);
+                onChange({
+                  source: "CUSTOM_GROUP",
+                  ...(e.target.value ? { custom_group_id: e.target.value } : {}),
+                });
+              }}
+            >
+              <option value="">
+                {customGroups.length === 0
+                  ? "-- Chưa có nhóm nào, bấm Tạo nhóm mới --"
+                  : "-- Chọn nhóm người duyệt --"}
+              </option>
+              {customGroups.map((g) => (
+                <option key={g.custom_group_id} value={g.custom_group_id}>
+                  {g.name} ({g.members.length || g.member_app_user_ids.length} người)
+                </option>
+              ))}
+            </select>
+
+            {onSaveCustomGroup ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid={`${idPrefix}-create-custom-group-btn`}
+                onClick={openCreateGroup}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tạo nhóm mới</span>
+              </Button>
+            ) : null}
           </div>
+
+          {selectedCustomGroup && groupEditorMode === null ? (
+            <div className="rounded-lg border border-border bg-surface p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[var(--navy)]">
+                    {selectedCustomGroup.name} ({selectedCustomGroup.members.length} thành viên)
+                  </p>
+                  {selectedCustomGroup.description ? (
+                    <p className="text-[11px] text-muted">{selectedCustomGroup.description}</p>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  {onSaveCustomGroup ? (
+                    <button
+                      type="button"
+                      data-testid={`${idPrefix}-edit-custom-group-btn`}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                      onClick={() => openEditGroup(selectedCustomGroup)}
+                    >
+                      <PenLine className="h-3 w-3" aria-hidden="true" />
+                      <span>Sửa nhóm</span>
+                    </button>
+                  ) : null}
+                  {onDeleteCustomGroup ? (
+                    confirmDeleteGroupId === selectedCustomGroup.custom_group_id ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11px]">
+                        <button
+                          type="button"
+                          disabled={groupBusy}
+                          className="font-semibold text-rose-600 hover:underline"
+                          onClick={async () => {
+                            const ok = await onDeleteCustomGroup(selectedCustomGroup.custom_group_id);
+                            if (ok) {
+                              setConfirmDeleteGroupId(null);
+                              onChange({ source: "CUSTOM_GROUP" });
+                            }
+                          }}
+                        >
+                          Xác nhận xóa
+                        </button>
+                        <button
+                          type="button"
+                          className="text-muted hover:underline"
+                          onClick={() => setConfirmDeleteGroupId(null)}
+                        >
+                          Hủy
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`${idPrefix}-delete-custom-group-btn`}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 hover:underline"
+                        onClick={() => setConfirmDeleteGroupId(selectedCustomGroup.custom_group_id)}
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Xóa</span>
+                      </button>
+                    )
+                  ) : null}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedCustomGroup.members.map((m) => (
+                  <span
+                    key={m.app_user_id}
+                    className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
+                  >
+                    <span>{m.display_name || m.app_user_id}</span>
+                    {m.employee_code ? (
+                      <span className="text-[10px] text-muted tabular-nums">
+                        {m.employee_code}
+                      </span>
+                    ) : null}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : !selectedCustomGroup && groupEditorMode === null ? (
+            <p className="text-[11px] text-amber-700">
+              Chọn một nhóm có sẵn hoặc bấm &ldquo;Tạo nhóm mới&rdquo; để dùng lại cho nhiều bước/quy trình.
+            </p>
+          ) : null}
+
+          {groupEditorMode !== null ? (
+            <div
+              data-testid={`${idPrefix}-custom-group-editor`}
+              className="space-y-2.5 rounded-xl border border-primary/30 bg-surface p-3 shadow-2xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[var(--navy)]">
+                  {groupEditorMode === "edit"
+                    ? "Chỉnh sửa nhóm người duyệt"
+                    : "Tạo nhóm người duyệt mới"}
+                </p>
+                <button
+                  type="button"
+                  className="text-xs text-muted hover:text-foreground"
+                  onClick={() => setGroupEditorMode(null)}
+                >
+                  Đóng
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  data-testid={`${idPrefix}-group-editor-name`}
+                  className={styles.filterControl}
+                  placeholder="Tên nhóm (VD: Ban Giám đốc duyệt chi)"
+                  value={editorName}
+                  onChange={(e) => setEditorName(e.target.value)}
+                />
+                <input
+                  type="text"
+                  className={styles.filterControl}
+                  placeholder="Mô tả ngắn (không bắt buộc)"
+                  value={editorDescription}
+                  onChange={(e) => setEditorDescription(e.target.value)}
+                />
+              </div>
+              <UserMultiPicker
+                users={directory.users}
+                selectedIds={editorMemberIds}
+                onChange={setEditorMemberIds}
+                placeholder={`Tìm nhân sự để thêm vào nhóm (không cần gõ dấu)...`}
+                testIdPrefix={`${idPrefix}-group-editor-users`}
+              />
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setGroupEditorMode(null)}
+                >
+                  Hủy
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={groupBusy}
+                  disabled={!editorName.trim() || editorMemberIds.length === 0}
+                  data-testid={`${idPrefix}-group-editor-submit-btn`}
+                  onClick={() => void handleSubmitGroupEditor()}
+                >
+                  {groupEditorMode === "edit" ? "Cập nhật nhóm" : "Tạo & áp dụng nhóm"}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -272,7 +762,9 @@ export function ApprovalWorkflowBuilder({
 }) {
   const notify = useNotify();
   const [templates, setTemplates] = useState<ApprovalTemplate[]>(initialTemplates);
-  const [directory] = useState<ApprovalAssigneeDirectory>(initialDirectory);
+  const [directory, setDirectory] = useState<ApprovalAssigneeDirectory>(initialDirectory);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [showValidationBanner, setShowValidationBanner] = useState(false);
   const inactiveTemplateCount = useMemo(
     () => templates.filter((t) => !t.is_active).length,
     [templates],
@@ -520,10 +1012,19 @@ export function ApprovalWorkflowBuilder({
   const handleSaveDraft = async (): Promise<string | null> => {
     if (!selectedTemplate || busy) return null;
     if (!validation.ok) {
-      notify.error({ title: validation.message });
+      setShowValidationBanner(true);
+      if (validation.nodeIndex !== undefined) {
+        setSelectedNodeIdx(validation.nodeIndex);
+      }
+      const stepLabel =
+        validation.nodeIndex !== undefined && nodes[validation.nodeIndex]
+          ? `Bước #${validation.nodeIndex + 1} (${nodes[validation.nodeIndex].title}): `
+          : "";
+      notify.error({ title: `${stepLabel}${validation.message}` });
       return null;
     }
 
+    setShowValidationBanner(false);
     setBusy(true);
     try {
       const saved = await saveCurrentDraftVersion();
@@ -621,9 +1122,18 @@ export function ApprovalWorkflowBuilder({
   const handlePublish = async () => {
     if (!selectedTemplate || busy) return;
     if (!validation.ok) {
-      notify.error({ title: validation.message });
+      setShowValidationBanner(true);
+      if (validation.nodeIndex !== undefined) {
+        setSelectedNodeIdx(validation.nodeIndex);
+      }
+      const stepLabel =
+        validation.nodeIndex !== undefined && nodes[validation.nodeIndex]
+          ? `Bước #${validation.nodeIndex + 1} (${nodes[validation.nodeIndex].title}): `
+          : "";
+      notify.error({ title: `${stepLabel}${validation.message}` });
       return;
     }
+    setShowValidationBanner(false);
     setBusy(true);
     try {
       // Save current edits to a DRAFT version first so publishing from an already
@@ -754,6 +1264,109 @@ export function ApprovalWorkflowBuilder({
     }
   };
 
+  const handleSaveCustomGroup = useCallback(
+    async (input: {
+      custom_group_id: string | null;
+      name: string;
+      description: string | null;
+      member_app_user_ids: string[];
+    }): Promise<ApprovalDirectoryCustomGroup | null> => {
+      if (groupBusy) return null;
+      setGroupBusy(true);
+      try {
+        const isEdit = Boolean(input.custom_group_id);
+        const endpoint = isEdit
+          ? `/api/admin/approvals/custom-groups/${encodeURIComponent(input.custom_group_id!)}`
+          : "/api/admin/approvals/custom-groups";
+        const res = await fetch(endpoint, {
+          method: isEdit ? "PATCH" : "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            name: input.name,
+            description: input.description,
+            member_app_user_ids: input.member_app_user_ids,
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          data?: { custom_group?: ApprovalDirectoryCustomGroup };
+          message?: string;
+        } | null;
+        const saved = json?.data?.custom_group ?? null;
+        if (!res.ok || !json?.ok || !saved) {
+          notify.error({
+            title: json?.message ?? "Không thể lưu nhóm người duyệt.",
+          });
+          return null;
+        }
+        setDirectory((prev) => {
+          const existing = prev.custom_groups ?? [];
+          const nextGroups = isEdit
+            ? existing.map((g) =>
+                g.custom_group_id === saved.custom_group_id ? saved : g,
+              )
+            : [...existing, saved];
+          nextGroups.sort((a, b) => a.name.localeCompare(b.name, "vi"));
+          return { ...prev, custom_groups: nextGroups };
+        });
+        notify.success({
+          title: isEdit
+            ? `Đã cập nhật nhóm "${saved.name}"`
+            : `Đã tạo nhóm "${saved.name}" (${saved.members.length} thành viên)`,
+        });
+        return saved;
+      } catch {
+        notify.error({ title: "Mất kết nối khi lưu nhóm người duyệt." });
+        return null;
+      } finally {
+        setGroupBusy(false);
+      }
+    },
+    [groupBusy, notify],
+  );
+
+  const handleDeleteCustomGroup = useCallback(
+    async (customGroupId: string): Promise<boolean> => {
+      if (groupBusy) return false;
+      setGroupBusy(true);
+      try {
+        const res = await fetch(
+          `/api/admin/approvals/custom-groups/${encodeURIComponent(customGroupId)}`,
+          {
+            method: "DELETE",
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+          },
+        );
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          message?: string;
+        } | null;
+        if (!res.ok || !json?.ok) {
+          notify.error({
+            title: json?.message ?? "Không thể xóa nhóm người duyệt này.",
+          });
+          return false;
+        }
+        setDirectory((prev) => ({
+          ...prev,
+          custom_groups: (prev.custom_groups ?? []).filter(
+            (g) => g.custom_group_id !== customGroupId,
+          ),
+        }));
+        notify.success({ title: "Đã xóa nhóm người duyệt." });
+        return true;
+      } catch {
+        notify.error({ title: "Mất kết nối khi xóa nhóm người duyệt." });
+        return false;
+      } finally {
+        setGroupBusy(false);
+      }
+    },
+    [groupBusy, notify],
+  );
+
   return (
     <PageShell dataTestId="approval-workflow-builder">
       <PageHeader
@@ -776,7 +1389,10 @@ export function ApprovalWorkflowBuilder({
               variant="primary"
               size="sm"
               loading={busy}
-              disabled={!selectedTemplate || !validation.ok}
+              disabled={
+                !selectedTemplate ||
+                (!validation.ok && validation.code === "APPROVAL_SPENDING_REQUIRES_BOD")
+              }
               data-testid="builder-publish-btn"
               onClick={() => void handlePublish()}
             >
@@ -954,14 +1570,20 @@ export function ApprovalWorkflowBuilder({
         </div>
       </section>
 
-      {!validation.ok ? (
+      {!validation.ok &&
+      (validation.code === "APPROVAL_SPENDING_REQUIRES_BOD" || showValidationBanner) ? (
         <StatusBanner
           tone="error"
           role="alert"
           dataTestId="builder-validation-banner"
           title="Rào chắn quy trình"
         >
-          <p className="text-xs">{validation.message}</p>
+          <p className="text-xs">
+            {validation.nodeIndex !== undefined && nodes[validation.nodeIndex]
+              ? `Bước #${validation.nodeIndex + 1} (${nodes[validation.nodeIndex].title}): `
+              : ""}
+            {validation.message}
+          </p>
         </StatusBanner>
       ) : null}
 
@@ -1038,6 +1660,41 @@ export function ApprovalWorkflowBuilder({
                                     node.assignee_policy?.department_code?.toUpperCase(),
                                 );
                                 return `${baseLabel} (${dept ? dept.name : node.assignee_policy.department_code})`;
+                              }
+                              if (node.assignee_policy.source === "SPECIFIC_USERS") {
+                                const ids = node.assignee_policy.user_ids ?? [];
+                                if (ids.length === 0) {
+                                  return (
+                                    <span className="font-medium text-amber-700">
+                                      Chưa chọn nhân sự
+                                    </span>
+                                  );
+                                }
+                                const names = ids
+                                  .slice(0, 2)
+                                  .map(
+                                    (id) =>
+                                      directory.users.find((u) => u.app_user_id === id)
+                                        ?.display_name ?? id,
+                                  );
+                                const suffix =
+                                  ids.length > 2 ? ` +${ids.length - 2}` : "";
+                                return `${names.join(", ")}${suffix}`;
+                              }
+                              if (node.assignee_policy.source === "CUSTOM_GROUP") {
+                                const cg = (directory.custom_groups ?? []).find(
+                                  (g) =>
+                                    g.custom_group_id ===
+                                    node.assignee_policy?.custom_group_id,
+                                );
+                                if (!cg) {
+                                  return (
+                                    <span className="font-medium text-amber-700">
+                                      Chưa chọn nhóm tùy chọn
+                                    </span>
+                                  );
+                                }
+                                return `Nhóm: ${cg.name} (${cg.members.length || cg.member_app_user_ids.length} người)`;
                               }
                               return baseLabel;
                             })()
@@ -1166,6 +1823,9 @@ export function ApprovalWorkflowBuilder({
                   policy={activeNode.assignee_policy}
                   directory={directory}
                   onChange={(next) => updateActiveNode({ assignee_policy: next })}
+                  onSaveCustomGroup={handleSaveCustomGroup}
+                  onDeleteCustomGroup={handleDeleteCustomGroup}
+                  groupBusy={groupBusy}
                 />
               ) : null}
 
@@ -1219,6 +1879,9 @@ export function ApprovalWorkflowBuilder({
                       onChange={(next) =>
                         updateActiveNode({ fallback_assignee_policy: next })
                       }
+                      onSaveCustomGroup={handleSaveCustomGroup}
+                      onDeleteCustomGroup={handleDeleteCustomGroup}
+                      groupBusy={groupBusy}
                     />
                   ) : null}
 

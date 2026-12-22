@@ -134,6 +134,8 @@ export const APPROVAL_ERROR_CODES = [
   "APPROVAL_TEMPLATE_SYSTEM_LOCKED",
   "APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE",
   "APPROVAL_VERSION_IN_USE",
+  "APPROVAL_CUSTOM_GROUP_NAME_TAKEN",
+  "APPROVAL_CUSTOM_GROUP_IN_USE",
   "APPROVAL_DELEGATION_CYCLE",
   "APPROVAL_ATTACHMENT_INVALID",
   "APPROVAL_STORAGE_UNAVAILABLE",
@@ -172,6 +174,10 @@ export const APPROVAL_ERROR_MESSAGES: Readonly<Record<ApprovalErrorCode, string>
       "Không thể xóa phiên bản đang áp dụng. Vui lòng áp dụng phiên bản khác trước.",
     APPROVAL_VERSION_IN_USE:
       "Phiên bản này đã có phiếu đề xuất chạy qua nên không thể xóa để giữ lịch sử kiểm toán.",
+    APPROVAL_CUSTOM_GROUP_NAME_TAKEN:
+      "Tên nhóm người duyệt này đã tồn tại. Vui lòng chọn tên khác.",
+    APPROVAL_CUSTOM_GROUP_IN_USE:
+      "Nhóm người duyệt đang được dùng trong một quy trình phê duyệt nên chưa thể xóa.",
     APPROVAL_DELEGATION_CYCLE: "Không thể ủy quyền cho chính mình hoặc tạo vòng lặp ủy quyền.",
     APPROVAL_ATTACHMENT_INVALID:
       "Tệp đính kèm không hợp lệ (chỉ hỗ trợ PDF, JPG, PNG, WebP tối đa 15MB).",
@@ -200,6 +206,8 @@ export function approvalHttpStatusForError(code: ApprovalErrorCode): number {
     case "VERSION_CONFLICT":
     case "IDEMPOTENCY_CONFLICT":
     case "APPROVAL_VERSION_IN_USE":
+    case "APPROVAL_CUSTOM_GROUP_NAME_TAKEN":
+    case "APPROVAL_CUSTOM_GROUP_IN_USE":
       return 409;
     case "APPROVAL_INVALID_QUERY":
     case "CONTENT_TYPE_INVALID":
@@ -390,11 +398,27 @@ export type ApprovalDirectoryDepartment = {
   name: string;
 };
 
+export type ApprovalDirectoryCustomGroupMember = {
+  app_user_id: string;
+  display_name: string | null;
+  employee_code: string | null;
+};
+
+export type ApprovalDirectoryCustomGroup = {
+  custom_group_id: string;
+  name: string;
+  description: string | null;
+  member_app_user_ids: string[];
+  members: ApprovalDirectoryCustomGroupMember[];
+  updated_at: string | null;
+};
+
 export type ApprovalAssigneeDirectory = {
   users: ApprovalDirectoryUser[];
   groups: ApprovalDirectoryGroup[];
   module_roles: ApprovalDirectoryModuleRole[];
   departments?: ApprovalDirectoryDepartment[];
+  custom_groups?: ApprovalDirectoryCustomGroup[];
 };
 
 export type ApprovalRequestRecord = {
@@ -1347,6 +1371,52 @@ export function parseSetTemplateActiveBody(
   return { ok: true, value: { is_active: body.is_active } };
 }
 
+export type UpsertCustomGroupBody = {
+  name: string;
+  description: string | null;
+  member_app_user_ids: string[];
+};
+
+export function parseUpsertCustomGroupBody(
+  body: unknown,
+): ApprovalParsed<UpsertCustomGroupBody> {
+  if (!isRecord(body)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  const allowedKeys = new Set(["name", "description", "member_app_user_ids"]);
+  for (const k of Object.keys(body)) {
+    if (!allowedKeys.has(k)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  const rawName = typeof body.name === "string" ? body.name.trim() : "";
+  if (rawName.length < 1 || rawName.length > 120 || CONTROL_CHAR_PATTERN.test(rawName)) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  let description: string | null = null;
+  if (body.description !== undefined && body.description !== null) {
+    if (typeof body.description !== "string") return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    const trimmed = body.description.trim();
+    if (trimmed.length > 400 || MULTILINE_CONTROL_CHAR_PATTERN.test(trimmed)) {
+      return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    }
+    description = trimmed.length > 0 ? trimmed : null;
+  }
+  if (!Array.isArray(body.member_app_user_ids) || body.member_app_user_ids.length === 0 || body.member_app_user_ids.length > 100) {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const id of body.member_app_user_ids) {
+    if (!isApprovalUuid(id)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+    const norm = id.toLowerCase();
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      deduped.push(norm);
+    }
+  }
+  return {
+    ok: true,
+    value: { name: rawName, description, member_app_user_ids: deduped },
+  };
+}
+
 export function parseDryRunBody(body: unknown): ApprovalParsed<{ context: Record<string, unknown> }> {
   if (body === undefined || body === null) {
     return { ok: true, value: { context: {} } };
@@ -1705,6 +1775,9 @@ function normalizeWorkflowNodeFromDb(
     if (typeof spec.department_id === "string" && spec.department_id.trim()) {
       policy.department_id = spec.department_id.trim().toLowerCase();
     }
+    if (typeof spec.custom_group_id === "string" && spec.custom_group_id.trim()) {
+      policy.custom_group_id = spec.custom_group_id.trim().toLowerCase();
+    }
     assignee_policy = policy as ApprovalWorkflowNode["assignee_policy"];
   }
 
@@ -1713,6 +1786,15 @@ function normalizeWorkflowNodeFromDb(
     fallback_assignee_policy = {
       source: "SPECIFIC_USERS",
       user_ids: spec.fallback_user_ids.filter((id): id is string => typeof id === "string"),
+    };
+  } else if (
+    fbPolicy === "CUSTOM_GROUP" &&
+    typeof spec.fallback_custom_group_id === "string" &&
+    spec.fallback_custom_group_id.trim()
+  ) {
+    fallback_assignee_policy = {
+      source: "CUSTOM_GROUP",
+      custom_group_id: spec.fallback_custom_group_id.trim().toLowerCase(),
     };
   } else if (fbPolicy) {
     configMeta.fallback_policy = fbPolicy;
@@ -1846,6 +1928,58 @@ export function projectApprovalDeleteVersionResult(
   );
   if (deleted !== true || !version_id || version_no === null) return null;
   return { deleted, version_id, version_no };
+}
+
+export function projectApprovalCustomGroup(value: unknown): ApprovalDirectoryCustomGroup | null {
+  if (!isRecord(value)) return null;
+  const custom_group_id = isApprovalUuid(value.custom_group_id) ? value.custom_group_id : null;
+  const name = str(value.name);
+  const description = nullableStr(value.description);
+  const updated_at = nullableStr(value.updated_at);
+  if (!custom_group_id || !name || description === undefined || updated_at === undefined) {
+    return null;
+  }
+  const member_app_user_ids: string[] = Array.isArray(value.member_app_user_ids)
+    ? value.member_app_user_ids
+        .filter((id): id is string => isApprovalUuid(id))
+        .map((id) => id.toLowerCase())
+    : [];
+  const members: ApprovalDirectoryCustomGroupMember[] = [];
+  if (Array.isArray(value.members)) {
+    for (const rawM of value.members) {
+      if (!isRecord(rawM)) return null;
+      const app_user_id = isApprovalUuid(rawM.app_user_id) ? rawM.app_user_id : null;
+      const display_name = nullableStr(rawM.display_name);
+      const employee_code = nullableStr(rawM.employee_code);
+      if (!app_user_id || display_name === undefined || employee_code === undefined) return null;
+      members.push({ app_user_id, display_name, employee_code });
+    }
+  }
+  return {
+    custom_group_id,
+    name,
+    description,
+    member_app_user_ids,
+    members,
+    updated_at,
+  };
+}
+
+export function projectApprovalCustomGroupEnvelope(
+  value: unknown,
+): ApprovalDirectoryCustomGroup | null {
+  if (!isRecord(value)) return null;
+  return projectApprovalCustomGroup("custom_group" in value ? value.custom_group : value);
+}
+
+export function projectApprovalDeleteCustomGroupResult(
+  value: unknown,
+): { deleted: boolean; custom_group_id: string } | null {
+  if (!isRecord(value)) return null;
+  const deleted = typeof value.deleted === "boolean" ? value.deleted : null;
+  const custom_group_id = isApprovalUuid(value.custom_group_id) ? value.custom_group_id : null;
+  if (deleted !== true || !custom_group_id) return null;
+  return { deleted, custom_group_id };
 }
 
 export function projectApprovalWorkflowVersion(value: unknown): ApprovalWorkflowVersion | null {
@@ -2062,7 +2196,16 @@ export function projectApprovalAssigneeDirectory(value: unknown): ApprovalAssign
     }
   }
 
-  return { users, groups, module_roles, departments };
+  const custom_groups: ApprovalDirectoryCustomGroup[] = [];
+  if (Array.isArray(value.custom_groups)) {
+    for (const rawCg of value.custom_groups) {
+      const projected = projectApprovalCustomGroup(rawCg);
+      if (!projected) return null;
+      custom_groups.push(projected);
+    }
+  }
+
+  return { users, groups, module_roles, departments, custom_groups };
 }
 
 export function projectApprovalRequestRecord(value: unknown): ApprovalRequestRecord | null {

@@ -1414,6 +1414,12 @@ export const APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES = 
   "public.approval_admin_set_template_active_v1(text, uuid, uuid, boolean)",
   "public.approval_admin_delete_version_v1(text, uuid, uuid, uuid)",
 ]);
+export const APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME =
+  "20261222234500_approval_custom_approver_groups.sql";
+export const APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES = Object.freeze([
+  "public.approval_admin_upsert_custom_group_v1(text, uuid, uuid, text, text, uuid[])",
+  "public.approval_admin_delete_custom_group_v1(text, uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1926,6 +1932,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     approvalAdminTemplateToggleAndDeleteVersionApplied: has(
       APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_MIGRATION_NAME,
     ),
+    approvalCustomApproverGroupsApplied: has(
+      APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2060,6 +2069,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     branch360Phase4And5Applied = false,
     vendorFinanceTaxLedgerApplied = false,
     approvalAdminTemplateToggleAndDeleteVersionApplied = false,
+    approvalCustomApproverGroupsApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2324,6 +2334,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(approvalAdminTemplateToggleAndDeleteVersionApplied
       ? APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES
+      : []),
+    ...(approvalCustomApproverGroupsApplied
+      ? APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

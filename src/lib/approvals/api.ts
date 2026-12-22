@@ -33,6 +33,7 @@ import {
   parseSubmitRequestBody,
   parseSubmitWorkdayReconBody,
   parseUpdateRequestBody,
+  parseUpsertCustomGroupBody,
   parseUpsertDelegationBody,
   parseUpsertWorkflowVersionBody,
   parseWithdrawRequestBody,
@@ -1194,6 +1195,66 @@ export async function handleDeleteAdminApprovalVersion(
       ...actor,
       template_id: templateId.toLowerCase(),
       version_id: versionId.toLowerCase(),
+    });
+  });
+}
+
+export async function handleUpsertAdminApprovalCustomGroup(
+  request: Request,
+  customGroupId: string | null,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (customGroupId !== null && !isApprovalUuid(customGroupId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseUpsertCustomGroupBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(
+    dependencies,
+    async (actor) => {
+      if (typeof dependencies.repository.upsertCustomGroup !== "function") {
+        return { ok: false, code: "APPROVAL_UNAVAILABLE" as const };
+      }
+      const res = await dependencies.repository.upsertCustomGroup({
+        ...actor,
+        custom_group_id: customGroupId ? customGroupId.toLowerCase() : null,
+        ...parsed.value,
+      });
+      if (!res.ok) return res;
+      return { ok: true, data: { custom_group: res.data } };
+    },
+    customGroupId ? 200 : 201,
+  );
+}
+
+export async function handleDeleteAdminApprovalCustomGroup(
+  request: Request,
+  customGroupId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isSameOriginAuthRequest(request)) {
+    return approvalError("CSRF_REJECTED");
+  }
+  if (!isApprovalUuid(customGroupId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  return executeWithActor(dependencies, async (actor) => {
+    if (typeof dependencies.repository.deleteCustomGroup !== "function") {
+      return { ok: false, code: "APPROVAL_UNAVAILABLE" as const };
+    }
+    return dependencies.repository.deleteCustomGroup({
+      ...actor,
+      custom_group_id: customGroupId.toLowerCase(),
     });
   });
 }

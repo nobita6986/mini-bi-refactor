@@ -555,6 +555,7 @@ export const UI_APPROVAL_ASSIGNEE_SOURCES: readonly UiApprovalAssigneeSource[] =
   "DIRECT_TEAM_LEADER",
   "BRANCH_MANAGER",
   "SPECIFIC_USERS",
+  "CUSTOM_GROUP",
   "MODULE_ROLE",
   "USER_GROUP",
   "PROJECT_MANAGER",
@@ -566,6 +567,7 @@ export const APPROVAL_ASSIGNEE_SOURCE_LABELS: Readonly<
   Record<UiApprovalAssigneeSource, string>
 > = {
   SPECIFIC_USERS: "Chọn nhân sự cụ thể",
+  CUSTOM_GROUP: "Nhóm người duyệt tùy chọn",
   PROJECT_MANAGER: "Quản lý dự án (QLDA)",
   PROJECT_ACCOUNTANT: "Kế toán dự án",
   DEPARTMENT_HEAD: "Trưởng phòng ban",
@@ -575,6 +577,29 @@ export const APPROVAL_ASSIGNEE_SOURCE_LABELS: Readonly<
   USER_GROUP: "Nhóm quyền",
   MODULE_ROLE: "Vai trò phê duyệt",
 };
+
+export function foldVietnameseSearch(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function matchesVietnameseSearch(
+  query: string,
+  fields: ReadonlyArray<string | null | undefined>,
+): boolean {
+  const foldedQuery = foldVietnameseSearch(query);
+  if (!foldedQuery) return true;
+  const tokens = foldedQuery.split(" ").filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = foldVietnameseSearch(fields.filter(Boolean).join(" "));
+  return tokens.every((token) => haystack.includes(token));
+}
 
 export function formatWorkflowVersionStatusLabel(status: string): string {
   switch (status.trim().toUpperCase()) {
@@ -605,6 +630,8 @@ export function formatDryRunFallbackNotice(
       return "Tự chuyển sang Kế toán dự án";
     case "FALLBACK_SPECIFIC_USERS":
       return "Đang dùng người duyệt thay thế";
+    case "FALLBACK_CUSTOM_GROUP":
+      return "Đang dùng nhóm duyệt thay thế";
     default:
       return "Đang dùng người dự phòng";
   }
