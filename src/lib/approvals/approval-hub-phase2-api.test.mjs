@@ -1504,4 +1504,111 @@ test("Phase 2 live SQL RPC payload compatibility: templates, versions, detail, c
   if (inUseErr && !inUseErr.ok) {
     assert.equal(inUseErr.code, "APPROVAL_VERSION_IN_USE");
   }
+
+  // 8. Custom approver groups CRUD + CUSTOM_GROUP serialization round-trip
+  const customGroupId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const customGroupRepo = createApprovalRepository(async (name, args) => {
+    if (name === "approval_admin_upsert_custom_group_v1") {
+      return {
+        data: {
+          custom_group: {
+            custom_group_id: args.p_custom_group_id ?? customGroupId,
+            name: args.p_name,
+            description: args.p_description,
+            member_app_user_ids: args.p_member_app_user_ids,
+            members: [
+              {
+                app_user_id: APP_USER_ID,
+                display_name: "Vũ Thị Liên",
+                employee_code: "HRP0068",
+              },
+            ],
+            updated_at: TS,
+          },
+        },
+        error: null,
+      };
+    }
+    if (name === "approval_admin_delete_custom_group_v1") {
+      return {
+        data: { deleted: true, custom_group_id: args.p_custom_group_id },
+        error: null,
+      };
+    }
+    if (name === "approval_admin_upsert_draft_version_v1") {
+      capturedRpcArgs = args;
+      return {
+        data: {
+          version: {
+            version_id: VERSION_ID,
+            template_id: TEMPLATE_ID,
+            version_number: 7,
+            title: args.p_title,
+            status: "DRAFT",
+            blueprint_json: args.p_nodes_json,
+            published_at: null,
+            created_at: TS,
+            updated_at: TS,
+          },
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { code: "22023", message: "APPROVAL_CUSTOM_GROUP_IN_USE" } };
+  });
+
+  const createdGroup = await customGroupRepo.upsertCustomGroup?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    custom_group_id: null,
+    name: "Nhóm Kế toán chi",
+    description: "Phụ trách chi tiền",
+    member_app_user_ids: [APP_USER_ID],
+  });
+  assert.equal(createdGroup?.ok, true);
+  if (createdGroup?.ok) {
+    assert.equal(createdGroup.data.custom_group_id, customGroupId);
+    assert.equal(createdGroup.data.members[0]?.display_name, "Vũ Thị Liên");
+  }
+
+  const savedCustomNode = await customGroupRepo.upsertDraftVersion({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    version_id: null,
+    title: "Draft Custom Group",
+    nodes_json: [
+      {
+        node_key: "custom_accounting_step",
+        title: "Kế toán giải ngân",
+        node_type: "APPROVAL",
+        requires_bod_role: true,
+        consensus_mode: "PARALLEL_ANY",
+        resubmit_mode: "RESUME_AT_NODE",
+        sla_hours: null,
+        assignee_policy: { source: "CUSTOM_GROUP", custom_group_id: customGroupId },
+        fallback_assignee_policy: null,
+        run_if_json: null,
+      },
+    ],
+  });
+  assert.equal(savedCustomNode.ok, true);
+  assert.equal(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.source, "CUSTOM_GROUP");
+  assert.equal(
+    capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.custom_group_id,
+    customGroupId,
+  );
+  if (savedCustomNode.ok) {
+    assert.equal(
+      savedCustomNode.data.nodes_json[0]?.assignee_policy?.custom_group_id,
+      customGroupId,
+    );
+  }
+
+  const deletedGroup = await customGroupRepo.deleteCustomGroup?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    custom_group_id: customGroupId,
+  });
+  assert.equal(deletedGroup?.ok, true);
 });

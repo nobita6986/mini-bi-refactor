@@ -10,10 +10,12 @@ import {
   projectApprovalAssigneeDirectory,
   projectApprovalAttachmentInternalMeta,
   projectApprovalCountsResult,
+  projectApprovalCustomGroupEnvelope,
   projectApprovalDecideTaskResult,
   projectApprovalDelegationRecord,
   projectApprovalDelegationsListResult,
   projectApprovalDeleteAttachmentResult,
+  projectApprovalDeleteCustomGroupResult,
   projectApprovalDeleteVersionResult,
   projectApprovalDryRunResult,
   projectApprovalEventEnvelope,
@@ -52,6 +54,7 @@ import {
   type ApprovalCountsResult,
   type ApprovalDecideTaskResult,
   type ApprovalDelegationRecord,
+  type ApprovalDirectoryCustomGroup,
   type ApprovalDryRunResult,
   type ApprovalErrorCode,
   type ApprovalEventRecord,
@@ -71,6 +74,7 @@ import {
   type DecideTaskBody,
   type MarkNotificationsReadBody,
   type SubmitRequestBody,
+  type UpsertCustomGroupBody,
   type UpsertDelegationBody,
   type UpsertWorkflowVersionBody,
   type WithdrawRequestBody,
@@ -131,6 +135,12 @@ export type ApprovalRepository = {
   deleteVersion?(
     input: ApprovalActorRef & { template_id: string; version_id: string },
   ): Promise<ApprovalOutcome<{ deleted: boolean; version_id: string; version_no: number }>>;
+  upsertCustomGroup?(
+    input: ApprovalActorRef & { custom_group_id: string | null } & UpsertCustomGroupBody,
+  ): Promise<ApprovalOutcome<ApprovalDirectoryCustomGroup>>;
+  deleteCustomGroup?(
+    input: ApprovalActorRef & { custom_group_id: string },
+  ): Promise<ApprovalOutcome<{ deleted: boolean; custom_group_id: string }>>;
   dryRunVersion(
     input: ApprovalActorRef & { version_id: string; context: Record<string, unknown> },
   ): Promise<ApprovalOutcome<ApprovalDryRunResult>>;
@@ -308,6 +318,9 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["APPROVAL_TEMPLATE_SYSTEM_LOCKED", "APPROVAL_TEMPLATE_SYSTEM_LOCKED"],
   ["APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE", "APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE"],
   ["APPROVAL_VERSION_IN_USE", "APPROVAL_VERSION_IN_USE"],
+  ["APPROVAL_CUSTOM_GROUP_NAME_TAKEN", "APPROVAL_CUSTOM_GROUP_NAME_TAKEN"],
+  ["APPROVAL_CUSTOM_GROUP_IN_USE", "APPROVAL_CUSTOM_GROUP_IN_USE"],
+  ["APPROVAL_CUSTOM_GROUP_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_DELEGATION_CYCLE", "APPROVAL_DELEGATION_CYCLE"],
   ["VERSION_CONFLICT", "VERSION_CONFLICT"],
   ["APPROVAL_IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
@@ -397,6 +410,7 @@ function serializeWorkflowNodesForDb(
         ...(policy?.role_code ? { role_code: policy.role_code } : {}),
         ...(policy?.department_code ? { department_code: policy.department_code } : {}),
         ...(policy?.department_id ? { department_id: policy.department_id } : {}),
+        ...(policy?.custom_group_id ? { custom_group_id: policy.custom_group_id } : {}),
       };
       if (
         node.fallback_assignee_policy?.source === "SPECIFIC_USERS" &&
@@ -404,6 +418,12 @@ function serializeWorkflowNodesForDb(
       ) {
         assigneeSpec.fallback_policy = "SPECIFIC_USERS";
         assigneeSpec.fallback_user_ids = node.fallback_assignee_policy.user_ids;
+      } else if (
+        node.fallback_assignee_policy?.source === "CUSTOM_GROUP" &&
+        node.fallback_assignee_policy.custom_group_id
+      ) {
+        assigneeSpec.fallback_policy = "CUSTOM_GROUP";
+        assigneeSpec.fallback_custom_group_id = node.fallback_assignee_policy.custom_group_id;
       } else if (
         typeof configMeta.fallback_policy === "string" &&
         configMeta.fallback_policy.trim()
@@ -583,6 +603,33 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_version_id: input.version_id,
         },
         projectApprovalDeleteVersionResult,
+      );
+    },
+
+    upsertCustomGroup(input) {
+      return call(
+        "approval_admin_upsert_custom_group_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_custom_group_id: input.custom_group_id,
+          p_name: input.name,
+          p_description: input.description,
+          p_member_app_user_ids: input.member_app_user_ids,
+        },
+        projectApprovalCustomGroupEnvelope,
+      );
+    },
+
+    deleteCustomGroup(input) {
+      return call(
+        "approval_admin_delete_custom_group_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_custom_group_id: input.custom_group_id,
+        },
+        projectApprovalDeleteCustomGroupResult,
       );
     },
 

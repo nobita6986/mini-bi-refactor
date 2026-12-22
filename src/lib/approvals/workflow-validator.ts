@@ -30,6 +30,7 @@ export type ApprovalResubmitMode = (typeof APPROVAL_RESUBMIT_MODES)[number];
 
 export const APPROVAL_ASSIGNEE_SOURCES = [
   "SPECIFIC_USERS",
+  "CUSTOM_GROUP",
   "REQUESTER",
   "DIRECT_TEAM_LEADER",
   "DEPARTMENT_HEAD",
@@ -73,6 +74,7 @@ const VAR_PATH_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_.]*$/;
 export type ApprovalAssigneePolicy = {
   source: ApprovalAssigneeSource;
   user_ids?: string[];
+  custom_group_id?: string;
   group_code?: string;
   group_id?: string;
   module_code?: string;
@@ -264,14 +266,14 @@ export function validateAssigneePolicy(
 ): { ok: true; value: ApprovalAssigneePolicy | null } | { ok: false; message: string } {
   if (policy === undefined || policy === null) {
     if (options.allowNull) return { ok: true, value: null };
-    return { ok: false, message: "Thiếu chính sách chỉ định người xử lý cho node." };
+    return { ok: false, message: "Vui lòng chọn người duyệt / xử lý cho bước này." };
   }
   if (!isRecord(policy)) {
-    return { ok: false, message: "Chính sách người xử lý phải là object hợp lệ." };
+    return { ok: false, message: "Thiết lập người duyệt không hợp lệ." };
   }
   const rawSource = policy.source;
   if (!isOneOf(rawSource, APPROVAL_EXTENDED_ASSIGNEE_SOURCES)) {
-    return { ok: false, message: "Loại chỉ định người xử lý không hợp lệ." };
+    return { ok: false, message: "Loại người duyệt không hợp lệ." };
   }
   const source = rawSource as ApprovalAssigneeSource;
 
@@ -281,7 +283,7 @@ export function validateAssigneePolicy(
       policy.user_ids.length === 0 ||
       policy.user_ids.some((id) => typeof id !== "string" || !UUID_PATTERN.test(id))
     ) {
-      return { ok: false, message: "SPECIFIC_USERS yêu cầu ít nhất 1 app_user_id UUID hợp lệ." };
+      return { ok: false, message: "Vui lòng chọn ít nhất 1 nhân sự cụ thể cho bước này." };
     }
     return {
       ok: true,
@@ -292,11 +294,26 @@ export function validateAssigneePolicy(
     };
   }
 
+  if (source === "CUSTOM_GROUP") {
+    const customGroupId =
+      typeof policy.custom_group_id === "string" ? policy.custom_group_id.trim() : "";
+    if (!UUID_PATTERN.test(customGroupId)) {
+      return { ok: false, message: "Vui lòng chọn 1 nhóm người duyệt tùy chọn cho bước này." };
+    }
+    return {
+      ok: true,
+      value: {
+        source,
+        custom_group_id: customGroupId.toLowerCase(),
+      },
+    };
+  }
+
   if (source === "USER_GROUP") {
     const groupCode = typeof policy.group_code === "string" ? policy.group_code.trim() : "";
     const groupId = typeof policy.group_id === "string" ? policy.group_id.trim() : "";
     if (!groupCode && !UUID_PATTERN.test(groupId)) {
-      return { ok: false, message: "USER_GROUP yêu cầu group_code hoặc group_id hợp lệ." };
+      return { ok: false, message: "Vui lòng chọn 1 nhóm quyền cho bước này." };
     }
     return {
       ok: true,
@@ -312,7 +329,7 @@ export function validateAssigneePolicy(
     const moduleCode = typeof policy.module_code === "string" ? policy.module_code.trim() : "";
     const roleCode = typeof policy.role_code === "string" ? policy.role_code.trim() : "";
     if (!moduleCode || !roleCode) {
-      return { ok: false, message: "MODULE_ROLE yêu cầu module_code và role_code." };
+      return { ok: false, message: "Vui lòng chọn vai trò phê duyệt cho bước này." };
     }
     return {
       ok: true,
@@ -326,10 +343,10 @@ export function validateAssigneePolicy(
     const rawDeptId =
       typeof policy.department_id === "string" ? policy.department_id.trim() : "";
     if (rawDeptId && !UUID_PATTERN.test(rawDeptId)) {
-      return { ok: false, message: "DEPARTMENT_HEAD yêu cầu department_id là UUID hợp lệ." };
+      return { ok: false, message: "Phòng ban được chọn không hợp lệ." };
     }
     if (rawDeptCode && !/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(rawDeptCode)) {
-      return { ok: false, message: "Mã phòng ban (department_code) không hợp lệ." };
+      return { ok: false, message: "Mã phòng ban không hợp lệ." };
     }
     return {
       ok: true,
