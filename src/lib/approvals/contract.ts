@@ -131,6 +131,9 @@ export const APPROVAL_ERROR_CODES = [
   "APPROVAL_NODE_UNRESOLVED",
   "APPROVAL_INVALID_WORKFLOW",
   "APPROVAL_VERSION_NOT_DRAFT",
+  "APPROVAL_TEMPLATE_SYSTEM_LOCKED",
+  "APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE",
+  "APPROVAL_VERSION_IN_USE",
   "APPROVAL_DELEGATION_CYCLE",
   "APPROVAL_ATTACHMENT_INVALID",
   "APPROVAL_STORAGE_UNAVAILABLE",
@@ -163,6 +166,12 @@ export const APPROVAL_ERROR_MESSAGES: Readonly<Record<ApprovalErrorCode, string>
     APPROVAL_INVALID_WORKFLOW: "Cấu trúc node quy trình phê duyệt không hợp lệ.",
     APPROVAL_VERSION_NOT_DRAFT:
       "Phiên bản quy trình đã xuất bản hoặc lưu trữ. Vui lòng lưu thành bản nháp mới trước khi xuất bản.",
+    APPROVAL_TEMPLATE_SYSTEM_LOCKED:
+      "Đây là mẫu hệ thống đang gắn với phân hệ khác, không thể ẩn.",
+    APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE:
+      "Không thể xóa phiên bản đang áp dụng. Vui lòng áp dụng phiên bản khác trước.",
+    APPROVAL_VERSION_IN_USE:
+      "Phiên bản này đã có phiếu đề xuất chạy qua nên không thể xóa để giữ lịch sử kiểm toán.",
     APPROVAL_DELEGATION_CYCLE: "Không thể ủy quyền cho chính mình hoặc tạo vòng lặp ủy quyền.",
     APPROVAL_ATTACHMENT_INVALID:
       "Tệp đính kèm không hợp lệ (chỉ hỗ trợ PDF, JPG, PNG, WebP tối đa 15MB).",
@@ -190,6 +199,7 @@ export function approvalHttpStatusForError(code: ApprovalErrorCode): number {
       return 404;
     case "VERSION_CONFLICT":
     case "IDEMPOTENCY_CONFLICT":
+    case "APPROVAL_VERSION_IN_USE":
       return 409;
     case "APPROVAL_INVALID_QUERY":
     case "CONTENT_TYPE_INVALID":
@@ -201,6 +211,8 @@ export function approvalHttpStatusForError(code: ApprovalErrorCode): number {
     case "APPROVAL_NODE_UNRESOLVED":
     case "APPROVAL_INVALID_WORKFLOW":
     case "APPROVAL_VERSION_NOT_DRAFT":
+    case "APPROVAL_TEMPLATE_SYSTEM_LOCKED":
+    case "APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE":
     case "APPROVAL_DELEGATION_CYCLE":
     case "APPROVAL_ATTACHMENT_INVALID":
     case "APPROVAL_BRANCH_REQUIRED":
@@ -1324,6 +1336,17 @@ export function parseUpsertWorkflowVersionBody(
   };
 }
 
+export function parseSetTemplateActiveBody(
+  body: unknown,
+): ApprovalParsed<{ is_active: boolean }> {
+  if (!isRecord(body)) return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "is_active" || typeof body.is_active !== "boolean") {
+    return { ok: false, code: "APPROVAL_INPUT_INVALID" };
+  }
+  return { ok: true, value: { is_active: body.is_active } };
+}
+
 export function parseDryRunBody(body: unknown): ApprovalParsed<{ context: Record<string, unknown> }> {
   if (body === undefined || body === null) {
     return { ok: true, value: { context: {} } };
@@ -1805,6 +1828,24 @@ export function projectApprovalTemplatesResult(value: unknown): ApprovalTemplate
     out.push(projected);
   }
   return out;
+}
+
+export function projectApprovalTemplateEnvelope(value: unknown): ApprovalTemplate | null {
+  if (!isRecord(value)) return null;
+  return projectApprovalTemplate("template" in value ? value.template : value);
+}
+
+export function projectApprovalDeleteVersionResult(
+  value: unknown,
+): { deleted: boolean; version_id: string; version_no: number } | null {
+  if (!isRecord(value)) return null;
+  const deleted = typeof value.deleted === "boolean" ? value.deleted : null;
+  const version_id = isApprovalUuid(value.version_id) ? value.version_id : null;
+  const version_no = nonNegInt(
+    value.version_no !== undefined ? value.version_no : value.version_number,
+  );
+  if (deleted !== true || !version_id || version_no === null) return null;
+  return { deleted, version_id, version_no };
 }
 
 export function projectApprovalWorkflowVersion(value: unknown): ApprovalWorkflowVersion | null {

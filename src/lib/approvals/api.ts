@@ -29,6 +29,7 @@ import {
   parseIncludeInactiveQuery,
   parseMarkNotificationsReadBody,
   parseReviewWorkdayReconItemBody,
+  parseSetTemplateActiveBody,
   parseSubmitRequestBody,
   parseSubmitWorkdayReconBody,
   parseUpdateRequestBody,
@@ -1136,6 +1137,64 @@ export async function handlePublishAdminApprovalVersion(
     });
     if (!res.ok) return res;
     return { ok: true, data: { version: res.data } };
+  });
+}
+
+export async function handleSetAdminApprovalTemplateActive(
+  request: Request,
+  templateId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isApprovalUuid(templateId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseSetTemplateActiveBody(raw.body);
+  if (!parsed.ok) return approvalError(parsed.code);
+
+  return executeWithActor(dependencies, async (actor) => {
+    if (typeof dependencies.repository.setTemplateActive !== "function") {
+      return { ok: false, code: "APPROVAL_UNAVAILABLE" as const };
+    }
+    const res = await dependencies.repository.setTemplateActive({
+      ...actor,
+      template_id: templateId.toLowerCase(),
+      is_active: parsed.value.is_active,
+    });
+    if (!res.ok) return res;
+    return { ok: true, data: { template: res.data } };
+  });
+}
+
+export async function handleDeleteAdminApprovalVersion(
+  request: Request,
+  templateId: string,
+  versionId: string,
+  dependencies: ApprovalApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return approvalError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isSameOriginAuthRequest(request)) {
+    return approvalError("CSRF_REJECTED");
+  }
+  if (!isApprovalUuid(templateId) || !isApprovalUuid(versionId)) {
+    return approvalError("APPROVAL_INPUT_INVALID");
+  }
+
+  return executeWithActor(dependencies, async (actor) => {
+    if (typeof dependencies.repository.deleteVersion !== "function") {
+      return { ok: false, code: "APPROVAL_UNAVAILABLE" as const };
+    }
+    return dependencies.repository.deleteVersion({
+      ...actor,
+      template_id: templateId.toLowerCase(),
+      version_id: versionId.toLowerCase(),
+    });
   });
 }
 

@@ -1440,4 +1440,68 @@ test("Phase 2 live SQL RPC payload compatibility: templates, versions, detail, c
     assert.equal(pubErr.code, "APPROVAL_VERSION_NOT_DRAFT");
     assert.match(approvalErrorMessage(pubErr.code), /bản nháp/i);
   }
+
+  // 7. Admin template active toggle & delete unused version error mapping
+  const toggleRepo = createApprovalRepository(async (name, args) => {
+    if (name === "approval_admin_set_template_active_v1") {
+      return {
+        data: {
+          template: {
+            template_id: TEMPLATE_ID,
+            code: "PROCUREMENT_EXPENSE",
+            name: "Đề xuất mua sắm / chi phí",
+            description: "",
+            requires_bod_approval: true,
+            active: args.p_active,
+            created_at: TS,
+            updated_at: TS,
+          },
+        },
+        error: null,
+      };
+    }
+    if (name === "approval_admin_delete_version_v1") {
+      return {
+        data: { deleted: true, version_id: VERSION_ID, version_number: 4 },
+        error: null,
+      };
+    }
+    return { data: null, error: { code: "22023", message: "APPROVAL_VERSION_IN_USE" } };
+  });
+  const toggled = await toggleRepo.setTemplateActive?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    is_active: false,
+  });
+  assert.equal(toggled?.ok, true);
+  if (toggled?.ok) {
+    assert.equal(toggled.data.is_active, false);
+  }
+  const deletedVer = await toggleRepo.deleteVersion?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    version_id: VERSION_ID,
+  });
+  assert.equal(deletedVer?.ok, true);
+  if (deletedVer?.ok) {
+    assert.equal(deletedVer.data.deleted, true);
+    assert.equal(deletedVer.data.version_no, 4);
+  }
+
+  const inUseRepo = createApprovalRepository(async () => ({
+    data: null,
+    error: { code: "22023", message: "APPROVAL_VERSION_IN_USE" },
+  }));
+  const inUseErr = await inUseRepo.deleteVersion?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    version_id: VERSION_ID,
+  });
+  assert.equal(inUseErr?.ok, false);
+  if (inUseErr && !inUseErr.ok) {
+    assert.equal(inUseErr.code, "APPROVAL_VERSION_IN_USE");
+  }
 });

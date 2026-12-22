@@ -271,7 +271,7 @@ export function ApprovalWorkflowBuilder({
   initialProjects?: ReadonlyArray<{ project_id: string; display_name: string }>;
 }) {
   const notify = useNotify();
-  const [templates] = useState<ApprovalTemplate[]>(initialTemplates);
+  const [templates, setTemplates] = useState<ApprovalTemplate[]>(initialTemplates);
   const [directory] = useState<ApprovalAssigneeDirectory>(initialDirectory);
   const inactiveTemplateCount = useMemo(
     () => templates.filter((t) => !t.is_active).length,
@@ -291,14 +291,23 @@ export function ApprovalWorkflowBuilder({
         ?.template_id ?? "",
   );
   const [versions, setVersions] = useState<ApprovalWorkflowVersion[]>(initialVersions);
+  const [showArchivedVersions, setShowArchivedVersions] = useState<boolean>(
+    () => initialVersions.length > 0 && initialVersions.every((v) => v.status === "ARCHIVED"),
+  );
+  const [confirmDeleteVersionId, setConfirmDeleteVersionId] = useState<string | null>(null);
+  const initialPreferredVersion =
+    initialVersions.find((v) => v.status === "DRAFT") ??
+    initialVersions.find((v) => v.status === "PUBLISHED") ??
+    initialVersions[0] ??
+    null;
   const [selectedVersionId, setSelectedVersionId] = useState<string>(
-    initialVersions[0]?.version_id ?? "",
+    initialPreferredVersion?.version_id ?? "",
   );
   const [versionTitle, setVersionTitle] = useState<string>(
-    initialVersions[0]?.title ?? "",
+    initialPreferredVersion?.title ?? "",
   );
   const [nodes, setNodes] = useState<ApprovalWorkflowNode[]>(
-    initialVersions[0]?.nodes_json ?? [],
+    initialPreferredVersion?.nodes_json ?? [],
   );
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number>(0);
 
@@ -325,12 +334,31 @@ export function ApprovalWorkflowBuilder({
     () => versions.find((v) => v.version_id === selectedVersionId) ?? null,
     [versions, selectedVersionId],
   );
+  const archivedVersionCount = useMemo(
+    () => versions.filter((v) => v.status === "ARCHIVED").length,
+    [versions],
+  );
+  const visibleVersions = useMemo(() => {
+    if (showArchivedVersions || versions.every((v) => v.status === "ARCHIVED")) {
+      return versions;
+    }
+    return versions.filter(
+      (v) => v.status !== "ARCHIVED" || v.version_id === selectedVersionId,
+    );
+  }, [versions, showArchivedVersions, selectedVersionId]);
+  const isSystemLockedTemplate =
+    selectedTemplate?.template_code === "WORKDAY_RECONCILIATION" ||
+    selectedTemplate?.template_code === "WORKER_DISPUTE";
+  const canDeleteSelectedVersion = Boolean(
+    selectedVersion && selectedVersion.status !== "PUBLISHED",
+  );
 
   const loadVersionsForTemplate = useCallback(
     async (tplId: string) => {
       if (!tplId) return;
       setLoadingVersions(true);
       setDryRunResult(null);
+      setConfirmDeleteVersionId(null);
       try {
         const res = await fetch(
           `/api/admin/approvals/templates/${encodeURIComponent(tplId)}/versions`,
@@ -638,6 +666,94 @@ export function ApprovalWorkflowBuilder({
     }
   };
 
+  const handleToggleTemplateActive = async () => {
+    if (!selectedTemplate || isSystemLockedTemplate || busy) return;
+    const nextActive = !selectedTemplate.is_active;
+    setBusy(true);
+    try {
+      const res = await fetch(
+        `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}`,
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ is_active: nextActive }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { template?: ApprovalTemplate };
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        notify.error({
+          title: json?.message ?? "Không thể cập nhật trạng thái mẫu đề xuất.",
+        });
+        return;
+      }
+      const nextTemplates = templates.map((t) =>
+        t.template_id === selectedTemplate.template_id
+          ? { ...t, is_active: nextActive }
+          : t,
+      );
+      setTemplates(nextTemplates);
+      notify.success({
+        title: nextActive
+          ? `Đã bật lại mẫu "${selectedTemplate.name}"`
+          : `Đã ẩn mẫu "${selectedTemplate.name}"`,
+      });
+      if (!nextActive && !showInactiveTemplates) {
+        const nextVisible = nextTemplates.find((t) => t.is_active);
+        if (nextVisible) {
+          setSelectedTemplateId(nextVisible.template_id);
+          void loadVersionsForTemplate(nextVisible.template_id);
+        } else {
+          setShowInactiveTemplates(true);
+        }
+      }
+    } catch {
+      notify.error({ title: "Mất kết nối khi cập nhật trạng thái mẫu đề xuất." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteSelectedVersion = async () => {
+    if (!selectedTemplate || !selectedVersion || !canDeleteSelectedVersion || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(
+        `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersion.version_id)}`,
+        {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: { accept: "application/json" },
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { deleted?: boolean; version_no?: number };
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        notify.error({
+          title: json?.message ?? "Không thể xóa phiên bản này.",
+        });
+        setConfirmDeleteVersionId(null);
+        return;
+      }
+      setConfirmDeleteVersionId(null);
+      notify.success({
+        title: `Đã xóa Phiên bản ${selectedVersion.version_no}`,
+      });
+      await loadVersionsForTemplate(selectedTemplate.template_id);
+    } catch {
+      notify.error({ title: "Mất kết nối khi xóa phiên bản quy trình." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <PageShell dataTestId="approval-workflow-builder">
       <PageHeader
@@ -715,12 +831,53 @@ export function ApprovalWorkflowBuilder({
               </option>
             ))}
           </select>
+          {selectedTemplate && !isSystemLockedTemplate ? (
+            <div className="mt-1 flex items-center justify-end">
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="builder-toggle-template-active-btn"
+                className="text-[11px] font-medium text-muted hover:text-primary disabled:opacity-50"
+                onClick={() => void handleToggleTemplateActive()}
+              >
+                {selectedTemplate.is_active ? "Ẩn mẫu này" : "Bật lại mẫu này"}
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <div className={styles.filterField}>
-          <label htmlFor="builder-version-select" className={styles.filterLabel}>
-            Phiên bản {loadingVersions ? "(đang tải...)" : ""}
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="builder-version-select" className={styles.filterLabel}>
+              Phiên bản {loadingVersions ? "(đang tải...)" : ""}
+            </label>
+            {archivedVersionCount > 0 ? (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-muted">
+                <input
+                  type="checkbox"
+                  data-testid="builder-show-archived-versions"
+                  checked={showArchivedVersions}
+                  onChange={(e) => {
+                    const nextShow = e.target.checked;
+                    setShowArchivedVersions(nextShow);
+                    setConfirmDeleteVersionId(null);
+                    if (!nextShow && selectedVersion?.status === "ARCHIVED") {
+                      const nextLive =
+                        versions.find((v) => v.status === "DRAFT") ??
+                        versions.find((v) => v.status === "PUBLISHED");
+                      if (nextLive) {
+                        setSelectedVersionId(nextLive.version_id);
+                        setVersionTitle(nextLive.title ?? "");
+                        setNodes(nextLive.nodes_json);
+                        setSelectedNodeIdx(0);
+                      }
+                    }
+                  }}
+                />
+                <span>Hiện bản lưu trữ ({archivedVersionCount})</span>
+              </label>
+            ) : null}
+          </div>
           <select
             id="builder-version-select"
             data-testid="builder-version-select"
@@ -729,6 +886,7 @@ export function ApprovalWorkflowBuilder({
             onChange={(e) => {
               const ver = versions.find((v) => v.version_id === e.target.value);
               setSelectedVersionId(e.target.value);
+              setConfirmDeleteVersionId(null);
               if (ver) {
                 setVersionTitle(ver.title ?? "");
                 setNodes(ver.nodes_json);
@@ -736,13 +894,49 @@ export function ApprovalWorkflowBuilder({
               }
             }}
           >
-            {versions.map((v) => (
+            {visibleVersions.map((v) => (
               <option key={v.version_id} value={v.version_id}>
                 Phiên bản {v.version_no} · {formatWorkflowVersionStatusLabel(v.status)}
                 {v.title ? ` — ${v.title}` : ""}
               </option>
             ))}
           </select>
+          {canDeleteSelectedVersion && selectedVersion ? (
+            <div className="mt-1 flex items-center justify-end gap-2">
+              {confirmDeleteVersionId === selectedVersion.version_id ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    data-testid="builder-confirm-delete-version-btn"
+                    className="text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
+                    onClick={() => void handleDeleteSelectedVersion()}
+                  >
+                    Xác nhận xóa
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="text-[11px] font-medium text-muted hover:underline"
+                    onClick={() => setConfirmDeleteVersionId(null)}
+                  >
+                    Hủy
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="builder-delete-version-btn"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 hover:underline disabled:opacity-50"
+                  onClick={() => setConfirmDeleteVersionId(selectedVersion.version_id)}
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Xóa phiên bản này</span>
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className={styles.filterField}>

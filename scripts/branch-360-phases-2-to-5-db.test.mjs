@@ -620,6 +620,66 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
       "assignee directory must expose active IT department",
     );
 
+    // Migration #379: Admin template active toggle & delete unused version guards
+    const toggledOn = await svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, true", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+      tr.template_id,
+    ]);
+    assert.equal(toggledOn.template.active, true);
+    const toggledOff = await svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, false", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+      tr.template_id,
+    ]);
+    assert.equal(toggledOff.template.active, false);
+
+    // System template WORKDAY_RECONCILIATION cannot be disabled
+    const wrTpl = activeTpls.templates.find((t) => t.code === "WORKDAY_RECONCILIATION");
+    assert.ok(wrTpl);
+    await assert.rejects(
+      svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, false", [
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
+        wrTpl.template_id,
+      ]),
+      (err) => err?.code === "22023" && /APPROVAL_TEMPLATE_SYSTEM_LOCKED/.test(err.message),
+    );
+
+    // Non-admin rejected 42501
+    await assert.rejects(
+      svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, true", [
+        STAFF_BN.auth,
+        STAFF_BN.app,
+        tr.template_id,
+      ]),
+      (err) => err?.code === "42501" && /APPROVAL_FORBIDDEN/.test(err.message),
+    );
+
+    // Published version cannot be deleted; unused draft CAN be deleted cleanly
+    await assert.rejects(
+      svcRpc(client, "approval_admin_delete_version_v1", "$1, $2::uuid, $3::uuid, $4::uuid", [
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
+        pe.template_id,
+        pe.published_version.version_id,
+      ]),
+      (err) => err?.code === "22023" && /APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE/.test(err.message),
+    );
+    const tempDraft = await svcRpc(
+      client,
+      "approval_admin_upsert_draft_version_v1",
+      "$1, $2::uuid, $3::uuid, null::uuid, 'Draft to delete', $4::jsonb",
+      [FULL_ADMIN.auth, FULL_ADMIN.app, pe.template_id, JSON.stringify(pe.published_version.nodes_json)],
+    );
+    const delDraft = await svcRpc(client, "approval_admin_delete_version_v1", "$1, $2::uuid, $3::uuid, $4::uuid", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+      pe.template_id,
+      tempDraft.version.version_id,
+    ]);
+    assert.equal(delDraft.deleted, true);
+
     // 1. Submitting PROCUREMENT_EXPENSE without branch_id or branch-linked project -> 22023 APPROVAL_BRANCH_REQUIRED
     const noBranchDraft = await svcRpc(
       client,

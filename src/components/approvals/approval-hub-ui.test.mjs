@@ -1389,6 +1389,46 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
       }),
     );
     assert.ok(fallbackDryRunHtml.includes("Đang dùng Admin dự phòng"));
+    // Published version hides delete button; non-system active template shows toggle button
+    assert.ok(fallbackDryRunHtml.includes('data-testid="builder-toggle-template-active-btn"'));
+    assert.ok(fallbackDryRunHtml.includes("Ẩn mẫu này"));
+    assert.equal(fallbackDryRunHtml.includes('data-testid="builder-delete-version-btn"'), false);
+
+    // Draft + Archived versions: Archived hidden by default with toggle checkbox, Draft shows delete button
+    const draftAndArchivedHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: { users: [], groups: [], module_roles: [], departments: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222226",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 4,
+            title: "Bản nháp mới",
+            status: "DRAFT",
+            nodes_json: [opsNode],
+            published_at: null,
+            created_at: "2026-12-22T14:00:00.000Z",
+            updated_at: "2026-12-22T14:00:00.000Z",
+          },
+          {
+            version_id: "22222222-2222-4222-8222-222222222227",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 1,
+            title: "Bản cũ đã lưu trữ",
+            status: "ARCHIVED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-15T00:00:00.000Z",
+            created_at: "2026-12-15T00:00:00.000Z",
+            updated_at: "2026-12-15T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.ok(draftAndArchivedHtml.includes("Hiện bản lưu trữ (1)"));
+    assert.equal(draftAndArchivedHtml.includes("Bản cũ đã lưu trữ"), false);
+    assert.ok(draftAndArchivedHtml.includes('data-testid="builder-delete-version-btn"'));
+    assert.ok(draftAndArchivedHtml.includes("Xóa phiên bản này"));
 
     // WORKDAY_RECONCILIATION shows Project dropdown (with project names) & Compensation input
     const reconHtml = renderToStaticMarkup(
