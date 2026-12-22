@@ -351,6 +351,9 @@ export function BulletinArticlePreview({
             {pdfAttachments.map((att) => {
               const isExpanded = Boolean(expandedPdfIds[att.attachment_id]);
               const labelText = att.title || att.file_name;
+              const previewUrl = att.url.includes("preview=1")
+                ? att.url
+                : `${att.url}${att.url.includes("?") ? "&" : "?"}preview=1`;
               return (
                 <div
                   key={att.attachment_id}
@@ -382,7 +385,7 @@ export function BulletinArticlePreview({
                         </span>
                       </Button>
                       <a
-                        href={att.url}
+                        href={previewUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className={buttonClasses({
@@ -413,7 +416,7 @@ export function BulletinArticlePreview({
                     <div className="max-h-[560px] overflow-auto rounded-lg border border-border bg-white">
                       <iframe
                         title={`Xem trước PDF: ${labelText}`}
-                        src={att.url}
+                        src={previewUrl}
                         className="h-[520px] w-full border-0"
                       />
                     </div>

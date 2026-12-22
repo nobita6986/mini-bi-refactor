@@ -220,6 +220,36 @@ function AssigneePolicyEditor({
           ))}
         </select>
       ) : null}
+
+      {policy?.source === "DEPARTMENT_HEAD" ? (
+        <select
+          aria-label={`${label} - Phòng ban đích`}
+          className={styles.filterControl}
+          value={policy.department_code ?? ""}
+          onChange={(e) => {
+            const deptCode = e.target.value.trim().toUpperCase();
+            if (!deptCode) {
+              onChange({ source: "DEPARTMENT_HEAD" });
+              return;
+            }
+            const dept = (directory.departments ?? []).find(
+              (d) => d.code.toUpperCase() === deptCode,
+            );
+            onChange({
+              source: "DEPARTMENT_HEAD",
+              department_code: deptCode,
+              ...(dept?.department_id ? { department_id: dept.department_id } : {}),
+            });
+          }}
+        >
+          <option value="">Trưởng phòng của người đề xuất (Mặc định)</option>
+          {(directory.departments ?? []).map((d) => (
+            <option key={d.department_id} value={d.code}>
+              {d.name} ({d.code})
+            </option>
+          ))}
+        </select>
+      ) : null}
     </div>
   );
 }
@@ -238,8 +268,22 @@ export function ApprovalWorkflowBuilder({
   const notify = useNotify();
   const [templates] = useState<ApprovalTemplate[]>(initialTemplates);
   const [directory] = useState<ApprovalAssigneeDirectory>(initialDirectory);
+  const inactiveTemplateCount = useMemo(
+    () => templates.filter((t) => !t.is_active).length,
+    [templates],
+  );
+  const [showInactiveTemplates, setShowInactiveTemplates] = useState<boolean>(
+    () => templates.length > 0 && templates.every((t) => !t.is_active),
+  );
+  const visibleTemplates = useMemo(
+    () =>
+      showInactiveTemplates ? templates : templates.filter((t) => t.is_active),
+    [templates, showInactiveTemplates],
+  );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    initialTemplates[0]?.template_id ?? "",
+    () =>
+      (initialTemplates.find((t) => t.is_active) ?? initialTemplates[0])
+        ?.template_id ?? "",
   );
   const [versions, setVersions] = useState<ApprovalWorkflowVersion[]>(initialVersions);
   const [selectedVersionId, setSelectedVersionId] = useState<string>(
@@ -267,7 +311,6 @@ export function ApprovalWorkflowBuilder({
 
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.template_id === selectedTemplateId) ?? null,
@@ -278,47 +321,51 @@ export function ApprovalWorkflowBuilder({
     [versions, selectedVersionId],
   );
 
-  const loadVersionsForTemplate = useCallback(async (tplId: string) => {
-    if (!tplId) return;
-    setLoadingVersions(true);
-    setErrorMsg(null);
-    setDryRunResult(null);
-    try {
-      const res = await fetch(
-        `/api/admin/approvals/templates/${encodeURIComponent(tplId)}/versions`,
-        { method: "GET", credentials: "same-origin", cache: "no-store" },
-      );
-      const json = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        data?: { versions?: ApprovalWorkflowVersion[] };
-        message?: string;
-      } | null;
-      if (!res.ok || !json?.ok || !Array.isArray(json.data?.versions)) {
-        setErrorMsg(json?.message ?? "Không thể tải danh sách phiên bản quy trình.");
-        return;
+  const loadVersionsForTemplate = useCallback(
+    async (tplId: string) => {
+      if (!tplId) return;
+      setLoadingVersions(true);
+      setDryRunResult(null);
+      try {
+        const res = await fetch(
+          `/api/admin/approvals/templates/${encodeURIComponent(tplId)}/versions`,
+          { method: "GET", credentials: "same-origin", cache: "no-store" },
+        );
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          data?: { versions?: ApprovalWorkflowVersion[] };
+          message?: string;
+        } | null;
+        if (!res.ok || !json?.ok || !Array.isArray(json.data?.versions)) {
+          notify.error({
+            title: json?.message ?? "Không thể tải danh sách phiên bản quy trình.",
+          });
+          return;
+        }
+        const list = json.data.versions;
+        setVersions(list);
+        const preferred =
+          list.find((v) => v.status === "DRAFT") ??
+          list.find((v) => v.status === "PUBLISHED") ??
+          list[0];
+        if (preferred) {
+          setSelectedVersionId(preferred.version_id);
+          setVersionTitle(preferred.title ?? "");
+          setNodes(preferred.nodes_json);
+          setSelectedNodeIdx(0);
+        } else {
+          setSelectedVersionId("");
+          setVersionTitle("");
+          setNodes([]);
+        }
+      } catch {
+        notify.error({ title: "Mất kết nối khi tải phiên bản quy trình." });
+      } finally {
+        setLoadingVersions(false);
       }
-      const list = json.data.versions;
-      setVersions(list);
-      const preferred =
-        list.find((v) => v.status === "DRAFT") ??
-        list.find((v) => v.status === "PUBLISHED") ??
-        list[0];
-      if (preferred) {
-        setSelectedVersionId(preferred.version_id);
-        setVersionTitle(preferred.title ?? "");
-        setNodes(preferred.nodes_json);
-        setSelectedNodeIdx(0);
-      } else {
-        setSelectedVersionId("");
-        setVersionTitle("");
-        setNodes([]);
-      }
-    } catch {
-      setErrorMsg("Mất kết nối khi tải phiên bản quy trình.");
-    } finally {
-      setLoadingVersions(false);
-    }
-  }, []);
+    },
+    [notify],
+  );
 
   useEffect(() => {
     if (!selectedTemplateId || initialVersions.length > 0) return;
@@ -397,48 +444,66 @@ export function ApprovalWorkflowBuilder({
     setSelectedNodeIdx((prev) => Math.max(0, Math.min(prev, nodes.length - 2)));
   };
 
+  const saveCurrentDraftVersion = async (): Promise<
+    { ok: true; version: ApprovalWorkflowVersion } | { ok: false; message: string }
+  > => {
+    if (!selectedTemplate) {
+      return { ok: false, message: "Chưa chọn mẫu quy trình." };
+    }
+    if (!validation.ok) {
+      return { ok: false, message: validation.message };
+    }
+    const isExistingDraft = selectedVersion?.status === "DRAFT";
+    const endpoint = isExistingDraft
+      ? `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersion.version_id)}`
+      : `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions`;
+    const method = isExistingDraft ? "PATCH" : "POST";
+
+    const res = await fetch(endpoint, {
+      method,
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        ...(isExistingDraft ? {} : { version_id: null }),
+        title: versionTitle.trim() || `Phiên bản nháp (${nodes.length} bước)`,
+        nodes_json: validation.nodes,
+      }),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      data?: ApprovalWorkflowVersion | { version?: ApprovalWorkflowVersion | null };
+      message?: string;
+    } | null;
+    const savedVersion = unwrapSavedWorkflowVersion(json?.data);
+    if (!res.ok || !json?.ok || !savedVersion) {
+      return {
+        ok: false,
+        message: json?.message ?? "Không thể lưu bản nháp quy trình.",
+      };
+    }
+    return { ok: true, version: savedVersion };
+  };
+
   const handleSaveDraft = async (): Promise<string | null> => {
     if (!selectedTemplate || busy) return null;
     if (!validation.ok) {
-      setErrorMsg(validation.message);
+      notify.error({ title: validation.message });
       return null;
     }
 
     setBusy(true);
-    setErrorMsg(null);
     try {
-      const isExistingDraft = selectedVersion?.status === "DRAFT";
-      const endpoint = isExistingDraft
-        ? `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersion.version_id)}`
-        : `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions`;
-      const method = isExistingDraft ? "PATCH" : "POST";
-
-      const res = await fetch(endpoint, {
-        method,
-        credentials: "same-origin",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({
-          ...(isExistingDraft ? {} : { version_id: null }),
-          title: versionTitle.trim() || `Phiên bản nháp (${nodes.length} bước)`,
-          nodes_json: validation.nodes,
-        }),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        data?: ApprovalWorkflowVersion | { version?: ApprovalWorkflowVersion | null };
-        message?: string;
-      } | null;
-      const savedVersion = unwrapSavedWorkflowVersion(json?.data);
-      if (!res.ok || !json?.ok || !savedVersion) {
-        setErrorMsg(json?.message ?? "Không thể lưu bản nháp quy trình.");
+      const saved = await saveCurrentDraftVersion();
+      if (!saved.ok) {
+        notify.error({ title: saved.message });
         return null;
       }
-      notify.success({ title: `Đã lưu bản nháp v${savedVersion.version_no}` });
+      notify.success({ title: `Đã lưu bản nháp v${saved.version.version_no}` });
       await loadVersionsForTemplate(selectedTemplate.template_id);
-      setSelectedVersionId(savedVersion.version_id);
-      return savedVersion.version_id;
+      setSelectedVersionId(saved.version.version_id);
+      return saved.version.version_id;
     } catch {
-      setErrorMsg("Mất kết nối khi lưu bản nháp quy trình.");
+      notify.error({ title: "Mất kết nối khi lưu bản nháp quy trình." });
       return null;
     } finally {
       setBusy(false);
@@ -448,7 +513,6 @@ export function ApprovalWorkflowBuilder({
   const handleDryRun = async () => {
     if (!selectedTemplate || !selectedVersionId || busy) return;
     setBusy(true);
-    setErrorMsg(null);
     try {
       const res = await fetch(
         `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersionId)}/dry-run`,
@@ -473,28 +537,35 @@ export function ApprovalWorkflowBuilder({
         message?: string;
       } | null;
       if (!res.ok || !json?.ok || !json.data) {
-        setErrorMsg(json?.message ?? "Không chạy thử được Dry-run.");
+        notify.error({ title: json?.message ?? "Không chạy thử được Dry-run." });
         return;
       }
       setDryRunResult(json.data);
     } catch {
-      setErrorMsg("Mất kết nối khi chạy thử Dry-run.");
+      notify.error({ title: "Mất kết nối khi chạy thử Dry-run." });
     } finally {
       setBusy(false);
     }
   };
 
   const handlePublish = async () => {
-    if (!selectedTemplate || !selectedVersionId || busy) return;
+    if (!selectedTemplate || busy) return;
     if (!validation.ok) {
-      setErrorMsg(validation.message);
+      notify.error({ title: validation.message });
       return;
     }
     setBusy(true);
-    setErrorMsg(null);
     try {
+      // Save current edits to a DRAFT version first so publishing from an already
+      // PUBLISHED/ARCHIVED version (or with unsaved edits) never fails with 400.
+      const savedDraft = await saveCurrentDraftVersion();
+      if (!savedDraft.ok) {
+        notify.error({ title: savedDraft.message });
+        return;
+      }
+      const targetVersionId = savedDraft.version.version_id;
       const res = await fetch(
-        `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(selectedVersionId)}/publish`,
+        `/api/admin/approvals/templates/${encodeURIComponent(selectedTemplate.template_id)}/versions/${encodeURIComponent(targetVersionId)}/publish`,
         {
           method: "POST",
           credentials: "same-origin",
@@ -509,7 +580,9 @@ export function ApprovalWorkflowBuilder({
       } | null;
       const savedVersion = unwrapSavedWorkflowVersion(json?.data);
       if (!res.ok || !json?.ok || !savedVersion) {
-        setErrorMsg(json?.message ?? "Không thể xuất bản phiên bản quy trình.");
+        notify.error({
+          title: json?.message ?? "Không thể xuất bản phiên bản quy trình.",
+        });
         return;
       }
       notify.success({
@@ -517,7 +590,7 @@ export function ApprovalWorkflowBuilder({
       });
       await loadVersionsForTemplate(selectedTemplate.template_id);
     } catch {
-      setErrorMsg("Mất kết nối khi xuất bản quy trình.");
+      notify.error({ title: "Mất kết nối khi xuất bản quy trình." });
     } finally {
       setBusy(false);
     }
@@ -545,7 +618,7 @@ export function ApprovalWorkflowBuilder({
               variant="primary"
               size="sm"
               loading={busy}
-              disabled={!selectedVersionId || !validation.ok}
+              disabled={!selectedTemplate || !validation.ok}
               data-testid="builder-publish-btn"
               onClick={() => void handlePublish()}
             >
@@ -559,9 +632,31 @@ export function ApprovalWorkflowBuilder({
       {/* Template & Version Toolbar */}
       <section className="grid grid-cols-1 gap-3 rounded-[22px] border border-border bg-surface p-4 shadow-[var(--shadow-card)] lg:grid-cols-3">
         <div className={styles.filterField}>
-          <label htmlFor="builder-template-select" className={styles.filterLabel}>
-            Mẫu quy trình
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="builder-template-select" className={styles.filterLabel}>
+              Mẫu quy trình
+            </label>
+            {inactiveTemplateCount > 0 ? (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-muted">
+                <input
+                  type="checkbox"
+                  checked={showInactiveTemplates}
+                  onChange={(e) => {
+                    const nextShow = e.target.checked;
+                    setShowInactiveTemplates(nextShow);
+                    if (!nextShow && selectedTemplate && !selectedTemplate.is_active) {
+                      const nextActive = templates.find((t) => t.is_active);
+                      if (nextActive) {
+                        setSelectedTemplateId(nextActive.template_id);
+                        void loadVersionsForTemplate(nextActive.template_id);
+                      }
+                    }
+                  }}
+                />
+                <span>Hiện mẫu đã ẩn ({inactiveTemplateCount})</span>
+              </label>
+            ) : null}
+          </div>
           <select
             id="builder-template-select"
             data-testid="builder-template-select"
@@ -572,9 +667,9 @@ export function ApprovalWorkflowBuilder({
               void loadVersionsForTemplate(e.target.value);
             }}
           >
-            {templates.map((t) => (
+            {visibleTemplates.map((t) => (
               <option key={t.template_id} value={t.template_id}>
-                {t.name} ({t.template_code})
+                {t.name} ({t.template_code}){t.is_active ? "" : " [Đã ẩn]"}
               </option>
             ))}
           </select>
@@ -630,12 +725,6 @@ export function ApprovalWorkflowBuilder({
           title="Rào chắn quy trình"
         >
           <p className="text-xs">{validation.message}</p>
-        </StatusBanner>
-      ) : null}
-
-      {errorMsg ? (
-        <StatusBanner tone="error" role="alert">
-          <p className="text-xs">{errorMsg}</p>
         </StatusBanner>
       ) : null}
 
@@ -697,9 +786,24 @@ export function ApprovalWorkflowBuilder({
                       <p className="mt-1 text-xs text-muted">
                         {APPROVAL_NODE_TYPE_LABELS[node.node_type]} ·{" "}
                         {node.assignee_policy
-                          ? (APPROVAL_ASSIGNEE_SOURCE_LABELS[
-                              node.assignee_policy.source as UiApprovalAssigneeSource
-                            ] ?? node.assignee_policy.source)
+                          ? (() => {
+                              const baseLabel =
+                                APPROVAL_ASSIGNEE_SOURCE_LABELS[
+                                  node.assignee_policy.source as UiApprovalAssigneeSource
+                                ] ?? node.assignee_policy.source;
+                              if (
+                                node.assignee_policy.source === "DEPARTMENT_HEAD" &&
+                                node.assignee_policy.department_code
+                              ) {
+                                const dept = (directory.departments ?? []).find(
+                                  (d) =>
+                                    d.code.toUpperCase() ===
+                                    node.assignee_policy?.department_code?.toUpperCase(),
+                                );
+                                return `${baseLabel} (${dept ? dept.name : node.assignee_policy.department_code})`;
+                              }
+                              return baseLabel;
+                            })()
                           : "Hệ thống AI"}
                       </p>
                     </button>

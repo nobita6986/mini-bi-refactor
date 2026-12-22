@@ -1396,9 +1396,48 @@ test("Phase 2 live SQL RPC payload compatibility: templates, versions, detail, c
     template_id: TEMPLATE_ID,
     version_id: null,
     title: "Draft v2",
-    nodes_json: makeSampleNodes(),
+    nodes_json: [
+      ...makeSampleNodes(),
+      {
+        node_key: "ops_dept_review",
+        title: "Phòng Vận hành xác nhận",
+        node_type: "APPROVAL",
+        requires_bod_role: false,
+        consensus_mode: "PARALLEL_ANY",
+        resubmit_mode: "RESUME_AT_NODE",
+        sla_hours: 24,
+        assignee_policy: {
+          source: "DEPARTMENT_HEAD",
+          department_code: "IT",
+        },
+        fallback_assignee_policy: null,
+        run_if_json: null,
+      },
+    ],
   });
   assert.equal(saved.ok, true);
   assert.ok(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.source === "MODULE_ROLE");
   assert.equal(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.fallback_policy, "SPECIFIC_USERS");
+  const lastSerializedNode = capturedRpcArgs?.p_nodes_json?.nodes?.at(-1);
+  assert.equal(lastSerializedNode?.assignee_spec?.source, "DEPARTMENT_HEAD");
+  assert.equal(lastSerializedNode?.assignee_spec?.department_code, "IT");
+  if (saved.ok) {
+    assert.equal(saved.data.nodes_json.at(-1)?.assignee_policy?.department_code, "IT");
+  }
+
+  // 6. Explicit APPROVAL_VERSION_NOT_DRAFT error classification & directory departments projection
+  const notDraftRepo = createApprovalRepository(async () => ({
+    data: null,
+    error: { code: "22023", message: "APPROVAL_VERSION_NOT_DRAFT" },
+  }));
+  const pubErr = await notDraftRepo.publishVersion({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    version_id: VERSION_ID,
+  });
+  assert.equal(pubErr.ok, false);
+  if (!pubErr.ok) {
+    assert.equal(pubErr.code, "APPROVAL_VERSION_NOT_DRAFT");
+    assert.match(approvalErrorMessage(pubErr.code), /bản nháp/i);
+  }
 });

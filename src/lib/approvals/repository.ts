@@ -296,6 +296,7 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["APPROVAL_SPENDING_REQUIRES_BOD", "APPROVAL_SPENDING_REQUIRES_BOD"],
   ["APPROVAL_NODE_UNRESOLVED", "APPROVAL_NODE_UNRESOLVED"],
   ["APPROVAL_INVALID_WORKFLOW", "APPROVAL_INVALID_WORKFLOW"],
+  ["APPROVAL_VERSION_NOT_DRAFT", "APPROVAL_VERSION_NOT_DRAFT"],
   ["APPROVAL_DELEGATION_CYCLE", "APPROVAL_DELEGATION_CYCLE"],
   ["VERSION_CONFLICT", "VERSION_CONFLICT"],
   ["APPROVAL_IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
@@ -381,6 +382,8 @@ function serializeWorkflowNodesForDb(
         ...(policy?.group_id ? { group_id: policy.group_id } : {}),
         ...(policy?.module_code ? { module_code: policy.module_code } : {}),
         ...(policy?.role_code ? { role_code: policy.role_code } : {}),
+        ...(policy?.department_code ? { department_code: policy.department_code } : {}),
+        ...(policy?.department_id ? { department_id: policy.department_id } : {}),
       };
       if (
         node.fallback_assignee_policy?.source === "SPECIFIC_USERS" &&

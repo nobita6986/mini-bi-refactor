@@ -161,7 +161,10 @@ function ApprovalCreateDialogInner({
 
   const creatableTemplates = useMemo(() => {
     const filtered = templates.filter(
-      (t) => t.is_active && t.template_code !== "WORKER_DISPUTE",
+      (t) =>
+        t.is_active &&
+        t.template_code !== "WORKER_DISPUTE" &&
+        t.template_code !== "WORKDAY_RECONCILIATION",
     );
     return filtered.length > 0 ? filtered : templates;
   }, [templates]);

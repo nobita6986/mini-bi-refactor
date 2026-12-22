@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { OffsetPager } from "@/components/ui/offset-pager";
+import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
@@ -95,6 +96,7 @@ export function BulletinWorkspace({
   canManage?: boolean;
 }) {
   const { brandName } = useOrgBranding();
+  const notify = useNotify();
   const [filters, setFilters] = useState<BulletinArchiveFilterState>(() =>
     createInitialFilters(canManage),
   );
@@ -108,8 +110,6 @@ export function BulletinWorkspace({
 
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [accessLoss, setAccessLoss] = useState<BulletinAccessLossKind | null>(null);
 
@@ -412,8 +412,6 @@ export function BulletinWorkspace({
   const handleMarkAllRead = useCallback(async () => {
     if (markingAllRead || unreadCount === 0) return;
     setMarkingAllRead(true);
-    setActionError(null);
-    setActionBanner(null);
 
     try {
       const response = await fetch("/api/bulletins/read-all", {
@@ -435,13 +433,19 @@ export function BulletinWorkspace({
       }
 
       if (!response.ok) {
-        setActionError(bulletinUiErrorMessage(errorCode));
+        notify.error({
+          title: "Không thể đánh dấu đã đọc",
+          description: bulletinUiErrorMessage(errorCode),
+        });
         return;
       }
 
       const parsed = parseMarkAllReadEnvelope(rawPayload);
       if (!parsed) {
-        setActionError(bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"));
+        notify.error({
+          title: "Không thể đánh dấu đã đọc",
+          description: bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"),
+        });
         return;
       }
 
@@ -458,14 +462,17 @@ export function BulletinWorkspace({
           ? { ...prev, is_read: true }
           : prev,
       );
-      setActionBanner("Đã đánh dấu tất cả bản tin là đã đọc.");
+      notify.success({ title: "Đã đánh dấu tất cả bản tin là đã đọc." });
       setLiveAnnouncement("Đã đánh dấu tất cả bản tin là đã đọc.");
     } catch {
-      setActionError(bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"));
+      notify.error({
+        title: "Không thể đánh dấu đã đọc",
+        description: bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"),
+      });
     } finally {
       setMarkingAllRead(false);
     }
-  }, [handleAccessRevoked, markingAllRead, unreadCount]);
+  }, [handleAccessRevoked, markingAllRead, notify, unreadCount]);
 
   const runCardAdminMutation = useCallback(
     async (
@@ -476,8 +483,6 @@ export function BulletinWorkspace({
     ) => {
       if (!canManage || busyCardActionId !== null) return;
       setBusyCardActionId(item.bulletin_id);
-      setActionError(null);
-      setActionBanner(null);
 
       try {
         const response = await fetch(endpointPath, {
@@ -503,7 +508,10 @@ export function BulletinWorkspace({
         }
 
         if (!response.ok) {
-          setActionError(bulletinUiErrorMessage(errorCode));
+          notify.error({
+            title: "Không thể thực hiện thao tác",
+            description: bulletinUiErrorMessage(errorCode),
+          });
           if (errorCode === "VERSION_CONFLICT") {
             void loadArchive(filters);
           }
@@ -512,20 +520,26 @@ export function BulletinWorkspace({
 
         const parsed = parseBulletinMutationEnvelope(rawPayload);
         if (!parsed) {
-          setActionError(bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"));
+          notify.error({
+            title: "Không thể thực hiện thao tác",
+            description: bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"),
+          });
           return;
         }
 
-        setActionBanner(successMessage);
+        notify.success({ title: successMessage });
         setLiveAnnouncement(successMessage);
         void loadArchive(filters);
       } catch {
-        setActionError(bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"));
+        notify.error({
+          title: "Không thể thực hiện thao tác",
+          description: bulletinUiErrorMessage("BULLETIN_UNAVAILABLE"),
+        });
       } finally {
         setBusyCardActionId(null);
       }
     },
-    [busyCardActionId, canManage, filters, handleAccessRevoked, loadArchive],
+    [busyCardActionId, canManage, filters, handleAccessRevoked, loadArchive, notify],
   );
 
   const handleOpenCreate = useCallback(() => {
@@ -548,15 +562,14 @@ export function BulletinWorkspace({
     (savedItem: BulletinItem, message: string) => {
       setEditorOpen(false);
       setEditingItem(null);
-      setActionError(null);
-      setActionBanner(message);
+      notify.success({ title: message });
       setLiveAnnouncement(message);
       setSelectedDetail((prev) =>
         prev?.bulletin_id === savedItem.bulletin_id ? savedItem : prev,
       );
       void loadArchive(filters);
     },
-    [filters, loadArchive],
+    [filters, loadArchive, notify],
   );
 
   const handleEditorMutated = useCallback(
@@ -697,27 +710,6 @@ export function BulletinWorkspace({
           </div>
         }
       />
-
-      {actionBanner ? (
-        <StatusBanner
-          tone="success"
-          dataTestId="bulletins-action-success"
-          onDismiss={() => setActionBanner(null)}
-        >
-          {actionBanner}
-        </StatusBanner>
-      ) : null}
-
-      {actionError ? (
-        <StatusBanner
-          tone="error"
-          title="Không thể thực hiện thao tác"
-          dataTestId="bulletins-action-error"
-          onDismiss={() => setActionError(null)}
-        >
-          {actionError}
-        </StatusBanner>
-      ) : null}
 
       <search aria-label={`Tìm kiếm và lọc bản tin ${brandName}`}>
         <form onSubmit={handleFilterFormSubmit}>

@@ -6,7 +6,7 @@ import { Check, Copy, Link2, Send, Share2, UserPlus } from "lucide-react";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { StatusBanner } from "@/components/ui/status-banner";
+import { useNotify } from "@/components/ui/notify-provider";
 import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { createClientIdempotencyKey } from "@/lib/worker-complaints/ui-model";
 import type {
@@ -93,6 +93,7 @@ export function WorkerReferralsWorkspace({
   initialState?: WorkerReferralsLoadState;
 } = {}) {
   const { brandName } = useOrgBranding();
+  const notify = useNotify();
   const [state, setState] = useState<WorkerReferralsLoadState>(
     initialState ?? { kind: "loading" },
   );
@@ -109,7 +110,6 @@ export function WorkerReferralsWorkspace({
   const [note, setNote] = useState("");
   const [submitBusy, setSubmitBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
   const idemRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -257,7 +257,6 @@ export function WorkerReferralsWorkspace({
 
     setSubmitBusy(true);
     setFormError(null);
-    setFormSuccess(null);
     try {
       const res = await fetch("/api/worker/referrals", {
         method: "POST",
@@ -297,9 +296,10 @@ export function WorkerReferralsWorkspace({
       setBriefId("");
       setNote("");
       idemRef.current = null;
-      setFormSuccess(
-        `Đã gửi thông tin bạn ${json.referral.candidate_name} (${json.referral.candidate_phone_masked}). Công ty sẽ sớm liên hệ tư vấn việc làm!`,
-      );
+      notify.success({
+        title: `Đã gửi thông tin bạn ${json.referral.candidate_name} (${json.referral.candidate_phone_masked})`,
+        description: "Công ty sẽ sớm liên hệ tư vấn việc làm!",
+      });
       setOffset(0);
       await loadReferrals(0);
     } catch {
@@ -457,14 +457,6 @@ export function WorkerReferralsWorkspace({
             Điền tên và số điện thoại bên dưới, công ty sẽ gọi tư vấn việc làm cho bạn của bạn.
           </p>
         </div>
-
-        {formSuccess ? (
-          <div className="mb-4">
-            <StatusBanner tone="success" onDismiss={() => setFormSuccess(null)}>
-              {formSuccess}
-            </StatusBanner>
-          </div>
-        ) : null}
 
         <form
           onSubmit={(e) => void handleSubmitReferral(e)}

@@ -1287,6 +1287,63 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
     assert.ok(builderHtml.includes("Cấu hình phê duyệt động"));
     assert.ok(builderHtml.includes("Rào chắn quy trình"));
     assert.ok(builderHtml.includes("Giám đốc Nguyễn"));
+
+    // Verify DEPARTMENT_HEAD specific department picker, active-only default filter, and toast-standardized error handling
+    const opsNode = createEmptyWorkflowNode(1);
+    opsNode.node_key = "ops_department_review";
+    opsNode.title = "Phòng Vận hành xác nhận";
+    opsNode.requires_bod_role = true;
+    opsNode.assignee_policy = { source: "DEPARTMENT_HEAD", department_code: "IT" };
+    const builderOpsHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: [
+          ...sampleTemplates,
+          {
+            ...sampleTemplates[0],
+            template_id: "99999999-9999-4999-8999-999999999999",
+            template_code: "BUSINESS_TRIP_REQUEST",
+            name: "Đề xuất công tác (đã ẩn)",
+            is_active: false,
+          },
+        ],
+        initialDirectory: {
+          users: [],
+          groups: [],
+          module_roles: [],
+          departments: [
+            {
+              department_id: "dac8601b-45f0-4f85-8a63-b7d45c52e66f",
+              code: "IT",
+              name: "Vận hành và Truyền thông",
+            },
+          ],
+        },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222223",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 3,
+            title: "Quy trình mua sắm v3",
+            status: "PUBLISHED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-22T13:00:00.000Z",
+            created_at: "2026-12-22T13:00:00.000Z",
+            updated_at: "2026-12-22T13:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.ok(builderOpsHtml.includes("Vận hành và Truyền thông (IT)"));
+    assert.ok(builderOpsHtml.includes("Hiện mẫu đã ẩn (1)"));
+    assert.equal(builderOpsHtml.includes("Đề xuất công tác (đã ẩn)"), false);
+
+    const builderSource = readFileSync(
+      new URL("./approval-workflow-builder.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.equal(builderSource.includes("const [errorMsg, setErrorMsg]"), false);
+    assert.ok(builderSource.includes("saveCurrentDraftVersion"));
+    assert.ok(builderSource.includes("notify.error("));
   });
 
   it("gates admin-approvals nav entry and /admin/approvals page while staying free of forbidden APIs", () => {

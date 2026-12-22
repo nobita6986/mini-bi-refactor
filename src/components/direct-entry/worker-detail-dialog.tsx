@@ -40,6 +40,7 @@ import {
   workerEpisodeWorkStatusLabel,
 } from "@/lib/direct-entry/display-labels";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
+import { useNotify } from "@/components/ui/notify-provider";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
@@ -526,6 +527,7 @@ function WorkerDetailBody({
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
 }) {
+  const notify = useNotify();
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [detail, setDetail] = useState<WorkerDetailProjection | null>(null);
   const [rootProfile, setRootProfile] = useState<RootProfileEditSnapshot | null>(null);
@@ -537,7 +539,6 @@ function WorkerDetailBody({
   const [editReason, setEditReason] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  const [editNotice, setEditNotice] = useState<string | null>(null);
   const [editNeedsReload, setEditNeedsReload] = useState(false);
   const editKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const reasonFieldId = useId();
@@ -549,7 +550,6 @@ function WorkerDetailBody({
   const [borrowedCccdInput, setBorrowedCccdInput] = useState("");
   const [borrowedBusy, setBorrowedBusy] = useState(false);
   const [borrowedError, setBorrowedError] = useState<string | null>(null);
-  const [borrowedNotice, setBorrowedNotice] = useState<string | null>(null);
   const [borrowedNeedsReload, setBorrowedNeedsReload] = useState(false);
   const borrowedKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const borrowedCheckboxId = useId();
@@ -602,7 +602,6 @@ function WorkerDetailBody({
     setEditForm(rootProfileFormFromSnapshot(rootProfile));
     setEditReason("");
     setEditError(null);
-    setEditNotice(null);
     setEditNeedsReload(false);
     editKeyRef.current = null;
   }
@@ -689,11 +688,11 @@ function WorkerDetailBody({
       setChangingCccd(false);
       setEditForm(null);
       setEditReason("");
-      setEditNotice(
-        plan.isPrivileged
+      notify.success({
+        title: plan.isPrivileged
           ? "Đã cập nhật hồ sơ gốc NLĐ (giữ nguyên mã NLD) và đồng bộ sang các đợt làm việc."
           : "Đã cập nhật thông tin cá nhân trên hồ sơ gốc NLĐ.",
-      );
+      });
       setState("loading");
       setReloadKey((value) => value + 1);
       onProfileUpdated?.();
@@ -713,7 +712,6 @@ function WorkerDetailBody({
     setBorrowedNameInput(initial.isBorrowed ? (initial.holderName ?? "") : "");
     setBorrowedCccdInput(initial.isBorrowed ? (initial.holderCccd ?? "") : "");
     setBorrowedError(null);
-    setBorrowedNotice(null);
     setBorrowedNeedsReload(false);
     borrowedKeyRef.current = null;
   }
@@ -776,11 +774,11 @@ function WorkerDetailBody({
         return;
       }
       setEditingBorrowed(false);
-      setBorrowedNotice(
-        validated.is_borrowed_id
+      notify.success({
+        title: validated.is_borrowed_id
           ? "Đã cập nhật thông tin mượn CCCD cho đợt làm việc này."
           : "Đã tắt đánh dấu mượn CCCD cho đợt làm việc này.",
-      );
+      });
       setState("loading");
       setReloadKey((value) => value + 1);
       onProfileUpdated?.();
@@ -892,12 +890,6 @@ function WorkerDetailBody({
               </button>
             ) : null}
           </div>
-
-          {editNotice ? (
-            <p role="status" data-testid="worker-detail-edit-notice" className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
-              {editNotice}
-            </p>
-          ) : null}
 
           {isCccdLocked ? (
             <p
@@ -1298,16 +1290,6 @@ function WorkerDetailBody({
                 </button>
               ) : null}
             </div>
-
-            {borrowedNotice ? (
-              <p
-                role="status"
-                data-testid="worker-detail-borrowed-notice"
-                className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
-              >
-                {borrowedNotice}
-              </p>
-            ) : null}
 
             {editingBorrowed && canEditEpisodeBorrowed ? (
               <form

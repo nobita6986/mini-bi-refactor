@@ -441,10 +441,13 @@ export async function handleBulletinAttachmentContent(
 
   const url = parseRequestUrl(request);
   if (!url) return bulletinError("BULLETIN_QUERY_INVALID");
-  try {
-    assertNoQueryParams(url);
-  } catch (error) {
-    return errorResponseFromCaught(error);
+  let isPreviewRequest = false;
+  for (const [key, value] of url.searchParams.entries()) {
+    if (key === "preview" && value === "1" && !isPreviewRequest) {
+      isPreviewRequest = true;
+    } else {
+      return bulletinError("BULLETIN_QUERY_INVALID");
+    }
   }
 
   if (!isUuid(bulletinId)) {
@@ -470,12 +473,17 @@ export async function handleBulletinAttachmentContent(
     if (!metaOutcome.ok) return bulletinError(metaOutcome.code);
 
     const meta = metaOutcome.data;
+    const isPdf = meta.mime_type === "application/pdf" || meta.kind === "PDF";
+    const isInlinePdfPreview = isPdf && isPreviewRequest;
     const etag = `"${meta.sha256}"`;
-    const commonHeaders = {
+    const commonHeaders: Record<string, string> = {
       ETag: etag,
       "Cache-Control": "private, no-cache, must-revalidate",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Security-Policy": isInlinePdfPreview
+        ? "frame-ancestors 'self'; base-uri 'none'"
+        : "default-src 'none'; sandbox",
+      ...(isInlinePdfPreview ? { "X-Frame-Options": "SAMEORIGIN" } : {}),
       "Referrer-Policy": "no-referrer",
       Vary: "Cookie",
     };
@@ -503,10 +511,7 @@ export async function handleBulletinAttachmentContent(
       return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
     }
 
-    const disposition =
-      meta.mime_type === "application/pdf" || meta.kind === "PDF"
-        ? "attachment"
-        : "inline";
+    const disposition = isPdf && !isInlinePdfPreview ? "attachment" : "inline";
 
     return new Response(Buffer.from(stored.bytes), {
       status: 200,

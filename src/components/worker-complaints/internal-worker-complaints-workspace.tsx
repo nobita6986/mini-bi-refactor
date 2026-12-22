@@ -28,8 +28,8 @@ import {
   type CatalogFilterOption,
 } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
-import { StatusBanner } from "@/components/ui/status-banner";
 import { formatWorkerDateVi } from "@/components/worker-portal/worker-portal-shell";
 import type {
   WorkerComplaintAnalyticsPayload,
@@ -94,6 +94,7 @@ export function InternalWorkerComplaintsWorkspace({
   initialAnalytics?: WorkerComplaintAnalyticsPayload | null;
   initialTab?: "list" | "analytics";
 }) {
+  const notify = useNotify();
   const [access, setAccess] = useState<WorkerComplaintBiAccess>(initialAccess);
   const [activeTab, setActiveTab] = useState<"list" | "analytics">(
     initialTab === "analytics" && initialAccess.can_view_hr_bod_only ? "analytics" : "list",
@@ -101,7 +102,6 @@ export function InternalWorkerComplaintsWorkspace({
   const [data, setData] = useState<WorkerComplaintBiListPayload | null>(initialData);
   const [loading, setLoading] = useState<boolean>(initialData === null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<WorkerComplaintStatus | "">("");
@@ -408,9 +408,8 @@ export function InternalWorkerComplaintsWorkspace({
       claimIdemRef.current = null;
       setDetail(json.complaint);
       syncDetailFormState(json.complaint);
-      setBanner({
-        tone: "success",
-        text: `Bạn đã nhận xử lý phiếu ${json.complaint.complaint_code}.`,
+      notify.success({
+        title: `Bạn đã nhận xử lý phiếu ${json.complaint.complaint_code}.`,
       });
       void fetchList();
     } catch {
@@ -502,9 +501,8 @@ export function InternalWorkerComplaintsWorkspace({
       updateIdemRef.current = null;
       setDetail(json.complaint);
       syncDetailFormState(json.complaint);
-      setBanner({
-        tone: "success",
-        text: `Đã cập nhật khiếu nại ${json.complaint.complaint_code} sang "${getComplaintStatusMeta(json.complaint.status).label}".`,
+      notify.success({
+        title: `Đã cập nhật khiếu nại ${json.complaint.complaint_code} sang "${getComplaintStatusMeta(json.complaint.status).label}".`,
       });
       void fetchList();
     } catch {
@@ -557,9 +555,8 @@ export function InternalWorkerComplaintsWorkspace({
       setDetail(json.complaint);
       syncDetailFormState(json.complaint);
       setConfirmEscalate(false);
-      setBanner({
-        tone: "success",
-        text: `Đã chuyển ${json.complaint.complaint_code} sang chế độ bảo mật HR/BoD (ẩn với QLDA).`,
+      notify.success({
+        title: `Đã chuyển ${json.complaint.complaint_code} sang chế độ bảo mật HR/BoD (ẩn với QLDA).`,
       });
       void fetchList();
     } catch {
@@ -802,12 +799,6 @@ export function InternalWorkerComplaintsWorkspace({
           </Button>
         }
       />
-
-      {banner ? (
-        <StatusBanner tone={banner.tone} onDismiss={() => setBanner(null)}>
-          {banner.text}
-        </StatusBanner>
-      ) : null}
 
       {/* Top Workspace Tabs: Analytics visible ONLY to HR/BoD/Admin */}
       {access.can_view_hr_bod_only ? (

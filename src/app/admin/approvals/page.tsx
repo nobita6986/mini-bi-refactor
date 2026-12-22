@@ -23,6 +23,7 @@ const EMPTY_DIRECTORY: ApprovalAssigneeDirectory = {
   users: [],
   groups: [],
   module_roles: [],
+  departments: [],
 };
 
 export default async function AdminApprovalsPage() {
@@ -80,11 +81,13 @@ export default async function AdminApprovalsPage() {
     directoryOutcome?.ok ? directoryOutcome.data : EMPTY_DIRECTORY;
 
   let initialVersions: ApprovalWorkflowVersion[] = [];
-  if (initialTemplates.length > 0) {
+  const defaultTemplate =
+    initialTemplates.find((t) => t.is_active) ?? initialTemplates[0] ?? null;
+  if (defaultTemplate) {
     const versionsOutcome = await repo
       .listTemplateVersions({
         ...actorRef,
-        template_id: initialTemplates[0].template_id,
+        template_id: defaultTemplate.template_id,
       })
       .catch(() => null);
     if (versionsOutcome?.ok) {
