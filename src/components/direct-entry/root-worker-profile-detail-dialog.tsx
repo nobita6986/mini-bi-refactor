@@ -15,6 +15,7 @@ import Link from "next/link";
 import { Dialog } from "radix-ui";
 
 import { StatusBadge } from "@/components/ui/badge";
+import { useNotify } from "@/components/ui/notify-provider";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import { genderUiLabel } from "@/lib/direct-entry/display-labels";
 import {
@@ -250,6 +251,7 @@ export function RootWorkerProfileDetailBody({
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: (updated: RootProfileEditSnapshot) => void;
 }) {
+  const notify = useNotify();
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [errorText, setErrorText] = useState("");
   const [rootProfile, setRootProfile] = useState<RootProfileEditSnapshot | null>(null);
@@ -267,7 +269,6 @@ export function RootWorkerProfileDetailBody({
   const [editReason, setEditReason] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  const [editNotice, setEditNotice] = useState<string | null>(null);
   const [editNeedsReload, setEditNeedsReload] = useState(false);
   const editKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const reasonFieldId = useId();
@@ -348,7 +349,6 @@ export function RootWorkerProfileDetailBody({
     setEditForm(rootProfileFormFromSnapshot(rootProfile));
     setEditReason("");
     setEditError(null);
-    setEditNotice(null);
     setEditNeedsReload(false);
     editKeyRef.current = null;
   }
@@ -435,11 +435,11 @@ export function RootWorkerProfileDetailBody({
       setChangingCccd(false);
       setEditForm(null);
       setEditReason("");
-      setEditNotice(
-        plan.isPrivileged
+      notify.success({
+        title: plan.isPrivileged
           ? "Đã cập nhật hồ sơ gốc NLĐ (giữ nguyên mã NLD)."
           : "Đã cập nhật thông tin cá nhân trên hồ sơ gốc NLĐ.",
-      );
+      });
     } catch {
       setEditBusy(false);
       setEditError("Mất kết nối khi lưu hồ sơ gốc. Bạn có thể bấm Lưu lại an toàn.");
@@ -512,16 +512,6 @@ export function RootWorkerProfileDetailBody({
               </button>
             ) : null}
           </div>
-
-          {editNotice ? (
-            <p
-              role="status"
-              data-testid="root-worker-detail-edit-notice"
-              className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
-            >
-              {editNotice}
-            </p>
-          ) : null}
 
           {rootProfile.cccd_locked ? (
             <p

@@ -810,6 +810,9 @@ test("Q2: RecruitmentPostFeedWorkspace derives live tab from useSearchParams, av
       "@/components/ui/button": { Button: ({ children, ...p }) => React.createElement("button", p, children) },
       "@/components/ui/cursor-load-more": { CursorLoadMore: () => null },
       "@/components/ui/filter-toolbar": { FilterToolbar: passthrough },
+      "@/components/ui/notify-provider": {
+        useNotify: () => ({ success: () => {}, error: () => {}, warning: () => {}, info: () => {} }),
+      },
       "@/components/ui/page-shell": { PageHeader: passthrough, PageShell: passthrough },
       "@/components/ui/status-banner": { StatusBanner: ({ children, title, dataTestId }) => React.createElement("div", { "data-testid": dataTestId }, title, children) },
       "@/components/ui/vn-date-field": {

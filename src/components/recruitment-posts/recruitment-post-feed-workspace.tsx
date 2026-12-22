@@ -11,6 +11,7 @@ import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denie
 import { Button } from "@/components/ui/button";
 import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
+import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
@@ -231,13 +232,11 @@ export function RecruitmentPostFeedWorkspace({
     useState<RecruitmentPostExportErrorState | null>(
       () => initialStateForTest?.exportError ?? null,
     );
+  const notify = useNotify();
   const [withdrawTarget, setWithdrawTarget] =
     useState<RecruitmentPostWithdrawTarget | null>(
       () => initialStateForTest?.withdrawTarget ?? null,
     );
-  const [withdrawSuccessBanner, setWithdrawSuccessBanner] = useState<
-    string | null
-  >(() => initialStateForTest?.withdrawSuccessBanner ?? null);
 
   const contextTrackerRef = useRef<LatestRequestTracker | null>(null);
   const feedTrackerRef = useRef<LatestRequestTracker | null>(null);
@@ -263,7 +262,6 @@ export function RecruitmentPostFeedWorkspace({
       setFeedError(null);
       setLoadMoreError(null);
       setWithdrawTarget(null);
-      setWithdrawSuccessBanner(null);
       setAccessLoss(lossKind);
     },
     [],
@@ -364,7 +362,6 @@ export function RecruitmentPostFeedWorkspace({
       setDetailLoading(false);
       setLoadingMore(false);
       setWithdrawTarget(null);
-      setWithdrawSuccessBanner(null);
       setExportError(null);
       setFeedError(null);
       setLoadMoreError(null);
@@ -426,7 +423,6 @@ export function RecruitmentPostFeedWorkspace({
       getRequestTracker(detailTrackerRef).cancelAll();
       setDetailLoading(false);
       setWithdrawTarget(null);
-      setWithdrawSuccessBanner(null);
       setExportError(null);
 
       if (tab === "applications") {
@@ -805,7 +801,6 @@ export function RecruitmentPostFeedWorkspace({
 
   const handleOpenWithdrawFromCard = useCallback(
     (card: RecruitmentPostCardViewModel) => {
-      setWithdrawSuccessBanner(null);
       setWithdrawTarget({
         briefId: card.briefId,
         expectedVersion: card.version,
@@ -820,7 +815,6 @@ export function RecruitmentPostFeedWorkspace({
 
   const handleOpenWithdrawFromDetail = useCallback(
     (detail: RecruitmentPostDetailViewModel) => {
-      setWithdrawSuccessBanner(null);
       setWithdrawTarget({
         briefId: detail.briefId,
         expectedVersion: detail.version,
@@ -836,9 +830,10 @@ export function RecruitmentPostFeedWorkspace({
   const handlePostWithdrawn = useCallback(
     (withdrawnPost: RecruitmentPostItem) => {
       setWithdrawTarget(null);
-      setWithdrawSuccessBanner(
-        `Đã rút phiếu tuyển dụng dự án "${withdrawnPost.project.display_name}" tại ${withdrawnPost.industrial_park.display_name}.`,
-      );
+      notify.success({
+        title: "Đã rút phiếu tuyển dụng",
+        description: `Đã rút phiếu tuyển dụng dự án "${withdrawnPost.project.display_name}" tại ${withdrawnPost.industrial_park.display_name}.`,
+      });
       setDataState((prev) => {
         const isCurrentDetail = prev.detailBriefId === withdrawnPost.brief_id;
         return {
@@ -855,7 +850,7 @@ export function RecruitmentPostFeedWorkspace({
         };
       });
     },
-    [activeTab],
+    [activeTab, notify],
   );
 
   const handleLatestServerPostLoaded = useCallback(
@@ -1003,16 +998,6 @@ export function RecruitmentPostFeedWorkspace({
           ) : null
         }
       />
-
-      {withdrawSuccessBanner ? (
-        <StatusBanner
-          tone="success"
-          title="Đã rút phiếu tuyển dụng"
-          dataTestId="recruitment-posts-withdraw-success"
-        >
-          {withdrawSuccessBanner}
-        </StatusBanner>
-      ) : null}
 
       <div
         role="tablist"

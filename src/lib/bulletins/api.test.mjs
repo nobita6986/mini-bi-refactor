@@ -1241,6 +1241,27 @@ test("E2E PGlite + createServiceBulletinRepository: ALL 15 handlers, RBAC, /cont
     assert.equal(pdfContent200.headers.get("referrer-policy"), "no-referrer");
     assert.match(pdfContent200.headers.get("content-disposition") ?? "", /^attachment; filename="quyet-dinh\.pdf"/);
 
+    // Inline PDF preview mode (?preview=1) allows same-origin iframe / new-tab viewer without forced download
+    const pdfPreview200 = await handleBulletinAttachmentContent(
+      makeRequest(`/api/bulletins/${createdId}/attachments/${pdfAttId}/content?preview=1`),
+      createdId,
+      pdfAttId,
+      "true",
+      employeeDeps,
+    );
+    assert.equal(pdfPreview200.status, 200);
+    assert.equal(pdfPreview200.headers.get("content-type"), "application/pdf");
+    assert.equal(pdfPreview200.headers.get("x-frame-options"), "SAMEORIGIN");
+    assert.equal(
+      pdfPreview200.headers.get("content-security-policy"),
+      "frame-ancestors 'self'; base-uri 'none'",
+    );
+    assert.equal(pdfPreview200.headers.get("referrer-policy"), "no-referrer");
+    assert.match(
+      pdfPreview200.headers.get("content-disposition") ?? "",
+      /^inline; filename="quyet-dinh\.pdf"/,
+    );
+
     const content304 = await handleBulletinAttachmentContent(
       makeRequest(`/api/bulletins/${createdId}/attachments/${pngAttId}/content`, {
         headers: { "if-none-match": `"${rawPngSha}"` },

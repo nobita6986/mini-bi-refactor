@@ -1287,6 +1287,190 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
     assert.ok(builderHtml.includes("Cấu hình phê duyệt động"));
     assert.ok(builderHtml.includes("Rào chắn quy trình"));
     assert.ok(builderHtml.includes("Giám đốc Nguyễn"));
+
+    // Verify DEPARTMENT_HEAD specific department picker, active-only default filter, and toast-standardized error handling
+    const opsNode = createEmptyWorkflowNode(1);
+    opsNode.node_key = "ops_department_review";
+    opsNode.title = "Phòng Vận hành xác nhận";
+    opsNode.requires_bod_role = true;
+    opsNode.assignee_policy = { source: "DEPARTMENT_HEAD", department_code: "IT" };
+    const builderOpsHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: [
+          ...sampleTemplates,
+          {
+            ...sampleTemplates[0],
+            template_id: "99999999-9999-4999-8999-999999999999",
+            template_code: "BUSINESS_TRIP_REQUEST",
+            name: "Đề xuất công tác (đã ẩn)",
+            is_active: false,
+          },
+        ],
+        initialDirectory: {
+          users: [],
+          groups: [],
+          module_roles: [],
+          departments: [
+            {
+              department_id: "dac8601b-45f0-4f85-8a63-b7d45c52e66f",
+              code: "IT",
+              name: "Vận hành và Truyền thông",
+            },
+          ],
+        },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222223",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 3,
+            title: "Quy trình mua sắm v3",
+            status: "PUBLISHED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-22T13:00:00.000Z",
+            created_at: "2026-12-22T13:00:00.000Z",
+            updated_at: "2026-12-22T13:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.ok(builderOpsHtml.includes("Vận hành và Truyền thông"));
+    assert.ok(builderOpsHtml.includes("Hiện mẫu đã ẩn (1)"));
+    assert.equal(builderOpsHtml.includes("Đề xuất công tác (đã ẩn)"), false);
+    assert.ok(builderOpsHtml.includes('data-testid="builder-advanced-options"'));
+    assert.ok(builderOpsHtml.includes("Áp dụng quy trình"));
+    assert.ok(builderOpsHtml.includes("Kiểm tra thử luồng duyệt"));
+    // PROCUREMENT_EXPENSE without project/branch nodes hides Dry-run Project & Compensation inputs
+    assert.equal(builderOpsHtml.includes('data-testid="dryrun-project-select"'), false);
+    assert.equal(builderOpsHtml.includes('data-testid="dryrun-comp-input"'), false);
+
+    // Dry-run fallback warning badge renders in plain Vietnamese when resolved via FALLBACK_ADMIN
+    const fallbackDryRunHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: { users: [], groups: [], module_roles: [], departments: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222225",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 3,
+            title: "v3",
+            status: "PUBLISHED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-22T13:00:00.000Z",
+            created_at: "2026-12-22T13:00:00.000Z",
+            updated_at: "2026-12-22T13:00:00.000Z",
+          },
+        ],
+        initialDryRun: {
+          version_id: "22222222-2222-4222-8222-222222222225",
+          template_code: "PROCUREMENT_EXPENSE",
+          steps: [
+            {
+              node_key: "ops_department_review",
+              node_position: 2,
+              title: "Phòng Vận hành xác nhận",
+              node_type: "APPROVAL",
+              requires_bod_role: false,
+              consensus_mode: "PARALLEL_ANY",
+              will_run: true,
+              skip_reason: null,
+              assignees: [
+                {
+                  app_user_id: "44444444-4444-4444-8444-444444444444",
+                  display_name: "Admin",
+                  employee_code: null,
+                  delegated_from_app_user_id: null,
+                  resolved_source_kind: "FALLBACK_ADMIN",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    assert.ok(fallbackDryRunHtml.includes("Đang dùng Admin dự phòng"));
+    // Published version hides delete button; non-system active template shows toggle button
+    assert.ok(fallbackDryRunHtml.includes('data-testid="builder-toggle-template-active-btn"'));
+    assert.ok(fallbackDryRunHtml.includes("Ẩn mẫu này"));
+    assert.equal(fallbackDryRunHtml.includes('data-testid="builder-delete-version-btn"'), false);
+
+    // Draft + Archived versions: Archived hidden by default with toggle checkbox, Draft shows delete button
+    const draftAndArchivedHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: { users: [], groups: [], module_roles: [], departments: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222226",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 4,
+            title: "Bản nháp mới",
+            status: "DRAFT",
+            nodes_json: [opsNode],
+            published_at: null,
+            created_at: "2026-12-22T14:00:00.000Z",
+            updated_at: "2026-12-22T14:00:00.000Z",
+          },
+          {
+            version_id: "22222222-2222-4222-8222-222222222227",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 1,
+            title: "Bản cũ đã lưu trữ",
+            status: "ARCHIVED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-15T00:00:00.000Z",
+            created_at: "2026-12-15T00:00:00.000Z",
+            updated_at: "2026-12-15T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.ok(draftAndArchivedHtml.includes("Hiện bản lưu trữ (1)"));
+    assert.equal(draftAndArchivedHtml.includes("Bản cũ đã lưu trữ"), false);
+    assert.ok(draftAndArchivedHtml.includes('data-testid="builder-delete-version-btn"'));
+    assert.ok(draftAndArchivedHtml.includes("Xóa phiên bản này"));
+
+    // WORKDAY_RECONCILIATION shows Project dropdown (with project names) & Compensation input
+    const reconHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: [
+          {
+            ...sampleTemplates[0],
+            template_id: "88888888-8888-4888-8888-888888888888",
+            template_code: "WORKDAY_RECONCILIATION",
+            name: "Đối soát & khiếu nại công dự án",
+            is_spending_flow: false,
+            is_active: true,
+          },
+        ],
+        initialDirectory: { users: [], groups: [], module_roles: [], departments: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222224",
+            template_id: "88888888-8888-4888-8888-888888888888",
+            version_no: 1,
+            title: "v1",
+            status: "PUBLISHED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-22T13:00:00.000Z",
+            created_at: "2026-12-22T13:00:00.000Z",
+            updated_at: "2026-12-22T13:00:00.000Z",
+          },
+        ],
+        initialProjects: [{ project_id: "jh-vina", display_name: "Jh Vina" }],
+      }),
+    );
+    assert.ok(reconHtml.includes('data-testid="dryrun-project-select"'));
+    assert.ok(reconHtml.includes("Jh Vina (jh-vina)"));
+    assert.ok(reconHtml.includes('data-testid="dryrun-comp-input"'));
+
+    const builderSource = readFileSync(
+      new URL("./approval-workflow-builder.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.equal(builderSource.includes("const [errorMsg, setErrorMsg]"), false);
+    assert.ok(builderSource.includes("saveCurrentDraftVersion"));
+    assert.ok(builderSource.includes("notify.error("));
   });
 
   it("gates admin-approvals nav entry and /admin/approvals page while staying free of forbidden APIs", () => {
@@ -2214,7 +2398,7 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
         ],
       }),
     );
-    assert.ok(builderHtml.includes("Trưởng chi nhánh của phiếu"));
+    assert.ok(builderHtml.includes("Trưởng chi nhánh"));
     assert.ok(builderHtml.includes('value="BRANCH_MANAGER"'));
 
     // 3. ApprovalHubWorkspace renders searchable Branch filter combobox

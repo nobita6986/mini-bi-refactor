@@ -14,6 +14,7 @@ import {
   projectApprovalDelegationRecord,
   projectApprovalDelegationsListResult,
   projectApprovalDeleteAttachmentResult,
+  projectApprovalDeleteVersionResult,
   projectApprovalDryRunResult,
   projectApprovalEventEnvelope,
   projectApprovalInboxResult,
@@ -24,6 +25,7 @@ import {
   projectApprovalRequestEnvelope,
   projectApprovalSlaEscalationScanResult,
   projectApprovalSubmitResult,
+  projectApprovalTemplateEnvelope,
   projectApprovalTemplatesResult,
   projectApprovalTemplateVersionsResult,
   projectApprovalVersionEnvelope,
@@ -123,6 +125,12 @@ export type ApprovalRepository = {
   publishVersion(
     input: ApprovalActorRef & { version_id: string },
   ): Promise<ApprovalOutcome<ApprovalWorkflowVersion>>;
+  setTemplateActive?(
+    input: ApprovalActorRef & { template_id: string; is_active: boolean },
+  ): Promise<ApprovalOutcome<ApprovalTemplate>>;
+  deleteVersion?(
+    input: ApprovalActorRef & { template_id: string; version_id: string },
+  ): Promise<ApprovalOutcome<{ deleted: boolean; version_id: string; version_no: number }>>;
   dryRunVersion(
     input: ApprovalActorRef & { version_id: string; context: Record<string, unknown> },
   ): Promise<ApprovalOutcome<ApprovalDryRunResult>>;
@@ -296,11 +304,17 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ApprovalErrorCode]> = [
   ["APPROVAL_SPENDING_REQUIRES_BOD", "APPROVAL_SPENDING_REQUIRES_BOD"],
   ["APPROVAL_NODE_UNRESOLVED", "APPROVAL_NODE_UNRESOLVED"],
   ["APPROVAL_INVALID_WORKFLOW", "APPROVAL_INVALID_WORKFLOW"],
+  ["APPROVAL_VERSION_NOT_DRAFT", "APPROVAL_VERSION_NOT_DRAFT"],
+  ["APPROVAL_TEMPLATE_SYSTEM_LOCKED", "APPROVAL_TEMPLATE_SYSTEM_LOCKED"],
+  ["APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE", "APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE"],
+  ["APPROVAL_VERSION_IN_USE", "APPROVAL_VERSION_IN_USE"],
   ["APPROVAL_DELEGATION_CYCLE", "APPROVAL_DELEGATION_CYCLE"],
   ["VERSION_CONFLICT", "VERSION_CONFLICT"],
   ["APPROVAL_IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
   ["IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"],
   ["APPROVAL_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["APPROVAL_TEMPLATE_NOT_FOUND", "APPROVAL_NOT_FOUND"],
+  ["APPROVAL_VERSION_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_REQUEST_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_TASK_NOT_FOUND", "APPROVAL_NOT_FOUND"],
   ["APPROVAL_OUTBOX_NOT_FOUND", "APPROVAL_NOT_FOUND"],
@@ -381,6 +395,8 @@ function serializeWorkflowNodesForDb(
         ...(policy?.group_id ? { group_id: policy.group_id } : {}),
         ...(policy?.module_code ? { module_code: policy.module_code } : {}),
         ...(policy?.role_code ? { role_code: policy.role_code } : {}),
+        ...(policy?.department_code ? { department_code: policy.department_code } : {}),
+        ...(policy?.department_id ? { department_id: policy.department_id } : {}),
       };
       if (
         node.fallback_assignee_policy?.source === "SPECIFIC_USERS" &&
@@ -541,6 +557,32 @@ export function createApprovalRepository(rpc?: ApprovalRpc): ApprovalRepository 
           p_version_id: input.version_id,
         },
         projectApprovalVersionEnvelope,
+      );
+    },
+
+    setTemplateActive(input) {
+      return call(
+        "approval_admin_set_template_active_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_template_id: input.template_id,
+          p_active: input.is_active,
+        },
+        projectApprovalTemplateEnvelope,
+      );
+    },
+
+    deleteVersion(input) {
+      return call(
+        "approval_admin_delete_version_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_template_id: input.template_id,
+          p_version_id: input.version_id,
+        },
+        projectApprovalDeleteVersionResult,
       );
     },
 

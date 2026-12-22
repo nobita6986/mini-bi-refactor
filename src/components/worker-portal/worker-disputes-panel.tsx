@@ -7,6 +7,7 @@ import { AlertCircle, CheckCircle2, FileText, MessageSquareWarning, Paperclip, S
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
   formatWorkerDateVi,
@@ -158,6 +159,7 @@ export function WorkerDisputesPanel({
   mode?: "attendance" | "payroll";
   initialData?: WorkerDisputesPayload | null;
 }) {
+  const notify = useNotify();
   const [data, setData] = useState<WorkerDisputesPayload | null>(initialData);
   const [loadState, setLoadState] = useState<
     "loading" | "loaded" | "session_expired" | "forbidden" | "network_error"
@@ -322,9 +324,9 @@ export function WorkerDisputesPanel({
       setExpectedWorkdays("");
       setNote("");
       setIdemKey(newUuidKey());
-      setSubmitFeedback({
-        tone: "success",
-        text: `Đã gửi khiếu nại ${code}. QLDA và Kế toán dự án sẽ kiểm tra đối chiếu.`,
+      notify.success({
+        title: `Đã gửi khiếu nại ${code}`,
+        description: "QLDA và Kế toán dự án sẽ kiểm tra đối chiếu.",
       });
       await loadDisputes(selectedPeriodId);
     } catch {
@@ -348,9 +350,8 @@ export function WorkerDisputesPanel({
         { method: "POST", credentials: "same-origin", body: fd },
       );
       if (res.ok) {
-        setSubmitFeedback({
-          tone: "success",
-          text: `Đã đính kèm chứng từ ${file.name}.`,
+        notify.success({
+          title: `Đã đính kèm chứng từ ${file.name}.`,
         });
         setDetailById((prev) => {
           const next = { ...prev };
@@ -746,7 +747,7 @@ export function WorkerDisputesPanel({
             />
 
             {submitFeedback ? (
-              <StatusBanner tone={submitFeedback.tone === "success" ? "success" : "error"}>
+              <StatusBanner tone="error">
                 <p className="text-xs">{submitFeedback.text}</p>
               </StatusBanner>
             ) : null}

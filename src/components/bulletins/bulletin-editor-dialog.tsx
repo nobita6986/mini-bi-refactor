@@ -17,6 +17,7 @@ import {
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatBulletinDefaultAuthor } from "@/lib/bulletins/contract";
@@ -133,8 +134,8 @@ function BulletinEditorContent({
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<keyof BulletinFormValues, string>>
   >({});
+  const notify = useNotify();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [savingAction, setSavingAction] = useState<SavingAction>(null);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [deletingAttachmentId, setDeletingAttachmentId] = useState<
@@ -256,7 +257,6 @@ function BulletinEditorContent({
     async (action: Exclude<SavingAction, null>) => {
       if (busy) return;
       setErrorMessage(null);
-      setStatusMessage(null);
       setFieldErrors({});
 
       const validationIntent = action === "publish" ? "publish" : "draft";
@@ -354,7 +354,6 @@ function BulletinEditorContent({
       if (selectedFiles.length === 0 || busy) return;
 
       setErrorMessage(null);
-      setStatusMessage(null);
       setFieldErrors({});
 
       // Client-side validation for every selected file first
@@ -435,9 +434,9 @@ function BulletinEditorContent({
           onBulletinMutated?.(updated);
           uploadedCount += 1;
         }
-        setStatusMessage(
-          `Đã tải lên ${uploadedCount} tệp đính kèm thành công.`,
-        );
+        notify.success({
+          title: `Đã tải lên ${uploadedCount} tệp đính kèm thành công.`,
+        });
       } catch {
         setErrorMessage(bulletinUiErrorMessage("BULLETIN_STORAGE_UNAVAILABLE"));
       } finally {
@@ -448,6 +447,7 @@ function BulletinEditorContent({
       activeBulletin,
       busy,
       handleMutationResponse,
+      notify,
       onBulletinMutated,
       persistDraftOrUpdate,
       setUploadingState,
@@ -459,7 +459,6 @@ function BulletinEditorContent({
     async (attachmentId: string) => {
       if (!activeBulletin || busy) return;
       setErrorMessage(null);
-      setStatusMessage(null);
       setDeletingState(attachmentId);
 
       try {
@@ -485,7 +484,7 @@ function BulletinEditorContent({
 
         setActiveBulletin(updated);
         onBulletinMutated?.(updated);
-        setStatusMessage("Đã xóa tệp đính kèm.");
+        notify.success({ title: "Đã xóa tệp đính kèm." });
       } catch {
         setErrorMessage(bulletinUiErrorMessage("BULLETIN_STORAGE_UNAVAILABLE"));
       } finally {
@@ -496,6 +495,7 @@ function BulletinEditorContent({
       activeBulletin,
       busy,
       handleMutationResponse,
+      notify,
       onBulletinMutated,
       setDeletingState,
     ],
@@ -621,16 +621,6 @@ function BulletinEditorContent({
             onDismiss={() => setErrorMessage(null)}
           >
             {errorMessage}
-          </StatusBanner>
-        ) : null}
-
-        {statusMessage ? (
-          <StatusBanner
-            tone="success"
-            dataTestId="bulletin-editor-status"
-            onDismiss={() => setStatusMessage(null)}
-          >
-            {statusMessage}
           </StatusBanner>
         ) : null}
 

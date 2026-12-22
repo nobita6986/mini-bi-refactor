@@ -20,6 +20,7 @@ import { formatBulletinDefaultAuthor } from "@/lib/bulletins/contract";
 import {
   BULLETIN_CATEGORY_LABELS,
   BULLETIN_STATUS_LABELS,
+  bulletinUiErrorMessage,
   formatBulletinFileSize,
   type BulletinAttachment,
   type BulletinCategory,
@@ -73,6 +74,10 @@ export function BulletinArticlePreview({
   const branding = useOrgBranding();
   const [zoomedImageId, setZoomedImageId] = useState<string | null>(null);
   const [expandedPdfIds, setExpandedPdfIds] = useState<Record<string, boolean>>({});
+  const [pdfPreviewState, setPdfPreviewState] = useState<
+    Record<string, { status: "loading" | "ready" | "error"; errorMessage?: string }>
+  >({});
+  const pdfProbeControllersRef = useRef<Record<string, AbortController>>({});
 
   const imageAttachments = attachments.filter((att) => att.kind === "IMAGE");
   const pdfAttachments = attachments.filter((att) => att.kind === "PDF");
@@ -93,12 +98,99 @@ export function BulletinArticlePreview({
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [zoomedImage]);
 
-  const togglePdfPreview = useCallback((attachmentId: string) => {
-    setExpandedPdfIds((prev) => ({
-      ...prev,
-      [attachmentId]: !prev[attachmentId],
-    }));
+  useEffect(() => {
+    const controllers = pdfProbeControllersRef.current;
+    return () => {
+      for (const controller of Object.values(controllers)) {
+        controller.abort();
+      }
+    };
   }, []);
+
+  const loadPdfPreview = useCallback(
+    async (attachmentId: string, previewUrl: string) => {
+      pdfProbeControllersRef.current[attachmentId]?.abort();
+      const controller = new AbortController();
+      pdfProbeControllersRef.current[attachmentId] = controller;
+      setPdfPreviewState((prev) => ({
+        ...prev,
+        [attachmentId]: { status: "loading" },
+      }));
+
+      try {
+        const res = await fetch(previewUrl, {
+          method: "GET",
+          credentials: "same-origin",
+          headers: { Accept: "application/pdf, application/json" },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+        if (res.ok && contentType.includes("application/pdf")) {
+          void res.body?.cancel();
+          setPdfPreviewState((prev) => ({
+            ...prev,
+            [attachmentId]: { status: "ready" },
+          }));
+          return;
+        }
+
+        let errorCode: string | null = null;
+        if (contentType.includes("application/json")) {
+          const payload = (await res.json().catch(() => null)) as {
+            code?: unknown;
+          } | null;
+          if (payload && typeof payload.code === "string") {
+            errorCode = payload.code;
+          }
+        } else {
+          void res.body?.cancel();
+        }
+
+        const errorMessage = errorCode
+          ? bulletinUiErrorMessage(errorCode, branding)
+          : res.status === 404
+            ? bulletinUiErrorMessage("BULLETIN_ATTACHMENT_NOT_FOUND", branding)
+            : "Không thể tải bản xem trước tài liệu PDF lúc này. Vui lòng thử lại sau.";
+
+        setPdfPreviewState((prev) => ({
+          ...prev,
+          [attachmentId]: { status: "error", errorMessage },
+        }));
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const fallback =
+          err instanceof Error && err.name === "AbortError"
+            ? ""
+            : "Không thể kết nối để tải bản xem trước tài liệu PDF. Vui lòng thử lại.";
+        if (!fallback) return;
+        setPdfPreviewState((prev) => ({
+          ...prev,
+          [attachmentId]: { status: "error", errorMessage: fallback },
+        }));
+      }
+    },
+    [branding],
+  );
+
+  const togglePdfPreview = useCallback(
+    (attachmentId: string, previewUrl: string) => {
+      setExpandedPdfIds((prev) => {
+        const nextExpanded = !prev[attachmentId];
+        if (nextExpanded) {
+          void loadPdfPreview(attachmentId, previewUrl);
+        } else {
+          pdfProbeControllersRef.current[attachmentId]?.abort();
+        }
+        return {
+          ...prev,
+          [attachmentId]: nextExpanded,
+        };
+      });
+    },
+    [loadPdfPreview],
+  );
 
   const resolvedCategoryLabel =
     categoryDisplay && categoryDisplay.trim().length > 0
@@ -351,6 +443,9 @@ export function BulletinArticlePreview({
             {pdfAttachments.map((att) => {
               const isExpanded = Boolean(expandedPdfIds[att.attachment_id]);
               const labelText = att.title || att.file_name;
+              const previewUrl = att.url.includes("preview=1")
+                ? att.url
+                : `${att.url}${att.url.includes("?") ? "&" : "?"}preview=1`;
               return (
                 <div
                   key={att.attachment_id}
@@ -374,7 +469,7 @@ export function BulletinArticlePreview({
                         size="md"
                         className="min-h-11"
                         aria-expanded={isExpanded}
-                        onClick={() => togglePdfPreview(att.attachment_id)}
+                        onClick={() => togglePdfPreview(att.attachment_id, previewUrl)}
                       >
                         <FileText className="h-4 w-4" aria-hidden="true" />
                         <span>
@@ -382,7 +477,7 @@ export function BulletinArticlePreview({
                         </span>
                       </Button>
                       <a
-                        href={att.url}
+                        href={previewUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className={buttonClasses({
@@ -410,13 +505,53 @@ export function BulletinArticlePreview({
                   </div>
 
                   {isExpanded ? (
-                    <div className="max-h-[560px] overflow-auto rounded-lg border border-border bg-white">
-                      <iframe
-                        title={`Xem trước PDF: ${labelText}`}
-                        src={att.url}
-                        className="h-[520px] w-full border-0"
-                      />
-                    </div>
+                    (() => {
+                      const previewStatus = pdfPreviewState[att.attachment_id];
+                      if (!previewStatus || previewStatus.status === "loading") {
+                        return (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className="flex min-h-[120px] items-center justify-center rounded-lg border border-border bg-white px-4 py-6 text-sm text-muted"
+                          >
+                            Đang tải bản xem trước PDF…
+                          </div>
+                        );
+                      }
+                      if (previewStatus.status === "error") {
+                        return (
+                          <StatusBanner
+                            tone="warning"
+                            title="Không thể hiển thị bản xem trước PDF"
+                            dataTestId={`bulletin-pdf-preview-error-${att.attachment_id}`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <span>
+                                {previewStatus.errorMessage ||
+                                  "Tệp đính kèm không tồn tại hoặc đã bị xóa."}
+                              </span>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void loadPdfPreview(att.attachment_id, previewUrl)}
+                              >
+                                Thử tải lại
+                              </Button>
+                            </div>
+                          </StatusBanner>
+                        );
+                      }
+                      return (
+                        <div className="max-h-[560px] overflow-auto rounded-lg border border-border bg-white">
+                          <iframe
+                            title={`Xem trước PDF: ${labelText}`}
+                            src={previewUrl}
+                            className="h-[520px] w-full border-0"
+                          />
+                        </div>
+                      );
+                    })()
                   ) : null}
                 </div>
               );

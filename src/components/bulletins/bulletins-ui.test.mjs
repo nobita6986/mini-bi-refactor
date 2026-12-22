@@ -349,12 +349,13 @@ describe("Slice 3 — HR Bulletins Web UI & Admin CMS", () => {
     );
     assert.match(html, /Mở ảnh gốc/);
 
-    // PDF links using /content URL + preview toggle
+    // PDF links: preview/new-tab uses ?preview=1 (inline viewer), download keeps default attachment URL
     const pdfUrl = `/api/bulletins/${BULLETIN_ID}/attachments/${PDF_ATT_ID}/content`;
+    const pdfPreviewUrl = `${pdfUrl}?preview=1`;
     assert.match(html, /Xem trước PDF/);
     assert.match(
       html,
-      new RegExp(`<a[^>]*href="${pdfUrl}"[^>]*>.*?Mở PDF trong tab mới`),
+      new RegExp(`<a[^>]*href="${pdfPreviewUrl.replace("?", "\\?")}"[^>]*>.*?Mở PDF trong tab mới`),
     );
     assert.match(
       html,
@@ -383,11 +384,11 @@ describe("Slice 3 — HR Bulletins Web UI & Admin CMS", () => {
     assert.match(adminDetailHtml, /Chỉnh sửa bản tin/);
     assert.match(adminDetailHtml, /data-testid="bulletin-detail-status-badge"/);
 
-    // Verify inline PDF <iframe title=... src=...> exists when expanded in BulletinDetailDialog source
+    // Verify inline PDF <iframe title=... src={previewUrl}> exists when expanded in BulletinDetailDialog source
     const detailSrc = readRel("src/components/bulletins/bulletin-detail-dialog.tsx");
     assert.match(
       detailSrc,
-      /<iframe[\s\S]*title=\{`Xem trước PDF: \$\{labelText\}`\}[\s\S]*src=\{att\.url\}/,
+      /<iframe[\s\S]*title=\{`Xem trước PDF: \$\{labelText\}`\}[\s\S]*src=\{previewUrl\}/,
     );
 
     // Loading and error states
@@ -507,5 +508,13 @@ describe("Slice 3 — HR Bulletins Web UI & Admin CMS", () => {
     const editorSrc = readRel("src/components/bulletins/bulletin-editor-dialog.tsx");
     assert.match(editorSrc, /data-testid="bulletin-editor-preview-panel"[\s\S]*<BulletinArticlePreview/);
     assert.match(editorSrc, /validateAttachmentFileClient/);
+    assert.match(editorSrc, /useNotify/);
+    assert.doesNotMatch(editorSrc, /<StatusBanner[\s\S]{0,120}tone="success"/);
+
+    // Verify BulletinWorkspace routes action toasts through global useNotify() instead of stuck inline StatusBanner
+    const workspaceSrc = readRel("src/components/bulletins/bulletin-workspace.tsx");
+    assert.match(workspaceSrc, /useNotify/);
+    assert.match(workspaceSrc, /notify\.success\(/);
+    assert.doesNotMatch(workspaceSrc, /<StatusBanner[\s\S]{0,120}tone="success"/);
   });
 });

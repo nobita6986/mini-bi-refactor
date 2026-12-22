@@ -379,10 +379,12 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
       assert.deepEqual(p, { pub_e: false, svc_e: false }, `0 grants for internal ${sig}`);
     }
 
-    const tpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid, false", [STAFF_A.sub, STAFF_A.uid]);
+    const tpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid, true", [STAFF_A.sub, STAFF_A.uid]);
     const pe = tpls.templates.find((t) => t.code === "PROCUREMENT_EXPENSE");
     const ssa = tpls.templates.find((t) => t.code === "STAFF_SALARY_ADVANCE");
-    assert.equal(pe.published_version.nodes_json.length, 5);
+    assert.equal(pe.active, true);
+    assert.equal(pe.published_version.nodes_json.length, 6);
+    assert.equal(ssa.active, false);
     assert.equal(ssa.published_version.nodes_json.length, 4);
 
     await assert.rejects(
@@ -648,6 +650,7 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
   });
 
   it("4. supports CHANGES_REQUESTED Iteration #2 (RESUME_AT_NODE vs RESTART_FROM_FIRST), WITHDRAW, and append-only triggers", async () => {
+    await client.query(`update public.approval_templates set active = true where code = 'STAFF_SALARY_ADVANCE'`);
     const cr = await svcRpc(
       client,
       "approval_create_or_update_request_v1",

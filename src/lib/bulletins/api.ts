@@ -67,6 +67,151 @@ function bulletinError(code: BulletinErrorCode, status?: number): Response {
   return failJson(code, status ?? bulletinHttpStatusForError(code));
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function bulletinPreviewErrorMessageVi(code: BulletinErrorCode): {
+  title: string;
+  description: string;
+} {
+  switch (code) {
+    case "BULLETIN_ATTACHMENT_NOT_FOUND":
+      return {
+        title: "Không tìm thấy tài liệu đính kèm",
+        description:
+          "Tệp PDF đính kèm không tồn tại trên máy chủ hoặc đã bị xóa. Vui lòng liên hệ người đăng bản tin nếu cần tải lại tệp.",
+      };
+    case "BULLETIN_NOT_FOUND":
+    case "NOT_FOUND":
+      return {
+        title: "Không tìm thấy bản tin",
+        description: "Bản tin không tồn tại hoặc chưa được xuất bản.",
+      };
+    case "BULLETIN_FORBIDDEN":
+    case "BULLETIN_ACTOR_FORBIDDEN":
+      return {
+        title: "Không có quyền truy cập",
+        description: "Bạn không có quyền xem tài liệu đính kèm này.",
+      };
+    case "UNAUTHENTICATED":
+    case "ACTOR_NOT_AVAILABLE":
+      return {
+        title: "Phiên đăng nhập đã hết hạn",
+        description:
+          "Phiên đăng nhập đã hết hạn hoặc tài khoản hiện không khả dụng. Vui lòng đăng nhập lại và thử lại.",
+      };
+    case "BULLETIN_STORAGE_UNAVAILABLE":
+      return {
+        title: "Kho lưu trữ tạm thời gián đoạn",
+        description:
+          "Hệ thống hiện chưa thể đọc tệp đính kèm từ kho lưu trữ. Vui lòng thử lại sau ít phút.",
+      };
+    default:
+      return {
+        title: "Không thể hiển thị tài liệu",
+        description:
+          "Không thể mở bản xem trước tài liệu lúc này. Vui lòng thử lại sau.",
+      };
+  }
+}
+
+function bulletinAttachmentError(
+  request: Request,
+  isPreviewRequest: boolean,
+  code: BulletinErrorCode,
+  status?: number,
+): Response {
+  const accept = (request.headers.get("accept") ?? "").toLowerCase();
+  if (!isPreviewRequest || !accept.includes("text/html")) {
+    return bulletinError(code, status);
+  }
+  const httpStatus = status ?? bulletinHttpStatusForError(code);
+  const { title, description } = bulletinPreviewErrorMessageVi(code);
+  const html = `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: #fffaf7;
+    color: #1f2937;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  .card {
+    max-width: 480px;
+    width: 100%;
+    background: #ffffff;
+    border: 1px solid #f3d6c8;
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    text-align: center;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background: #fff1e8;
+    color: #c2410c;
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 12px;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 16px;
+    line-height: 1.4;
+    color: #3b1d12;
+  }
+  p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.6;
+    color: #57534e;
+  }
+</style>
+</head>
+<body>
+  <main class="card" role="alert">
+    <div class="badge" aria-hidden="true">!</div>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(description)}</p>
+  </main>
+</body>
+</html>`;
+  return new Response(html, {
+    status: httpStatus,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'",
+      "Referrer-Policy": "no-referrer",
+      Vary: "Cookie, Accept",
+    },
+  });
+}
+
 function bulletinOk<T>(data: T, status = 200): Response {
   return noStoreJson({ ok: true, data }, status);
 }
@@ -441,24 +586,45 @@ export async function handleBulletinAttachmentContent(
 
   const url = parseRequestUrl(request);
   if (!url) return bulletinError("BULLETIN_QUERY_INVALID");
-  try {
-    assertNoQueryParams(url);
-  } catch (error) {
-    return errorResponseFromCaught(error);
+  let isPreviewRequest = false;
+  for (const [key, value] of url.searchParams.entries()) {
+    if (key === "preview" && value === "1" && !isPreviewRequest) {
+      isPreviewRequest = true;
+    } else {
+      return bulletinError("BULLETIN_QUERY_INVALID");
+    }
   }
 
   if (!isUuid(bulletinId)) {
-    return bulletinError("BULLETIN_NOT_FOUND");
+    return bulletinAttachmentError(request, isPreviewRequest, "BULLETIN_NOT_FOUND");
   }
   if (!isUuid(attachmentId)) {
-    return bulletinError("BULLETIN_ATTACHMENT_NOT_FOUND");
+    return bulletinAttachmentError(
+      request,
+      isPreviewRequest,
+      "BULLETIN_ATTACHMENT_NOT_FOUND",
+    );
   }
 
   const actorOutcome = await resolveBulletinActor(dependencies);
-  if (!actorOutcome.ok) return actorOutcome.response;
+  if (!actorOutcome.ok) {
+    if (isPreviewRequest && (request.headers.get("accept") ?? "").toLowerCase().includes("text/html")) {
+      return bulletinAttachmentError(
+        request,
+        true,
+        actorOutcome.response.status === 401 ? "UNAUTHENTICATED" : "ACTOR_NOT_AVAILABLE",
+        actorOutcome.response.status,
+      );
+    }
+    return actorOutcome.response;
+  }
 
   if (!dependencies.storage || !dependencies.storage.available()) {
-    return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
+    return bulletinAttachmentError(
+      request,
+      isPreviewRequest,
+      "BULLETIN_STORAGE_UNAVAILABLE",
+    );
   }
 
   try {
@@ -467,15 +633,22 @@ export async function handleBulletinAttachmentContent(
       bulletin_id: bulletinId.toLowerCase(),
       attachment_id: attachmentId.toLowerCase(),
     });
-    if (!metaOutcome.ok) return bulletinError(metaOutcome.code);
+    if (!metaOutcome.ok) {
+      return bulletinAttachmentError(request, isPreviewRequest, metaOutcome.code);
+    }
 
     const meta = metaOutcome.data;
+    const isPdf = meta.mime_type === "application/pdf" || meta.kind === "PDF";
+    const isInlinePdfPreview = isPdf && isPreviewRequest;
     const etag = `"${meta.sha256}"`;
-    const commonHeaders = {
+    const commonHeaders: Record<string, string> = {
       ETag: etag,
       "Cache-Control": "private, no-cache, must-revalidate",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Security-Policy": isInlinePdfPreview
+        ? "frame-ancestors 'self'; base-uri 'none'"
+        : "default-src 'none'; sandbox",
+      ...(isInlinePdfPreview ? { "X-Frame-Options": "SAMEORIGIN" } : {}),
       "Referrer-Policy": "no-referrer",
       Vary: "Cookie",
     };
@@ -489,7 +662,11 @@ export async function handleBulletinAttachmentContent(
 
     const stored = await dependencies.storage.getAttachment(meta.storage_key);
     if (!stored) {
-      return bulletinError("BULLETIN_ATTACHMENT_NOT_FOUND");
+      return bulletinAttachmentError(
+        request,
+        isPreviewRequest,
+        "BULLETIN_ATTACHMENT_NOT_FOUND",
+      );
     }
 
     const actualSha256 = createHash("sha256")
@@ -500,13 +677,14 @@ export async function handleBulletinAttachmentContent(
       actualSha256 !== meta.sha256
     ) {
       console.error("[bulletins] attachment object integrity mismatch");
-      return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
+      return bulletinAttachmentError(
+        request,
+        isPreviewRequest,
+        "BULLETIN_STORAGE_UNAVAILABLE",
+      );
     }
 
-    const disposition =
-      meta.mime_type === "application/pdf" || meta.kind === "PDF"
-        ? "attachment"
-        : "inline";
+    const disposition = isPdf && !isInlinePdfPreview ? "attachment" : "inline";
 
     return new Response(Buffer.from(stored.bytes), {
       status: 200,
@@ -519,7 +697,11 @@ export async function handleBulletinAttachmentContent(
     });
   } catch {
     console.error("[bulletins] attachment content fetch failed");
-    return bulletinError("BULLETIN_STORAGE_UNAVAILABLE");
+    return bulletinAttachmentError(
+      request,
+      isPreviewRequest,
+      "BULLETIN_STORAGE_UNAVAILABLE",
+    );
   }
 }
 

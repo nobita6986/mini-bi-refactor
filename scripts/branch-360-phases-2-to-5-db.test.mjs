@@ -562,40 +562,123 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     }
   });
 
-  it("2. enforces Phase 2 Approval Branch Scope, PROCUREMENT_EXPENSE v2 (no AI_PRECHECK, BRANCH_MANAGER + ADMIN_FALLBACK), and ASSET_TRANSFER / ASSET_DISPOSAL auto-apply", async () => {
-    const tpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid, false", [
+  it("2. enforces Phase 2 Approval Branch Scope, PROCUREMENT_EXPENSE v3 (TL/Dept -> Ops IT -> BoD), deactivated unused templates, and ASSET_TRANSFER / ASSET_DISPOSAL auto-apply", async () => {
+    const activeTpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid, false", [
       STAFF_BN.auth,
       STAFF_BN.app,
     ]);
-    const pe = tpls.templates.find((t) => t.code === "PROCUREMENT_EXPENSE");
-    const tr = tpls.templates.find((t) => t.code === "ASSET_TRANSFER");
-    const dp = tpls.templates.find((t) => t.code === "ASSET_DISPOSAL");
+    const allTpls = await svcRpc(client, "approval_list_templates_v1", "$1, $2::uuid, true", [
+      STAFF_BN.auth,
+      STAFF_BN.app,
+    ]);
+    const pe = activeTpls.templates.find((t) => t.code === "PROCUREMENT_EXPENSE");
+    const tr = allTpls.templates.find((t) => t.code === "ASSET_TRANSFER");
+    const dp = allTpls.templates.find((t) => t.code === "ASSET_DISPOSAL");
+    assert.ok(pe, "PROCUREMENT_EXPENSE must stay active");
+    assert.equal(pe.name, "Đề xuất mua sắm / chi phí");
     assert.equal(pe.supports_branch_scope, true);
     assert.equal(pe.requires_branch_scope, true);
     assert.equal(
       pe.published_version.nodes_json.some((n) => n.node_type === "AI_PRECHECK"),
       false,
-      "PROCUREMENT_EXPENSE v2 must remove AI_PRECHECK",
+      "PROCUREMENT_EXPENSE v3 must not include AI_PRECHECK",
     );
-    assert.equal(pe.published_version.nodes_json[0].assignee_spec.source, "BRANCH_MANAGER");
-    assert.equal(pe.published_version.nodes_json[0].title, "Trưởng chi nhánh xác nhận");
-    assert.ok(tr && tr.requires_branch_scope === true);
+    assert.equal(pe.published_version.nodes_json.length, 6);
+    assert.equal(pe.published_version.nodes_json[0].assignee_spec.source, "DIRECT_TEAM_LEADER");
+    assert.equal(pe.published_version.nodes_json[0].title, "Tổ trưởng / Trưởng phòng xác nhận");
+    assert.equal(pe.published_version.nodes_json[1].assignee_spec.source, "DEPARTMENT_HEAD");
+    assert.equal(pe.published_version.nodes_json[1].assignee_spec.department_code, "IT");
+    assert.equal(pe.published_version.nodes_json[1].title, "Phòng Vận hành xác nhận");
+    assert.equal(pe.published_version.nodes_json[2].requires_bod_role, true);
+    assert.ok(tr && tr.requires_branch_scope === true && tr.active === false);
     assert.equal(tr.name, "Luân chuyển tài sản giữa chi nhánh");
-    assert.ok(dp && dp.requires_branch_scope === true);
+    assert.ok(dp && dp.requires_branch_scope === true && dp.active === false);
     assert.equal(dp.name, "Thanh lý / Báo hỏng / Báo mất tài sản");
 
     for (const [code, reqBranch] of [
+      ["STAFF_SALARY_ADVANCE", false],
       ["BUSINESS_TRIP_REQUEST", false],
       ["BRANCH_RECURRING_PAYMENT", true],
       ["ASSET_ALLOCATION_REQUEST", true],
       ["RECRUITMENT_REQUEST", false],
       ["CONTRACT_SIGNING_REQUEST", false],
     ]) {
-      const tpl = tpls.templates.find((t) => t.code === code);
-      assert.ok(tpl, `${code} must be seeded and active`);
+      const tpl = allTpls.templates.find((t) => t.code === code);
+      assert.ok(tpl, `${code} must exist in catalog`);
+      assert.equal(tpl.active, false, `${code} must be soft-disabled by Migration #378`);
       assert.equal(tpl.published_version?.version_number, 1, `${code} must have published v1`);
       assert.equal(tpl.requires_branch_scope, reqBranch, `${code} requires_branch_scope`);
     }
+
+    // Assignee directory exposes active departments including IT
+    const dir = await svcRpc(client, "approval_admin_list_assignee_directory_v1", "$1, $2::uuid", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+    ]);
+    assert.ok(
+      Array.isArray(dir.departments) && dir.departments.some((d) => d.code === "IT"),
+      "assignee directory must expose active IT department",
+    );
+
+    // Migration #379: Admin template active toggle & delete unused version guards
+    const toggledOn = await svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, true", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+      tr.template_id,
+    ]);
+    assert.equal(toggledOn.template.active, true);
+    const toggledOff = await svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, false", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+      tr.template_id,
+    ]);
+    assert.equal(toggledOff.template.active, false);
+
+    // System template WORKDAY_RECONCILIATION cannot be disabled
+    const wrTpl = activeTpls.templates.find((t) => t.code === "WORKDAY_RECONCILIATION");
+    assert.ok(wrTpl);
+    await assert.rejects(
+      svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, false", [
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
+        wrTpl.template_id,
+      ]),
+      (err) => err?.code === "22023" && /APPROVAL_TEMPLATE_SYSTEM_LOCKED/.test(err.message),
+    );
+
+    // Non-admin rejected 42501
+    await assert.rejects(
+      svcRpc(client, "approval_admin_set_template_active_v1", "$1, $2::uuid, $3::uuid, true", [
+        STAFF_BN.auth,
+        STAFF_BN.app,
+        tr.template_id,
+      ]),
+      (err) => err?.code === "42501" && /APPROVAL_FORBIDDEN/.test(err.message),
+    );
+
+    // Published version cannot be deleted; unused draft CAN be deleted cleanly
+    await assert.rejects(
+      svcRpc(client, "approval_admin_delete_version_v1", "$1, $2::uuid, $3::uuid, $4::uuid", [
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
+        pe.template_id,
+        pe.published_version.version_id,
+      ]),
+      (err) => err?.code === "22023" && /APPROVAL_VERSION_PUBLISHED_CANNOT_DELETE/.test(err.message),
+    );
+    const tempDraft = await svcRpc(
+      client,
+      "approval_admin_upsert_draft_version_v1",
+      "$1, $2::uuid, $3::uuid, null::uuid, 'Draft to delete', $4::jsonb",
+      [FULL_ADMIN.auth, FULL_ADMIN.app, pe.template_id, JSON.stringify(pe.published_version.nodes_json)],
+    );
+    const delDraft = await svcRpc(client, "approval_admin_delete_version_v1", "$1, $2::uuid, $3::uuid, $4::uuid", [
+      FULL_ADMIN.auth,
+      FULL_ADMIN.app,
+      pe.template_id,
+      tempDraft.version.version_id,
+    ]);
+    assert.equal(delDraft.deleted, true);
 
     // 1. Submitting PROCUREMENT_EXPENSE without branch_id or branch-linked project -> 22023 APPROVAL_BRANCH_REQUIRED
     const noBranchDraft = await svcRpc(
@@ -773,6 +856,11 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     await assert.rejects(
       client.query(`delete from public.company_asset_events where asset_id = $1::uuid`, [xferAssetId]),
       (err) => err?.code === "55000",
+    );
+
+    // Re-enable ASSET_TRANSFER & ASSET_DISPOSAL inside this test to verify auto-apply hooks
+    await client.query(
+      `update public.approval_templates set active = true where code in ('ASSET_TRANSFER', 'ASSET_DISPOSAL')`,
     );
 
     const trDraft = await svcRpc(
@@ -983,6 +1071,7 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     ).request;
     for (const [actor, action, payload] of [
       [MANAGER_BN, "APPROVE", {}],
+      [FULL_ADMIN, "APPROVE", {}],
       [BOD_EXEC, "APPROVE", {}],
       [FINANCE_VIEWER, "DISBURSE", { disbursed_amount_vnd: 21500000, early_close_on_disburse: true }],
     ]) {

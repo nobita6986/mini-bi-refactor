@@ -34,7 +34,7 @@ import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
-import { StatusBanner } from "@/components/ui/status-banner";
+import { useNotify } from "@/components/ui/notify-provider";
 import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { formatHotlineHref } from "@/lib/appearance/contract";
 import {
@@ -168,13 +168,13 @@ export function WorkerComplaintsWorkspace({
   initialEntryId?: string;
 } = {}) {
   const { supportHotline } = useOrgBranding();
+  const notify = useNotify();
   const [state, setState] = useState<WorkerComplaintsLoadState>(
     initialState ?? { kind: "loading" },
   );
   const [statusFilter, setStatusFilter] = useState<WorkerComplaintStatus | "ALL">("ALL");
   const [offset, setOffset] = useState(0);
   const [listBusy, setListBusy] = useState(false);
-  const [banner, setBanner] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(initialCreateOpen);
@@ -558,9 +558,9 @@ export function WorkerComplaintsWorkspace({
       const created = json.complaint;
       resetCreateForm();
       setCreateOpen(false);
-      setBanner({
-        tone: "success",
-        text: `Đã gửi khiếu nại thành công (${created.complaint_code}). Công ty sẽ kiểm tra và trả lời sớm.`,
+      notify.success({
+        title: `Đã gửi khiếu nại thành công (${created.complaint_code})`,
+        description: "Công ty sẽ kiểm tra và trả lời sớm.",
       });
       setStatusFilter("ALL");
       setOffset(0);
@@ -702,9 +702,9 @@ export function WorkerComplaintsWorkspace({
       setAppealOpen(false);
       setAppealReason("");
       appealIdemRef.current = null;
-      setBanner({
-        tone: "success",
-        text: `Đã chuyển phiếu ${updated.complaint_code} lên Ban Giám đốc xem xét (ẩn hoàn toàn với Quản lý dự án).`,
+      notify.success({
+        title: `Đã chuyển phiếu ${updated.complaint_code} lên Ban Giám đốc xem xét`,
+        description: "Phiếu đã được ẩn hoàn toàn với Quản lý dự án.",
       });
       void loadComplaints(statusFilter, offset);
     } catch {
@@ -762,12 +762,6 @@ export function WorkerComplaintsWorkspace({
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5" data-testid="worker-complaints-workspace">
-      {banner ? (
-        <StatusBanner tone={banner.tone} onDismiss={() => setBanner(null)}>
-          {banner.text}
-        </StatusBanner>
-      ) : null}
-
       {/* Single clean header card + plain status filters */}
       <Card className="p-4 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

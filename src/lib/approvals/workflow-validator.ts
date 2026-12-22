@@ -77,6 +77,8 @@ export type ApprovalAssigneePolicy = {
   group_id?: string;
   module_code?: string;
   role_code?: string;
+  department_code?: string;
+  department_id?: string;
 };
 
 export type ApprovalWorkflowNode = {
@@ -315,6 +317,27 @@ export function validateAssigneePolicy(
     return {
       ok: true,
       value: { source, module_code: moduleCode, role_code: roleCode },
+    };
+  }
+
+  if (source === "DEPARTMENT_HEAD") {
+    const rawDeptCode =
+      typeof policy.department_code === "string" ? policy.department_code.trim().toUpperCase() : "";
+    const rawDeptId =
+      typeof policy.department_id === "string" ? policy.department_id.trim() : "";
+    if (rawDeptId && !UUID_PATTERN.test(rawDeptId)) {
+      return { ok: false, message: "DEPARTMENT_HEAD yêu cầu department_id là UUID hợp lệ." };
+    }
+    if (rawDeptCode && !/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(rawDeptCode)) {
+      return { ok: false, message: "Mã phòng ban (department_code) không hợp lệ." };
+    }
+    return {
+      ok: true,
+      value: {
+        source,
+        ...(rawDeptCode ? { department_code: rawDeptCode } : {}),
+        ...(rawDeptId ? { department_id: rawDeptId.toLowerCase() } : {}),
+      },
     };
   }
 

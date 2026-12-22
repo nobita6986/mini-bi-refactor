@@ -69,7 +69,6 @@ export function PersonAssetHoldingsCard({
   const [error, setError] = useState<string | null>(initialTestState?.error ?? null);
   const [internalTick, setInternalTick] = useState(0);
   const [ackBusyHoldingId, setAckBusyHoldingId] = useState<string | null>(null);
-  const [ackError, setAckError] = useState<string | null>(null);
 
   const reqSeqRef = useRef(0);
   const onHoldingsLoadedRef = useRef(onHoldingsLoaded);
@@ -136,7 +135,6 @@ export function PersonAssetHoldingsCard({
     async (holding: AssetHoldingItem) => {
       if (ackBusyHoldingId) return;
       setAckBusyHoldingId(holding.holding_id);
-      setAckError(null);
       try {
         const res = await fetch(
           `/api/assets/${encodeURIComponent(holding.asset_id)}/acknowledge`,
@@ -157,7 +155,10 @@ export function PersonAssetHoldingsCard({
         const payload: unknown = await res.json().catch(() => null);
         if (!res.ok) {
           const failure = classifyAssetApiFailure(res.status, payload);
-          setAckError(failure.message);
+          notify.error({
+            title: "Không thể xác nhận bàn giao",
+            description: failure.message,
+          });
           setAckBusyHoldingId(null);
           return;
         }
@@ -169,7 +170,10 @@ export function PersonAssetHoldingsCard({
         setInternalTick((t) => t + 1);
       } catch {
         setAckBusyHoldingId(null);
-        setAckError("Mất kết nối mạng khi xác nhận bàn giao. Vui lòng thử lại.");
+        notify.error({
+          title: "Không thể xác nhận bàn giao",
+          description: "Mất kết nối mạng khi xác nhận bàn giao. Vui lòng thử lại.",
+        });
       }
     },
     [ackBusyHoldingId, notify],
@@ -230,12 +234,6 @@ export function PersonAssetHoldingsCard({
         />
 
         <div className="flex flex-col gap-3.5">
-          {ackError ? (
-            <StatusBanner tone="error" title="Không thể xác nhận bàn giao">
-              {ackError}
-            </StatusBanner>
-          ) : null}
-
           {mode === "self" && summary.unacknowledged_count > 0 ? (
             <StatusBanner
               tone="warning"

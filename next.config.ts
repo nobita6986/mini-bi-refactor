@@ -32,6 +32,20 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: SECURITY_HEADERS,
       },
+      {
+        source: "/api/bulletins/:bulletinId/attachments/:attachmentId/content",
+        has: [{ type: "query", key: "preview", value: "1" }],
+        headers: [
+          {
+            key: "X-Frame-Options",
+            value: "SAMEORIGIN",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'self'; base-uri 'none'",
+          },
+        ],
+      },
     ];
   },
 };

@@ -1396,9 +1396,112 @@ test("Phase 2 live SQL RPC payload compatibility: templates, versions, detail, c
     template_id: TEMPLATE_ID,
     version_id: null,
     title: "Draft v2",
-    nodes_json: makeSampleNodes(),
+    nodes_json: [
+      ...makeSampleNodes(),
+      {
+        node_key: "ops_dept_review",
+        title: "Phòng Vận hành xác nhận",
+        node_type: "APPROVAL",
+        requires_bod_role: false,
+        consensus_mode: "PARALLEL_ANY",
+        resubmit_mode: "RESUME_AT_NODE",
+        sla_hours: 24,
+        assignee_policy: {
+          source: "DEPARTMENT_HEAD",
+          department_code: "IT",
+        },
+        fallback_assignee_policy: null,
+        run_if_json: null,
+      },
+    ],
   });
   assert.equal(saved.ok, true);
   assert.ok(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.source === "MODULE_ROLE");
   assert.equal(capturedRpcArgs?.p_nodes_json?.nodes?.[0]?.assignee_spec?.fallback_policy, "SPECIFIC_USERS");
+  const lastSerializedNode = capturedRpcArgs?.p_nodes_json?.nodes?.at(-1);
+  assert.equal(lastSerializedNode?.assignee_spec?.source, "DEPARTMENT_HEAD");
+  assert.equal(lastSerializedNode?.assignee_spec?.department_code, "IT");
+  if (saved.ok) {
+    assert.equal(saved.data.nodes_json.at(-1)?.assignee_policy?.department_code, "IT");
+  }
+
+  // 6. Explicit APPROVAL_VERSION_NOT_DRAFT error classification & directory departments projection
+  const notDraftRepo = createApprovalRepository(async () => ({
+    data: null,
+    error: { code: "22023", message: "APPROVAL_VERSION_NOT_DRAFT" },
+  }));
+  const pubErr = await notDraftRepo.publishVersion({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    version_id: VERSION_ID,
+  });
+  assert.equal(pubErr.ok, false);
+  if (!pubErr.ok) {
+    assert.equal(pubErr.code, "APPROVAL_VERSION_NOT_DRAFT");
+    assert.match(approvalErrorMessage(pubErr.code), /bản nháp/i);
+  }
+
+  // 7. Admin template active toggle & delete unused version error mapping
+  const toggleRepo = createApprovalRepository(async (name, args) => {
+    if (name === "approval_admin_set_template_active_v1") {
+      return {
+        data: {
+          template: {
+            template_id: TEMPLATE_ID,
+            code: "PROCUREMENT_EXPENSE",
+            name: "Đề xuất mua sắm / chi phí",
+            description: "",
+            requires_bod_approval: true,
+            active: args.p_active,
+            created_at: TS,
+            updated_at: TS,
+          },
+        },
+        error: null,
+      };
+    }
+    if (name === "approval_admin_delete_version_v1") {
+      return {
+        data: { deleted: true, version_id: VERSION_ID, version_number: 4 },
+        error: null,
+      };
+    }
+    return { data: null, error: { code: "22023", message: "APPROVAL_VERSION_IN_USE" } };
+  });
+  const toggled = await toggleRepo.setTemplateActive?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    is_active: false,
+  });
+  assert.equal(toggled?.ok, true);
+  if (toggled?.ok) {
+    assert.equal(toggled.data.is_active, false);
+  }
+  const deletedVer = await toggleRepo.deleteVersion?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    version_id: VERSION_ID,
+  });
+  assert.equal(deletedVer?.ok, true);
+  if (deletedVer?.ok) {
+    assert.equal(deletedVer.data.deleted, true);
+    assert.equal(deletedVer.data.version_no, 4);
+  }
+
+  const inUseRepo = createApprovalRepository(async () => ({
+    data: null,
+    error: { code: "22023", message: "APPROVAL_VERSION_IN_USE" },
+  }));
+  const inUseErr = await inUseRepo.deleteVersion?.({
+    auth_subject: AUTH_SUBJECT,
+    app_user_id: APP_USER_ID,
+    template_id: TEMPLATE_ID,
+    version_id: VERSION_ID,
+  });
+  assert.equal(inUseErr?.ok, false);
+  if (inUseErr && !inUseErr.ok) {
+    assert.equal(inUseErr.code, "APPROVAL_VERSION_IN_USE");
+  }
 });
