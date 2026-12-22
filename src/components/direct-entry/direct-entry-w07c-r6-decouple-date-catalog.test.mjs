@@ -143,11 +143,5 @@ test("R6-B: provider scoping va stored catalog IDs duoc giu nguyen", () => {
 test("R6-C: search popup R4-R2 van dung portal ra document.body", () => {
   assert.match(grid, /createPortal\([\s\S]{0,1600}document\.body\s*,?\s*\)/);
   assert.match(grid, /position: "fixed"/);
-  // R6-C + PR #135: DdmmDateInput cung cap lich chon nhanh (Thang/Nam/Ngay) nhung van khong dung input type=date
-  assert.equal(/type="date"/.test(stripComments(ddmm)), false, "ddmm khong duoc dung type=date");
-  assert.match(ddmm, /showCalendarButton/);
-  assert.match(ddmm, /aria-label="Chọn tháng"/);
-  assert.match(ddmm, /aria-label="Chọn năm"/);
-  assert.match(ddmm, /buildVnCalendarMonthCells/);
-  assert.match(ddmm, /Hôm nay/);
+  assert.match(grid, /computeSearchPopupPosition/);
 });

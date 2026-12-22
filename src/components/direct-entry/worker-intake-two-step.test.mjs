@@ -13,7 +13,7 @@ test("client boundary, zero server-only, zero console logs, zero native date inp
   assert.equal(component.includes("server-only"), false);
   assert.doesNotMatch(component, /console\.(?:log|warn|error|info)\(/);
   assert.doesNotMatch(component, /type="date"/);
-  assert.match(component, /<DdmmDateInput/);
+  assert.match(component, /<VnDateField/);
 });
 
 test("AT-01: Unified Step-1 single search box with 12-digit CCCD auto-lookup, fuzzy search routing, QR camera & capture=environment fallback", () => {
@@ -2327,13 +2327,14 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       .props.onChange({ currentTarget: { checked: true } });
     await ownCccdMount.flush();
 
-    // DdmmDateInput receives rounded className + dataTestId and commits date cleanly
+    // VnDateField receives rounded className + showCalendarButton + data-testid and commits date cleanly
     const dobNode = getOwnNodes().find(
-      (n) => n.props?.dataTestId === "intake-create-no-cccd-dob",
+      (n) => n.props?.["data-testid"] === "intake-create-no-cccd-dob",
     );
-    assert.ok(dobNode, "PR #135: borrow form must wire DdmmDateInput with dataTestId & className");
-    assert.ok(dobNode.props.className, "PR #135: DdmmDateInput must receive input className");
-    dobNode.props.onCommit("2009-05-15");
+    assert.ok(dobNode, "PR #135: borrow form must wire VnDateField with data-testid & className");
+    assert.ok(dobNode.props.className, "PR #135: VnDateField must receive input className");
+    assert.equal(dobNode.props.showCalendarButton, true);
+    dobNode.props.onChange("2009-05-15");
     await ownCccdMount.flush();
 
     // Fill name + invalid partial own CCCD -> blocked client-side

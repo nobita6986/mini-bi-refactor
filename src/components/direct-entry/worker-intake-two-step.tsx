@@ -32,7 +32,7 @@ import {
   CRM_NOTIFICATIONS_CHANGED_EVENT,
   parseCrmPendingHandoffsResponse,
 } from "@/components/direct-entry/crm-pending-handoffs-panel";
-import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { FormDocumentUploadSlot } from "@/components/direct-entry/direct-entry-multi-entry-form";
 import {
   BORROWED_CCCD_HELPER_NOTE,
@@ -2890,11 +2890,12 @@ export function WorkerIntakeTwoStep({
 
                     <label className={styles.field}>
                       <span>Ngày sinh (DD/MM/YYYY)</span>
-                      <DdmmDateInput
+                      <VnDateField
                         ariaLabel="Ngày sinh"
-                        className={styles.input}
+                        className={`${styles.input} w-full`}
+                        showCalendarButton
                         value={inlineEditForm.date_of_birth}
-                        onCommit={(iso) =>
+                        onChange={(iso) =>
                           setInlineEditForm((curr) => ({ ...curr, date_of_birth: iso }))
                         }
                       />
@@ -2902,11 +2903,12 @@ export function WorkerIntakeTwoStep({
 
                     <label className={styles.field}>
                       <span>Ngày cấp CCCD (DD/MM/YYYY)</span>
-                      <DdmmDateInput
+                      <VnDateField
                         ariaLabel="Ngày cấp CCCD"
-                        className={styles.input}
+                        className={`${styles.input} w-full`}
+                        showCalendarButton
                         value={inlineEditForm.national_id_issued_at}
-                        onCommit={(iso) =>
+                        onChange={(iso) =>
                           setInlineEditForm((curr) => ({ ...curr, national_id_issued_at: iso }))
                         }
                       />
@@ -3158,11 +3160,12 @@ export function WorkerIntakeTwoStep({
 
                 <label className={styles.field}>
                   <span>Ngày sinh (DD/MM/YYYY)</span>
-                  <DdmmDateInput
+                  <VnDateField
                     ariaLabel="Ngày sinh"
-                    className={styles.input}
+                    className={`${styles.input} w-full`}
+                    showCalendarButton
                     value={draft.createForm.date_of_birth}
-                    onCommit={(iso) =>
+                    onChange={(iso) =>
                       setDraft((curr) => ({
                         ...curr,
                         step1Indeterminate: false,
@@ -3174,11 +3177,12 @@ export function WorkerIntakeTwoStep({
 
                 <label className={styles.field}>
                   <span>Ngày cấp CCCD (DD/MM/YYYY)</span>
-                  <DdmmDateInput
+                  <VnDateField
                     ariaLabel="Ngày cấp CCCD"
-                    className={styles.input}
+                    className={`${styles.input} w-full`}
+                    showCalendarButton
                     value={draft.createForm.national_id_issued_at}
-                    onCommit={(iso) =>
+                    onChange={(iso) =>
                       setDraft((curr) => ({
                         ...curr,
                         step1Indeterminate: false,
@@ -3342,12 +3346,13 @@ export function WorkerIntakeTwoStep({
 
                 <label className={styles.field}>
                   <span>Ngày sinh (DD/MM/YYYY)</span>
-                  <DdmmDateInput
+                  <VnDateField
                     ariaLabel="Ngày sinh"
-                    className={styles.input}
-                    dataTestId="intake-create-no-cccd-dob"
+                    className={`${styles.input} w-full`}
+                    data-testid="intake-create-no-cccd-dob"
+                    showCalendarButton
                     value={draft.createForm.date_of_birth}
-                    onCommit={(iso) =>
+                    onChange={(iso) =>
                       setDraft((curr) => ({
                         ...curr,
                         step1Indeterminate: false,
@@ -3984,12 +3989,14 @@ export function WorkerIntakeTwoStep({
                   <span>
                     Ngày bắt đầu làm việc (DD/MM/YYYY) <span className={styles.requiredMark}>*</span>
                   </span>
-                  <DdmmDateInput
+                  <VnDateField
                     ariaLabel="Ngày bắt đầu làm việc"
-                    className={styles.input}
+                    className={`${styles.input} w-full`}
+                    showCalendarButton
+                    required
                     value={draft.step2Form.first_work_date}
                     disabled={step2Busy}
-                    onCommit={(iso) => updateStep2Field("first_work_date", iso)}
+                    onChange={(iso) => updateStep2Field("first_work_date", iso)}
                   />
                 </label>
 

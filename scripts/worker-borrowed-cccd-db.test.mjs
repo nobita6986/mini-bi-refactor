@@ -900,14 +900,14 @@ describe("PR #132 Borrowed CCCD per Work Episode (PostgreSQL 18)", () => {
       "direct_entry_create_full_profile_batch_v2",
       "$1::uuid, $2::uuid, 'worker-profile/1.2', $3::jsonb, $4::text",
       [
-        PM.sub,
-        PM.uid,
+        ADMIN.sub,
+        ADMIN.uid,
         JSON.stringify([
           {
             project_id: PRJ_1,
-            first_work_date: "2026-12-22",
+            first_work_date: todayVn,
             provider_type: "hrp",
-            recruiter_id: REC_HRP,
+            recruiter_id: recruiterId,
             labor_type: "TEMPORARY",
             display_name: "Lê Thị Mượn Có CCCD",
             worker_details: {
@@ -928,9 +928,9 @@ describe("PR #132 Borrowed CCCD per Work Episode (PostgreSQL 18)", () => {
           },
           {
             project_id: PRJ_1,
-            first_work_date: "2026-12-22",
+            first_work_date: todayVn,
             provider_type: "hrp",
-            recruiter_id: REC_HRP,
+            recruiter_id: recruiterId,
             labor_type: "TEMPORARY",
             display_name: "Phạm Văn Mượn Không CCCD",
             worker_details: {

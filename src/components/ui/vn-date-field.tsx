@@ -131,6 +131,20 @@ export type VnCalendarDayCell =
     };
 
 const VN_CALENDAR_WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] as const;
+const VN_CALENDAR_MONTHS = [
+  "Tháng 1",
+  "Tháng 2",
+  "Tháng 3",
+  "Tháng 4",
+  "Tháng 5",
+  "Tháng 6",
+  "Tháng 7",
+  "Tháng 8",
+  "Tháng 9",
+  "Tháng 10",
+  "Tháng 11",
+  "Tháng 12",
+] as const;
 
 const HCM_ISO_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Ho_Chi_Minh",
@@ -473,6 +487,7 @@ export function VnDateField({
       aria-describedby={visibleError !== null ? errorId : undefined}
       data-vn-date-invalid={!validation.ok ? "true" : undefined}
       className={inputClassName}
+      style={showCalendarButton ? { paddingRight: 40 } : undefined}
       disabled={disabled}
       required={required}
       title={title}
@@ -485,6 +500,15 @@ export function VnDateField({
   );
 
   const todayIso = showCalendarButton && calendarOpen ? hcmTodayIso() : "";
+  const currentYear = todayIso ? Number(todayIso.slice(0, 4)) : 2026;
+  const maxYear = Math.max(currentYear + 5, viewMonth.year);
+  const minYear = Math.min(1940, viewMonth.year);
+  const yearOptions: number[] = [];
+  if (showCalendarButton && calendarOpen) {
+    for (let y = maxYear; y >= minYear; y -= 1) {
+      yearOptions.push(y);
+    }
+  }
   const calendarCells =
     showCalendarButton && calendarOpen
       ? buildVnCalendarMonthCells({
@@ -547,6 +571,44 @@ export function VnDateField({
                 >
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </button>
+              </div>
+              <div className="mb-2 grid grid-cols-2 gap-1.5">
+                <select
+                  aria-label="Chọn tháng"
+                  data-testid={dataTestId ? `${dataTestId}-calendar-month` : undefined}
+                  value={viewMonth.month}
+                  onChange={(event) => {
+                    const nextMonth = Number(event.currentTarget.value);
+                    if (Number.isInteger(nextMonth) && nextMonth >= 1 && nextMonth <= 12) {
+                      setViewMonth((cur) => ({ ...cur, month: nextMonth }));
+                    }
+                  }}
+                  className="h-7 w-full rounded-md border border-border bg-surface px-1.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  {VN_CALENDAR_MONTHS.map((label, idx) => (
+                    <option key={label} value={idx + 1}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Chọn năm"
+                  data-testid={dataTestId ? `${dataTestId}-calendar-year` : undefined}
+                  value={viewMonth.year}
+                  onChange={(event) => {
+                    const nextYear = Number(event.currentTarget.value);
+                    if (Number.isInteger(nextYear) && nextYear >= 1900 && nextYear <= 2100) {
+                      setViewMonth((cur) => ({ ...cur, year: nextYear }));
+                    }
+                  }}
+                  className="h-7 w-full rounded-md border border-border bg-surface px-1.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-muted">
                 {VN_CALENDAR_WEEKDAYS.map((weekday) => (
