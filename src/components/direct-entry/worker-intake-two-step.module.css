@@ -472,6 +472,14 @@
   overflow: visible;
 }
 
+.formRowThree {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 14px;
+  overflow: visible;
+}
+
 .loanKpiGroup {
   display: flex;
   flex-direction: column;
@@ -719,6 +727,7 @@
   }
 
   .formGrid,
+  .formRowThree,
   .compareGrid,
   .uploadGrid {
     grid-template-columns: minmax(0, 1fr);

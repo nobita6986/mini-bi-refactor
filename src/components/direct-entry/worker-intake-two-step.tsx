@@ -3284,14 +3284,14 @@ export function WorkerIntakeTwoStep({
                 </label>
 
                 <label className={styles.field}>
-                  <span>Số CCCD riêng của NLĐ (nếu có — không bắt buộc)</span>
+                  <span>Số CCCD riêng của NLĐ (nếu có)</span>
                   <input
                     type="text"
                     inputMode="numeric"
                     maxLength={12}
                     data-testid="intake-create-no-cccd-own-cccd-input"
                     className={`${styles.input} ${styles.inputMono}`}
-                    placeholder="Nhập 12 số nếu NLĐ có CCCD riêng (VD: thiếu/thừa tuổi)"
+                    placeholder="12 số (không bắt buộc — VD: thiếu/thừa tuổi)"
                     value={borrowedOwnCccdInput}
                     onChange={(event) => {
                       const digits = event.currentTarget.value.replace(/\D+/g, "").slice(0, 12);
@@ -3305,62 +3305,64 @@ export function WorkerIntakeTwoStep({
                   />
                 </label>
 
-                <label className={styles.field}>
-                  <span>Số điện thoại</span>
-                  <input
-                    type="tel"
-                    className={styles.input}
-                    placeholder="09xxxxxxxx"
-                    value={draft.createForm.phone}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
-                      setDraft((curr) => ({
-                        ...curr,
-                        step1Indeterminate: false,
-                        createForm: { ...curr.createForm, phone: value },
-                      }));
-                    }}
-                  />
-                </label>
+                <div className={styles.formRowThree}>
+                  <label className={styles.field}>
+                    <span>Số điện thoại</span>
+                    <input
+                      type="tel"
+                      className={styles.input}
+                      placeholder="09xxxxxxxx"
+                      value={draft.createForm.phone}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        setDraft((curr) => ({
+                          ...curr,
+                          step1Indeterminate: false,
+                          createForm: { ...curr.createForm, phone: value },
+                        }));
+                      }}
+                    />
+                  </label>
 
-                <label className={styles.field}>
-                  <span>Giới tính</span>
-                  <select
-                    className={styles.select}
-                    value={draft.createForm.gender}
-                    onChange={(event) => {
-                      const value = normalizeGenderOption(event.currentTarget.value);
-                      setDraft((curr) => ({
-                        ...curr,
-                        step1Indeterminate: false,
-                        createForm: { ...curr.createForm, gender: value },
-                      }));
-                    }}
-                  >
-                    <option value="">— Chọn —</option>
-                    <option value="MALE">Nam</option>
-                    <option value="FEMALE">Nữ</option>
-                    <option value="OTHER">Khác</option>
-                  </select>
-                </label>
+                  <label className={styles.field}>
+                    <span>Giới tính</span>
+                    <select
+                      className={styles.select}
+                      value={draft.createForm.gender}
+                      onChange={(event) => {
+                        const value = normalizeGenderOption(event.currentTarget.value);
+                        setDraft((curr) => ({
+                          ...curr,
+                          step1Indeterminate: false,
+                          createForm: { ...curr.createForm, gender: value },
+                        }));
+                      }}
+                    >
+                      <option value="">— Chọn —</option>
+                      <option value="MALE">Nam</option>
+                      <option value="FEMALE">Nữ</option>
+                      <option value="OTHER">Khác</option>
+                    </select>
+                  </label>
 
-                <label className={styles.field}>
-                  <span>Ngày sinh (DD/MM/YYYY)</span>
-                  <VnDateField
-                    ariaLabel="Ngày sinh"
-                    className={`${styles.input} w-full`}
-                    data-testid="intake-create-no-cccd-dob"
-                    showCalendarButton
-                    value={draft.createForm.date_of_birth}
-                    onChange={(iso) =>
-                      setDraft((curr) => ({
-                        ...curr,
-                        step1Indeterminate: false,
-                        createForm: { ...curr.createForm, date_of_birth: iso },
-                      }))
-                    }
-                  />
-                </label>
+                  <label className={styles.field}>
+                    <span>Ngày sinh (DD/MM/YYYY)</span>
+                    <VnDateField
+                      ariaLabel="Ngày sinh"
+                      className={`${styles.input} w-full`}
+                      data-testid="intake-create-no-cccd-dob"
+                      showCalendarButton
+                      value={draft.createForm.date_of_birth}
+                      onChange={(iso) =>
+                        setDraft((curr) => ({
+                          ...curr,
+                          step1Indeterminate: false,
+                          createForm: { ...curr.createForm, date_of_birth: iso },
+                        }))
+                      }
+                    />
+                  </label>
+                </div>
 
                 <label className={`${styles.field} ${styles.fieldFull}`}>
                   <span>Địa chỉ thường trú</span>
