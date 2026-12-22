@@ -616,6 +616,12 @@ const MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   WORKER_CLOSED_EPISODE_OVERLAP:
     "Khoảng thời gian làm việc bị chồng lấn với đợt khác của người lao động.",
   WORKER_IDENTITY_REVIEW_REQUIRED: "Hồ sơ CCCD này đang cần đối chiếu trước khi lưu.",
+  WORKER_IDENTITY_DUPLICATE_CCCD:
+    "Số CCCD này đang trùng với nhiều hồ sơ khác nhau. Hãy xử lý đối chiếu trước khi lưu.",
+  WORKER_CCCD_LOCKED_BY_ACCOUNT:
+    "Số CCCD này đã gắn tài khoản người lao động nên không thể thay đổi trực tiếp.",
+  CONFLICT:
+    "Dữ liệu đang xung đột với thao tác vừa thực hiện hoặc đợt làm việc đã tồn tại. Hãy tải lại trang và kiểm tra trước khi lưu.",
 });
 
 export function fullProfileErrorMessage(code: string): string {

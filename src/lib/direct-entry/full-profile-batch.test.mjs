@@ -646,9 +646,14 @@ test("busy chan double submit va thong bao loi duoc lam sach", () => {
   for (const code of ["FULL_PROFILE_NETWORK", "FULL_PROFILE_PROJECTION_INVALID",
     "BATCH_UNAVAILABLE", "IDEMPOTENCY_CONFLICT", "BATCH_INVALID", "UNAUTHENTICATED",
     "ACTOR_DENIED", "NOT_FOUND", "BANK_NOT_ACTIVE", "PAYMENT_DETAILS_INVALID",
-    "WORKER_ACTIVE_EPISODE_EXISTS", "WORKER_EPISODE_REOPEN_FORBIDDEN"]) {
+    "WORKER_ACTIVE_EPISODE_EXISTS", "WORKER_EPISODE_REOPEN_FORBIDDEN",
+    "BORROWED_HOLDER_NAME_REQUIRED", "BORROWED_HOLDER_CCCD_INVALID",
+    "WORKER_DUPLICATE_EPISODE", "WORKER_CLOSED_EPISODE_OVERLAP",
+    "WORKER_IDENTITY_REVIEW_REQUIRED", "WORKER_IDENTITY_DUPLICATE_CCCD",
+    "WORKER_CCCD_LOCKED_BY_ACCOUNT", "CONFLICT"]) {
     const message = fullProfileErrorMessage(code);
     assert.equal(message.includes(code), false, code);
+    assert.equal(message.includes("Không lưu được nhóm dòng"), false, code);
     assert.ok(message.length > 0, code);
   }
   assert.match(fullProfileErrorMessage("WORKER_ACTIVE_EPISODE_EXISTS"),
