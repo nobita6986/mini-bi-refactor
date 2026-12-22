@@ -420,6 +420,7 @@ export function WorkerIntakeTwoStep({
   const [step2Outcome, setStep2Outcome] = useState<Step2OutcomeState>({ kind: "none" });
   const [step2ValidationMessage, setStep2ValidationMessage] = useState<string | null>(null);
   const [createWithoutOwnCccd, setCreateWithoutOwnCccd] = useState(false);
+  const [borrowedOwnCccdInput, setBorrowedOwnCccdInput] = useState("");
   const [createdProfileWithoutOwnCccd, setCreatedProfileWithoutOwnCccd] = useState(false);
   const [isBorrowedId, setIsBorrowedId] = useState(false);
   const [borrowedHolderFullName, setBorrowedHolderFullName] = useState("");
@@ -1322,9 +1323,27 @@ export function WorkerIntakeTwoStep({
       return;
     }
 
+    const rawOwnCccd = borrowedOwnCccdInput.trim();
+    let normalizedOwnCccd: string | null = null;
+    if (rawOwnCccd.length > 0) {
+      normalizedOwnCccd = normalizeCccd12(rawOwnCccd);
+      if (!normalizedOwnCccd) {
+        setStep1Error({
+          kind: "VALIDATION",
+          status: 400,
+          code: "WORKER_NATIONAL_ID_INVALID",
+          message:
+            "Số CCCD riêng của NLĐ phải gồm đúng 12 chữ số hợp lệ (hoặc để trống nếu chưa có CCCD riêng).",
+          retryable: false,
+          requiresReauth: false,
+        });
+        return;
+      }
+    }
+
     const payload = {
-      national_id: null,
-      allow_without_national_id: true,
+      national_id: normalizedOwnCccd,
+      ...(normalizedOwnCccd === null ? { allow_without_national_id: true } : {}),
       display_name: displayName,
       date_of_birth: draft.createForm.date_of_birth.trim() || null,
       gender: draft.createForm.gender || null,
@@ -1375,20 +1394,22 @@ export function WorkerIntakeTwoStep({
       }
 
       const createdProfile = res.data.profile;
+      const reusedExisting = res.kind === "existing_profile";
       setCreateWithoutOwnCccd(false);
+      setBorrowedOwnCccdInput("");
       setCreatedProfileWithoutOwnCccd(true);
       setIsBorrowedId(true);
       setDraft((current) => ({
         ...current,
         selectedProfile: createdProfile,
-        step1JustCreated: true,
+        step1JustCreated: !reusedExisting,
         step1IdempotencyKey: null,
         step1PayloadDigest: null,
         step1Indeterminate: false,
       }));
       setLookupState({
         kind: "existing",
-        cccd: "",
+        cccd: normalizedOwnCccd ?? "",
         result: {
           status: "EXISTING_PROFILE",
           cccd_ref: createdProfile.cccd_ref ?? "",
@@ -1400,13 +1421,23 @@ export function WorkerIntakeTwoStep({
         profile: createdProfile,
       });
       notify.success({
-        title: `Đã tạo hồ sơ ${createdProfile.worker_code}.`,
+        title: reusedExisting
+          ? `Đã dùng hồ sơ gốc ${createdProfile.worker_code}.`
+          : `Đã tạo hồ sơ ${createdProfile.worker_code}.`,
         description: "Chuyển sang Bước 2 để nhập thông tin người cho mượn CCCD và gắn dự án.",
       });
     } finally {
       setStep1Busy(false);
     }
-  }, [createWithoutOwnCccd, draft.createForm, draft.step1IdempotencyKey, draft.step1PayloadDigest, notify, step1Busy]);
+  }, [
+    borrowedOwnCccdInput,
+    createWithoutOwnCccd,
+    draft.createForm,
+    draft.step1IdempotencyKey,
+    draft.step1PayloadDigest,
+    notify,
+    step1Busy,
+  ]);
 
   // Step 1: Inline personal-info edit on existing profile (AT-02 — CCCD immutable)
   const openInlineEdit = useCallback((profile: WorkerProfileSummary) => {
@@ -2271,6 +2302,9 @@ export function WorkerIntakeTwoStep({
                 onChange={(event) => {
                   const checked = event.currentTarget.checked;
                   setCreateWithoutOwnCccd(checked);
+                  if (!checked) {
+                    setBorrowedOwnCccdInput("");
+                  }
                   setCreatedProfileWithoutOwnCccd(false);
                   setStep1Error(null);
                   setCollision(null);
@@ -2858,6 +2892,7 @@ export function WorkerIntakeTwoStep({
                       <span>Ngày sinh (DD/MM/YYYY)</span>
                       <DdmmDateInput
                         ariaLabel="Ngày sinh"
+                        className={styles.input}
                         value={inlineEditForm.date_of_birth}
                         onCommit={(iso) =>
                           setInlineEditForm((curr) => ({ ...curr, date_of_birth: iso }))
@@ -2869,6 +2904,7 @@ export function WorkerIntakeTwoStep({
                       <span>Ngày cấp CCCD (DD/MM/YYYY)</span>
                       <DdmmDateInput
                         ariaLabel="Ngày cấp CCCD"
+                        className={styles.input}
                         value={inlineEditForm.national_id_issued_at}
                         onCommit={(iso) =>
                           setInlineEditForm((curr) => ({ ...curr, national_id_issued_at: iso }))
@@ -3124,6 +3160,7 @@ export function WorkerIntakeTwoStep({
                   <span>Ngày sinh (DD/MM/YYYY)</span>
                   <DdmmDateInput
                     ariaLabel="Ngày sinh"
+                    className={styles.input}
                     value={draft.createForm.date_of_birth}
                     onCommit={(iso) =>
                       setDraft((curr) => ({
@@ -3139,6 +3176,7 @@ export function WorkerIntakeTwoStep({
                   <span>Ngày cấp CCCD (DD/MM/YYYY)</span>
                   <DdmmDateInput
                     ariaLabel="Ngày cấp CCCD"
+                    className={styles.input}
                     value={draft.createForm.national_id_issued_at}
                     onCommit={(iso) =>
                       setDraft((curr) => ({
@@ -3194,7 +3232,7 @@ export function WorkerIntakeTwoStep({
               }}
             >
               <div className={`${styles.alertBox} ${styles.alertWarning}`} role="status">
-                <strong>Tạo hồ sơ riêng cho NLĐ (không yêu cầu CCCD riêng)</strong>
+                <strong>Tạo / dùng hồ sơ riêng cho NLĐ đi mượn CCCD</strong>
                 <span>{BORROWED_CCCD_HELPER_NOTE}</span>
               </div>
 
@@ -3236,6 +3274,28 @@ export function WorkerIntakeTwoStep({
                         ...curr,
                         step1Indeterminate: false,
                         createForm: { ...curr.createForm, display_name: value },
+                      }));
+                    }}
+                  />
+                </label>
+
+                <label className={styles.field}>
+                  <span>Số CCCD riêng của NLĐ (nếu có — không bắt buộc)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={12}
+                    data-testid="intake-create-no-cccd-own-cccd-input"
+                    className={`${styles.input} ${styles.inputMono}`}
+                    placeholder="Nhập 12 số nếu NLĐ có CCCD riêng (VD: thiếu/thừa tuổi)"
+                    value={borrowedOwnCccdInput}
+                    onChange={(event) => {
+                      const digits = event.currentTarget.value.replace(/\D+/g, "").slice(0, 12);
+                      setStep1Error(null);
+                      setBorrowedOwnCccdInput(digits);
+                      setDraft((curr) => ({
+                        ...curr,
+                        step1Indeterminate: false,
                       }));
                     }}
                   />
@@ -3284,6 +3344,8 @@ export function WorkerIntakeTwoStep({
                   <span>Ngày sinh (DD/MM/YYYY)</span>
                   <DdmmDateInput
                     ariaLabel="Ngày sinh"
+                    className={styles.input}
+                    dataTestId="intake-create-no-cccd-dob"
                     value={draft.createForm.date_of_birth}
                     onCommit={(iso) =>
                       setDraft((curr) => ({
@@ -3322,7 +3384,11 @@ export function WorkerIntakeTwoStep({
                   disabled={step1Busy}
                 >
                   <UserPlus aria-hidden="true" className="h-4 w-4" />
-                  {step1Busy ? "Đang tạo hồ sơ…" : "Tạo hồ sơ không có CCCD riêng"}
+                  {step1Busy
+                    ? "Đang tạo hồ sơ…"
+                    : borrowedOwnCccdInput.trim().length > 0
+                      ? "Tạo / dùng hồ sơ NLĐ"
+                      : "Tạo hồ sơ không có CCCD riêng"}
                 </button>
               </div>
             </form>
@@ -3920,6 +3986,7 @@ export function WorkerIntakeTwoStep({
                   </span>
                   <DdmmDateInput
                     ariaLabel="Ngày bắt đầu làm việc"
+                    className={styles.input}
                     value={draft.step2Form.first_work_date}
                     disabled={step2Busy}
                     onCommit={(iso) => updateStep2Field("first_work_date", iso)}
