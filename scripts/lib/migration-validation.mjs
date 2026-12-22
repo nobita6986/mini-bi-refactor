@@ -1408,6 +1408,12 @@ export const WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES = Object.freeze([
   "public.direct_entry__internal_cccd_sha256(text)",
   "public.direct_entry__internal_mask_borrowed_cccd(text)",
 ]);
+export const APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_MIGRATION_NAME =
+  "20261222223000_approval_admin_template_toggle_and_delete_version.sql";
+export const APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES = Object.freeze([
+  "public.approval_admin_set_template_active_v1(text, uuid, uuid, boolean)",
+  "public.approval_admin_delete_version_v1(text, uuid, uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1917,6 +1923,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     vendorFinanceTaxLedgerApplied: has(
       VENDOR_FINANCE_TAX_LEDGER_MIGRATION_NAME,
     ),
+    approvalAdminTemplateToggleAndDeleteVersionApplied: has(
+      APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2050,6 +2059,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     branch360Phase2And3Applied = false,
     branch360Phase4And5Applied = false,
     vendorFinanceTaxLedgerApplied = false,
+    approvalAdminTemplateToggleAndDeleteVersionApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2311,6 +2321,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(vendorFinanceTaxLedgerApplied
       ? VENDOR_FINANCE_TAX_LEDGER_ADDED_RPC_SIGNATURES
+      : []),
+    ...(approvalAdminTemplateToggleAndDeleteVersionApplied
+      ? APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
