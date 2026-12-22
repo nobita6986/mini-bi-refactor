@@ -23,7 +23,6 @@ import {
   type ApprovalWorkflowVersion,
 } from "../../lib/approvals/contract.ts";
 import {
-  APPROVAL_ASSIGNEE_SOURCES,
   type ApprovalAssigneeSource,
   type ApprovalConsensusMode,
   type ApprovalNodeType,
@@ -530,48 +529,97 @@ export const APPROVAL_REQUEST_STATUS_LABELS: Readonly<Record<string, string>> = 
 };
 
 export const APPROVAL_NODE_TYPE_LABELS: Readonly<Record<ApprovalNodeType, string>> = {
-  APPROVAL: "Phê duyệt (APPROVAL)",
-  REVIEW: "Thẩm định / Rà soát (REVIEW)",
-  ACTION_DISBURSE: "Chi tiền & UNC (DISBURSE)",
-  ACTION_SUBMIT_EVIDENCE: "Hoàn hóa đơn / Chứng từ",
-  AI_PRECHECK: "AI Sơ duyệt (n8n)",
+  APPROVAL: "Phê duyệt",
+  REVIEW: "Kiểm tra / Đối soát",
+  ACTION_DISBURSE: "Kế toán chi tiền",
+  ACTION_SUBMIT_EVIDENCE: "Nộp hóa đơn / chứng từ",
+  AI_PRECHECK: "AI kiểm tra tự động",
 };
 
 export const APPROVAL_CONSENSUS_LABELS: Readonly<Record<ApprovalConsensusMode, string>> = {
-  PARALLEL_ANY: "Song song · 1 người duyệt (PARALLEL_ANY)",
-  PARALLEL_ALL: "Đồng thuận tất cả (PARALLEL_ALL)",
-  MAJORITY: "Đa số > 50% (MAJORITY)",
-  SEQUENTIAL: "Tuần tự theo thứ tự (SEQUENTIAL)",
+  PARALLEL_ANY: "Chỉ cần 1 người duyệt",
+  PARALLEL_ALL: "Tất cả cùng duyệt",
+  MAJORITY: "Đa số đồng ý (> 50%)",
+  SEQUENTIAL: "Duyệt lần lượt từng người",
 };
 
 export const APPROVAL_RESUBMIT_LABELS: Readonly<Record<ApprovalResubmitMode, string>> = {
-  RESUME_AT_NODE: "Tiếp tục tại bước yêu cầu sửa",
-  RESTART_FROM_FIRST: "Chạy lại từ bước đầu tiên",
+  RESUME_AT_NODE: "Tiếp tục từ bước bị trả lại",
+  RESTART_FROM_FIRST: "Duyệt lại từ bước đầu tiên",
 };
 
 export type UiApprovalAssigneeSource = ApprovalAssigneeSource | "BRANCH_MANAGER";
 
-export const UI_APPROVAL_ASSIGNEE_SOURCES: readonly UiApprovalAssigneeSource[] =
-  Array.from(
-    new Set<UiApprovalAssigneeSource>([
-      ...APPROVAL_ASSIGNEE_SOURCES,
-      "BRANCH_MANAGER",
-    ]),
-  );
+export const UI_APPROVAL_ASSIGNEE_SOURCES: readonly UiApprovalAssigneeSource[] = [
+  "DEPARTMENT_HEAD",
+  "DIRECT_TEAM_LEADER",
+  "BRANCH_MANAGER",
+  "SPECIFIC_USERS",
+  "MODULE_ROLE",
+  "USER_GROUP",
+  "PROJECT_MANAGER",
+  "PROJECT_ACCOUNTANT",
+  "REQUESTER",
+];
 
 export const APPROVAL_ASSIGNEE_SOURCE_LABELS: Readonly<
   Record<UiApprovalAssigneeSource, string>
 > = {
-  SPECIFIC_USERS: "Chỉ định đích danh nhân sự",
+  SPECIFIC_USERS: "Chọn nhân sự cụ thể",
   PROJECT_MANAGER: "Quản lý dự án (QLDA)",
   PROJECT_ACCOUNTANT: "Kế toán dự án",
   DEPARTMENT_HEAD: "Trưởng phòng ban",
-  BRANCH_MANAGER: "Trưởng chi nhánh của phiếu",
+  BRANCH_MANAGER: "Trưởng chi nhánh",
   DIRECT_TEAM_LEADER: "Tổ trưởng trực tiếp",
-  REQUESTER: "Người đề xuất (Requester)",
-  USER_GROUP: "Nhóm quyền (User Group)",
-  MODULE_ROLE: "Vai trò phân hệ (Module Role)",
+  REQUESTER: "Người gửi đề xuất",
+  USER_GROUP: "Nhóm quyền",
+  MODULE_ROLE: "Vai trò phê duyệt",
 };
+
+export function formatWorkflowVersionStatusLabel(status: string): string {
+  switch (status.trim().toUpperCase()) {
+    case "PUBLISHED":
+      return "Đang áp dụng";
+    case "DRAFT":
+      return "Bản nháp";
+    case "ARCHIVED":
+      return "Đã lưu trữ";
+    default:
+      return status;
+  }
+}
+
+export function formatDryRunFallbackNotice(
+  resolvedSourceKind: string | null | undefined,
+): string | null {
+  const kind = (resolvedSourceKind ?? "").trim().toUpperCase();
+  if (!kind.startsWith("FALLBACK_")) return null;
+  switch (kind) {
+    case "FALLBACK_ADMIN":
+      return "Đang dùng Admin dự phòng (chưa có người duyệt chính)";
+    case "FALLBACK_DEPARTMENT_HEAD":
+      return "Tự chuyển lên Trưởng phòng";
+    case "FALLBACK_BRANCH_MANAGER":
+      return "Tự chuyển lên Trưởng chi nhánh";
+    case "FALLBACK_PROJECT_ACCOUNTANT":
+      return "Tự chuyển sang Kế toán dự án";
+    case "FALLBACK_SPECIFIC_USERS":
+      return "Đang dùng người duyệt thay thế";
+    default:
+      return "Đang dùng người dự phòng";
+  }
+}
+
+export function formatDryRunSkipReason(reason: string | null | undefined): string {
+  switch ((reason ?? "").trim().toUpperCase()) {
+    case "EARLY_CLOSE_ON_DISBURSE":
+      return "Đủ chứng từ khi chi";
+    case "RUN_IF_FALSE":
+      return "Không thỏa điều kiện";
+    default:
+      return "Tự bỏ qua";
+  }
+}
 
 export const PROCUREMENT_ITEM_KINDS = [
   "PHYSICAL_ASSET",

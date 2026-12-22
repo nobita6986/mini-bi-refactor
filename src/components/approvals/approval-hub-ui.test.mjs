@@ -1333,12 +1333,62 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
         ],
       }),
     );
-    assert.ok(builderOpsHtml.includes("Vận hành và Truyền thông (IT)"));
+    assert.ok(builderOpsHtml.includes("Vận hành và Truyền thông"));
     assert.ok(builderOpsHtml.includes("Hiện mẫu đã ẩn (1)"));
     assert.equal(builderOpsHtml.includes("Đề xuất công tác (đã ẩn)"), false);
+    assert.ok(builderOpsHtml.includes('data-testid="builder-advanced-options"'));
+    assert.ok(builderOpsHtml.includes("Áp dụng quy trình"));
+    assert.ok(builderOpsHtml.includes("Kiểm tra thử luồng duyệt"));
     // PROCUREMENT_EXPENSE without project/branch nodes hides Dry-run Project & Compensation inputs
     assert.equal(builderOpsHtml.includes('data-testid="dryrun-project-select"'), false);
     assert.equal(builderOpsHtml.includes('data-testid="dryrun-comp-input"'), false);
+
+    // Dry-run fallback warning badge renders in plain Vietnamese when resolved via FALLBACK_ADMIN
+    const fallbackDryRunHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: sampleTemplates,
+        initialDirectory: { users: [], groups: [], module_roles: [], departments: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222225",
+            template_id: "11111111-1111-4111-8111-111111111111",
+            version_no: 3,
+            title: "v3",
+            status: "PUBLISHED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-22T13:00:00.000Z",
+            created_at: "2026-12-22T13:00:00.000Z",
+            updated_at: "2026-12-22T13:00:00.000Z",
+          },
+        ],
+        initialDryRun: {
+          version_id: "22222222-2222-4222-8222-222222222225",
+          template_code: "PROCUREMENT_EXPENSE",
+          steps: [
+            {
+              node_key: "ops_department_review",
+              node_position: 2,
+              title: "Phòng Vận hành xác nhận",
+              node_type: "APPROVAL",
+              requires_bod_role: false,
+              consensus_mode: "PARALLEL_ANY",
+              will_run: true,
+              skip_reason: null,
+              assignees: [
+                {
+                  app_user_id: "44444444-4444-4444-8444-444444444444",
+                  display_name: "Admin",
+                  employee_code: null,
+                  delegated_from_app_user_id: null,
+                  resolved_source_kind: "FALLBACK_ADMIN",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    assert.ok(fallbackDryRunHtml.includes("Đang dùng Admin dự phòng"));
 
     // WORKDAY_RECONCILIATION shows Project dropdown (with project names) & Compensation input
     const reconHtml = renderToStaticMarkup(
@@ -2308,7 +2358,7 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
         ],
       }),
     );
-    assert.ok(builderHtml.includes("Trưởng chi nhánh của phiếu"));
+    assert.ok(builderHtml.includes("Trưởng chi nhánh"));
     assert.ok(builderHtml.includes('value="BRANCH_MANAGER"'));
 
     // 3. ApprovalHubWorkspace renders searchable Branch filter combobox
