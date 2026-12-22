@@ -1336,6 +1336,43 @@ describe("Approval Hub Phase 2 Dynamic Engine, Builder & Admin Nav", () => {
     assert.ok(builderOpsHtml.includes("Vận hành và Truyền thông (IT)"));
     assert.ok(builderOpsHtml.includes("Hiện mẫu đã ẩn (1)"));
     assert.equal(builderOpsHtml.includes("Đề xuất công tác (đã ẩn)"), false);
+    // PROCUREMENT_EXPENSE without project/branch nodes hides Dry-run Project & Compensation inputs
+    assert.equal(builderOpsHtml.includes('data-testid="dryrun-project-select"'), false);
+    assert.equal(builderOpsHtml.includes('data-testid="dryrun-comp-input"'), false);
+
+    // WORKDAY_RECONCILIATION shows Project dropdown (with project names) & Compensation input
+    const reconHtml = renderToStaticMarkup(
+      React.createElement(ApprovalWorkflowBuilder, {
+        initialTemplates: [
+          {
+            ...sampleTemplates[0],
+            template_id: "88888888-8888-4888-8888-888888888888",
+            template_code: "WORKDAY_RECONCILIATION",
+            name: "Đối soát & khiếu nại công dự án",
+            is_spending_flow: false,
+            is_active: true,
+          },
+        ],
+        initialDirectory: { users: [], groups: [], module_roles: [], departments: [] },
+        initialVersions: [
+          {
+            version_id: "22222222-2222-4222-8222-222222222224",
+            template_id: "88888888-8888-4888-8888-888888888888",
+            version_no: 1,
+            title: "v1",
+            status: "PUBLISHED",
+            nodes_json: [opsNode],
+            published_at: "2026-12-22T13:00:00.000Z",
+            created_at: "2026-12-22T13:00:00.000Z",
+            updated_at: "2026-12-22T13:00:00.000Z",
+          },
+        ],
+        initialProjects: [{ project_id: "jh-vina", display_name: "Jh Vina" }],
+      }),
+    );
+    assert.ok(reconHtml.includes('data-testid="dryrun-project-select"'));
+    assert.ok(reconHtml.includes("Jh Vina (jh-vina)"));
+    assert.ok(reconHtml.includes('data-testid="dryrun-comp-input"'));
 
     const builderSource = readFileSync(
       new URL("./approval-workflow-builder.tsx", import.meta.url),

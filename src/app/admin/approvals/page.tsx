@@ -10,6 +10,7 @@ import type {
   ApprovalWorkflowVersion,
 } from "@/lib/approvals/contract";
 import { createApprovalRepository } from "@/lib/approvals/repository";
+import { createProjectHubRepository } from "@/lib/project-hub/project-hub-repository";
 import { decideSessionPageAccess } from "@/lib/auth/session-page-access";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
@@ -70,15 +71,38 @@ export default async function AdminApprovalsPage() {
     return <AccessDenied />;
   }
 
-  const [templatesOutcome, directoryOutcome] = await Promise.all([
+  const projectHubRepo = createProjectHubRepository();
+  const [templatesOutcome, directoryOutcome, projectsOutcome] = await Promise.all([
     repo.listTemplates({ ...actorRef, include_inactive: true }).catch(() => null),
     repo.listAssigneeDirectory(actorRef).catch(() => null),
+    projectHubRepo
+      .listProjects({
+        ...actorRef,
+        search: null,
+        lifecycle_group: "ACTIVE",
+        priority_level: null,
+        province_id: null,
+        industrial_park_id: null,
+        manager_recruiter_id: null,
+        accountant_user_id: null,
+        missing_gps_only: false,
+        only_my_projects: false,
+        limit: 100,
+        offset: 0,
+      })
+      .catch(() => null),
   ]);
 
   const initialTemplates: ApprovalTemplate[] =
     templatesOutcome?.ok ? templatesOutcome.data : [];
   const initialDirectory: ApprovalAssigneeDirectory =
     directoryOutcome?.ok ? directoryOutcome.data : EMPTY_DIRECTORY;
+  const initialProjects = (projectsOutcome?.ok ? projectsOutcome.data.items : [])
+    .map((p) => ({
+      project_id: p.project_id,
+      display_name: p.display_name,
+    }))
+    .sort((a, b) => a.display_name.localeCompare(b.display_name, "vi"));
 
   let initialVersions: ApprovalWorkflowVersion[] = [];
   const defaultTemplate =
@@ -100,6 +124,7 @@ export default async function AdminApprovalsPage() {
       initialTemplates={initialTemplates}
       initialDirectory={initialDirectory}
       initialVersions={initialVersions}
+      initialProjects={initialProjects}
     />
   );
 }

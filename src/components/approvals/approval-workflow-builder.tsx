@@ -259,11 +259,13 @@ export function ApprovalWorkflowBuilder({
   initialDirectory,
   initialVersions = [],
   initialDryRun = null,
+  initialProjects = [],
 }: {
   initialTemplates: ApprovalTemplate[];
   initialDirectory: ApprovalAssigneeDirectory;
   initialVersions?: ApprovalWorkflowVersion[];
   initialDryRun?: ApprovalDryRunResult | null;
+  initialProjects?: ReadonlyArray<{ project_id: string; display_name: string }>;
 }) {
   const notify = useNotify();
   const [templates] = useState<ApprovalTemplate[]>(initialTemplates);
@@ -510,6 +512,41 @@ export function ApprovalWorkflowBuilder({
     }
   };
 
+  const showDryRunProject = useMemo(() => {
+    if (
+      selectedTemplate?.template_code === "WORKDAY_RECONCILIATION" ||
+      selectedTemplate?.template_code === "WORKER_DISPUTE"
+    ) {
+      return true;
+    }
+    return nodes.some((n) => {
+      const primary = n.assignee_policy?.source as string | undefined;
+      const fallback = n.fallback_assignee_policy?.source as string | undefined;
+      return (
+        primary === "PROJECT_MANAGER" ||
+        primary === "PROJECT_ACCOUNTANT" ||
+        primary === "BRANCH_MANAGER" ||
+        fallback === "PROJECT_MANAGER" ||
+        fallback === "PROJECT_ACCOUNTANT" ||
+        fallback === "BRANCH_MANAGER"
+      );
+    });
+  }, [nodes, selectedTemplate?.template_code]);
+
+  const showDryRunCompensation = useMemo(() => {
+    if (
+      selectedTemplate?.template_code === "WORKDAY_RECONCILIATION" ||
+      selectedTemplate?.template_code === "WORKER_DISPUTE"
+    ) {
+      return true;
+    }
+    return nodes.some(
+      (n) =>
+        n.run_if_json !== null &&
+        JSON.stringify(n.run_if_json).includes("compensation_amount_vnd"),
+    );
+  }, [nodes, selectedTemplate?.template_code]);
+
   const handleDryRun = async () => {
     if (!selectedTemplate || !selectedVersionId || busy) return;
     setBusy(true);
@@ -522,10 +559,12 @@ export function ApprovalWorkflowBuilder({
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({
             context: {
-              project_id: dryRunProjectId.trim() || null,
+              project_id: showDryRunProject ? dryRunProjectId.trim() || null : null,
               requester_app_user_id: dryRunRequesterId || null,
               amount_vnd: Number(dryRunAmount) || 0,
-              compensation_amount_vnd: Number(dryRunCompensation) || 0,
+              compensation_amount_vnd: showDryRunCompensation
+                ? Number(dryRunCompensation) || 0
+                : 0,
               settlement_mode: dryRunSettlementMode,
             },
           }),
@@ -1165,7 +1204,15 @@ export function ApprovalWorkflowBuilder({
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+        <div
+          className={
+            showDryRunProject && showDryRunCompensation
+              ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5"
+              : showDryRunProject || showDryRunCompensation
+                ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
+                : "grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+          }
+        >
           <div className={styles.filterField}>
             <label htmlFor="dryrun-requester" className={styles.filterLabel}>
               Người đề xuất
@@ -1183,19 +1230,27 @@ export function ApprovalWorkflowBuilder({
               ))}
             </select>
           </div>
-          <div className={styles.filterField}>
-            <label htmlFor="dryrun-project" className={styles.filterLabel}>
-              Mã dự án
-            </label>
-            <input
-              id="dryrun-project"
-              type="text"
-              className={styles.filterControl}
-              placeholder="VD: PRJ_ALPHA"
-              value={dryRunProjectId}
-              onChange={(e) => setDryRunProjectId(e.target.value)}
-            />
-          </div>
+          {showDryRunProject ? (
+            <div className={styles.filterField}>
+              <label htmlFor="dryrun-project" className={styles.filterLabel}>
+                Dự án (không bắt buộc)
+              </label>
+              <select
+                id="dryrun-project"
+                data-testid="dryrun-project-select"
+                className={styles.filterControl}
+                value={dryRunProjectId}
+                onChange={(e) => setDryRunProjectId(e.target.value)}
+              >
+                <option value="">-- Không chọn dự án --</option>
+                {initialProjects.map((p) => (
+                  <option key={p.project_id} value={p.project_id}>
+                    {p.display_name} ({p.project_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <div className={styles.filterField}>
             <label htmlFor="dryrun-amount" className={styles.filterLabel}>
               Số tiền đề xuất (VNĐ)
@@ -1208,18 +1263,21 @@ export function ApprovalWorkflowBuilder({
               onChange={(e) => setDryRunAmount(e.target.value)}
             />
           </div>
-          <div className={styles.filterField}>
-            <label htmlFor="dryrun-comp" className={styles.filterLabel}>
-              Tiền chi bù (VNĐ)
-            </label>
-            <input
-              id="dryrun-comp"
-              type="number"
-              className={styles.filterControl}
-              value={dryRunCompensation}
-              onChange={(e) => setDryRunCompensation(e.target.value)}
-            />
-          </div>
+          {showDryRunCompensation ? (
+            <div className={styles.filterField}>
+              <label htmlFor="dryrun-comp" className={styles.filterLabel}>
+                Tiền chi bù (VNĐ)
+              </label>
+              <input
+                id="dryrun-comp"
+                data-testid="dryrun-comp-input"
+                type="number"
+                className={styles.filterControl}
+                value={dryRunCompensation}
+                onChange={(e) => setDryRunCompensation(e.target.value)}
+              />
+            </div>
+          ) : null}
           <div className={styles.filterField}>
             <label htmlFor="dryrun-settlement" className={styles.filterLabel}>
               Chế độ hoàn ứng
