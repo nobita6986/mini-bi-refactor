@@ -893,4 +893,88 @@ describe("PR #132 Borrowed CCCD per Work Episode (PostgreSQL 18)", () => {
     assert.equal(acctDetail.request.borrowed_holder_full_name, HOLDER_A_NAME);
     assert.equal(acctDetail.request.borrowed_holder_cccd_masked, "***1122");
   });
+
+  it("6. Migration #377: direct_entry_create_full_profile_batch_v2 (worker-profile/1.2) accepts borrowed CCCD rows with or without borrower own CCCD", async () => {
+    const batchRes = await svcRpc(
+      client,
+      "direct_entry_create_full_profile_batch_v2",
+      "$1::uuid, $2::uuid, 'worker-profile/1.2', $3::jsonb, $4::text",
+      [
+        ADMIN.sub,
+        ADMIN.uid,
+        JSON.stringify([
+          {
+            project_id: PRJ_1,
+            first_work_date: todayVn,
+            provider_type: "hrp",
+            recruiter_id: recruiterId,
+            labor_type: "TEMPORARY",
+            display_name: "Lê Thị Mượn Có CCCD",
+            worker_details: {
+              gender: { state: "omitted" },
+              date_of_birth: { state: "omitted" },
+              national_id: { state: "provided", value: "026308009911" },
+              national_id_issued_at: { state: "omitted" },
+              national_id_issued_place: { state: "omitted" },
+              address: { state: "omitted" },
+              phone: { state: "omitted" },
+            },
+            general_note: { state: "omitted" },
+            payment: null,
+            employment: null,
+            is_borrowed_id: true,
+            borrowed_holder_full_name: HOLDER_A_NAME,
+            borrowed_holder_cccd: HOLDER_A_CCCD,
+          },
+          {
+            project_id: PRJ_1,
+            first_work_date: todayVn,
+            provider_type: "hrp",
+            recruiter_id: recruiterId,
+            labor_type: "TEMPORARY",
+            display_name: "Phạm Văn Mượn Không CCCD",
+            worker_details: {
+              gender: { state: "omitted" },
+              date_of_birth: { state: "omitted" },
+              national_id: { state: "omitted" },
+              national_id_issued_at: { state: "omitted" },
+              national_id_issued_place: { state: "omitted" },
+              address: { state: "omitted" },
+              phone: { state: "omitted" },
+            },
+            general_note: { state: "omitted" },
+            payment: null,
+            employment: null,
+            is_borrowed_id: true,
+            borrowed_holder_full_name: HOLDER_A_NAME,
+            borrowed_holder_cccd: HOLDER_A_CCCD,
+          },
+        ]),
+        nextUuid(),
+      ],
+    );
+
+    assert.equal(batchRes.state, "DRAFT");
+    assert.equal(batchRes.entry_ids.length, 2);
+    assert.equal(batchRes.employee_codes.length, 2);
+
+    const { rows } = await client.query(
+      `select e.entry_id, e.is_borrowed_id, e.borrowed_holder_full_name,
+              e.borrowed_holder_cccd_normalized, wp.national_id_normalized
+         from public.direct_entries e
+         join public.worker_profiles wp on wp.worker_id = e.worker_id
+        where e.entry_id = any($1::uuid[])
+        order by e.employee_code asc`,
+      [batchRes.entry_ids],
+    );
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].is_borrowed_id, true);
+    assert.equal(rows[0].borrowed_holder_full_name, HOLDER_A_NAME);
+    assert.equal(rows[0].borrowed_holder_cccd_normalized, HOLDER_A_CCCD);
+    assert.equal(rows[0].national_id_normalized, "026308009911");
+    assert.equal(rows[1].is_borrowed_id, true);
+    assert.equal(rows[1].borrowed_holder_full_name, HOLDER_A_NAME);
+    assert.equal(rows[1].borrowed_holder_cccd_normalized, HOLDER_A_CCCD);
+    assert.equal(rows[1].national_id_normalized, null);
+  });
 });

@@ -153,3 +153,19 @@ test("repository source has no direct table access or secondary RPC", async () =
   assert.doesNotMatch(source, /\.from\s*\(/);
   assert.doesNotMatch(source, /select\s+.+from|insert\s+into|update\s+\w+|delete\s+from/i);
 });
+
+test("PR #135: repository preserves BORROWED_HOLDER_NAME_REQUIRED and BORROWED_HOLDER_CCCD_INVALID codes", async () => {
+  for (const code of ["BORROWED_HOLDER_NAME_REQUIRED", "BORROWED_HOLDER_CCCD_INVALID"]) {
+    const repository = createFullProfileRepository(async () => ({
+      data: null,
+      error: { code: "22023", message: code },
+    }));
+    const res = await repository.createFullProfileBatch({
+      auth_subject: "91000000-0000-4000-8000-000000000001",
+      app_user_id: "92000000-0000-4000-8000-000000000001",
+      payload: { contract_version: "worker-profile/1.2", rows: [] },
+      idempotency_key: "b1000000-0000-4000-8000-000000000099",
+    });
+    assert.deepEqual(res, { ok: false, kind: "invalid", code });
+  }
+});

@@ -13,7 +13,7 @@ test("client boundary, zero server-only, zero console logs, zero native date inp
   assert.equal(component.includes("server-only"), false);
   assert.doesNotMatch(component, /console\.(?:log|warn|error|info)\(/);
   assert.doesNotMatch(component, /type="date"/);
-  assert.match(component, /<DdmmDateInput/);
+  assert.match(component, /<VnDateField/);
 });
 
 test("AT-01: Unified Step-1 single search box with 12-digit CCCD auto-lookup, fuzzy search routing, QR camera & capture=environment fallback", () => {
@@ -773,7 +773,10 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       if (request === "lucide-react") {
         return new Proxy({}, { get: (_, p) => (p === "__esModule" ? true : makeStub(String(p))) });
       }
-      if (request.endsWith(".css")) return new Proxy({}, { get: (_, p) => String(p) });
+      if (request.endsWith(".css")) {
+        const cssProxy = new Proxy({}, { get: (_, p) => String(p) });
+        return { __esModule: true, default: cssProxy };
+      }
       if (request === "@/components/ui/notify-provider") {
         const noop = () => {};
         return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
@@ -2251,6 +2254,126 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
       getRedactedNodes().find((n) => n.props?.["data-testid"] === "intake-step2-assignment-kind-group"),
       undefined,
       "PR #134: Temporary Loan radio selector must stay hidden when loan_home_candidates is []",
+    );
+
+    // PR #135: Borrower own CCCD (optional) + DdmmDateInput quick calendar picker
+    const ownCccdCreatedPayloads = [];
+    const OWN_CCCD_BORROWER = "026308007788";
+    const OWN_CCCD_WORKER_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const prevFetchOwnCccd = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === "/api/direct-entry/worker-profiles" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        ownCccdCreatedPayloads.push(body);
+        return Response.json(
+          {
+            ok: true,
+            outcome: "CREATED",
+            created: true,
+            replayed: false,
+            worker_id: OWN_CCCD_WORKER_ID,
+            worker_code: "NLD-0009002",
+            profile: {
+              worker_id: OWN_CCCD_WORKER_ID,
+              worker_code: "NLD-0009002",
+              identity_status: "PENDING_VERIFICATION",
+              display_name: body.display_name,
+              date_of_birth: body.date_of_birth ?? null,
+              gender: body.gender ?? null,
+              phone: body.phone ?? null,
+              address: body.address ?? null,
+              national_id_kind: "CCCD_12",
+              national_id: body.national_id,
+              national_id_masked: "026******788",
+              cccd_ref: "ref-own-135",
+              national_id_issued_at: null,
+              national_id_issued_place: null,
+              version: 1,
+              cccd_locked: false,
+              created_at: "2026-12-22T00:00:00.000Z",
+              updated_at: "2026-12-22T00:00:00.000Z",
+              allowed_actions: {
+                can_intake_edit: true,
+                can_privileged_edit: false,
+                can_privileged_edit_cccd: false,
+                can_attach_project: true,
+              },
+              episode_count: 0,
+              active_episodes: [],
+              loan_home_candidates: [],
+            },
+          },
+          { status: 201 },
+        );
+      }
+      return prevFetchOwnCccd(url, init);
+    };
+
+    globalThis.window.sessionStorage = {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {},
+    };
+    const ownCccdMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-22",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialProjectId: PROJECT_B,
+    });
+    const getOwnNodes = () => collectNodes(ownCccdMount.inst.tree);
+    getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-step1-no-own-cccd-checkbox")
+      .props.onChange({ currentTarget: { checked: true } });
+    await ownCccdMount.flush();
+
+    // VnDateField receives rounded className + showCalendarButton + data-testid and commits date cleanly
+    const dobNode = getOwnNodes().find(
+      (n) => n.props?.["data-testid"] === "intake-create-no-cccd-dob",
+    );
+    assert.ok(dobNode, "PR #135: borrow form must wire VnDateField with data-testid & className");
+    assert.ok(dobNode.props.className, "PR #135: VnDateField must receive input className");
+    assert.equal(dobNode.props.showCalendarButton, true);
+    dobNode.props.onChange("2009-05-15");
+    await ownCccdMount.flush();
+
+    // Fill name + invalid partial own CCCD -> blocked client-side
+    getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-create-no-cccd-name-input")
+      .props.onChange({ currentTarget: { value: "Nguyễn Thiếu Tuổi" } });
+    getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-create-no-cccd-own-cccd-input")
+      .props.onChange({ currentTarget: { value: "12345" } });
+    await ownCccdMount.flush();
+    await getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-create-without-cccd-form")
+      .props.onSubmit({ preventDefault() {} });
+    await ownCccdMount.flush();
+    assert.equal(ownCccdCreatedPayloads.length, 0);
+    assert.ok(textOf(ownCccdMount.inst.tree).includes("Số CCCD riêng của NLĐ phải gồm đúng 12 chữ số"));
+
+    // Valid 12-digit own CCCD -> creates profile with own national_id (no allow_without_national_id) & pre-checks Step 2 borrowed CCCD
+    getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-create-no-cccd-own-cccd-input")
+      .props.onChange({ currentTarget: { value: OWN_CCCD_BORROWER } });
+    await ownCccdMount.flush();
+    await getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-create-without-cccd-form")
+      .props.onSubmit({ preventDefault() {} });
+    await ownCccdMount.flush();
+
+    assert.equal(ownCccdCreatedPayloads.length, 1);
+    assert.equal(ownCccdCreatedPayloads[0].national_id, OWN_CCCD_BORROWER);
+    assert.equal("allow_without_national_id" in ownCccdCreatedPayloads[0], false);
+    assert.match(String(ownCccdCreatedPayloads[0].date_of_birth), /^\d{4}-\d{2}-\d{2}$/);
+    getOwnNodes()
+      .find((n) => n.props?.["data-testid"] === "intake-continue-step2-btn")
+      .props.onClick();
+    await ownCccdMount.flush();
+    assert.equal(
+      getOwnNodes().find((n) => n.props?.["data-testid"] === "intake-step2-borrowed-checkbox").props.checked,
+      true,
+      "PR #135: Step 2 Mượn CCCD must still be pre-checked when borrower has own CCCD",
     );
   } finally {
     for (const inst of mounts) {

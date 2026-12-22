@@ -609,6 +609,19 @@ const MESSAGES: Readonly<Record<string, string>> = Object.freeze({
     "Không thể mở lại hồ sơ đã kết thúc. Hãy tạo một đợt làm việc mới.",
   OFF_REQUIRES_DATE_AND_REASON: "Tình trạng đã nghỉ phải có ngày nghỉ và ghi chú hợp lệ.",
   PASTE_VALUE_FORMAT: "Định dạng giá trị không hợp lệ.",
+  BORROWED_HOLDER_NAME_REQUIRED: "Vui lòng nhập Họ và tên người cho mượn CCCD (1–256 ký tự).",
+  BORROWED_HOLDER_CCCD_INVALID:
+    "Số CCCD người cho mượn phải gồm đúng 12 chữ số hợp lệ (không được là 12 số 0).",
+  WORKER_DUPLICATE_EPISODE: "Người lao động đã có đợt làm việc tại dự án và ngày bắt đầu này.",
+  WORKER_CLOSED_EPISODE_OVERLAP:
+    "Khoảng thời gian làm việc bị chồng lấn với đợt khác của người lao động.",
+  WORKER_IDENTITY_REVIEW_REQUIRED: "Hồ sơ CCCD này đang cần đối chiếu trước khi lưu.",
+  WORKER_IDENTITY_DUPLICATE_CCCD:
+    "Số CCCD này đang trùng với nhiều hồ sơ khác nhau. Hãy xử lý đối chiếu trước khi lưu.",
+  WORKER_CCCD_LOCKED_BY_ACCOUNT:
+    "Số CCCD này đã gắn tài khoản người lao động nên không thể thay đổi trực tiếp.",
+  CONFLICT:
+    "Dữ liệu đang xung đột với thao tác vừa thực hiện hoặc đợt làm việc đã tồn tại. Hãy tải lại trang và kiểm tra trước khi lưu.",
 });
 
 export function fullProfileErrorMessage(code: string): string {

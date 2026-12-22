@@ -556,6 +556,31 @@ test("VnDateField optional calendar button opens Vietnamese popover, supports sa
   nextBtn.props.onClick();
   view = harness.render(props);
 
+  // Quick-jump month & year selects let users pick historical DOB years without paging
+  const monthSelect = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-month",
+  );
+  const yearSelect = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-year",
+  );
+  assert.ok(monthSelect && yearSelect);
+  yearSelect.props.onChange({ currentTarget: { value: "1998" } });
+  monthSelect.props.onChange({ currentTarget: { value: "5" } });
+  view = harness.render(props);
+  assert.deepEqual(
+    view.allNodes.find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-title")
+      .props.children,
+    ["Tháng ", 5, "/", 1998],
+  );
+  // Jump back to October 2026 before picking 2026-10-15
+  view.allNodes
+    .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-year")
+    .props.onChange({ currentTarget: { value: "2026" } });
+  view.allNodes
+    .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-month")
+    .props.onChange({ currentTarget: { value: "10" } });
+  view = harness.render(props);
+
   // Select 2026-10-15 from calendar -> displays 15/10/2026, commits 2026-10-15, closes popover
   view.allNodes
     .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-day-2026-10-15")
