@@ -55,7 +55,14 @@ import {
   extractAiPrecheckCardData,
   extractDynamicBlueprintSteps,
   extractPendingAssetIntakeLines,
+  formatApprovalActorKindLabel,
   formatApprovalAmountVnd,
+  formatApprovalAttachmentKindLabel,
+  formatApprovalEventTypeLabel,
+  formatApprovalIterationStatusLabel,
+  formatApprovalSpendBandLabel,
+  formatApprovalTaskStatusLabel,
+  formatDryRunSkipReason,
   isWorkdayReconTemplate,
   normalizeApprovalBranchSpendContext,
   resolveApprovalCostCategoryLabel,
@@ -1113,19 +1120,27 @@ export function ApprovalDynamicDetailDrawer({
                   >
                     <ArrowLeft className="h-3 w-3" aria-hidden="true" />
                   </Button>
-                  <input
-                    type="month"
+                  <select
                     aria-label="Chọn kỳ đối chiếu chi phí"
                     data-testid="spend-context-period-input"
-                    className="h-7 rounded border border-transparent bg-transparent px-1.5 font-mono text-xs font-semibold text-[var(--navy)] focus:border-primary focus:outline-none"
+                    className="h-7 rounded border border-transparent bg-transparent px-2 text-xs font-semibold text-[var(--navy)] focus:border-primary focus:outline-none"
                     value={spendPeriodMonth}
+                    disabled={spendLoading}
                     onChange={(e) => {
                       if (isValidPeriodMonth(e.target.value)) {
                         setSpendPeriodMonth(e.target.value);
                         void loadSpendContext(req.request_id, e.target.value);
                       }
                     }}
-                  />
+                  >
+                    {Array.from({ length: 16 }, (_, idx) =>
+                      shiftPeriodMonth(spendPeriodMonth, idx - 12),
+                    ).map((m) => (
+                      <option key={m} value={m}>
+                        {formatPeriodMonthLabel(m)}
+                      </option>
+                    ))}
+                  </select>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1170,8 +1185,10 @@ export function ApprovalDynamicDetailDrawer({
                             }
                             dataTestId="spend-context-band-badge"
                           >
-                            {spendContext.what_if.band} ·{" "}
-                            {formatFinancePct(spendContext.what_if.ratio_pct)}
+                            {formatApprovalSpendBandLabel(
+                              spendContext.what_if.band,
+                              formatFinancePct(spendContext.what_if.ratio_pct),
+                            )}
                           </StatusBadge>
                         </div>
 
@@ -1233,7 +1250,7 @@ export function ApprovalDynamicDetailDrawer({
                       >
                         <div>
                           <div className="text-[11px] text-muted">
-                            OPEX + CAPEX đã chi kỳ
+                            Tổng chi đã phát sinh trong kỳ
                           </div>
                           <div className="font-mono font-semibold text-foreground tabular-nums">
                             {formatFinanceVnd(spendContext.what_if.spent_in_period_vnd)}
@@ -1401,7 +1418,8 @@ export function ApprovalDynamicDetailDrawer({
                                 <span className="text-foreground">· {pr.title}</span>
                               </div>
                               <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums">
-                                {formatFinanceVnd(pr.amount_vnd)} ({pr.status})
+                                {formatFinanceVnd(pr.amount_vnd)} (
+                                {APPROVAL_REQUEST_STATUS_LABELS[pr.status] ?? pr.status})
                               </span>
                             </div>
                           ))}
@@ -1416,7 +1434,7 @@ export function ApprovalDynamicDetailDrawer({
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--navy)]">
                           <BarChart3 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                          Chi OPEX + CAPEX 6 tháng
+                          Tổng chi 6 tháng gần nhất
                         </span>
                         <Link
                           href={`/branches/${encodeURIComponent(spendContext.branch_id)}?tab=finance`}
@@ -1442,7 +1460,7 @@ export function ApprovalDynamicDetailDrawer({
                                   <div
                                     className="w-3 rounded-t bg-primary/85"
                                     style={{ height: `${sum > 0 ? h : 2}px` }}
-                                    title={`${pt.period_month}: OPEX ${formatFinanceVnd(pt.opex_vnd)} + CAPEX ${formatFinanceVnd(pt.capex_vnd)}`}
+                                    title={`${formatPeriodMonthLabel(pt.period_month)}: Chi vận hành ${formatFinanceVnd(pt.opex_vnd)} + Chi đầu tư ${formatFinanceVnd(pt.capex_vnd)}`}
                                   />
                                 </div>
                                 <span className="font-mono text-[10px] text-muted">
@@ -1602,7 +1620,7 @@ export function ApprovalDynamicDetailDrawer({
                       </div>
                       <div>
                         {allSkipped ? (
-                          <StatusBadge tone="neutral">SKIPPED</StatusBadge>
+                          <StatusBadge tone="neutral">Bỏ qua</StatusBadge>
                         ) : anyRejected ? (
                           <StatusBadge tone="danger">Từ chối</StatusBadge>
                         ) : anyApproved ? (
@@ -1631,12 +1649,12 @@ export function ApprovalDynamicDetailDrawer({
                             </span>
                             <span className="text-muted">
                               {task.status === "SKIPPED"
-                                ? `Bỏ qua (${task.skip_reason ?? "SKIPPED"})`
+                                ? `Bỏ qua (${formatDryRunSkipReason(task.skip_reason)})`
                                 : task.decided_at
-                                  ? `${task.status} · ${formatVnDateTime(task.decided_at, "")}`
+                                  ? `${formatApprovalTaskStatusLabel(task.status)} · ${formatVnDateTime(task.decided_at, "")}`
                                   : task.due_at
                                     ? `Hạn ${formatVnDateTime(task.due_at, "")}`
-                                    : task.status}
+                                    : formatApprovalTaskStatusLabel(task.status)}
                             </span>
                           </div>
                         ))}
@@ -1932,7 +1950,8 @@ export function ApprovalDynamicDetailDrawer({
                         {att.file_name}
                       </p>
                       <p className="text-[11px] text-muted">
-                        {att.attachment_kind} · {Math.max(1, Math.round(att.byte_size / 1024))} KB
+                        {formatApprovalAttachmentKindLabel(att.attachment_kind)} ·{" "}
+                        {Math.max(1, Math.round(att.byte_size / 1024))} KB
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -1974,7 +1993,8 @@ export function ApprovalDynamicDetailDrawer({
                   className="flex flex-wrap items-center justify-between gap-2 text-xs"
                 >
                   <span>
-                    <strong>Iteration #{it.iteration_no}</strong> · {it.status}
+                    <strong>Lần trình #{it.iteration_no}</strong> ·{" "}
+                    {formatApprovalIterationStatusLabel(it.status)}
                   </span>
                   <span className="text-muted">
                     {formatVnDateTime(it.submitted_at, "—")}
@@ -1989,22 +2009,57 @@ export function ApprovalDynamicDetailDrawer({
               Nhật ký &amp; Bình luận ({detail.events.length})
             </p>
             <div className="max-h-44 space-y-1.5 overflow-y-auto">
-              {detail.events.map((ev) => (
-                <div
-                  key={ev.event_id}
-                  className="border-b border-border/60 pb-1.5 text-xs last:border-b-0"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-foreground">
-                      {ev.actor_name || ev.actor_kind} · {ev.event_type}
-                    </span>
-                    <span className="text-[11px] text-muted">
-                      {formatVnDateTime(ev.created_at, "")}
-                    </span>
+              {(() => {
+                const grouped: Array<{
+                  key: string;
+                  actor: string;
+                  eventLabel: string;
+                  count: number;
+                  createdAt: string;
+                  note: string | null;
+                }> = [];
+                for (const ev of detail.events) {
+                  const actor = ev.actor_name || formatApprovalActorKindLabel(ev.actor_kind);
+                  const eventLabel = formatApprovalEventTypeLabel(ev.event_type);
+                  const prev = grouped[grouped.length - 1];
+                  if (
+                    ev.event_type === "TASK_CREATED" &&
+                    prev &&
+                    prev.eventLabel === eventLabel &&
+                    prev.actor === actor &&
+                    (prev.note ?? "") === (ev.note ?? "") &&
+                    prev.createdAt.slice(0, 16) === ev.created_at.slice(0, 16)
+                  ) {
+                    prev.count += 1;
+                  } else {
+                    grouped.push({
+                      key: ev.event_id,
+                      actor,
+                      eventLabel,
+                      count: 1,
+                      createdAt: ev.created_at,
+                      note: ev.note,
+                    });
+                  }
+                }
+                return grouped.map((ev) => (
+                  <div
+                    key={ev.key}
+                    className="border-b border-border/60 pb-1.5 text-xs last:border-b-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">
+                        {ev.actor} · {ev.eventLabel}
+                        {ev.count > 1 ? ` (${ev.count} người nhận)` : ""}
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        {formatVnDateTime(ev.createdAt, "")}
+                      </span>
+                    </div>
+                    {ev.note ? <p className="mt-0.5 text-muted">{ev.note}</p> : null}
                   </div>
-                  {ev.note ? <p className="mt-0.5 text-muted">{ev.note}</p> : null}
-                </div>
-              ))}
+                ));
+              })()}
             </div>
 
             <form onSubmit={handleAddComment} className="flex gap-2 pt-1">

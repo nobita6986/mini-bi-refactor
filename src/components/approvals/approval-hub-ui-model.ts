@@ -648,6 +648,171 @@ export function formatDryRunSkipReason(reason: string | null | undefined): strin
   }
 }
 
+export function formatApprovalSpendBandLabel(
+  band: string | null | undefined,
+  ratioPctText?: string | null,
+): string {
+  const code = (band ?? "").trim().toUpperCase();
+  const base =
+    code === "RED"
+      ? "Vượt hạn mức"
+      : code === "AMBER"
+        ? "Cận hạn mức"
+        : code === "NO_PLAN"
+          ? "Chưa đặt hạn mức"
+          : "Trong hạn mức";
+  const pct = (ratioPctText ?? "").trim();
+  if (!pct || pct === "—" || pct === "-") return base;
+  return `${base} · ${pct}`;
+}
+
+export function formatApprovalTaskStatusLabel(status: string | null | undefined): string {
+  switch ((status ?? "").trim().toUpperCase()) {
+    case "PENDING":
+      return "Chờ xử lý";
+    case "QUEUED":
+      return "Chờ tới lượt";
+    case "APPROVED":
+      return "Đã duyệt";
+    case "REJECTED":
+      return "Đã từ chối";
+    case "CHANGES_REQUESTED":
+    case "REQUEST_CHANGES":
+      return "Yêu cầu bổ sung";
+    case "DISBURSED":
+      return "Đã giải ngân";
+    case "EVIDENCE_SUBMITTED":
+      return "Đã nộp chứng từ";
+    case "COMPLETED":
+      return "Hoàn tất";
+    case "SKIPPED":
+      return "Bỏ qua";
+    case "CANCELLED":
+    case "CANCELED":
+      return "Đã hủy";
+    default:
+      return status ?? "—";
+  }
+}
+
+export function formatApprovalIterationStatusLabel(
+  status: string | null | undefined,
+): string {
+  switch ((status ?? "").trim().toUpperCase()) {
+    case "INITIAL_SUBMIT":
+      return "Trình duyệt lần đầu";
+    case "RESUBMIT":
+    case "RESUBMITTED":
+      return "Trình lại sau bổ sung";
+    case "ACTIVE":
+    case "IN_PROGRESS":
+      return "Đang xử lý";
+    case "COMPLETED":
+      return "Hoàn tất";
+    case "SUPERSEDED":
+      return "Đã thay thế";
+    case "RETURNED":
+    case "CHANGES_REQUESTED":
+      return "Yêu cầu bổ sung";
+    case "REJECTED":
+      return "Đã từ chối";
+    case "WITHDRAWN":
+      return "Đã rút";
+    default:
+      return status ?? "—";
+  }
+}
+
+export function formatApprovalEventTypeLabel(
+  eventType: string | null | undefined,
+): string {
+  switch ((eventType ?? "").trim().toUpperCase()) {
+    case "CREATED":
+    case "REQUEST_CREATED":
+      return "Tạo phiếu";
+    case "UPDATED":
+    case "REQUEST_UPDATED":
+      return "Cập nhật phiếu";
+    case "SUBMITTED":
+    case "INITIAL_SUBMIT":
+      return "Đã gửi duyệt";
+    case "RESUBMITTED":
+    case "RESUBMIT":
+      return "Gửi duyệt lại";
+    case "TASK_CREATED":
+      return "Giao bước duyệt";
+    case "TASK_SKIPPED":
+      return "Bỏ qua bước";
+    case "APPROVED":
+    case "TASK_APPROVED":
+      return "Đã phê duyệt";
+    case "REJECTED":
+    case "TASK_REJECTED":
+      return "Đã từ chối";
+    case "REQUEST_CHANGES":
+    case "CHANGES_REQUESTED":
+      return "Yêu cầu bổ sung";
+    case "DISBURSED":
+      return "Đã giải ngân";
+    case "EVIDENCE_SUBMITTED":
+      return "Đã nộp chứng từ";
+    case "COMMENT":
+    case "COMMENT_ADDED":
+      return "Bình luận";
+    case "WITHDRAWN":
+      return "Đã rút phiếu";
+    case "COMPLETED":
+      return "Hoàn tất phê duyệt";
+    case "AI_PRECHECK_COMPLETED":
+      return "AI kiểm tra hoàn tất";
+    case "ASSET_INTAKED":
+    case "ASSET_APPLIED":
+      return "Đã cập nhật tài sản";
+    case "SLA_OVERDUE":
+    case "SLA_ESCALATED":
+      return "Cảnh báo quá hạn";
+    default:
+      return eventType ?? "—";
+  }
+}
+
+export function formatApprovalActorKindLabel(
+  actorKind: string | null | undefined,
+): string {
+  switch ((actorKind ?? "").trim().toUpperCase()) {
+    case "SYSTEM":
+      return "Hệ thống";
+    case "AI_AGENT":
+      return "Trợ lý AI";
+    case "USER":
+      return "Người dùng";
+    default:
+      return actorKind ?? "Hệ thống";
+  }
+}
+
+export function formatApprovalAttachmentKindLabel(
+  kind: string | null | undefined,
+): string {
+  switch ((kind ?? "").trim().toUpperCase()) {
+    case "SUPPORTING_DOCUMENT":
+      return "Tài liệu đính kèm";
+    case "DISBURSEMENT_RECEIPT":
+      return "Chứng từ giải ngân / UNC";
+    case "SETTLEMENT_INVOICE":
+      return "Hóa đơn quyết toán";
+    case "QUOTE":
+      return "Báo giá";
+    case "PHOTO":
+    case "IMAGE":
+      return "Ảnh đính kèm";
+    case "OTHER":
+      return "Chứng từ khác";
+    default:
+      return kind ?? "Tệp đính kèm";
+  }
+}
+
 export const PROCUREMENT_ITEM_KINDS = [
   "PHYSICAL_ASSET",
   "INTANGIBLE_ASSET",
