@@ -29,6 +29,8 @@ export const COST_CATEGORY_CODES = [
   "UTILITIES",
   "STATIONERY",
   "REPAIR_MAINTENANCE",
+  "WELFARE_EVENT",
+  "PROJECT_WORKER_SUPPORT",
   "OTHER",
 ] as const;
 export type CostCategoryCode = (typeof COST_CATEGORY_CODES)[number];

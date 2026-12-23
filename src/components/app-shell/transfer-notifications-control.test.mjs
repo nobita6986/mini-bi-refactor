@@ -196,6 +196,7 @@ const {
   CRM_NOTIFICATIONS_CHANGED_EVENT,
   TransferNotificationsControl,
   WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT,
+  formatApprovalNotificationText,
   formatTransferNotificationTime,
   getNotificationKindLabel,
   mergeUnifiedNotifications,
@@ -1217,6 +1218,22 @@ test("TransferNotificationsControl merges Approval notifications fail-open, mark
   assert.equal(
     sanitizeApprovalDeepLink(`/approvals?requestId=${APPROVAL_REQ_ID}`),
     `/approvals?requestId=${APPROVAL_REQ_ID}`,
+  );
+  assert.equal(
+    sanitizeApprovalDeepLink(`/approvals/${APPROVAL_REQ_ID}`),
+    `/approvals?requestId=${APPROVAL_REQ_ID}`,
+  );
+  assert.equal(
+    formatApprovalNotificationText("Yeu cau duyet moi: DX-2026-000001"),
+    "Yêu cầu duyệt mới: DX-2026-000001",
+  );
+  assert.equal(
+    formatApprovalNotificationText("Mua tivi - Buoc: Tổ trưởng / Trưởng phòng xác nhận"),
+    "Mua tivi — Bước: Tổ trưởng / Trưởng phòng xác nhận",
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "approval", notification_type: "COMPLETED" }),
+    "Hoàn tất phê duyệt",
   );
   assert.equal(
     getNotificationKindLabel({ source: "approval", notification_type: "APPROVAL_TASK_ASSIGNED" }),

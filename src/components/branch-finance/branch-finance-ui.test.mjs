@@ -153,7 +153,7 @@ const ACME_BRANDING = resolveBrandingIdentity({
 
 describe("Branch Finance & P&L UI + Model (Phase 4 & Phase 5)", () => {
   it("validates 15 cost categories, white-label line-kind labels, secret-pattern blocker, period math, and payload builders", () => {
-    assert.equal(COST_CATEGORY_CODES.length, 15);
+    assert.equal(COST_CATEGORY_CODES.length, 17);
     assert.equal(BRANCH_FINANCE_LINE_KINDS.length, 7);
     assert.equal(
       resolveCostCategoryLabel("RENT_FACILITY"),

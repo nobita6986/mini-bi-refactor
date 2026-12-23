@@ -25,6 +25,8 @@ export const ASSET_COST_CATEGORY_CODES = [
   "UTILITIES",
   "STATIONERY",
   "REPAIR_MAINTENANCE",
+  "WELFARE_EVENT",
+  "PROJECT_WORKER_SUPPORT",
   "OTHER",
 ] as const;
 
@@ -200,6 +202,10 @@ export function costCategoryLabel(code: string | null | undefined): string {
       return "Văn phòng phẩm & tiêu hao";
     case "REPAIR_MAINTENANCE":
       return "Sửa chữa & bảo trì";
+    case "WELFARE_EVENT":
+      return "Phúc lợi, sinh nhật, sự kiện & tiếp khách";
+    case "PROJECT_WORKER_SUPPORT":
+      return "Vật tư hỗ trợ NLĐ & tuyển dụng dự án";
     case "OTHER":
       return "Danh mục khác";
     default:

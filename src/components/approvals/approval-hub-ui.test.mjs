@@ -302,6 +302,10 @@ const { WorkerDisputesPanel } = await import(
   "@/components/worker-portal/worker-disputes-panel"
 );
 const {
+  APPROVAL_COST_CATEGORY_CODES,
+  APPROVAL_COST_CATEGORY_LABELS,
+  PROCUREMENT_ITEM_KIND_LABELS,
+  PROCUREMENT_STANDARD_ITEM_PRESETS,
   buildApprovalHubPageHref,
   buildApprovalInboxApiUrl,
   buildPartnerMessageDraftFallback,
@@ -312,6 +316,7 @@ const {
   computeProcurementItemsTotal,
   computeSettlementDelta,
   createEmptyWorkflowNode,
+  defaultItemKindForCostCategory,
   extractAiPrecheckCardData,
   extractDynamicBlueprintSteps,
   extractMetaDisplayRows,
@@ -323,6 +328,7 @@ const {
   matchesVietnameseSearch,
   parseApprovalHubTabParam,
   parseSimpleRunIfExpression,
+  resolveProcurementScopeSummary,
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
   resolveAvailableQuickActions,
@@ -330,7 +336,6 @@ const {
   resolveTemplateBranchScopeRule,
   summarizePartnerRowsForWorker,
   unwrapSavedWorkflowVersion,
-  APPROVAL_COST_CATEGORY_CODES,
   ASSET_DISPOSAL_KINDS,
   PROCUREMENT_ITEM_KINDS,
   UI_APPROVAL_ASSIGNEE_SOURCES,
@@ -2395,7 +2400,7 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
 
   it("supports Branch Scope, BRANCH_MANAGER workflow assignee, ASSET_TRANSFER/ASSET_DISPOSAL forms, Spend Context + Duplicate Detector, and 1-click Asset Intake CTA", () => {
     // 1. UI Model: 15 cost categories, item kinds, disposal kinds, BRANCH_MANAGER assignee, branch_id URLs
-    assert.equal(APPROVAL_COST_CATEGORY_CODES.length, 15);
+    assert.equal(APPROVAL_COST_CATEGORY_CODES.length, 17);
     assert.deepEqual(PROCUREMENT_ITEM_KINDS, [
       "PHYSICAL_ASSET",
       "INTANGIBLE_ASSET",
@@ -2868,5 +2873,241 @@ describe("Approval Hub Phase 5 AI Precheck, Retry AI & Partner Message Draft", (
       }),
       true,
     );
+  });
+
+  it("supports procurement scope pills, 2-layer presets, and welfare/project-worker cost categories", () => {
+    // 1. New cost categories exist and map naturally to item kinds
+    assert.ok(APPROVAL_COST_CATEGORY_CODES.includes("WELFARE_EVENT"));
+    assert.ok(APPROVAL_COST_CATEGORY_CODES.includes("PROJECT_WORKER_SUPPORT"));
+    assert.ok(APPROVAL_COST_CATEGORY_LABELS.WELFARE_EVENT.includes("sinh nhật"));
+    assert.ok(APPROVAL_COST_CATEGORY_LABELS.PROJECT_WORKER_SUPPORT.includes("NLĐ"));
+
+    assert.equal(defaultItemKindForCostCategory("IT_HARDWARE"), "PHYSICAL_ASSET");
+    assert.equal(defaultItemKindForCostCategory("SOFTWARE_LICENSE"), "INTANGIBLE_ASSET");
+    assert.equal(defaultItemKindForCostCategory("WELFARE_EVENT"), "CONSUMABLE_OR_SERVICE");
+    assert.equal(
+      defaultItemKindForCostCategory("PROJECT_WORKER_SUPPORT"),
+      "CONSUMABLE_OR_SERVICE",
+    );
+    assert.equal(defaultItemKindForCostCategory("UNIFORM_PPE"), "CONSUMABLE_OR_SERVICE");
+    assert.ok(PROCUREMENT_ITEM_KIND_LABELS.CONSUMABLE_OR_SERVICE.includes("không nhập kho"));
+
+    // 2. Soft-standard item presets include PC, cleanroom coat, birthday welfare
+    const pcPreset = PROCUREMENT_STANDARD_ITEM_PRESETS.find((p) => p.id === "pc_desktop");
+    const cleanroomPreset = PROCUREMENT_STANDARD_ITEM_PRESETS.find(
+      (p) => p.id === "cleanroom_coat",
+    );
+    const birthdayPreset = PROCUREMENT_STANDARD_ITEM_PRESETS.find(
+      (p) => p.id === "birthday_welfare",
+    );
+    assert.ok(pcPreset && pcPreset.cost_category_code === "IT_HARDWARE" && pcPreset.item_kind === "PHYSICAL_ASSET");
+    assert.ok(
+      cleanroomPreset &&
+        cleanroomPreset.cost_category_code === "PROJECT_WORKER_SUPPORT" &&
+        cleanroomPreset.item_kind === "CONSUMABLE_OR_SERVICE",
+    );
+    assert.ok(
+      birthdayPreset &&
+        birthdayPreset.cost_category_code === "WELFARE_EVENT" &&
+        birthdayPreset.item_kind === "CONSUMABLE_OR_SERVICE",
+    );
+
+    // 3. Scope summary resolution (BRANCH_HO / PROJECT / PERSONAL)
+    assert.deepEqual(
+      resolveProcurementScopeSummary({
+        project_id: "prj_compal",
+        project_name: "Compal Vĩnh Phúc",
+        form_data: { procurement_scope: "PROJECT" },
+      }),
+      {
+        scope: "PROJECT",
+        scopeLabel: "Dự án",
+        targetLabel: "Compal Vĩnh Phúc",
+        beneficiaryPersonId: null,
+        beneficiaryName: null,
+      },
+    );
+    assert.deepEqual(
+      resolveProcurementScopeSummary({
+        project_id: null,
+        form_data: {
+          procurement_scope: "PERSONAL",
+          beneficiary_person_id: "88888888-8888-4888-8888-888888888881",
+          beneficiary_name: "Nguyễn Văn A",
+        },
+      }),
+      {
+        scope: "PERSONAL",
+        scopeLabel: "Cá nhân nhân viên",
+        targetLabel: "Nguyễn Văn A",
+        beneficiaryPersonId: "88888888-8888-4888-8888-888888888881",
+        beneficiaryName: "Nguyễn Văn A",
+      },
+    );
+
+    // 4. ApprovalCreateDialog renders 3 scope pills + preset combobox + searchable project picker
+    const tpl = {
+      template_id: "tpl-proc",
+      template_code: "PROCUREMENT_EXPENSE",
+      name: "Mua sắm & Chi tiêu",
+      description: null,
+      category: "FINANCE_SPENDING",
+      is_spending_flow: true,
+      requires_bod_approval: true,
+      supports_settlement: true,
+      supports_project_scope: true,
+      is_active: true,
+      published_version: null,
+      draft_version_count: 0,
+      updated_at: "2026-12-23T00:00:00Z",
+    };
+    const projectScopeHtml = renderToStaticMarkup(
+      React.createElement(ApprovalCreateDialog, {
+        open: true,
+        onOpenChange: () => {},
+        templates: [tpl],
+        editingRequest: {
+          request_id: "99999999-9999-4999-8999-999999999901",
+          request_code: "DX-2026-000101",
+          template_id: "tpl-proc",
+          template_code: "PROCUREMENT_EXPENSE",
+          template_name: "Mua sắm & Chi tiêu",
+          workflow_version_id: null,
+          status: "DRAFT",
+          title: "Mua áo phòng sạch dự phòng cho NLĐ Compal",
+          summary: null,
+          requester_app_user_id: null,
+          requester_name: null,
+          requester_code: null,
+          department_id: null,
+          department_name: null,
+          project_id: "prj_compal",
+          project_name: "Compal Vĩnh Phúc",
+          amount_vnd: "1500000",
+          disbursed_amount_vnd: null,
+          settled_amount_vnd: null,
+          settlement_delta_vnd: null,
+          settlement_mode: "RECEIPT_SETTLEMENT",
+          early_close_on_disburse: false,
+          parent_request_id: null,
+          batch_submission_id: null,
+          period_id: null,
+          compensation_amount_vnd: null,
+          current_iteration: 1,
+          current_node_key: null,
+          current_node_title: null,
+          current_node_type: null,
+          blueprint_snapshot: [],
+          form_data: {
+            procurement_scope: "PROJECT",
+            items: [
+              {
+                name: "Áo phòng sạch dự phòng NLĐ",
+                quantity: 10,
+                unit_price_vnd: 150000,
+                item_kind: "CONSUMABLE_OR_SERVICE",
+                cost_category_code: "PROJECT_WORKER_SUPPORT",
+              },
+            ],
+          },
+          version: 1,
+          submitted_at: null,
+          completed_at: null,
+          created_at: "2026-12-23T00:00:00Z",
+          updated_at: "2026-12-23T00:00:00Z",
+        },
+        initialBranchesForTest: [
+          {
+            branch_id: "77777777-7777-4777-8777-777777777771",
+            branch_code: "HO",
+            display_name: "Trụ sở chính HO",
+            branch_kind: "HO",
+            active: true,
+          },
+        ],
+        initialProjectsForTest: [
+          {
+            project_id: "prj_compal",
+            display_name: "Compal Vĩnh Phúc",
+            branch_id: "77777777-7777-4777-8777-777777777771",
+          },
+        ],
+        onCompleted: () => {},
+      }),
+    );
+    assert.ok(projectScopeHtml.includes('data-testid="approval-procurement-scope-group"'));
+    assert.ok(projectScopeHtml.includes('data-testid="procurement-scope-BRANCH_HO"'));
+    assert.ok(projectScopeHtml.includes('data-testid="procurement-scope-PROJECT"'));
+    assert.ok(projectScopeHtml.includes('data-testid="procurement-scope-PERSONAL"'));
+    assert.ok(projectScopeHtml.includes('data-testid="approval-create-project-combobox"'));
+    assert.ok(projectScopeHtml.includes('data-testid="proc-preset-0"'));
+    assert.ok(projectScopeHtml.includes("Phúc lợi, sinh nhật, sự kiện"));
+    assert.ok(projectScopeHtml.includes("Vật tư hỗ trợ NLĐ"));
+
+    // 5. Detail drawer displays Phạm vi mua sắm clearly
+    const drawerHtml = renderToStaticMarkup(
+      React.createElement(ApprovalDynamicDetailDrawer, {
+        requestId: "99999999-9999-4999-8999-999999999902",
+        open: true,
+        onOpenChange: () => {},
+        onMutated: () => {},
+        initialDetail: {
+          request: {
+            request_id: "99999999-9999-4999-8999-999999999902",
+            request_code: "DX-2026-000102",
+            template_id: "tpl-proc",
+            template_code: "PROCUREMENT_EXPENSE",
+            template_name: "Mua sắm & Chi tiêu",
+            workflow_version_id: null,
+            status: "IN_PROGRESS",
+            title: "Mua PC cho nhân viên mới",
+            summary: null,
+            requester_app_user_id: null,
+            requester_name: "Nguyễn Đức Thuận",
+            requester_code: "HRP0001",
+            department_id: null,
+            department_name: null,
+            project_id: null,
+            project_name: null,
+            amount_vnd: "12000000",
+            disbursed_amount_vnd: null,
+            settled_amount_vnd: null,
+            settlement_delta_vnd: null,
+            settlement_mode: "RECEIPT_SETTLEMENT",
+            early_close_on_disburse: false,
+            parent_request_id: null,
+            batch_submission_id: null,
+            period_id: null,
+            compensation_amount_vnd: null,
+            current_iteration: 1,
+            current_node_key: null,
+            current_node_title: null,
+            current_node_type: null,
+            blueprint_snapshot: [],
+            form_data: {
+              procurement_scope: "PERSONAL",
+              beneficiary_person_id: "88888888-8888-4888-8888-888888888881",
+              beneficiary_name: "Trần Thị Minh",
+              items: [],
+            },
+            version: 1,
+            submitted_at: "2026-12-23T00:00:00Z",
+            completed_at: null,
+            created_at: "2026-12-23T00:00:00Z",
+            updated_at: "2026-12-23T00:00:00Z",
+          },
+          iterations: [],
+          tasks: [],
+          attachments: [],
+          events: [],
+          child_requests: [],
+          my_pending_task: null,
+          allowed_actions: [],
+        },
+      }),
+    );
+    assert.ok(drawerHtml.includes('data-testid="approval-detail-procurement-scope"'));
+    assert.ok(drawerHtml.includes("Cá nhân nhân viên"));
+    assert.ok(drawerHtml.includes("Trần Thị Minh"));
   });
 });

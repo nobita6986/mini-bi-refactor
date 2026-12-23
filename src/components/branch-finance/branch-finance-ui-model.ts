@@ -28,6 +28,8 @@ export const COST_CATEGORY_CODES = [
   "UTILITIES",
   "STATIONERY",
   "REPAIR_MAINTENANCE",
+  "WELFARE_EVENT",
+  "PROJECT_WORKER_SUPPORT",
   "OTHER",
 ] as const;
 export type CostCategoryCode = (typeof COST_CATEGORY_CODES)[number];
@@ -47,6 +49,8 @@ export const COST_CATEGORY_LABELS: Readonly<Record<CostCategoryCode, string>> = 
   UTILITIES: "Điện, nước, internet & vệ sinh",
   STATIONERY: "Văn phòng phẩm & ấn phẩm tiêu hao",
   REPAIR_MAINTENANCE: "Sửa chữa, bảo trì & cải tạo",
+  WELFARE_EVENT: "Phúc lợi, sinh nhật, sự kiện & tiếp khách",
+  PROJECT_WORKER_SUPPORT: "Vật tư hỗ trợ NLĐ & tuyển dụng dự án",
   OTHER: "Chi phí khác",
 };
 

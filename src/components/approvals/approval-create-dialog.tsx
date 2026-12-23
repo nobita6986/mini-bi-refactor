@@ -23,17 +23,24 @@ import {
   ASSET_DISPOSAL_KIND_LABELS,
   PROCUREMENT_ITEM_KINDS,
   PROCUREMENT_ITEM_KIND_LABELS,
+  PROCUREMENT_SCOPE_KINDS,
+  PROCUREMENT_SCOPE_META,
+  PROCUREMENT_STANDARD_ITEM_PRESETS,
   computeProcurementItemsTotal,
+  defaultItemKindForCostCategory,
   formatApprovalAmountVnd,
+  resolveProcurementScopeSummary,
   resolveTemplateBranchScopeRule,
   type ApprovalBranchCatalogItem,
   type ApprovalBranchPersonOption,
   type ApprovalBranchWarehouseOption,
   type ApprovalCostCategoryCode,
+  type ApprovalProjectOption,
   type ApprovalTemplateBranchFlags,
   type AssetDisposalKind,
   type ProcurementItemKind,
   type ProcurementLineItem,
+  type ProcurementScopeKind,
 } from "./approval-hub-ui-model";
 import styles from "./approval-hub.module.css";
 
@@ -48,15 +55,26 @@ function newUuidKey(): string {
   return `${hex().slice(0, 8)}-${hex().slice(0, 4)}-4${hex().slice(0, 3)}-a${hex().slice(0, 3)}-${hex()}${hex().slice(0, 4)}`;
 }
 
-function defaultLineItem(defaultWarehouseId = ""): ProcurementLineItem {
+function defaultLineItem(
+  defaultWarehouseId = "",
+  opts?: {
+    itemKind?: ProcurementItemKind;
+    costCategoryCode?: ApprovalCostCategoryCode;
+    intendedRecipientPersonId?: string | null;
+  },
+): ProcurementLineItem {
+  const itemKind = opts?.itemKind ?? "PHYSICAL_ASSET";
+  const isAsset = itemKind === "PHYSICAL_ASSET" || itemKind === "INTANGIBLE_ASSET";
   return {
     title: "",
     qty: 1,
     unit_price_vnd: 0,
-    item_kind: "PHYSICAL_ASSET",
-    cost_category_code: "IT_HARDWARE",
-    warehouse_id: defaultWarehouseId || null,
-    intended_recipient_person_id: null,
+    item_kind: itemKind,
+    cost_category_code: opts?.costCategoryCode ?? "IT_HARDWARE",
+    warehouse_id: isAsset ? defaultWarehouseId || null : null,
+    intended_recipient_person_id: isAsset
+      ? opts?.intendedRecipientPersonId || null
+      : null,
   };
 }
 
@@ -124,6 +142,7 @@ export function ApprovalCreateDialog(props: {
   initialTemplateCode?: string | null;
   initialBranchesForTest?: readonly ApprovalBranchCatalogItem[];
   initialPersonsForTest?: readonly ApprovalBranchPersonOption[];
+  initialProjectsForTest?: readonly ApprovalProjectOption[];
   onCompleted: (createdOrSubmittedId: string) => void;
 }) {
   if (!props.open) return null;
@@ -144,6 +163,7 @@ function ApprovalCreateDialogInner({
   initialTemplateCode = null,
   initialBranchesForTest,
   initialPersonsForTest,
+  initialProjectsForTest,
   onCompleted,
 }: {
   open: boolean;
@@ -154,6 +174,7 @@ function ApprovalCreateDialogInner({
   initialTemplateCode?: string | null;
   initialBranchesForTest?: readonly ApprovalBranchCatalogItem[];
   initialPersonsForTest?: readonly ApprovalBranchPersonOption[];
+  initialProjectsForTest?: readonly ApprovalProjectOption[];
   onCompleted: (createdOrSubmittedId: string) => void;
 }) {
   const notify = useNotify();
@@ -178,6 +199,16 @@ function ApprovalCreateDialogInner({
   const [title, setTitle] = useState<string>(editingRequest?.title ?? "");
   const [summary, setSummary] = useState<string>(editingRequest?.summary ?? "");
   const [projectId, setProjectId] = useState<string>(editingRequest?.project_id ?? "");
+  const initialScopeSummary = useMemo(
+    () => (editingRequest ? resolveProcurementScopeSummary(editingRequest) : null),
+    [editingRequest],
+  );
+  const [procurementScope, setProcurementScope] = useState<ProcurementScopeKind>(
+    initialScopeSummary?.scope ?? "BRANCH_HO",
+  );
+  const [beneficiaryPersonId, setBeneficiaryPersonId] = useState<string>(
+    initialScopeSummary?.beneficiaryPersonId ?? "",
+  );
 
   const editingBranchId =
     ((editingRequest as (ApprovalRequestRecord & { branch_id?: string | null }) | null)
@@ -194,6 +225,9 @@ function ApprovalCreateDialogInner({
   );
   const [personOptions, setPersonOptions] = useState<ApprovalBranchPersonOption[]>(() =>
     initialPersonsForTest ? [...initialPersonsForTest] : [],
+  );
+  const [projectOptions, setProjectOptions] = useState<ApprovalProjectOption[]>(() =>
+    initialProjectsForTest ? [...initialProjectsForTest] : [],
   );
   const [warehousesByBranch, setWarehousesByBranch] = useState<
     Record<string, ApprovalBranchWarehouseOption[]>
@@ -296,9 +330,12 @@ function ApprovalCreateDialogInner({
           .filter((b) => b.branch_id.length > 0);
         setBranches(loadedBranches);
 
-        const rawEmployees = Array.isArray(data.employee_options)
-          ? data.employee_options
-          : [];
+        const rawEmployees =
+          Array.isArray(data.employee_options) && data.employee_options.length > 0
+            ? data.employee_options
+            : Array.isArray(data.directory_people)
+              ? data.directory_people
+              : [];
         const loadedPersons: ApprovalBranchPersonOption[] = rawEmployees
           .filter(
             (p): p is Record<string, unknown> => Boolean(p && typeof p === "object"),
@@ -320,6 +357,26 @@ function ApprovalCreateDialogInner({
           })
           .filter((p) => p.person_id.length > 0);
         setPersonOptions(loadedPersons);
+
+        const rawProjects = Array.isArray(data.project_options)
+          ? data.project_options
+          : [];
+        const loadedProjects: ApprovalProjectOption[] = rawProjects
+          .filter(
+            (pr): pr is Record<string, unknown> => Boolean(pr && typeof pr === "object"),
+          )
+          .map((pr) => ({
+            project_id: String(pr.project_id ?? "").trim(),
+            display_name: String(pr.display_name ?? pr.project_id ?? "").trim(),
+            branch_id:
+              typeof pr.branch_id === "string" && pr.branch_id.trim()
+                ? pr.branch_id.trim()
+                : null,
+            lifecycle_status:
+              typeof pr.lifecycle_status === "string" ? pr.lifecycle_status : null,
+          }))
+          .filter((pr) => pr.project_id.length > 0);
+        setProjectOptions(loadedProjects);
       })
       .catch(() => undefined);
     return () => {
@@ -413,6 +470,32 @@ function ApprovalCreateDialogInner({
     [personOptions],
   );
 
+  const projectComboboxOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      projectOptions.map((pr) => ({
+        id: pr.project_id,
+        label: pr.display_name || pr.project_id,
+        keywords: pr.project_id,
+      })),
+    [projectOptions],
+  );
+
+  const presetComboboxOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      PROCUREMENT_STANDARD_ITEM_PRESETS.map((preset) => ({
+        id: preset.id,
+        label: `${preset.label} · ${APPROVAL_COST_CATEGORY_LABELS[preset.cost_category_code]}`,
+        keywords: [
+          preset.defaultTitle,
+          preset.keywords,
+          APPROVAL_COST_CATEGORY_LABELS[preset.cost_category_code],
+        ]
+          .filter(Boolean)
+          .join(" "),
+      })),
+    [],
+  );
+
   const activeBranchWarehouses = useMemo(
     () => (effectiveBranchId ? (warehousesByBranch[effectiveBranchId] ?? []) : []),
     [effectiveBranchId, warehousesByBranch],
@@ -448,6 +531,14 @@ function ApprovalCreateDialogInner({
     }
     if (branchRule.requiresBranch && !effectiveBranchId) {
       setErrorMsg("Loại đề xuất này bắt buộc chọn Chi nhánh hoặc Trụ sở chính (HO).");
+      return;
+    }
+    if (isProcurement && procurementScope === "PROJECT" && !projectId.trim()) {
+      setErrorMsg("Vui lòng chọn Dự án cần mua sắm.");
+      return;
+    }
+    if (isProcurement && procurementScope === "PERSONAL" && !beneficiaryPersonId.trim()) {
+      setErrorMsg("Vui lòng chọn nhân viên được cấp / thụ hưởng.");
       return;
     }
     if (isProcurement && lineItems.every((r) => !r.title.trim())) {
@@ -492,9 +583,38 @@ function ApprovalCreateDialogInner({
         activeBranchWarehouses[0]?.warehouse_id ??
         null;
 
+      const effectiveProjectId = isProcurement
+        ? procurementScope === "PROJECT"
+          ? projectId.trim() || null
+          : null
+        : projectId.trim() || null;
+      const selectedProjectObj = effectiveProjectId
+        ? projectOptions.find((pr) => pr.project_id === effectiveProjectId) ?? null
+        : null;
+      const effectiveBeneficiaryId =
+        isProcurement && procurementScope === "PERSONAL" && beneficiaryPersonId.trim()
+          ? beneficiaryPersonId.trim()
+          : null;
+      const effectiveBeneficiaryName = effectiveBeneficiaryId
+        ? (personOptions.find((p) => p.person_id === effectiveBeneficiaryId)
+            ?.display_name ?? null)
+        : null;
+
       const formData: Record<string, unknown> = isProcurement
         ? {
             ...(effectiveBranchId ? { branch_id: effectiveBranchId } : {}),
+            procurement_scope: procurementScope,
+            ...(selectedProjectObj
+              ? { project_name: selectedProjectObj.display_name }
+              : {}),
+            ...(effectiveBeneficiaryId
+              ? {
+                  beneficiary_person_id: effectiveBeneficiaryId,
+                  ...(effectiveBeneficiaryName
+                    ? { beneficiary_name: effectiveBeneficiaryName }
+                    : {}),
+                }
+              : {}),
             items: lineItems
               .filter((r) => r.title.trim().length > 0)
               .map((r) => {
@@ -512,7 +632,10 @@ function ApprovalCreateDialogInner({
                   itemKind !== "CONSUMABLE_OR_SERVICE"
                     ? (r.warehouse_id || defaultWhId || null)
                     : null;
-                const recipientId = r.intended_recipient_person_id || null;
+                const recipientId =
+                  itemKind !== "CONSUMABLE_OR_SERVICE"
+                    ? (r.intended_recipient_person_id || effectiveBeneficiaryId || null)
+                    : null;
                 const recipientName = recipientId
                   ? (personOptions.find((p) => p.person_id === recipientId)
                       ?.display_name ?? null)
@@ -579,7 +702,7 @@ function ApprovalCreateDialogInner({
             expected_version: editingRequest.version,
             title: cleanTitle,
             summary: summary.trim() || null,
-            project_id: projectId.trim() || null,
+            project_id: effectiveProjectId,
             ...branchField,
             amount_vnd: effectiveAmount,
             settlement_mode: isProcurement ? settlementMode : "NONE",
@@ -590,7 +713,7 @@ function ApprovalCreateDialogInner({
             template_code: templateCode,
             title: cleanTitle,
             summary: summary.trim() || null,
-            project_id: projectId.trim() || null,
+            project_id: effectiveProjectId,
             ...branchField,
             amount_vnd: effectiveAmount,
             settlement_mode: isProcurement ? settlementMode : "NONE",
@@ -758,6 +881,126 @@ function ApprovalCreateDialogInner({
           />
         </div>
 
+        {/* Axis 1: Mua phục vụ cho ai? (PROCUREMENT_EXPENSE) */}
+        {isProcurement ? (
+          <div
+            className="space-y-2.5 rounded-xl border border-border bg-surface-muted p-3"
+            data-testid="approval-procurement-scope-group"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--navy)]">
+                Mua phục vụ cho ai?
+              </span>
+              <div className="inline-flex flex-wrap gap-1.5" role="radiogroup" aria-label="Phạm vi mua sắm">
+                {PROCUREMENT_SCOPE_KINDS.map((scopeKey) => {
+                  const active = procurementScope === scopeKey;
+                  return (
+                    <button
+                      key={scopeKey}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-testid={`procurement-scope-${scopeKey}`}
+                      disabled={busy}
+                      onClick={() => {
+                        setProcurementScope(scopeKey);
+                        setErrorMsg(null);
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? "border-primary bg-primary text-white shadow-xs"
+                          : "border-border bg-surface text-foreground hover:border-primary/60"
+                      }`}
+                    >
+                      {PROCUREMENT_SCOPE_META[scopeKey].label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11px] text-muted">
+              {PROCUREMENT_SCOPE_META[procurementScope].hint}
+            </p>
+
+            {procurementScope === "PROJECT" ? (
+              <div data-testid="approval-procurement-project-picker">
+                {projectComboboxOptions.length > 0 ? (
+                  <CatalogFilterCombobox
+                    id="approval-create-project-combobox"
+                    dataTestId="approval-create-project-combobox"
+                    label="Dự án cần mua sắm *"
+                    allLabel="— Chọn dự án —"
+                    includeAllOption={false}
+                    placeholder="Gõ tên dự án (VD: Compal, JH Vina…)"
+                    options={projectComboboxOptions}
+                    value={projectId}
+                    disabled={busy}
+                    onChange={(nextProjectId) => {
+                      setProjectId(nextProjectId);
+                      const matched = projectOptions.find(
+                        (pr) => pr.project_id === nextProjectId,
+                      );
+                      if (matched?.branch_id) {
+                        setBranchId(matched.branch_id);
+                      }
+                      setErrorMsg(null);
+                    }}
+                  />
+                ) : (
+                  <div className={styles.filterField}>
+                    <label htmlFor="approval-create-project" className={styles.filterLabel}>
+                      Dự án cần mua sắm *
+                    </label>
+                    <input
+                      id="approval-create-project"
+                      type="text"
+                      className={styles.filterControl}
+                      placeholder="Nhập mã dự án (VD: PRJ_COMPAL)"
+                      value={projectId}
+                      disabled={busy}
+                      onChange={(event) => setProjectId(event.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {procurementScope === "PERSONAL" ? (
+              <div data-testid="approval-procurement-beneficiary-picker">
+                <CatalogFilterCombobox
+                  id="approval-create-beneficiary-combobox"
+                  dataTestId="approval-create-beneficiary-combobox"
+                  label="Nhân viên thụ hưởng / được cấp *"
+                  allLabel="— Chọn nhân viên —"
+                  includeAllOption={false}
+                  placeholder="Gõ tên hoặc mã nhân viên (VD: Nguyễn Văn A, HRP0012…)"
+                  options={personComboboxOptions}
+                  value={beneficiaryPersonId}
+                  disabled={busy}
+                  onChange={(nextPersonId) => {
+                    setBeneficiaryPersonId(nextPersonId);
+                    if (nextPersonId) {
+                      setLineItems((prev) =>
+                        prev.map((item) => {
+                          const kind = item.item_kind ?? "CONSUMABLE_OR_SERVICE";
+                          if (
+                            (kind === "PHYSICAL_ASSET" || kind === "INTANGIBLE_ASSET") &&
+                            !item.intended_recipient_person_id
+                          ) {
+                            return { ...item, intended_recipient_person_id: nextPersonId };
+                          }
+                          return item;
+                        }),
+                      );
+                    }
+                    setErrorMsg(null);
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {/* Searchable Branch Scope Combobox */}
         {branchRule.supportsBranch ? (
           <div data-testid="approval-create-branch-scope">
@@ -767,9 +1010,11 @@ function ApprovalCreateDialogInner({
               label={
                 isAssetTransfer
                   ? "Chi nhánh / HO xuất tài sản *"
-                  : branchRule.requiresBranch
-                    ? "Chi nhánh / Trụ sở chính (HO) *"
-                    : "Chi nhánh / Trụ sở chính (tùy chọn)"
+                  : isProcurement && procurementScope !== "BRANCH_HO"
+                    ? "Đơn vị chi trả (Chi nhánh / HO) *"
+                    : branchRule.requiresBranch
+                      ? "Chi nhánh / Trụ sở chính (HO) *"
+                      : "Chi nhánh / Trụ sở chính (tùy chọn)"
               }
               allLabel={
                 branchRule.requiresBranch
@@ -938,21 +1183,46 @@ function ApprovalCreateDialogInner({
         ) : null}
 
         {!isNonSpendingAssetFlow ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className={styles.filterField}>
-              <label htmlFor="approval-create-project" className={styles.filterLabel}>
-                Mã dự án (tùy chọn)
-              </label>
-              <input
-                id="approval-create-project"
-                type="text"
-                className={styles.filterControl}
-                placeholder="VD: PRJ_ALPHA"
-                value={projectId}
-                disabled={busy}
-                onChange={(event) => setProjectId(event.target.value)}
-              />
-            </div>
+          <div className={`grid grid-cols-1 gap-3 ${isProcurement ? "" : "sm:grid-cols-2"}`}>
+            {!isProcurement ? (
+              projectComboboxOptions.length > 0 ? (
+                <CatalogFilterCombobox
+                  id="approval-create-project"
+                  dataTestId="approval-create-project-combobox"
+                  label="Dự án liên quan (tùy chọn)"
+                  allLabel="— Không gắn dự án —"
+                  allowClear
+                  placeholder="Gõ tìm tên dự án…"
+                  options={projectComboboxOptions}
+                  value={projectId}
+                  disabled={busy}
+                  onChange={(nextProjectId) => {
+                    setProjectId(nextProjectId);
+                    const matched = projectOptions.find(
+                      (pr) => pr.project_id === nextProjectId,
+                    );
+                    if (matched?.branch_id && !branchId) {
+                      setBranchId(matched.branch_id);
+                    }
+                  }}
+                />
+              ) : (
+                <div className={styles.filterField}>
+                  <label htmlFor="approval-create-project" className={styles.filterLabel}>
+                    Dự án liên quan (tùy chọn)
+                  </label>
+                  <input
+                    id="approval-create-project"
+                    type="text"
+                    className={styles.filterControl}
+                    placeholder="VD: PRJ_ALPHA"
+                    value={projectId}
+                    disabled={busy}
+                    onChange={(event) => setProjectId(event.target.value)}
+                  />
+                </div>
+              )
+            ) : null}
 
             {isProcurement ? (
               <div className={styles.filterField}>
@@ -999,9 +1269,14 @@ function ApprovalCreateDialogInner({
         {isProcurement ? (
           <div className="space-y-3 rounded-xl border border-border bg-surface-muted p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--navy)]">
-                Bảng hạng mục mua sắm / chi tiêu (gắn Kho chi nhánh &amp; Cá nhân nhận dự kiến)
-              </span>
+              <div>
+                <span className="text-xs font-semibold text-[var(--navy)]">
+                  Bảng hạng mục mua sắm / chi tiêu
+                </span>
+                <p className="text-[11px] text-muted">
+                  Chọn nhanh mặt hàng phổ biến để tự điền nhóm chi phí &amp; phân loại, sau đó ghi thêm cấu hình/quy cách tự do nếu cần.
+                </p>
+              </div>
               <Button
                 type="button"
                 variant="outline"
@@ -1009,12 +1284,23 @@ function ApprovalCreateDialogInner({
                 disabled={busy}
                 data-testid="approval-create-add-item-btn"
                 onClick={() =>
-                  setLineItems((prev) => [
-                    ...prev,
-                    defaultLineItem(
-                      activeBranchWarehouses.find((w) => w.is_default)?.warehouse_id ?? "",
-                    ),
-                  ])
+                  setLineItems((prev) => {
+                    const last = prev[prev.length - 1];
+                    return [
+                      ...prev,
+                      defaultLineItem(
+                        activeBranchWarehouses.find((w) => w.is_default)?.warehouse_id ?? "",
+                        {
+                          itemKind: last?.item_kind ?? "CONSUMABLE_OR_SERVICE",
+                          costCategoryCode: last?.cost_category_code ?? "STATIONERY",
+                          intendedRecipientPersonId:
+                            procurementScope === "PERSONAL" && beneficiaryPersonId
+                              ? beneficiaryPersonId
+                              : null,
+                        },
+                      ),
+                    ];
+                  })
                 }
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1033,10 +1319,57 @@ function ApprovalCreateDialogInner({
                     data-testid={`approval-procurement-line-${idx}`}
                     className="space-y-2 rounded-lg border border-border/80 bg-surface p-2.5"
                   >
+                    <CatalogFilterCombobox
+                      id={`proc-preset-${idx}`}
+                      dataTestId={`proc-preset-${idx}`}
+                      label="Chọn nhanh mặt hàng phổ biến (tùy chọn)"
+                      allLabel="— Tự nhập mới —"
+                      includeAllOption={false}
+                      hideLabel
+                      placeholder="Chọn nhanh mặt hàng phổ biến (VD: PC, Laptop, Áo phòng sạch, Bánh kẹo sinh nhật…)"
+                      inputClassName={styles.filterControl}
+                      options={presetComboboxOptions}
+                      value=""
+                      disabled={busy}
+                      onChange={(presetId) => {
+                        const preset = PROCUREMENT_STANDARD_ITEM_PRESETS.find(
+                          (p) => p.id === presetId,
+                        );
+                        if (!preset) return;
+                        const nextIsAsset =
+                          preset.item_kind === "PHYSICAL_ASSET" ||
+                          preset.item_kind === "INTANGIBLE_ASSET";
+                        const defaultWh =
+                          activeBranchWarehouses.find((w) => w.is_default)?.warehouse_id ??
+                          null;
+                        setLineItems((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  title: preset.defaultTitle,
+                                  cost_category_code: preset.cost_category_code,
+                                  item_kind: preset.item_kind,
+                                  warehouse_id: nextIsAsset
+                                    ? item.warehouse_id || defaultWh
+                                    : null,
+                                  intended_recipient_person_id: nextIsAsset
+                                    ? item.intended_recipient_person_id ||
+                                      (procurementScope === "PERSONAL" && beneficiaryPersonId
+                                        ? beneficiaryPersonId
+                                        : null)
+                                    : null,
+                                }
+                              : item,
+                          ),
+                        );
+                      }}
+                    />
+
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_8.5rem_auto]">
                       <input
                         type="text"
-                        placeholder={`Hạng mục #${idx + 1} (VD: Laptop ThinkPad / Điện nước T12)`}
+                        placeholder={`Tên mặt hàng #${idx + 1} (VD: Máy tính để bàn (PC) - Core i5 16GB / Áo phòng sạch size L)`}
                         aria-label={`Tên hạng mục ${idx + 1}`}
                         className={styles.filterControl}
                         value={row.title}
@@ -1112,10 +1445,63 @@ function ApprovalCreateDialogInner({
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                       <div className={styles.filterField}>
                         <label
+                          htmlFor={`proc-cost-cat-${idx}`}
+                          className={styles.filterLabel}
+                        >
+                          Nhóm hàng hóa / chi phí
+                        </label>
+                        <select
+                          id={`proc-cost-cat-${idx}`}
+                          data-testid={`proc-cost-cat-${idx}`}
+                          className={styles.filterControl}
+                          value={row.cost_category_code ?? "OTHER"}
+                          disabled={busy}
+                          onChange={(e) => {
+                            const nextCat = e.target.value as ApprovalCostCategoryCode;
+                            const suggestedKind = defaultItemKindForCostCategory(nextCat);
+                            const nextIsAsset =
+                              suggestedKind === "PHYSICAL_ASSET" ||
+                              suggestedKind === "INTANGIBLE_ASSET";
+                            const defaultWh =
+                              activeBranchWarehouses.find((w) => w.is_default)?.warehouse_id ??
+                              null;
+                            setLineItems((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      cost_category_code: nextCat,
+                                      item_kind: suggestedKind,
+                                      warehouse_id: nextIsAsset
+                                        ? item.warehouse_id || defaultWh
+                                        : null,
+                                      intended_recipient_person_id: nextIsAsset
+                                        ? item.intended_recipient_person_id ||
+                                          (procurementScope === "PERSONAL" &&
+                                          beneficiaryPersonId
+                                            ? beneficiaryPersonId
+                                            : null)
+                                        : null,
+                                    }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        >
+                          {APPROVAL_COST_CATEGORY_CODES.map((c) => (
+                            <option key={c} value={c}>
+                              {APPROVAL_COST_CATEGORY_LABELS[c]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className={styles.filterField}>
+                        <label
                           htmlFor={`proc-item-kind-${idx}`}
                           className={styles.filterLabel}
                         >
-                          Phân loại tài sản / chi phí
+                          Tiêu hao hay nhập kho
                         </label>
                         <select
                           id={`proc-item-kind-${idx}`}
@@ -1125,18 +1511,32 @@ function ApprovalCreateDialogInner({
                           disabled={busy}
                           onChange={(e) => {
                             const nextKind = e.target.value as ProcurementItemKind;
+                            const nextIsAsset =
+                              nextKind === "PHYSICAL_ASSET" ||
+                              nextKind === "INTANGIBLE_ASSET";
+                            const defaultWh =
+                              activeBranchWarehouses.find((w) => w.is_default)?.warehouse_id ??
+                              null;
                             setLineItems((prev) =>
                               prev.map((item, i) =>
                                 i === idx
                                   ? {
                                       ...item,
                                       item_kind: nextKind,
-                                      ...(nextKind === "CONSUMABLE_OR_SERVICE"
+                                      ...(nextIsAsset
                                         ? {
+                                            warehouse_id: item.warehouse_id || defaultWh,
+                                            intended_recipient_person_id:
+                                              item.intended_recipient_person_id ||
+                                              (procurementScope === "PERSONAL" &&
+                                              beneficiaryPersonId
+                                                ? beneficiaryPersonId
+                                                : null),
+                                          }
+                                        : {
                                             warehouse_id: null,
                                             intended_recipient_person_id: null,
-                                          }
-                                        : {}),
+                                          }),
                                     }
                                   : item,
                               ),
@@ -1146,41 +1546,6 @@ function ApprovalCreateDialogInner({
                           {PROCUREMENT_ITEM_KINDS.map((k) => (
                             <option key={k} value={k}>
                               {PROCUREMENT_ITEM_KIND_LABELS[k]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className={styles.filterField}>
-                        <label
-                          htmlFor={`proc-cost-cat-${idx}`}
-                          className={styles.filterLabel}
-                        >
-                          Danh mục chức năng
-                        </label>
-                        <select
-                          id={`proc-cost-cat-${idx}`}
-                          data-testid={`proc-cost-cat-${idx}`}
-                          className={styles.filterControl}
-                          value={row.cost_category_code ?? "OTHER"}
-                          disabled={busy}
-                          onChange={(e) =>
-                            setLineItems((prev) =>
-                              prev.map((item, i) =>
-                                i === idx
-                                  ? {
-                                      ...item,
-                                      cost_category_code: e.target
-                                        .value as ApprovalCostCategoryCode,
-                                    }
-                                  : item,
-                              ),
-                            )
-                          }
-                        >
-                          {APPROVAL_COST_CATEGORY_CODES.map((c) => (
-                            <option key={c} value={c}>
-                              {APPROVAL_COST_CATEGORY_LABELS[c]}
                             </option>
                           ))}
                         </select>
