@@ -307,6 +307,8 @@ import {
   APPROVAL_ADMIN_TEMPLATE_TOGGLE_AND_DELETE_VERSION_RPC_SIGNATURES,
   APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME,
   APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES,
+  CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME,
+  CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1495,6 +1497,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME)
           ? APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME)
+          ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1765,6 +1770,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME)
             ? APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME)
+            ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -6508,6 +6516,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmTelesaleAndPoolCleanupApplied = names.includes(
             CRM_TELESALE_AND_POOL_CLEANUP_MIGRATION_NAME,
           );
+          const crmMultiFanpageBranchRoutingApplied = names.includes(
+            CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME,
+          );
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -6675,6 +6686,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_inbox_resolve_push_targets_internal_v1(uuid, text, uuid)",
                 ]
               : []),
+            ...(crmMultiFanpageBranchRoutingApplied
+              ? [
+                  "public.crm_list_care_cycles_v5(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text, uuid, uuid)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
@@ -6694,6 +6710,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               : []),
             ...(crmTelesaleAndPoolCleanupApplied
               ? CRM_TELESALE_AND_POOL_CLEANUP_RPC_SIGNATURES
+              : []),
+            ...(crmMultiFanpageBranchRoutingApplied
+              ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
               : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
@@ -6723,7 +6742,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmTelesaleAndPoolCleanupApplied) {
+          if (crmMultiFanpageBranchRoutingApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              69,
+              "CRM Multi-Fanpage Branch Routing must have exact 69 public crm_* RPCs",
+            );
+            for (const sig of CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Multi-Fanpage Branch Routing RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmTelesaleAndPoolCleanupApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               67,
@@ -7474,6 +7505,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 380 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME)) {
+                for (const sig of CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 383 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

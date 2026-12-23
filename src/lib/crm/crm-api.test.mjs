@@ -433,7 +433,7 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
       "crm_resolve_actor_access",
       "crm_get_reference_catalogs_v1",
       "crm_get_today_workspace_v1",
-      "crm_list_care_cycles_v4",
+      "crm_list_care_cycles_v5",
       "crm_create_manual_lead_v1",
       "crm_check_phone_live_v1",
       "crm_assign_or_claim_cycles_v3",
@@ -852,7 +852,7 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
 
 test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repository intact", async () => {
   const { calls, dependencies } = makeDeps(async (fn) => {
-    if (fn === "crm_list_care_cycles_v4") {
+    if (fn === "crm_list_care_cycles_v5") {
       return {
         data: {
           items: [
@@ -895,7 +895,7 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
   });
   assert.equal(leadsJson.data.items[0].offboarding_origin_kind, "VENDOR");
   assert.equal(leadsJson.data.items[0].offboarding_partner_name, "Công ty Vendor A");
-  assert.equal(calls[0].fn, "crm_list_care_cycles_v4");
+  assert.equal(calls[0].fn, "crm_list_care_cycles_v5");
   assert.equal(calls[0].args.p_pool_bucket, "VENDOR_OFFBOARDING");
 
   const leadsBadPool = await handleGetCrmLeads(
@@ -1043,8 +1043,10 @@ test("Hotfix #3: Offboarding API rejects CRM_AGENT and CRM_BOD_VIEWER with 403 C
 
 test("Unified Pool v4 list, filter-aware v3 dispatch, and POST /api/crm/leads/stop-care pass exact RPC args and enforce security", async () => {
   const PARK_ID = "77777777-7777-4777-8777-777777777777";
+  const SOURCE_BRANCH_ID = "88888888-8888-4888-8888-888888888888";
+  const SOURCE_CHANNEL_ID = "99999999-9999-4999-8999-999999999999";
   const { calls, dependencies } = makeDeps(async (fn, args) => {
-    if (fn === "crm_list_care_cycles_v4") {
+    if (fn === "crm_list_care_cycles_v5") {
       return {
         data: {
           items: [],
@@ -1090,18 +1092,18 @@ test("Unified Pool v4 list, filter-aware v3 dispatch, and POST /api/crm/leads/st
     throw new Error(`unexpected rpc ${fn}`);
   });
 
-  // 1. GET /api/crm/leads forwards all 24 args cleanly to crm_list_care_cycles_v4
+  // 1. GET /api/crm/leads forwards all 26 args cleanly to crm_list_care_cycles_v5 (including Phase 1 branch & channel filters)
   const v4Res = await handleGetCrmLeads(
     makeRequest(
-      `/api/crm/leads?pool_view=COMMON_POOL&offboarding_origin_kind=VENDOR&min_off_days=14&only_with_phone=true&only_stop_care_proposed=true&stop_care_reason_code=HAS_STABLE_JOB&target_project_id=PRJ_01&target_industrial_park_id=${PARK_ID}&search=An`,
+      `/api/crm/leads?pool_view=COMMON_POOL&offboarding_origin_kind=VENDOR&min_off_days=14&only_with_phone=true&only_stop_care_proposed=true&stop_care_reason_code=HAS_STABLE_JOB&target_project_id=PRJ_01&target_industrial_park_id=${PARK_ID}&source_branch_id=${SOURCE_BRANCH_ID}&source_channel_account_id=${SOURCE_CHANNEL_ID}&search=An`,
     ),
     "true",
     dependencies,
   );
   assert.equal(v4Res.status, 200);
   assert.equal(v4Res.headers.get("cache-control"), "private, no-store");
-  assert.equal(calls[0].fn, "crm_list_care_cycles_v4");
-  assert.equal(Object.keys(calls[0].args).length, 24);
+  assert.equal(calls[0].fn, "crm_list_care_cycles_v5");
+  assert.equal(Object.keys(calls[0].args).length, 26);
   assert.deepEqual(calls[0].args, {
     p_auth_subject: AUTH_SUBJECT,
     p_app_user_id: APP_USER_ID,
@@ -1127,6 +1129,8 @@ test("Unified Pool v4 list, filter-aware v3 dispatch, and POST /api/crm/leads/st
     p_only_with_phone: true,
     p_only_stop_care_proposed: true,
     p_stop_care_reason_code: "HAS_STABLE_JOB",
+    p_source_branch_id: SOURCE_BRANCH_ID,
+    p_source_channel_account_id: SOURCE_CHANNEL_ID,
   });
 
   // 2. POST /api/crm/leads/assign forwards all 16 args cleanly to crm_assign_or_claim_cycles_v3

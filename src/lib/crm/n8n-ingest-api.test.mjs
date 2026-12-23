@@ -280,6 +280,7 @@ test("validates and normalizes phone (+84, 84, spaces/dots/dashes), optional fie
     phone: "0934567890",
     campaign_code: "FB_Q4_2026",
     desired_project_id: "PRJ_FOXCONN_BN-01",
+    desired_brief_id: null,
     desired_industrial_park_id: PARK_ID,
     desired_province_id: PROVINCE_ID,
     area_text: "KCN Quế Võ, Bắc Ninh",
@@ -287,8 +288,59 @@ test("validates and normalizes phone (+84, 84, spaces/dots/dashes), optional fie
     birth_year: 1996,
     gender: "MALE",
     external_ref: "fb_lead_998877",
+    facebook_page_id: null,
+    facebook_page_name: null,
+    entry_type: null,
+    psid: null,
+    form_id: null,
+    ad_id: null,
+    ad_name: null,
+    adset_id: null,
+    adset_name: null,
+    fb_campaign_id: null,
+    fb_campaign_name: null,
+    metadata_confidence: null,
+    occurred_at: null,
     raw_context: { form_id: "f123", utm: { source: "fb" } },
   });
+
+  // Phase 1 Multi-Fanpage Facebook Ads fields parse cleanly & validate enums/UUID/ISO date
+  const BRIEF_ID = "55555555-5555-4555-8555-555555555555";
+  const phase1Parsed = parseN8nCrmLeadPayload({
+    source_channel: "FACEBOOK",
+    full_name: "Nguyễn Thị Lan",
+    phone: "0912345678",
+    desired_brief_id: BRIEF_ID.toUpperCase(),
+    facebook_page_id: "1232087196665410",
+    facebook_page_name: "Việc Làm Vĩnh Phúc - HRPartner",
+    entry_type: "LEAD_FORM",
+    psid: null,
+    form_id: "12312312312",
+    ad_id: "12312312312",
+    ad_name: "Tuyển CN Vĩnh Phúc - Tháng 12",
+    adset_id: "111111111",
+    adset_name: "VP - 18-35",
+    fb_campaign_id: "222222222",
+    fb_campaign_name: "Tuyển dụng VP Q4",
+    metadata_confidence: "FULL",
+    occurred_at: "2026-12-23T15:14:45+07:00",
+    raw_context: { leadgen_id: "999" },
+  });
+  assert.equal(phase1Parsed.ok, true);
+  assert.equal(phase1Parsed.value.desired_brief_id, BRIEF_ID);
+  assert.equal(phase1Parsed.value.facebook_page_id, "1232087196665410");
+  assert.equal(phase1Parsed.value.entry_type, "LEAD_FORM");
+  assert.equal(phase1Parsed.value.metadata_confidence, "FULL");
+  assert.equal(phase1Parsed.value.occurred_at, "2026-12-23T08:14:45.000Z");
+
+  for (const badPhase1 of [
+    { source_channel: "FACEBOOK", full_name: "An", phone: "0912345678", entry_type: "BAD_TYPE" },
+    { source_channel: "FACEBOOK", full_name: "An", phone: "0912345678", metadata_confidence: "PARTIAL" },
+    { source_channel: "FACEBOOK", full_name: "An", phone: "0912345678", desired_brief_id: "not-a-uuid" },
+    { source_channel: "FACEBOOK", full_name: "An", phone: "0912345678", occurred_at: "not-a-date" },
+  ]) {
+    assert.equal(parseN8nCrmLeadPayload(badPhase1).ok, false);
+  }
 
   // Invalid payloads
   const invalidPayloads = [
@@ -402,6 +454,66 @@ test("happy path (200) and idempotent replay (200 replayed:true) invoke locked R
   const json2 = await res2.json();
   assert.equal(json2.ok, true);
   assert.equal(json2.data.replayed, true);
+});
+
+test("Phase 1 Multi-Fanpage ingest packs _bi_ingest_meta into p_raw_context and projects unconfigured_page=true as 200 OK", async () => {
+  const BRIEF_ID = "55555555-5555-4555-8555-555555555555";
+  const rpcCalls = [];
+  const rpc = async (name, args) => {
+    rpcCalls.push({ name, args });
+    return {
+      data: makeRpcResult({
+        queue_state: "QUEUED",
+        stage: "NEW",
+        replayed: false,
+        unconfigured_page: true,
+        source_branch_id: null,
+        channel_account_id: null,
+      }),
+      error: null,
+    };
+  };
+
+  const res = await postN8nCrmLeadIngest(
+    makeIngestRequest({
+      body: {
+        source_channel: "FACEBOOK",
+        full_name: "Trần Thị Mai",
+        phone: "0988777666",
+        desired_brief_id: BRIEF_ID,
+        facebook_page_id: "999000111222",
+        facebook_page_name: "Page Mới Chưa Cấu Hình",
+        entry_type: "CLICK_TO_MESSENGER",
+        psid: "psid_12345",
+        ad_id: "ad_778899",
+        ad_name: "Tuyển CN Bắc Ninh",
+        metadata_confidence: "FULL",
+        occurred_at: "2026-12-23T15:14:45+07:00",
+        raw_context: { referral: "BN-TS" },
+      },
+    }),
+    { env: ENABLED_ENV, rpc },
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.data.unconfigured_page, true);
+  assert.equal(body.data.queue_state, "QUEUED");
+  assert.equal(rpcCalls.length, 1);
+  assert.deepEqual(rpcCalls[0].args.p_raw_context, {
+    referral: "BN-TS",
+    _bi_ingest_meta: {
+      desired_brief_id: BRIEF_ID,
+      facebook_page_id: "999000111222",
+      facebook_page_name: "Page Mới Chưa Cấu Hình",
+      entry_type: "CLICK_TO_MESSENGER",
+      psid: "psid_12345",
+      ad_id: "ad_778899",
+      ad_name: "Tuyển CN Bắc Ninh",
+      metadata_confidence: "FULL",
+      occurred_at: "2026-12-23T08:14:45.000Z",
+    },
+  });
 });
 
 test("maps RPC PT409/IDEMPOTENCY_CONFLICT -> 409, PT400 -> 400, and unexpected errors -> 500 without logging raw PII or token", async () => {

@@ -173,6 +173,36 @@ export async function postN8nCrmLeadIngest(
 
   const rpc = dependencies.rpc ?? defaultServiceRoleRpc();
   try {
+    const ingestMeta: Record<string, unknown> = {};
+    const metaFields: ReadonlyArray<
+      readonly [keyof typeof parsedPayload.value, string]
+    > = [
+      ["desired_brief_id", "desired_brief_id"],
+      ["facebook_page_id", "facebook_page_id"],
+      ["facebook_page_name", "facebook_page_name"],
+      ["entry_type", "entry_type"],
+      ["psid", "psid"],
+      ["form_id", "form_id"],
+      ["ad_id", "ad_id"],
+      ["ad_name", "ad_name"],
+      ["adset_id", "adset_id"],
+      ["adset_name", "adset_name"],
+      ["fb_campaign_id", "fb_campaign_id"],
+      ["fb_campaign_name", "fb_campaign_name"],
+      ["metadata_confidence", "metadata_confidence"],
+      ["occurred_at", "occurred_at"],
+    ];
+    for (const [srcKey, dstKey] of metaFields) {
+      const val = parsedPayload.value[srcKey];
+      if (val !== null && val !== undefined) {
+        ingestMeta[dstKey] = val;
+      }
+    }
+    const effectiveRawContext =
+      Object.keys(ingestMeta).length > 0
+        ? { ...parsedPayload.value.raw_context, _bi_ingest_meta: ingestMeta }
+        : parsedPayload.value.raw_context;
+
     const rpcResult = await rpc("crm_ingest_external_lead_v1", {
       p_idempotency_key: idempotencyKey,
       p_source_channel: parsedPayload.value.source_channel,
@@ -187,7 +217,7 @@ export async function postN8nCrmLeadIngest(
       p_birth_year: parsedPayload.value.birth_year,
       p_gender: parsedPayload.value.gender,
       p_external_ref: parsedPayload.value.external_ref,
-      p_raw_context: parsedPayload.value.raw_context,
+      p_raw_context: effectiveRawContext,
     });
 
     if (rpcResult.error) {

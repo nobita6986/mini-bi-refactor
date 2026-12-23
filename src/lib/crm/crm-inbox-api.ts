@@ -602,6 +602,11 @@ export async function handlePostCrmChannels(
     refresh_expires_at: parsed.data.refresh_expires_at,
     zns_invite_template_id: parsed.data.zns_invite_template_id,
     oa_public_url: parsed.data.oa_public_url,
+    branch_id: parsed.data.branch_id,
+    routing_mode: parsed.data.routing_mode,
+    custom_pool_user_ids: parsed.data.custom_pool_user_ids,
+    route_by_project_branch: parsed.data.route_by_project_branch,
+    default_project_id: parsed.data.default_project_id,
     active: parsed.data.active,
     idempotency_key: parsed.data.idempotency_key,
   });

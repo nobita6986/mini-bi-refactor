@@ -101,6 +101,7 @@ import {
   formatDurationVi,
   type CrmChannelAccountItem,
   type CrmChannelKind,
+  type CrmChannelRoutingMode,
   type CrmOmnichannelAnalytics,
 } from "./crm-inbox-workspace";
 import {
@@ -2235,6 +2236,12 @@ export function CrmManagementWorkspace({
   const [chTokenExpiresInput, setChTokenExpiresInput] = useState("");
   const [chZnsTemplateId, setChZnsTemplateId] = useState("");
   const [chOaPublicUrl, setChOaPublicUrl] = useState("");
+  const [chBranchId, setChBranchId] = useState("");
+  const [chRoutingMode, setChRoutingMode] =
+    useState<CrmChannelRoutingMode>("BRANCH_WEIGHTED_POOL");
+  const [chCustomPoolUserIds, setChCustomPoolUserIds] = useState<string[]>([]);
+  const [chRouteByProjectBranch, setChRouteByProjectBranch] = useState(false);
+  const [chDefaultProjectId, setChDefaultProjectId] = useState("");
   const [chActive, setChActive] = useState(true);
   const [chBusy, setChBusy] = useState(false);
 
@@ -2343,6 +2350,11 @@ export function CrmManagementWorkspace({
     );
     setChZnsTemplateId(ch?.zns_invite_template_id ?? "");
     setChOaPublicUrl(ch?.oa_public_url ?? "");
+    setChBranchId(ch?.branch_id ?? "");
+    setChRoutingMode(ch?.routing_mode ?? "BRANCH_WEIGHTED_POOL");
+    setChCustomPoolUserIds(ch?.custom_pool_user_ids ?? []);
+    setChRouteByProjectBranch(Boolean(ch?.route_by_project_branch));
+    setChDefaultProjectId(ch?.default_project_id ?? "");
     setChActive(ch ? ch.active : true);
     setChannelDialogOpen(true);
   };
@@ -2367,13 +2379,19 @@ export function CrmManagementWorkspace({
           channel_kind: chKind,
           external_account_id: chExternalId.trim(),
           display_name: chDisplayName.trim(),
-          app_id: chAppId.trim(),
+          app_id: chAppId.trim() || null,
           bot_app_id: chBotAppId.trim() || null,
           access_token: chAccessToken.trim() || null,
           refresh_token: chRefreshToken.trim() || null,
           token_expires_at: tokenExpiresIso,
           zns_invite_template_id: chZnsTemplateId.trim() || null,
           oa_public_url: chOaPublicUrl.trim() || null,
+          branch_id: chBranchId || null,
+          routing_mode: chRoutingMode,
+          custom_pool_user_ids:
+            chRoutingMode === "CUSTOM_AGENT_POOL" ? chCustomPoolUserIds : [],
+          route_by_project_branch: chRouteByProjectBranch,
+          default_project_id: chDefaultProjectId || null,
           active: chActive,
           idempotency_key: key,
         },
@@ -5629,8 +5647,9 @@ export function CrmManagementWorkspace({
                       <thead className={DATA_TABLE_HEAD_CLASS}>
                         <tr>
                           <th className={DATA_TABLE_TH_CLASS}>Tên kênh &amp; Loại</th>
+                          <th className={DATA_TABLE_TH_CLASS}>Chi nhánh &amp; Phân phát Lead</th>
                           <th className={DATA_TABLE_TH_CLASS}>Mã kênh &amp; Mã ứng dụng</th>
-                          <th className={DATA_TABLE_TH_CLASS}>Trạng thái kết nối (Zalo 25h)</th>
+                          <th className={DATA_TABLE_TH_CLASS}>Trạng thái kết nối</th>
                           <th className={DATA_TABLE_TH_CLASS}>Mẫu ZNS / Trạng thái</th>
                           <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
                             Thao tác
@@ -5640,6 +5659,14 @@ export function CrmManagementWorkspace({
                       <tbody>
                         {channelsList.map((ch) => {
                           const health = resolveChannelTokenHealth(ch);
+                          const routingLabel =
+                            ch.routing_mode === "CUSTOM_AGENT_POOL"
+                              ? `Nhóm chỉ định (${ch.custom_pool_user_ids?.length ?? 0} người)`
+                              : ch.routing_mode === "BRANCH_QUEUE_ONLY"
+                                ? "Giữ ở Kho Lead chi nhánh"
+                                : ch.branch_id
+                                  ? "Chia theo trọng số chi nhánh"
+                                  : "Chia chung toàn công ty";
                           return (
                             <tr
                               key={ch.channel_account_id}
@@ -5662,6 +5689,23 @@ export function CrmManagementWorkspace({
                                         : "Facebook Fanpage"}
                                     </StatusBadge>
                                   </div>
+                                </div>
+                              </td>
+                              <td data-label="Chi nhánh & Phân phát" className={DATA_TABLE_TD_CLASS}>
+                                <div className="flex flex-col gap-1 text-xs">
+                                  <div>
+                                    <StatusBadge tone={ch.branch_name ? "info" : "neutral"}>
+                                      {ch.branch_name
+                                        ? `${ch.branch_name}${ch.branch_code ? ` (${ch.branch_code})` : ""}`
+                                        : "Toàn công ty (chưa gắn CN)"}
+                                    </StatusBadge>
+                                  </div>
+                                  <span className="text-muted">{routingLabel}</span>
+                                  {ch.default_project_name ? (
+                                    <span className="text-[11px] text-muted">
+                                      Dự án mặc định: {ch.default_project_name}
+                                    </span>
+                                  ) : null}
                                 </div>
                               </td>
                               <td data-label="OA / Page ID" className={DATA_TABLE_TD_CLASS}>
@@ -6117,6 +6161,103 @@ export function CrmManagementWorkspace({
                       </div>
                     )}
                   </Card>
+
+                  {(analyticsData.by_channel_account?.length ?? 0) > 0 ? (
+                    <Card data-testid="crm-analytics-by-channel-account">
+                      <CardHeader title="Phân tích theo Fanpage / Kênh chi tiết" />
+                      <div className="space-y-3">
+                        {analyticsData.by_channel_account!.map((row) => {
+                          const maxFanpage = Math.max(
+                            1,
+                            ...analyticsData.by_channel_account!.map((r) => r.cycle_count),
+                          );
+                          const key =
+                            row.channel_account_id ??
+                            row.external_account_id ??
+                            row.channel_name;
+                          return (
+                            <div key={key} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-sm">
+                                <span className="truncate font-medium text-[var(--navy)]">
+                                  {row.channel_name}
+                                  {row.branch_name ? (
+                                    <span className="ml-1.5 text-xs font-normal text-muted">
+                                      ({row.branch_name})
+                                    </span>
+                                  ) : null}
+                                </span>
+                                <span
+                                  className={`shrink-0 text-xs text-muted ${styles.tabNums}`}
+                                >
+                                  {row.cycle_count} chu kỳ ·{" "}
+                                  <strong className="text-foreground">
+                                    {row.converted_count} chốt ({row.conversion_rate_pct}
+                                    %)
+                                  </strong>
+                                </span>
+                              </div>
+                              <div className={styles.barTrack}>
+                                <div
+                                  className={styles.barFill}
+                                  style={{
+                                    width: `${Math.round(
+                                      (row.cycle_count / maxFanpage) * 100,
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </Card>
+                  ) : null}
+
+                  {(analyticsData.by_branch?.length ?? 0) > 0 ? (
+                    <Card data-testid="crm-analytics-by-branch">
+                      <CardHeader title="Phân tích theo Chi nhánh nguồn" />
+                      <div className="space-y-3">
+                        {analyticsData.by_branch!.map((row) => {
+                          const maxBr = Math.max(
+                            1,
+                            ...analyticsData.by_branch!.map((r) => r.cycle_count),
+                          );
+                          return (
+                            <div
+                              key={row.branch_id ?? row.branch_name}
+                              className="space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-sm">
+                                <span className="truncate font-medium text-[var(--navy)]">
+                                  {row.branch_name}
+                                  {row.branch_code ? ` (${row.branch_code})` : ""}
+                                </span>
+                                <span
+                                  className={`shrink-0 text-xs text-muted ${styles.tabNums}`}
+                                >
+                                  {row.cycle_count} chu kỳ ·{" "}
+                                  <strong className="text-foreground">
+                                    {row.converted_count} chốt ({row.conversion_rate_pct}
+                                    %)
+                                  </strong>
+                                </span>
+                              </div>
+                              <div className={styles.barTrack}>
+                                <div
+                                  className={styles.barFill}
+                                  style={{
+                                    width: `${Math.round(
+                                      (row.cycle_count / maxBr) * 100,
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </Card>
+                  ) : null}
 
                   <Card>
                     <CardHeader title="Phân tích theo Tag màu chăm sóc" />
@@ -6645,18 +6786,132 @@ export function CrmManagementWorkspace({
             </div>
             <div className={styles.fieldGroup}>
               <label htmlFor="ch-app-id" className={styles.fieldLabel}>
-                App ID (BI CRM) *
+                {chKind === "ZALO_OA" ? "App ID (Zalo) *" : "Meta App ID (tùy chọn)"}
               </label>
               <input
                 id="ch-app-id"
                 type="text"
-                required
+                required={chKind === "ZALO_OA"}
                 maxLength={128}
                 className={`${styles.inputControl} font-mono`}
-                placeholder="App ID dùng để gọi API gửi tin"
+                placeholder={
+                  chKind === "ZALO_OA"
+                    ? "App ID dùng để gọi API gửi tin"
+                    : "Để trống mặc định dùng App n8n (1306132111728002)"
+                }
                 value={chAppId}
                 onChange={(e) => setChAppId(e.target.value)}
               />
+            </div>
+          </div>
+
+          {/* Phân nhánh & Định tuyến Lead cho Fanpage / Kênh */}
+          <div className="space-y-3 rounded-xl border border-border bg-surface-muted p-3">
+            <p className="text-xs font-semibold text-[var(--navy)]">
+              Phân biệt Chi nhánh &amp; Phân phát Lead tự động
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className={styles.fieldGroup}>
+                <label htmlFor="ch-branch-id" className={styles.fieldLabel}>
+                  Chi nhánh / HO sở hữu kênh
+                </label>
+                <select
+                  id="ch-branch-id"
+                  data-testid="crm-channel-branch-select"
+                  className={styles.inputControl}
+                  value={chBranchId}
+                  onChange={(e) => setChBranchId(e.target.value)}
+                >
+                  <option value="">— Không gắn chi nhánh (chia chung toàn công ty) —</option>
+                  {(catalogs?.branches ?? []).map((br) => (
+                    <option key={br.branch_id} value={br.branch_id}>
+                      {br.display_name} ({br.branch_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className={styles.fieldGroup}>
+                <label htmlFor="ch-routing-mode" className={styles.fieldLabel}>
+                  Chế độ chia Lead từ kênh này
+                </label>
+                <select
+                  id="ch-routing-mode"
+                  data-testid="crm-channel-routing-mode-select"
+                  className={styles.inputControl}
+                  value={chRoutingMode}
+                  onChange={(e) =>
+                    setChRoutingMode(e.target.value as CrmChannelRoutingMode)
+                  }
+                >
+                  <option value="BRANCH_WEIGHTED_POOL">
+                    Tự chia theo trọng số nhân sự Chi nhánh
+                  </option>
+                  <option value="CUSTOM_AGENT_POOL">
+                    Chia cho nhóm nhân sự chỉ định riêng
+                  </option>
+                  <option value="BRANCH_QUEUE_ONLY">
+                    Chỉ lưu vào Kho Lead chi nhánh (không tự chia)
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            {chRoutingMode === "CUSTOM_AGENT_POOL" ? (
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>
+                  Chọn nhóm nhân sự CRM nhận Lead ({chCustomPoolUserIds.length} người đã chọn)
+                </span>
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface p-2">
+                  {sortedAssignees.map((staff) => {
+                    const checked = chCustomPoolUserIds.includes(staff.app_user_id);
+                    return (
+                      <label
+                        key={staff.app_user_id}
+                        className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-surface-muted"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setChCustomPoolUserIds((prev) =>
+                              checked
+                                ? prev.filter((id) => id !== staff.app_user_id)
+                                : [...prev, staff.app_user_id],
+                            )
+                          }
+                        />
+                        <span>{staff.display_name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className={styles.fieldGroup}>
+                <label htmlFor="ch-default-project" className={styles.fieldLabel}>
+                  Dự án mặc định (nếu Fanpage chạy riêng 1 dự án)
+                </label>
+                <CrmProjectFilterCombobox
+                  id="ch-default-project"
+                  dataTestId="crm-channel-default-project-filter"
+                  ariaLabel="Dự án mặc định"
+                  allLabel="— Không gắn dự án mặc định —"
+                  projects={catalogs?.projects ?? []}
+                  value={chDefaultProjectId}
+                  onChange={(next) => setChDefaultProjectId(next)}
+                />
+              </div>
+              <label className="inline-flex min-h-11 items-center gap-2 self-end text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  className={styles.checkboxTouch}
+                  checked={chRouteByProjectBranch}
+                  onChange={(e) => setChRouteByProjectBranch(e.target.checked)}
+                />
+                Ưu tiên chia về Chi nhánh của Dự án nếu khách chọn rõ Dự án
+              </label>
             </div>
           </div>
 

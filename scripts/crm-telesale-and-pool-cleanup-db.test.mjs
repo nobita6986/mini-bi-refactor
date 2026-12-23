@@ -173,6 +173,18 @@ const CASTS = {
     "uuid", "uuid", "uuid", "integer", "text", "text", "text",
     "text", "text", "text", "text", "timestamptz", "timestamptz", "text", "text", "boolean", "text",
   ],
+  upsertChannelV2: [
+    "uuid", "uuid", "uuid", "integer", "text", "text", "text",
+    "text", "text", "text", "text", "timestamptz", "timestamptz", "text", "text", "boolean", "text",
+    "uuid", "text", "uuid[]", "boolean", "text",
+  ],
+  listCyclesV5: [
+    "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid", "uuid",
+    "text", "boolean", "boolean", "boolean", "integer", "integer", "uuid[]",
+    "text", "text", "text", "text", "integer", "boolean", "boolean", "text",
+    "uuid", "uuid",
+  ],
+  analyticsSummary: ["uuid", "uuid", "date", "date", "text", "uuid", "text"],
   ingestWebhook: [
     "text", "text", "text", "text",
     "text", "text", "text", "jsonb", "text", "text", "text", "text", "text", "timestamptz",
@@ -1703,5 +1715,254 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.equal(Number(wtAfter.allocation_weight), 2.5);
     assert.equal(wtAfter.max_open_assigned, 50);
     assert.equal(wtAfter.is_telesale, true, "v1 weight upsert must preserve is_telesale = true");
+  });
+
+  it("6. Migration #383: Multi-Fanpage branch-scoped routing, fail-open unconfigured page, desired_brief_id resolution, and v5 filters/analytics", async () => {
+    // Re-enable auto_assign_ads_lead_to_telesale and ensure plainStaffA & plainStaffB are active telesales
+    await updatePolicyV3(actors.admin, { auto_assign_ads_lead_to_telesale: true });
+    await setTelesaleWeight(actors.admin, actors.plainStaffA, { weight: 1, enabled: true, isTelesale: true });
+    await setTelesaleWeight(actors.admin, actors.plainStaffB, { weight: 1, enabled: true, isTelesale: true });
+
+    // Create 3 branches: BN (plainStaffA), VP (plainStaffB), EMPTY (0 telesales)
+    const branchBn = nextUuid();
+    const branchVp = nextUuid();
+    const branchEmpty = nextUuid();
+    await db.query(
+      `insert into public.attendance_branches (branch_id, branch_code, display_name, active, version, updated_by_user_id)
+       values ($1::uuid, 'BN_M383', 'Chi nhánh Bắc Ninh 383', true, 1, $4::uuid),
+              ($2::uuid, 'VP_M383', 'Chi nhánh Vĩnh Phúc 383', true, 1, $4::uuid),
+              ($3::uuid, 'EM_M383', 'Chi nhánh Trống 383', true, 1, $4::uuid)`,
+      [branchBn, branchVp, branchEmpty, OWNER.app],
+    );
+    await db.query(
+      `insert into public.attendance_branch_assignments (branch_id, app_user_id, valid_from, assigned_by_user_id, idempotency_key, request_fingerprint)
+       values ($1::uuid, $2::uuid, '2025-01-01', $5::uuid, $6::uuid, repeat('a', 64)),
+              ($3::uuid, $4::uuid, '2025-01-01', $5::uuid, $7::uuid, repeat('b', 64))`,
+      [branchBn, actors.plainStaffA.app, branchVp, actors.plainStaffB.app, OWNER.app, nextUuid(), nextUuid()],
+    );
+
+    // Reuse existing published recruitment brief from test 4 so desired_brief_id resolves to its project_id
+    const { rows: [briefRow] } = await db.query(
+      "select brief_id::text as brief_id, project_id from public.recruitment_project_briefs where project_id is not null order by updated_at desc limit 1",
+    );
+    assert.ok(briefRow?.brief_id && briefRow?.project_id, "Seeded recruitment brief must exist");
+    const briefId = briefRow.brief_id;
+    const expectedBriefProjectId = briefRow.project_id;
+
+    // Register 3 Facebook Fanpages via crm_upsert_channel_account_v2 (default app_id for FACEBOOK_PAGE)
+    const pageBnRes = await rpcOn(
+      db,
+      "crm_upsert_channel_account_v2",
+      [
+        actors.admin.auth, actors.admin.app, null, null,
+        "FACEBOOK_PAGE", "fb_page_bn_383", "Fanpage Bắc Ninh 383",
+        null, null, null, null, null, null, null, null, true, nextIdem("ch_bn"),
+        branchBn, "BRANCH_WEIGHTED_POOL", [], false, null,
+      ],
+      CASTS.upsertChannelV2,
+    );
+    const pageBnId = pageBnRes.channel_account.channel_account_id;
+    assert.equal(pageBnRes.channel_account.app_id, "1306132111728002");
+    assert.equal(pageBnRes.channel_account.branch_id, branchBn);
+
+    const pageVpRes = await rpcOn(
+      db,
+      "crm_upsert_channel_account_v2",
+      [
+        actors.admin.auth, actors.admin.app, null, null,
+        "FACEBOOK_PAGE", "fb_page_vp_383", "Fanpage Vĩnh Phúc 383",
+        null, null, null, null, null, null, null, null, true, nextIdem("ch_vp"),
+        branchVp, "BRANCH_WEIGHTED_POOL", [], false, "PROJ_TLS_1PM",
+      ],
+      CASTS.upsertChannelV2,
+    );
+    const pageVpId = pageVpRes.channel_account.channel_account_id;
+
+    const pageEmptyRes = await rpcOn(
+      db,
+      "crm_upsert_channel_account_v2",
+      [
+        actors.admin.auth, actors.admin.app, null, null,
+        "FACEBOOK_PAGE", "fb_page_empty_383", "Fanpage Trống 383",
+        null, null, null, null, null, null, null, null, true, nextIdem("ch_em"),
+        branchEmpty, "BRANCH_WEIGHTED_POOL", [], false, null,
+      ],
+      CASTS.upsertChannelV2,
+    );
+    const pageEmptyId = pageEmptyRes.channel_account.channel_account_id;
+
+    // 1. Lead from Fanpage BN routes strictly to plainStaffA (Branch BN), strips _bi_ingest_meta, resolves desired_brief_id
+    const leadBn = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        `fb-leadgen:fb_page_bn_383:${nextIdem("lgbn")}`,
+        "FACEBOOK", "Ứng viên BN 383", "0913830001", null, null, null, null,
+        "Bắc Ninh", "Quan tâm ca ngày", 1998, "FEMALE", "facebook:fb_page_bn_383:lg1",
+        {
+          leadgen_id: "lg1",
+          _bi_ingest_meta: {
+            facebook_page_id: "fb_page_bn_383",
+            facebook_page_name: "Fanpage Bắc Ninh 383",
+            entry_type: "LEAD_FORM",
+            desired_brief_id: briefId,
+            form_id: "form_bn_1",
+            ad_id: "ad_bn_1",
+            ad_name: "Ads BN Tháng 12",
+            adset_id: "adset_bn_1",
+            adset_name: "BN 18-35",
+            fb_campaign_id: "camp_bn_1",
+            fb_campaign_name: "Chiến dịch BN Q4",
+            metadata_confidence: "FULL",
+          },
+        },
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(leadBn.queue_state, "ASSIGNED");
+    assert.equal(leadBn.assigned_app_user_id, actors.plainStaffA.app, "BN Fanpage lead must route strictly to Branch BN telesale (plainStaffA)");
+    assert.equal(leadBn.unconfigured_page ?? false, false);
+
+    const { rows: [bnCycle] } = await db.query(
+      "select target_project_id, source_branch_id::text, source_channel_account_id::text, latest_entry_type, latest_ad_id, latest_ad_name, latest_fb_campaign_name from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [leadBn.care_cycle_id],
+    );
+    assert.equal(bnCycle.target_project_id, expectedBriefProjectId, "desired_brief_id must auto-resolve to brief's project_id");
+    assert.equal(bnCycle.source_branch_id, branchBn);
+    assert.equal(bnCycle.source_channel_account_id, pageBnId);
+    assert.equal(bnCycle.latest_entry_type, "LEAD_FORM");
+    assert.equal(bnCycle.latest_ad_id, "ad_bn_1");
+    assert.equal(bnCycle.latest_ad_name, "Ads BN Tháng 12");
+    assert.equal(bnCycle.latest_fb_campaign_name, "Chiến dịch BN Q4");
+
+    const { rows: [bnSrc] } = await db.query(
+      "select raw_context ? '_bi_ingest_meta' as has_internal_meta, raw_context->>'leadgen_id' as leadgen_id from public.crm_lead_sources where lead_source_id = $1::uuid",
+      [leadBn.lead_source_id],
+    );
+    assert.equal(bnSrc.has_internal_meta, false, "_bi_ingest_meta must be stripped from stored raw_context");
+    assert.equal(bnSrc.leadgen_id, "lg1");
+
+    // 2. Lead from Fanpage VP routes strictly to plainStaffB (Branch VP) & inherits default_project_id
+    const leadVp = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        `fb-msg-lead:fb_page_vp_383:${nextIdem("msgvp")}`,
+        "FACEBOOK", "Ứng viên VP 383", "0913830002", null, null, null, null,
+        "Vĩnh Phúc", null, 1999, "MALE", "facebook:fb_page_vp_383:psid1",
+        {
+          _bi_ingest_meta: {
+            facebook_page_id: "fb_page_vp_383",
+            entry_type: "CLICK_TO_MESSENGER",
+            psid: "psid1",
+            ad_id: "ad_vp_1",
+            metadata_confidence: "ID_ONLY",
+          },
+        },
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(leadVp.queue_state, "ASSIGNED");
+    assert.equal(leadVp.assigned_app_user_id, actors.plainStaffB.app, "VP Fanpage lead must route strictly to Branch VP telesale (plainStaffB)");
+    const { rows: [vpCycle] } = await db.query(
+      "select target_project_id, source_branch_id::text, source_channel_account_id::text from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [leadVp.care_cycle_id],
+    );
+    assert.equal(vpCycle.source_branch_id, branchVp);
+    assert.equal(vpCycle.source_channel_account_id, pageVpId);
+    assert.equal(vpCycle.target_project_id, "PROJ_TLS_1PM", "VP Fanpage lead must inherit default_project_id");
+
+    // 3. Lead from Fanpage EMPTY (0 eligible telesales in that branch) stays QUEUED — NEVER leaks to BN/VP!
+    const leadEmpty = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        `fb-leadgen:fb_page_empty_383:${nextIdem("lgem")}`,
+        "FACEBOOK", "Ứng viên Trống 383", "0913830003", null, null, null, null,
+        null, null, null, null, null,
+        {
+          _bi_ingest_meta: {
+            facebook_page_id: "fb_page_empty_383",
+            entry_type: "LEAD_FORM",
+          },
+        },
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(leadEmpty.queue_state, "QUEUED", "Branch with 0 telesales must keep lead QUEUED and never leak cross-branch");
+    assert.equal(leadEmpty.assigned_app_user_id ?? null, null);
+    assert.equal(leadEmpty.unconfigured_page ?? false, false);
+    const { rows: [emCycle] } = await db.query(
+      "select queue_state, assigned_app_user_id, source_branch_id::text, source_channel_account_id::text from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [leadEmpty.care_cycle_id],
+    );
+    assert.equal(emCycle.queue_state, "QUEUED");
+    assert.equal(emCycle.assigned_app_user_id, null);
+    assert.equal(emCycle.source_branch_id, branchEmpty);
+    assert.equal(emCycle.source_channel_account_id, pageEmptyId);
+
+    // 4. Unconfigured facebook_page_id fails OPEN (returns 200-equivalent payload with unconfigured_page=true, QUEUED)
+    const leadUnconf = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        `fb-cmt:fb_page_unknown_999:${nextIdem("cmt9")}`,
+        "FACEBOOK", "Ứng viên Chưa Cấu Hình 383", "0913830004", null, null, null, null,
+        null, null, null, null, null,
+        {
+          _bi_ingest_meta: {
+            facebook_page_id: "fb_page_unknown_999",
+            facebook_page_name: "Page Mới Tạo Chưa Map",
+            entry_type: "COMMENT",
+          },
+        },
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(leadUnconf.queue_state, "QUEUED");
+    assert.equal(leadUnconf.unconfigured_page, true);
+    assert.equal(leadUnconf.facebook_page_id, "fb_page_unknown_999");
+    const { rows: [unconfCycle] } = await db.query(
+      "select queue_state, source_branch_id, source_channel_account_id, latest_entry_type from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [leadUnconf.care_cycle_id],
+    );
+    assert.equal(unconfCycle.queue_state, "QUEUED");
+    assert.equal(unconfCycle.source_channel_account_id, null);
+    assert.equal(unconfCycle.source_branch_id, null);
+    assert.equal(unconfCycle.latest_entry_type, "COMMENT");
+
+    // 5. crm_list_care_cycles_v5 filters cleanly by p_source_branch_id and p_source_channel_account_id
+    const v5Bn = await rpcOn(
+      db,
+      "crm_list_care_cycles_v5",
+      [
+        actors.manager.auth, actors.manager.app, null, null, "FACEBOOK",
+        null, null, null, null, null, false, false, false, 1, 20, null,
+        null, "ALL", null, null, null, null, false, null,
+        branchBn, pageBnId,
+      ],
+      CASTS.listCyclesV5,
+    );
+    assert.equal(v5Bn.items.length, 1);
+    assert.equal(v5Bn.items[0].care_cycle_id, leadBn.care_cycle_id);
+    assert.equal(v5Bn.items[0].source_branch_name, "Chi nhánh Bắc Ninh 383");
+    assert.equal(v5Bn.items[0].source_channel_name, "Fanpage Bắc Ninh 383");
+    assert.equal(v5Bn.items[0].latest_ad_name, "Ads BN Tháng 12");
+
+    // 6. crm_get_reference_catalogs_v1 returns branches & channels; crm_get_analytics_summary_v1 returns by_channel_account & by_branch
+    const catalogs = await rpcOn(db, "crm_get_reference_catalogs_v1", [actors.manager.auth, actors.manager.app], CASTS.actorPair);
+    assert.ok(catalogs.branches.some((b) => b.branch_id === branchBn));
+    assert.ok(catalogs.channels.some((c) => c.channel_account_id === pageBnId));
+
+    const analytics = await rpcOn(
+      db,
+      "crm_get_analytics_summary_v1",
+      [actors.bod.auth, actors.bod.app, null, null, "FACEBOOK", null, null],
+      CASTS.analyticsSummary,
+    );
+    assert.ok(Array.isArray(analytics.by_channel_account));
+    assert.ok(Array.isArray(analytics.by_branch));
+    assert.ok(analytics.by_channel_account.some((x) => x.channel_account_id === pageBnId && x.cycle_count >= 1));
+    assert.ok(analytics.by_branch.some((x) => x.branch_id === branchBn && x.cycle_count >= 1));
   });
 });
