@@ -823,10 +823,304 @@ export type ProcurementItemKind = (typeof PROCUREMENT_ITEM_KINDS)[number];
 export const PROCUREMENT_ITEM_KIND_LABELS: Readonly<
   Record<ProcurementItemKind, string>
 > = {
-  PHYSICAL_ASSET: "Tài sản vật lý / Thiết bị / SIM (nhập kho)",
-  INTANGIBLE_ASSET: "Tài sản số / Bản quyền / SaaS (nhập kho số)",
-  CONSUMABLE_OR_SERVICE: "Tiêu hao / Dịch vụ vận hành (OPEX)",
+  CONSUMABLE_OR_SERVICE: "Tiêu hao / Dịch vụ (không nhập kho)",
+  PHYSICAL_ASSET: "Tài sản / Công cụ dụng cụ (nhập kho & thu hồi)",
+  INTANGIBLE_ASSET: "Phần mềm / Bản quyền / Tài sản số (theo dõi hạn)",
 };
+
+export const PROCUREMENT_SCOPE_KINDS = [
+  "BRANCH_HO",
+  "PROJECT",
+  "PERSONAL",
+] as const;
+export type ProcurementScopeKind = (typeof PROCUREMENT_SCOPE_KINDS)[number];
+
+export const PROCUREMENT_SCOPE_META: Readonly<
+  Record<ProcurementScopeKind, { label: string; hint: string }>
+> = {
+  BRANCH_HO: {
+    label: "Chi nhánh / HO",
+    hint: "Mua dùng chung cho văn phòng chi nhánh hoặc trụ sở chính (HO).",
+  },
+  PROJECT: {
+    label: "Dự án",
+    hint: "Mua phục vụ trực tiếp một dự án (VD: áo phòng sạch dự phòng cho NLĐ tại Compal).",
+  },
+  PERSONAL: {
+    label: "Cá nhân nhân viên",
+    hint: "Mua để cấp cho một nhân sự cụ thể (tự điền người nhận nếu có tài sản nhập kho).",
+  },
+};
+
+export type ApprovalProjectOption = {
+  project_id: string;
+  display_name: string;
+  branch_id: string | null;
+  lifecycle_status?: string | null;
+};
+
+export function defaultItemKindForCostCategory(
+  code: CostCategoryCode | string | null | undefined,
+): ProcurementItemKind {
+  switch ((code ?? "").trim().toUpperCase()) {
+    case "IT_HARDWARE":
+    case "OFFICE_EQUIPMENT":
+    case "FURNITURE":
+    case "TELECOM_SIM":
+    case "KITCHEN_APPLIANCE":
+    case "COOLING_ELECTRICAL":
+      return "PHYSICAL_ASSET";
+    case "SOFTWARE_LICENSE":
+    case "DOMAIN_HOSTING":
+    case "DIGITAL_CERT":
+      return "INTANGIBLE_ASSET";
+    default:
+      return "CONSUMABLE_OR_SERVICE";
+  }
+}
+
+export type ProcurementStandardItemPreset = {
+  id: string;
+  label: string;
+  defaultTitle: string;
+  cost_category_code: CostCategoryCode;
+  item_kind: ProcurementItemKind;
+  keywords?: string;
+};
+
+export const PROCUREMENT_STANDARD_ITEM_PRESETS: readonly ProcurementStandardItemPreset[] = [
+  {
+    id: "pc_desktop",
+    label: "Máy tính để bàn (PC)",
+    defaultTitle: "Máy tính để bàn (PC)",
+    cost_category_code: "IT_HARDWARE",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "pc may tinh cay desktop bo may tinh",
+  },
+  {
+    id: "laptop",
+    label: "Laptop",
+    defaultTitle: "Laptop",
+    cost_category_code: "IT_HARDWARE",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "laptop may tinh xach tay macbook thinkpad",
+  },
+  {
+    id: "monitor",
+    label: "Màn hình máy tính",
+    defaultTitle: "Màn hình máy tính",
+    cost_category_code: "IT_HARDWARE",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "man hinh monitor lcd",
+  },
+  {
+    id: "it_accessory",
+    label: "Chuột / Bàn phím / Phụ kiện IT",
+    defaultTitle: "Chuột / Bàn phím",
+    cost_category_code: "IT_HARDWARE",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "chuot ban phim tai nghe day cap hub",
+  },
+  {
+    id: "work_phone",
+    label: "Điện thoại công vụ",
+    defaultTitle: "Điện thoại công vụ",
+    cost_category_code: "TELECOM_SIM",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "dien thoai smartphone phone cong vu",
+  },
+  {
+    id: "work_sim",
+    label: "SIM công vụ",
+    defaultTitle: "SIM công vụ",
+    cost_category_code: "TELECOM_SIM",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "sim so dien thoai mang viettel vinaphone mobifone",
+  },
+  {
+    id: "printer",
+    label: "Máy in văn phòng",
+    defaultTitle: "Máy in văn phòng",
+    cost_category_code: "OFFICE_EQUIPMENT",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "may in canon hp brother photocopy",
+  },
+  {
+    id: "tv_display",
+    label: "TV / Màn hình phòng họp",
+    defaultTitle: "TV văn phòng",
+    cost_category_code: "OFFICE_EQUIPMENT",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "tivi tv man hinh trinh chieu",
+  },
+  {
+    id: "attendance_machine",
+    label: "Máy chấm công",
+    defaultTitle: "Máy chấm công",
+    cost_category_code: "OFFICE_EQUIPMENT",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "may cham cong van tay khuon mat",
+  },
+  {
+    id: "desk_chair",
+    label: "Bàn / Ghế làm việc",
+    defaultTitle: "Bàn / Ghế làm việc",
+    cost_category_code: "FURNITURE",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "ban ghe tu ho so noi that",
+  },
+  {
+    id: "cooling_appliance",
+    label: "Điều hòa / Quạt / Điện gia dụng",
+    defaultTitle: "Quạt / Điều hòa",
+    cost_category_code: "COOLING_ELECTRICAL",
+    item_kind: "PHYSICAL_ASSET",
+    keywords: "dieu hoa quat nong lanh tu lanh",
+  },
+  {
+    id: "cleanroom_coat",
+    label: "Áo phòng sạch (NLĐ dự án)",
+    defaultTitle: "Áo phòng sạch dự phòng NLĐ",
+    cost_category_code: "PROJECT_WORKER_SUPPORT",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "ao phong sach bao ho nld du an compal",
+  },
+  {
+    id: "uniform_ppe",
+    label: "Đồng phục / Bảo hộ lao động",
+    defaultTitle: "Đồng phục / Bảo hộ lao động",
+    cost_category_code: "UNIFORM_PPE",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "dong phuc ao phong giay bao ho mu",
+  },
+  {
+    id: "birthday_welfare",
+    label: "Bánh kẹo sinh nhật / Liên hoan",
+    defaultTitle: "Bánh kẹo sinh nhật / Liên hoan",
+    cost_category_code: "WELFARE_EVENT",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "banh keo sinh nhat hoa qua lien hoan tiep khach phuc loi",
+  },
+  {
+    id: "office_water_pantry",
+    label: "Nước uống / Trà cà phê văn phòng",
+    defaultTitle: "Nước uống văn phòng",
+    cost_category_code: "UTILITIES",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "nuoc uong lavie binh nuoc tra ca phe",
+  },
+  {
+    id: "stationery",
+    label: "Văn phòng phẩm (giấy in, bút, kẹp…)",
+    defaultTitle: "Văn phòng phẩm",
+    cost_category_code: "STATIONERY",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "giay a4 but muc in so bia kep van phong pham",
+  },
+  {
+    id: "recruitment_banner",
+    label: "Băng rôn / Tờ rơi / Vật tư tuyển dụng",
+    defaultTitle: "Băng rôn / Tờ rơi tuyển dụng",
+    cost_category_code: "PROJECT_WORKER_SUPPORT",
+    item_kind: "CONSUMABLE_OR_SERVICE",
+    keywords: "bang ron to roi standee tuyen dung du an",
+  },
+  {
+    id: "software_saas",
+    label: "Bản quyền phần mềm / Thuê bao SaaS",
+    defaultTitle: "Bản quyền phần mềm",
+    cost_category_code: "SOFTWARE_LICENSE",
+    item_kind: "INTANGIBLE_ASSET",
+    keywords: "phan mem ban quyen saas canva google workspace microsoft 365",
+  },
+  {
+    id: "domain_hosting",
+    label: "Tên miền / Máy chủ / Cloud",
+    defaultTitle: "Gia hạn tên miền / Máy chủ",
+    cost_category_code: "DOMAIN_HOSTING",
+    item_kind: "INTANGIBLE_ASSET",
+    keywords: "domain ten mien vps server hosting cloud",
+  },
+];
+
+export function resolveProcurementScopeSummary(
+  request: {
+    project_id?: string | null;
+    project_name?: string | null;
+    branch_name?: string | null;
+    form_data?: Record<string, unknown> | null;
+  },
+  fallbackBranchName?: string | null,
+): {
+  scope: ProcurementScopeKind;
+  scopeLabel: string;
+  targetLabel: string | null;
+  beneficiaryPersonId: string | null;
+  beneficiaryName: string | null;
+} {
+  const fd =
+    request.form_data && typeof request.form_data === "object"
+      ? request.form_data
+      : {};
+  const rawScope =
+    typeof fd.procurement_scope === "string"
+      ? fd.procurement_scope.trim().toUpperCase()
+      : "";
+  const beneficiaryPersonId =
+    typeof fd.beneficiary_person_id === "string" && fd.beneficiary_person_id.trim()
+      ? fd.beneficiary_person_id.trim()
+      : null;
+  const beneficiaryName =
+    typeof fd.beneficiary_name === "string" && fd.beneficiary_name.trim()
+      ? fd.beneficiary_name.trim()
+      : null;
+  const projectLabel =
+    (typeof request.project_name === "string" && request.project_name.trim()) ||
+    (typeof fd.project_name === "string" && fd.project_name.trim()) ||
+    (typeof request.project_id === "string" && request.project_id.trim()) ||
+    null;
+  const branchLabel =
+    (typeof request.branch_name === "string" && request.branch_name.trim()) ||
+    (typeof fallbackBranchName === "string" && fallbackBranchName.trim()) ||
+    null;
+
+  let scope: ProcurementScopeKind;
+  if (rawScope === "PROJECT" || rawScope === "PERSONAL" || rawScope === "BRANCH_HO") {
+    scope = rawScope;
+  } else if (request.project_id && request.project_id.trim()) {
+    scope = "PROJECT";
+  } else if (beneficiaryPersonId) {
+    scope = "PERSONAL";
+  } else {
+    scope = "BRANCH_HO";
+  }
+
+  if (scope === "PROJECT") {
+    return {
+      scope,
+      scopeLabel: "Dự án",
+      targetLabel: projectLabel,
+      beneficiaryPersonId,
+      beneficiaryName,
+    };
+  }
+  if (scope === "PERSONAL") {
+    return {
+      scope,
+      scopeLabel: "Cá nhân nhân viên",
+      targetLabel: beneficiaryName,
+      beneficiaryPersonId,
+      beneficiaryName,
+    };
+  }
+  return {
+    scope,
+    scopeLabel: "Chi nhánh / HO",
+    targetLabel: branchLabel,
+    beneficiaryPersonId,
+    beneficiaryName,
+  };
+}
 
 export const ASSET_DISPOSAL_KINDS = [
   "LIQUIDATE",

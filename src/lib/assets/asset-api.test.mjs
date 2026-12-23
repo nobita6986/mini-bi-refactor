@@ -276,8 +276,8 @@ function createMockRepo(overrides = {}) {
   };
 }
 
-test("Asset contract locks 15 COST_CATEGORY_CODES, 3 PROCUREMENT_ITEM_KINDS, and blocks raw secrets with ASSET_SECRET_FORBIDDEN", () => {
-  assert.equal(COST_CATEGORY_CODES.length, 15);
+test("Asset contract locks 17 COST_CATEGORY_CODES, 3 PROCUREMENT_ITEM_KINDS, and blocks raw secrets with ASSET_SECRET_FORBIDDEN", () => {
+  assert.equal(COST_CATEGORY_CODES.length, 17);
   assert.deepEqual(PROCUREMENT_ITEM_KINDS, [
     "PHYSICAL_ASSET",
     "INTANGIBLE_ASSET",

@@ -68,6 +68,7 @@ import {
   resolveApprovalCostCategoryLabel,
   resolveApprovalSourceLabel,
   resolveApprovalStatusTone,
+  resolveProcurementScopeSummary,
   type ApprovalBranchSpendContextView,
   type ApprovalPendingAssetIntakeLine,
   type AssetDisposalKind,
@@ -693,6 +694,13 @@ export function ApprovalDynamicDetailDrawer({
 
   const req = (detail?.request ?? null) as RequestWithBranchFields | null;
   const reqBranchId = resolveRequestBranchId(req);
+  const procurementScopeSummary = useMemo(
+    () =>
+      req && req.template_code === "PROCUREMENT_EXPENSE"
+        ? resolveProcurementScopeSummary(req, spendContext?.branch_name)
+        : null,
+    [req, spendContext?.branch_name],
+  );
   const aiPrecheck = useMemo(
     () => (detail ? extractAiPrecheckCardData(detail, reconData, branding) : null),
     [detail, reconData, branding],
@@ -758,6 +766,14 @@ export function ApprovalDynamicDetailDrawer({
                 Đơn vị: {req.branch_name || spendContext?.branch_name}
               </StatusBadge>
             ) : null}
+            {procurementScopeSummary && procurementScopeSummary.scope !== "BRANCH_HO" ? (
+              <StatusBadge tone="neutral">
+                {procurementScopeSummary.scopeLabel}
+                {procurementScopeSummary.targetLabel
+                  ? `: ${procurementScopeSummary.targetLabel}`
+                  : ""}
+              </StatusBadge>
+            ) : null}
             {req.current_iteration > 1 ? (
               <StatusBadge tone="info">Vòng nộp #{req.current_iteration}</StatusBadge>
             ) : null}
@@ -787,6 +803,17 @@ export function ApprovalDynamicDetailDrawer({
                   .join(" · ") || "—"}
               </span>
             </div>
+            {procurementScopeSummary ? (
+              <div className={styles.metaPair} data-testid="approval-detail-procurement-scope">
+                <span className={styles.metaLabel}>Phạm vi mua sắm</span>
+                <span className={styles.metaValue}>
+                  {procurementScopeSummary.scopeLabel}
+                  {procurementScopeSummary.targetLabel
+                    ? ` · ${procurementScopeSummary.targetLabel}`
+                    : ""}
+                </span>
+              </div>
+            ) : null}
             {req.disbursed_amount_vnd !== null ? (
               <div className={styles.metaPair}>
                 <span className={styles.metaLabel}>Đã chi thực tế</span>

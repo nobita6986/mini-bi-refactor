@@ -249,7 +249,7 @@ function makeSampleHolding(overrides = {}) {
 
 describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI", () => {
   it("validates shared 15 cost categories, URL builder, normalizers, and expiry warnings", () => {
-    assert.equal(ASSET_COST_CATEGORY_CODES.length, 15);
+    assert.equal(ASSET_COST_CATEGORY_CODES.length, 17);
     assert.equal(ASSET_WORKSPACE_TABS.length, 4);
     for (const code of ASSET_COST_CATEGORY_CODES) {
       assert.ok(costCategoryLabel(code).length > 3);
