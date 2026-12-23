@@ -59,10 +59,15 @@ export default async function ApprovalsPage({
 
   switch (decideSessionPageAccess(actor)) {
     case "REDIRECT_LOGIN": {
-      const nextUrl =
-        initialTab === "ACTION_REQUIRED"
-          ? "/approvals"
-          : `/approvals?tab=${encodeURIComponent(initialTab)}`;
+      const qs = new URLSearchParams();
+      if (initialTab !== "ACTION_REQUIRED") {
+        qs.set("tab", initialTab);
+      }
+      if (initialRequestId) {
+        qs.set("requestId", initialRequestId);
+      }
+      const queryStr = qs.toString();
+      const nextUrl = queryStr ? `/approvals?${queryStr}` : "/approvals";
       redirect(`/login?next=${encodeURIComponent(nextUrl)}`);
     }
     case "ACCOUNT_UNAVAILABLE": {

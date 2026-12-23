@@ -51,6 +51,7 @@ import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { cn } from "@/lib/utils";
 import {
+  APPROVAL_REQUEST_STATUS_LABELS,
   APPROVAL_SOURCE_FILTER_OPTIONS,
   APPROVAL_TAB_ITEMS,
   buildApprovalHubPageHref,
@@ -164,12 +165,23 @@ export function ApprovalHubWorkspace({
     (urlRequestIdParam && urlRequestIdParam !== dismissedUrlRequestId
       ? urlRequestIdParam
       : null);
-  const setDynamicRequestId = useCallback((nextId: string | null) => {
-    setDynamicRequestIdState(nextId);
-    if (nextId === null && urlRequestIdParam) {
-      setDismissedUrlRequestId(urlRequestIdParam);
-    }
-  }, [urlRequestIdParam]);
+  const setDynamicRequestId = useCallback(
+    (nextId: string | null) => {
+      setDynamicRequestIdState(nextId);
+      if (nextId === null && urlRequestIdParam) {
+        setDismissedUrlRequestId(urlRequestIdParam);
+        const nextParams = new URLSearchParams(searchParams.toString());
+        nextParams.delete("requestId");
+        const nextQuery = nextParams.toString();
+        router.replace(nextQuery ? `/approvals?${nextQuery}` : "/approvals", {
+          scroll: false,
+        });
+      } else if (nextId !== null) {
+        setDismissedUrlRequestId(null);
+      }
+    },
+    [router, searchParams, urlRequestIdParam],
+  );
 
   const [createOpen, setCreateOpen] = useState<boolean>(
     () => searchParams.get("create") === "1",
@@ -867,7 +879,10 @@ export function ApprovalHubWorkspace({
                         tone={resolveApprovalStatusTone(item.status_code)}
                         dot={item.action_required}
                       >
-                        {item.status_label}
+                        {isDynamicEngineInboxItem(item)
+                          ? (APPROVAL_REQUEST_STATUS_LABELS[item.status_code] ??
+                            item.status_label)
+                          : item.status_label}
                       </StatusBadge>
                     </td>
                     <td data-label="Cập nhật" className={DATA_TABLE_TD_CLASS}>

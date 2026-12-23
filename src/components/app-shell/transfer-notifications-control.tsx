@@ -134,8 +134,31 @@ export function sanitizeCrmDeepLink(raw: string | null | undefined): string {
   return sanitizeInternalDeepLink(raw, CRM_FALLBACK_DEEP_LINK);
 }
 
+const LEGACY_APPROVAL_PATH_PATTERN =
+  /^\/approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/i;
+
 export function sanitizeApprovalDeepLink(raw: string | null | undefined): string {
-  return sanitizeInternalDeepLink(raw, APPROVAL_FALLBACK_DEEP_LINK);
+  const safe = sanitizeInternalDeepLink(raw, APPROVAL_FALLBACK_DEEP_LINK);
+  const legacyMatch = LEGACY_APPROVAL_PATH_PATTERN.exec(safe);
+  if (legacyMatch) {
+    return `/approvals?requestId=${encodeURIComponent(legacyMatch[1].toLowerCase())}`;
+  }
+  return safe;
+}
+
+export function formatApprovalNotificationText(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw
+    .replace(/^Yeu cau duyet moi:\s*/i, "Yêu cầu duyệt mới: ")
+    .replace(/^Den luot duyet cua ban:\s*/i, "Đến lượt duyệt của bạn: ")
+    .replace(/^Hoan tat phe duyet:\s*/i, "Hoàn tất phê duyệt: ")
+    .replace(/^Tu choi de xuat:\s*/i, "Từ chối đề xuất: ")
+    .replace(/^Yeu cau bo sung:\s*/i, "Yêu cầu bổ sung: ")
+    .replace(/^Da giai ngan:\s*/i, "Đã giải ngân: ")
+    .replace(/^Binh luan moi tren\s+/i, "Bình luận mới trên ")
+    .replace(/^Qua han xu ly SLA:\s*/i, "Quá hạn xử lý: ")
+    .replace(/\s*-\s*Buoc:\s*/g, " — Bước: ")
+    .replace(/^So tien:\s*/i, "Số tiền: ");
 }
 
 export function projectTransferNotificationsPayload(
@@ -307,7 +330,14 @@ export function getNotificationKindLabel(
       case "APPROVAL_RETURNED":
       case "REQUEST_REJECTED":
       case "REQUEST_RETURNED":
-        return "Trả lại / Từ chối";
+      case "REJECTED":
+        return "Từ chối";
+      case "CHANGES_REQUESTED":
+        return "Yêu cầu bổ sung";
+      case "COMPLETED":
+        return "Hoàn tất phê duyệt";
+      case "SLA_OVERDUE":
+        return "Quá hạn xử lý";
       case "APPROVAL_DISBURSED":
       case "DISBURSED":
         return "Đã giải ngân";
@@ -935,10 +965,12 @@ export function TransferNotificationsControl() {
                             ) : null}
                           </span>
                           <span className="truncate text-xs font-semibold text-[var(--navy)]">
-                            {item.title}
+                            {formatApprovalNotificationText(item.title)}
                           </span>
                           {item.body ? (
-                            <span className={styles.summaryText}>{item.body}</span>
+                            <span className={styles.summaryText}>
+                              {formatApprovalNotificationText(item.body)}
+                            </span>
                           ) : null}
                           <span className="text-[11px] text-muted font-mono tabular-nums">
                             {formatTransferNotificationTime(item.created_at)}
