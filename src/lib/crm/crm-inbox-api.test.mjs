@@ -200,7 +200,7 @@ test("POST /api/crm/channels enforces CRM_ADMIN, encrypts tokens with AES-256-GC
   const adminNoKey = makeDeps(
     async (fn) => {
       if (fn === "crm_resolve_actor_access") return { data: makeAdminAccessData(true), error: null };
-      if (fn === "crm_upsert_channel_account_v1") {
+      if (fn === "crm_upsert_channel_account_v2") {
         return { data: { channel_account: { channel_account_id: CHANNEL_ID }, replayed: false }, error: null };
       }
       return { data: {}, error: null };
@@ -239,21 +239,25 @@ test("POST /api/crm/channels enforces CRM_ADMIN, encrypts tokens with AES-256-GC
     adminNoKey.dependencies,
   );
   assert.equal(metaOnlyRes.status, 200);
-  const metaCall = adminNoKey.calls.find((c) => c.fn === "crm_upsert_channel_account_v1");
+  const metaCall = adminNoKey.calls.find((c) => c.fn === "crm_upsert_channel_account_v2");
   assert.ok(metaCall);
   assert.equal(metaCall.args.p_encrypted_access_token, null);
   assert.equal(metaCall.args.p_encrypted_refresh_token, null);
 
-  // 4. Admin saving with encryption key encrypts both tokens before RPC
+  // 4. Admin saving with encryption key encrypts both tokens before RPC and forwards branch/routing fields
+  const BRANCH_ID = "11111111-1111-4111-8111-111111111111";
+  const AGENT_ID = "22222222-2222-4222-8222-222222222222";
   const adminWithKey = makeDeps(
     async (fn) => {
       if (fn === "crm_resolve_actor_access") return { data: makeAdminAccessData(true), error: null };
-      if (fn === "crm_upsert_channel_account_v1") {
+      if (fn === "crm_upsert_channel_account_v2") {
         return {
           data: {
             channel_account: {
               channel_account_id: CHANNEL_ID,
               channel_kind: "ZALO_OA",
+              branch_id: BRANCH_ID,
+              routing_mode: "CUSTOM_AGENT_POOL",
               has_access_token: true,
               has_refresh_token: true,
             },
@@ -277,14 +281,24 @@ test("POST /api/crm/channels enforces CRM_ADMIN, encrypts tokens with AES-256-GC
         access_token: "plain_access_tok",
         refresh_token: "plain_refresh_tok",
         zns_invite_template_id: "tpl_01",
+        branch_id: BRANCH_ID,
+        routing_mode: "CUSTOM_AGENT_POOL",
+        custom_pool_user_ids: [AGENT_ID],
+        route_by_project_branch: true,
+        default_project_id: "PRJ-01",
       },
     }),
     "true",
     adminWithKey.dependencies,
   );
   assert.equal(encRes.status, 200);
-  const encCall = adminWithKey.calls.find((c) => c.fn === "crm_upsert_channel_account_v1");
+  const encCall = adminWithKey.calls.find((c) => c.fn === "crm_upsert_channel_account_v2");
   assert.ok(encCall);
+  assert.equal(encCall.args.p_branch_id, BRANCH_ID);
+  assert.equal(encCall.args.p_routing_mode, "CUSTOM_AGENT_POOL");
+  assert.deepEqual(encCall.args.p_custom_pool_user_ids, [AGENT_ID]);
+  assert.equal(encCall.args.p_route_by_project_branch, true);
+  assert.equal(encCall.args.p_default_project_id, "PRJ-01");
   assert.notEqual(encCall.args.p_encrypted_access_token, "plain_access_tok");
   assert.notEqual(encCall.args.p_encrypted_refresh_token, "plain_refresh_tok");
   assert.equal(

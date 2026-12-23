@@ -1420,6 +1420,12 @@ export const APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES = Object.freeze([
   "public.approval_admin_upsert_custom_group_v1(text, uuid, uuid, text, text, uuid[])",
   "public.approval_admin_delete_custom_group_v1(text, uuid, uuid)",
 ]);
+export const CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME =
+  "20261223230000_crm_multi_fanpage_branch_routing_and_ads_metadata.sql";
+export const CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES = Object.freeze([
+  "public.crm_upsert_channel_account_v2(uuid, uuid, uuid, integer, text, text, text, text, text, text, text, timestamp with time zone, timestamp with time zone, text, text, boolean, text, uuid, text, uuid[], boolean, text)",
+  "public.crm_list_care_cycles_v5(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text, uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1935,6 +1941,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     approvalCustomApproverGroupsApplied: has(
       APPROVAL_CUSTOM_APPROVER_GROUPS_MIGRATION_NAME,
     ),
+    crmMultiFanpageBranchRoutingApplied: has(
+      CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2070,6 +2079,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     vendorFinanceTaxLedgerApplied = false,
     approvalAdminTemplateToggleAndDeleteVersionApplied = false,
     approvalCustomApproverGroupsApplied = false,
+    crmMultiFanpageBranchRoutingApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2337,6 +2347,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(approvalCustomApproverGroupsApplied
       ? APPROVAL_CUSTOM_APPROVER_GROUPS_RPC_SIGNATURES
+      : []),
+    ...(crmMultiFanpageBranchRoutingApplied
+      ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

@@ -347,7 +347,7 @@ export function createCrmRepository(
     },
 
     listCareCycles(input) {
-      return callCrmRpc(rpc, "crm_list_care_cycles_v4", {
+      return callCrmRpc(rpc, "crm_list_care_cycles_v5", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_queue_state: input.queue_state,
@@ -372,6 +372,8 @@ export function createCrmRepository(
         p_only_with_phone: input.only_with_phone,
         p_only_stop_care_proposed: input.only_stop_care_proposed,
         p_stop_care_reason_code: input.stop_care_reason_code,
+        p_source_branch_id: input.source_branch_id ?? null,
+        p_source_channel_account_id: input.source_channel_account_id ?? null,
       });
     },
 

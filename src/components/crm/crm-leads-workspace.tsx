@@ -105,6 +105,8 @@ type LeadsFilterState = {
   pool_bucket: CrmPoolBucket;
   stage: CrmStage | "";
   source_channel: CrmSourceChannel | "";
+  source_branch_id: string;
+  source_channel_account_id: string;
   assigned_app_user_id: string;
   target_project_id: string;
   search: string;
@@ -120,6 +122,8 @@ const EMPTY_FILTER: LeadsFilterState = {
   pool_bucket: "ALL",
   stage: "",
   source_channel: "",
+  source_branch_id: "",
+  source_channel_account_id: "",
   assigned_app_user_id: "",
   target_project_id: "",
   search: "",
@@ -158,6 +162,8 @@ export function readInitialLeadsFilters(
     source_channel: (CRM_SOURCE_CHANNELS as readonly string[]).includes(sc ?? "")
       ? (sc as CrmSourceChannel)
       : "",
+    source_branch_id: params.get("source_branch_id") ?? "",
+    source_channel_account_id: params.get("source_channel_account_id") ?? "",
     assigned_app_user_id: canManageCrm ? (params.get("assigned_app_user_id") ?? "") : "",
     target_project_id: params.get("target_project_id") ?? "",
     search: params.get("search") ?? "",
@@ -208,6 +214,10 @@ export function buildLeadsListQueryString(
   }
   if (filters.stage) params.set("stage", filters.stage);
   if (filters.source_channel) params.set("source_channel", filters.source_channel);
+  if (filters.source_branch_id) params.set("source_branch_id", filters.source_branch_id);
+  if (filters.source_channel_account_id) {
+    params.set("source_channel_account_id", filters.source_channel_account_id);
+  }
   if (options.canManageCrm && filters.assigned_app_user_id) {
     params.set("assigned_app_user_id", filters.assigned_app_user_id);
   }
@@ -675,6 +685,8 @@ export function CrmLeadsWorkspace({
     syncParam("pool_bucket", null);
     syncParam("stage", filters.stage || null);
     syncParam("source_channel", filters.source_channel || null);
+    syncParam("source_branch_id", filters.source_branch_id || null);
+    syncParam("source_channel_account_id", filters.source_channel_account_id || null);
     syncParam(
       "assigned_app_user_id",
       canManageCrm ? filters.assigned_app_user_id || null : null,
@@ -1041,6 +1053,8 @@ export function CrmLeadsWorkspace({
       ),
       stage: (p.stage as LeadsFilterState["stage"]) ?? "",
       source_channel: (p.source_channel as LeadsFilterState["source_channel"]) ?? "",
+      source_branch_id: (p.source_branch_id as string) ?? "",
+      source_channel_account_id: (p.source_channel_account_id as string) ?? "",
       assigned_app_user_id:
         canManageCrm && typeof p.assigned_app_user_id === "string"
           ? p.assigned_app_user_id
@@ -1505,6 +1519,47 @@ export function CrmLeadsWorkspace({
                 </select>
               </label>
 
+              {(catalogs?.branches?.length ?? 0) > 0 ? (
+                <label className="space-y-1">
+                  <span className="font-medium text-muted">Chi nhánh nguồn</span>
+                  <select
+                    data-testid="crm-leads-source-branch-filter"
+                    value={filters.source_branch_id}
+                    onChange={(e) => updateFilter("source_branch_id", e.target.value)}
+                    className="w-full border px-2.5 py-2 text-xs"
+                  >
+                    <option value="">Tất cả chi nhánh</option>
+                    {catalogs!.branches!.map((br) => (
+                      <option key={br.branch_id} value={br.branch_id}>
+                        {br.display_name} ({br.branch_code})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
+              {(catalogs?.channels?.length ?? 0) > 0 ? (
+                <label className="space-y-1">
+                  <span className="font-medium text-muted">Fanpage / Kênh cụ thể</span>
+                  <select
+                    data-testid="crm-leads-source-channel-account-filter"
+                    value={filters.source_channel_account_id}
+                    onChange={(e) =>
+                      updateFilter("source_channel_account_id", e.target.value)
+                    }
+                    className="w-full border px-2.5 py-2 text-xs"
+                  >
+                    <option value="">Tất cả Fanpage / Kênh</option>
+                    {catalogs!.channels!.map((ch) => (
+                      <option key={ch.channel_account_id} value={ch.channel_account_id}>
+                        {ch.display_name}
+                        {ch.branch_code ? ` · ${ch.branch_code}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
               <div className="space-y-1">
                 <label
                   htmlFor="crm-leads-project-filter"
@@ -1759,6 +1814,18 @@ export function CrmLeadsWorkspace({
                               {item.latest_source_channel ? (
                                 <StatusBadge tone="neutral" className="text-[10px]">
                                   {CRM_SOURCE_LABELS[item.latest_source_channel]}
+                                </StatusBadge>
+                              ) : null}
+                              {item.source_channel_name || item.source_branch_name ? (
+                                <StatusBadge tone="info" className="text-[10px]">
+                                  {[item.source_channel_name, item.source_branch_name]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </StatusBadge>
+                              ) : null}
+                              {item.unconfigured_facebook_page ? (
+                                <StatusBadge tone="warning" className="text-[10px]">
+                                  Page chưa gắn CN
                                 </StatusBadge>
                               ) : null}
                             </div>
@@ -2123,6 +2190,21 @@ export function CrmLeadsWorkspace({
                               ) : (
                                 <span className="text-muted">—</span>
                               )}
+                              {item.source_channel_name || item.source_branch_name ? (
+                                <StatusBadge
+                                  tone="info"
+                                  dataTestId="crm-leads-source-fanpage-badge"
+                                >
+                                  {[item.source_channel_name, item.source_branch_name]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </StatusBadge>
+                              ) : null}
+                              {item.unconfigured_facebook_page ? (
+                                <StatusBadge tone="warning">
+                                  Page chưa gắn CN ({item.source_external_account_id})
+                                </StatusBadge>
+                              ) : null}
                               {originBadge ? (
                                 <StatusBadge tone={originBadge.tone}>
                                   {originBadge.label}

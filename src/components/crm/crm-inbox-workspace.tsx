@@ -252,6 +252,11 @@ export type CrmQuickReplyProjectGroup = {
   snippets: CrmQuickReplySnippet[];
 };
 
+export type CrmChannelRoutingMode =
+  | "BRANCH_WEIGHTED_POOL"
+  | "CUSTOM_AGENT_POOL"
+  | "BRANCH_QUEUE_ONLY";
+
 export type CrmChannelAccountItem = {
   channel_account_id: string;
   channel_kind: CrmChannelKind;
@@ -268,6 +273,14 @@ export type CrmChannelAccountItem = {
   zns_invite_template_id: string | null;
   has_zns_template: boolean;
   oa_public_url: string | null;
+  branch_id?: string | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
+  routing_mode?: CrmChannelRoutingMode;
+  custom_pool_user_ids?: string[];
+  route_by_project_branch?: boolean;
+  default_project_id?: string | null;
+  default_project_name?: string | null;
   active: boolean;
   version: number;
   created_at: string | null;

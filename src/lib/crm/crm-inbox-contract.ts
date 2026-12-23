@@ -18,6 +18,13 @@ import {
 export const CRM_INBOX_CHANNEL_KINDS = ["ZALO_OA", "FACEBOOK_PAGE"] as const;
 export type CrmInboxChannelKind = (typeof CRM_INBOX_CHANNEL_KINDS)[number];
 
+export const CRM_CHANNEL_ROUTING_MODES = [
+  "BRANCH_WEIGHTED_POOL",
+  "CUSTOM_AGENT_POOL",
+  "BRANCH_QUEUE_ONLY",
+] as const;
+export type CrmChannelRoutingMode = (typeof CRM_CHANNEL_ROUTING_MODES)[number];
+
 export const CRM_INBOX_BUCKETS = [
   "ALL",
   "NEEDS_ASSIGNMENT",
@@ -162,6 +169,14 @@ export type CrmChannelAccountItem = {
   zns_invite_template_id: string | null;
   has_zns_template: boolean;
   oa_public_url: string | null;
+  branch_id?: string | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
+  routing_mode?: CrmChannelRoutingMode;
+  custom_pool_user_ids?: string[];
+  route_by_project_branch?: boolean;
+  default_project_id?: string | null;
+  default_project_name?: string | null;
   active: boolean;
   version: number;
   created_at: string;
@@ -625,6 +640,27 @@ export const upsertChannelAccountBodySchema = z
     refresh_expires_at: optionalIsoDatetime,
     zns_invite_template_id: optionalSingleLineText(128),
     oa_public_url: optionalHttpsUrl,
+    branch_id: optionalUuid,
+    routing_mode: z
+      .union([z.string(), z.null(), z.undefined()])
+      .optional()
+      .transform((val, ctx) => {
+        if (val === undefined || val === null || val.trim() === "") {
+          return "BRANCH_WEIGHTED_POOL" as CrmChannelRoutingMode;
+        }
+        const normalized = val.trim().toUpperCase();
+        if (!(CRM_CHANNEL_ROUTING_MODES as readonly string[]).includes(normalized)) {
+          ctx.addIssue({ code: "custom", message: "Invalid routing_mode" });
+          return z.NEVER;
+        }
+        return normalized as CrmChannelRoutingMode;
+      }),
+    custom_pool_user_ids: z
+      .union([z.array(crmUuidSchema).max(100), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (Array.isArray(v) ? Array.from(new Set(v)) : [])),
+    route_by_project_branch: z.boolean().optional().default(false),
+    default_project_id: optionalProjectId,
     active: z.boolean().default(true),
     idempotency_key: z.string().optional(),
   })
@@ -640,11 +676,11 @@ export const upsertChannelAccountBodySchema = z
       !val.channel_kind ||
       !val.external_account_id ||
       !val.display_name ||
-      !val.app_id
+      (val.channel_kind === "ZALO_OA" && !val.app_id)
     ) {
       ctx.addIssue({
         code: "custom",
-        message: "channel_kind, external_account_id, display_name, and app_id required on create",
+        message: "channel_kind, external_account_id, display_name, and app_id (for Zalo OA) required on create",
       });
     }
   });

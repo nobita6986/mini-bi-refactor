@@ -1014,6 +1014,17 @@ export type CrmCareCycleItem = {
   latest_appointment_at?: string | null;
   latest_source_channel: CrmSourceChannel | null;
   latest_source_at: string | null;
+  source_channel_account_id?: string | null;
+  source_channel_name?: string | null;
+  source_external_account_id?: string | null;
+  source_branch_id?: string | null;
+  source_branch_code?: string | null;
+  source_branch_name?: string | null;
+  latest_entry_type?: string | null;
+  latest_ad_id?: string | null;
+  latest_ad_name?: string | null;
+  latest_fb_campaign_name?: string | null;
+  unconfigured_facebook_page?: boolean;
   target_project_id: string | null;
   target_project_name: string | null;
   target_industrial_park_id: string | null;
@@ -1315,6 +1326,25 @@ export type CrmAssignee = {
   is_telesale?: boolean;
 };
 
+export type CrmCatalogBranch = {
+  branch_id: string;
+  branch_code: string;
+  display_name: string;
+  branch_kind: "HO" | "BRANCH";
+};
+
+export type CrmCatalogChannel = {
+  channel_account_id: string;
+  channel_kind: "ZALO_OA" | "FACEBOOK_PAGE";
+  external_account_id: string;
+  display_name: string;
+  branch_id: string | null;
+  branch_code: string | null;
+  branch_name: string | null;
+  routing_mode: string;
+  active: boolean;
+};
+
 export type CrmCatalogs = {
   projects: CrmReferenceProject[];
   industrial_parks: CrmReferenceIndustrialPark[];
@@ -1322,6 +1352,8 @@ export type CrmCatalogs = {
   active_campaigns: CrmCampaignItem[];
   tags: CrmCatalogTag[];
   crm_assignees: CrmAssignee[];
+  branches?: CrmCatalogBranch[];
+  channels?: CrmCatalogChannel[];
 };
 
 export type CrmPhoneCheckResult = {
@@ -1872,6 +1904,25 @@ export type CrmAnalyticsSummary = {
     converted_count: number;
     conversion_rate_pct: number;
   }>;
+  by_channel_account?: Array<{
+    channel_account_id: string | null;
+    external_account_id: string | null;
+    channel_name: string;
+    branch_id: string | null;
+    branch_name: string | null;
+    lead_source_count: number;
+    cycle_count: number;
+    converted_count: number;
+    conversion_rate_pct: number;
+  }>;
+  by_branch?: Array<{
+    branch_id: string | null;
+    branch_code: string | null;
+    branch_name: string;
+    cycle_count: number;
+    converted_count: number;
+    conversion_rate_pct: number;
+  }>;
   omnichannel?: {
     total_conversations: number;
     zalo_conversations: number;
@@ -2012,6 +2063,8 @@ export type ListCareCyclesQuery = {
   only_with_phone: boolean | null;
   only_stop_care_proposed: boolean;
   stop_care_reason_code: CrmStopCareReasonCode | null;
+  source_branch_id?: string | null;
+  source_channel_account_id?: string | null;
 };
 
 const LIST_CARE_CYCLES_ALLOWED_KEYS = new Set([
@@ -2037,6 +2090,8 @@ const LIST_CARE_CYCLES_ALLOWED_KEYS = new Set([
   "only_with_phone",
   "only_stop_care_proposed",
   "stop_care_reason_code",
+  "source_branch_id",
+  "source_channel_account_id",
 ]);
 
 export function parseListCareCyclesQuery(
@@ -2089,6 +2144,8 @@ export function parseListCareCyclesQuery(
     pool_view: z.enum(CRM_POOL_VIEWS).nullable(),
     offboarding_origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable(),
     stop_care_reason_code: z.enum(CRM_STOP_CARE_REASON_CODES).nullable(),
+    source_branch_id: optionalUuid,
+    source_channel_account_id: optionalUuid,
   });
 
   const nonEmpty = (key: string) => {
@@ -2110,6 +2167,8 @@ export function parseListCareCyclesQuery(
     pool_view: nonEmpty("pool_view")?.toUpperCase() ?? null,
     offboarding_origin_kind: nonEmpty("offboarding_origin_kind")?.toUpperCase() ?? null,
     stop_care_reason_code: nonEmpty("stop_care_reason_code")?.toUpperCase() ?? null,
+    source_branch_id: nonEmpty("source_branch_id"),
+    source_channel_account_id: nonEmpty("source_channel_account_id"),
   });
 
   if (!parsed.success) {

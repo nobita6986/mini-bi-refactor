@@ -14,6 +14,7 @@ import type {
   CrmAttachPhoneResult,
   CrmChannelAccountListResponse,
   CrmChannelCredentialsInternalResponse,
+  CrmChannelRoutingMode,
   CrmChannelTokenRefreshUpdateResult,
   CrmConversationContentType,
   CrmConversationDeliveryStatus,
@@ -103,6 +104,11 @@ export type UpsertChannelAccountRepoInput = CrmActorRef & {
   refresh_expires_at: string | null;
   zns_invite_template_id: string | null;
   oa_public_url: string | null;
+  branch_id?: string | null;
+  routing_mode?: CrmChannelRoutingMode;
+  custom_pool_user_ids?: string[];
+  route_by_project_branch?: boolean;
+  default_project_id?: string | null;
   active: boolean;
   idempotency_key: string;
 };
@@ -231,7 +237,7 @@ export function createCrmInboxRepository(
     },
 
     upsertChannelAccount(input) {
-      return callInboxRpc(rpc, "crm_upsert_channel_account_v1", {
+      return callInboxRpc(rpc, "crm_upsert_channel_account_v2", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_channel_account_id: input.channel_account_id,
@@ -249,6 +255,11 @@ export function createCrmInboxRepository(
         p_oa_public_url: input.oa_public_url,
         p_active: input.active,
         p_idempotency_key: input.idempotency_key,
+        p_branch_id: input.branch_id ?? null,
+        p_routing_mode: input.routing_mode ?? "BRANCH_WEIGHTED_POOL",
+        p_custom_pool_user_ids: input.custom_pool_user_ids ?? [],
+        p_route_by_project_branch: input.route_by_project_branch ?? false,
+        p_default_project_id: input.default_project_id ?? null,
       });
     },
 
