@@ -3794,6 +3794,9 @@ type EntryBaseline = {
   providerType: "hrp" | "vendor" | null;
   status: WorkerStatus | null;
   effectiveDate: string | null;
+  subsequentEpisodeFirstWorkDate: string | null;
+  subsequentEpisodeProjectName: string | null;
+  suggestedOffDate: string | null;
   payment: { state: PaymentState; account_number: string | null; bank_id: string | null;
     bank_name: string | null; account_holder_name: string | null } | null;
   fileVersions: Readonly<Partial<Record<DirectEditFileKind, number>>>;
@@ -3864,6 +3867,21 @@ async function fetchBaseline(entryId: string): Promise<EntryBaseline | null> {
       status: status && typeof status.status === "string" ? status.status as WorkerStatus : null,
       effectiveDate: status && typeof status.effective_date === "string"
         ? status.effective_date : null,
+      subsequentEpisodeFirstWorkDate:
+        typeof row.subsequent_episode_first_work_date === "string" &&
+        row.subsequent_episode_first_work_date.length === 10
+          ? row.subsequent_episode_first_work_date
+          : null,
+      subsequentEpisodeProjectName:
+        typeof row.subsequent_episode_project_name === "string" &&
+        row.subsequent_episode_project_name.trim().length > 0
+          ? row.subsequent_episode_project_name.trim()
+          : null,
+      suggestedOffDate:
+        typeof row.suggested_off_date === "string" &&
+        row.suggested_off_date.length === 10
+          ? row.suggested_off_date
+          : null,
       payment: payment === null ? null : {
         state: payment.state as PaymentState,
         account_number: typeof payment.account_number === "string" ? payment.account_number : null,
@@ -3946,7 +3964,7 @@ export function ProposeDrawer({
         if (!active) return;
         setBaseline(value);
         setLoading(false);
-        setEffectiveDate(hcmTodayDate());
+        setEffectiveDate(value?.suggestedOffDate ?? hcmTodayDate());
         if (value?.workerDetails) {
           const entryBaseline: WorkerEntryFieldBaseline = {
             project_id: value.projectId,
@@ -4958,9 +4976,28 @@ export function ProposeDrawer({
                       min={(mode === "correction" && canActorFlexibleStatusEdit(actor, row)
                         ? (baseline?.firstWorkDate ?? row?.first_work_date)
                         : (baseline?.effectiveDate ?? row?.first_work_date)) ?? undefined}
-                      max={today} value={effectiveDate}
+                      max={
+                        targetStatus === "OFF" &&
+                        baseline?.subsequentEpisodeFirstWorkDate &&
+                        baseline.subsequentEpisodeFirstWorkDate < today
+                          ? baseline.subsequentEpisodeFirstWorkDate
+                          : today
+                      }
+                      value={effectiveDate}
                       disabled={loading || baseline === null}
                       onChange={(iso) => setEffectiveDate(iso)} />
+                    {targetStatus === "OFF" && baseline?.subsequentEpisodeFirstWorkDate ? (
+                      <p
+                        data-testid="propose-drawer-transfer-off-date-hint"
+                        className="text-xs text-sky-700 dark:text-sky-300"
+                      >
+                        Tự động chọn ngày nghỉ không trùng đợt mới
+                        {baseline.subsequentEpisodeProjectName
+                          ? ` tại ${baseline.subsequentEpisodeProjectName}`
+                          : ""}{" "}
+                        (bắt đầu {formatVnDate(baseline.subsequentEpisodeFirstWorkDate)}). Bạn vẫn có thể sửa nếu nhớ ngày nghỉ thực tế sớm hơn.
+                      </p>
+                    ) : null}
                   </div> : null}
                   {targetStatus === "OFF" ? (
                     <div className="flex flex-col gap-1.5">

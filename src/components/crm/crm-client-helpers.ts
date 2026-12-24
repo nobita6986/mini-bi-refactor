@@ -257,6 +257,93 @@ export function formatLatestAppointmentBadge(item: {
   }
 }
 
+export function formatCrmEntryTypeLabel(
+  entryType: string | null | undefined,
+): string | null {
+  switch (entryType?.trim().toUpperCase()) {
+    case "LEAD_FORM":
+      return "Lead Form";
+    case "CLICK_TO_MESSENGER":
+      return "Click-to-Messenger";
+    case "COMMENT":
+      return "Bình luận Ads";
+    case "ORGANIC_INBOX":
+      return "Nhắn tin tự nhiên";
+    default:
+      return null;
+  }
+}
+
+export type CrmAdsAttributionSummary = {
+  entryTypeLabel: string | null;
+  campaignName: string | null;
+  adName: string | null;
+  pageName: string | null;
+  headline: string | null;
+};
+
+function readTrimmedString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function formatCrmAdsSummary(input: {
+  entryType?: string | null;
+  fbCampaignName?: string | null;
+  adName?: string | null;
+  adId?: string | null;
+  pageName?: string | null;
+  rawContext?: Record<string, unknown> | null;
+}): CrmAdsAttributionSummary | null {
+  const raw = input.rawContext ?? null;
+  const entryTypeLabel = formatCrmEntryTypeLabel(
+    input.entryType ?? readTrimmedString(raw?.entry_type),
+  );
+  const campaignName =
+    readTrimmedString(input.fbCampaignName) ??
+    readTrimmedString(raw?.fb_campaign_name);
+  const adName =
+    readTrimmedString(input.adName) ??
+    readTrimmedString(raw?.ad_name) ??
+    readTrimmedString(raw?.quang_cao);
+  const adId =
+    readTrimmedString(input.adId) ??
+    readTrimmedString(raw?.ad_id) ??
+    readTrimmedString(raw?.quang_cao_id);
+  const pageName =
+    readTrimmedString(input.pageName) ??
+    readTrimmedString(raw?.facebook_page_name) ??
+    readTrimmedString(raw?.page_ten);
+
+  const parts: string[] = [];
+  if (campaignName) parts.push(campaignName);
+  if (
+    adName &&
+    (!campaignName ||
+      !adName.toLowerCase().includes(campaignName.toLowerCase()))
+  ) {
+    parts.push(adName);
+  }
+  const headline =
+    parts.length > 0
+      ? parts.join(" · ")
+      : adId
+        ? `Quảng cáo #${adId}`
+        : null;
+
+  if (!entryTypeLabel && !headline && !pageName) {
+    return null;
+  }
+  return {
+    entryTypeLabel,
+    campaignName,
+    adName,
+    pageName,
+    headline,
+  };
+}
+
 export function formatCrmChatSenderVi(
   senderKind: string | null | undefined,
 ): string {

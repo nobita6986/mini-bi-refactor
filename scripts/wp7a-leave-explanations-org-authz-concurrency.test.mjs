@@ -374,16 +374,28 @@ test("WP7A real PostgreSQL concurrency: org HEAD/transfer vs Leave/Explanations,
     await setup.query("reset role");
 
     const { rows: [{ y1, y2, y3, d1, d2, d3, d4, d5, d6, d7 }] } = await observer.query(
-      `select ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date - 1)::text as y1,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date - 2)::text as y2,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date - 3)::text as y3,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 2)::text as d1,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 3)::text as d2,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 4)::text as d3,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 5)::text as d4,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 6)::text as d5,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 7)::text as d6,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 8)::text as d7`,
+      `with cal as (
+         select (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date as today_vn
+       ),
+       bounds as (
+         select today_vn,
+                least(
+                  make_date(extract(year from today_vn)::int, 12, 31) - 6,
+                  today_vn + 2
+                ) as base_d
+           from cal
+       )
+       select (today_vn - 1)::text as y1,
+              (today_vn - 2)::text as y2,
+              (today_vn - 3)::text as y3,
+              (base_d + 0)::text as d1,
+              (base_d + 1)::text as d2,
+              (base_d + 2)::text as d3,
+              (base_d + 3)::text as d4,
+              (base_d + 4)::text as d5,
+              (base_d + 5)::text as d6,
+              (base_d + 6)::text as d7
+         from bounds`,
     );
 
     const { rows: [mktMeta] } = await observer.query(

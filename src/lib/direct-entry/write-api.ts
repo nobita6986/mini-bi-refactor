@@ -287,6 +287,7 @@ const ENTRY_KEYS = new Set([
   "assignment_kind", "loan_home_entry_id", "loan_home_project_name",
   "counts_for_recruitment_kpi", "active_loan_out_project_name",
   "pending_loan_target_entry_id", "pending_loan_target_project_name",
+  "subsequent_episode_first_work_date", "subsequent_episode_project_name", "suggested_off_date",
   "is_borrowed_id", "borrowed_holder_full_name", "borrowed_holder_cccd_masked", "borrowed_holder_cccd",
   "allowed_actions",
 ]);
@@ -420,6 +421,12 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
         (typeof value.pending_loan_target_entry_id !== "string" || !ENTRY_UUID.test(value.pending_loan_target_entry_id))) ||
       (Object.hasOwn(value, "pending_loan_target_project_name") && value.pending_loan_target_project_name !== null &&
         typeof value.pending_loan_target_project_name !== "string") ||
+      (Object.hasOwn(value, "subsequent_episode_first_work_date") && value.subsequent_episode_first_work_date !== null &&
+        (typeof value.subsequent_episode_first_work_date !== "string" || !isRealCalendarDate(value.subsequent_episode_first_work_date))) ||
+      (Object.hasOwn(value, "subsequent_episode_project_name") && value.subsequent_episode_project_name !== null &&
+        typeof value.subsequent_episode_project_name !== "string") ||
+      (Object.hasOwn(value, "suggested_off_date") && value.suggested_off_date !== null &&
+        (typeof value.suggested_off_date !== "string" || !isRealCalendarDate(value.suggested_off_date))) ||
       (Object.hasOwn(value, "is_borrowed_id") && typeof value.is_borrowed_id !== "boolean") ||
       (Object.hasOwn(value, "borrowed_holder_full_name") && value.borrowed_holder_full_name !== null &&
         typeof value.borrowed_holder_full_name !== "string") ||

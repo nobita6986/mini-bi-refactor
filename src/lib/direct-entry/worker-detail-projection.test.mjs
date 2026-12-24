@@ -469,3 +469,22 @@ test("PR #132 Borrowed CCCD: projectWorkerDetail projects borrowed fields and fa
   assert.equal(projectWorkerDetail(entryBody({ borrowed_holder_cccd_masked: 99 }), ENTRY_ID), null);
   assert.equal(projectWorkerDetail(entryBody({ borrowed_holder_cccd: "not-12-digits" }), ENTRY_ID), null);
 });
+
+test("Migration #384: projectWorkerDetail projects transfer smart off-date fields and fails closed on invalid shapes", () => {
+  const withTransferOff = projectWorkerDetail(
+    entryBody({
+      subsequent_episode_first_work_date: "2026-12-20",
+      subsequent_episode_project_name: "Dự án Mới B",
+      suggested_off_date: "2026-12-20",
+    }),
+    ENTRY_ID,
+  );
+  assert.ok(withTransferOff);
+  assert.equal(withTransferOff.subsequentEpisodeFirstWorkDate, "2026-12-20");
+  assert.equal(withTransferOff.subsequentEpisodeProjectName, "Dự án Mới B");
+  assert.equal(withTransferOff.suggestedOffDate, "2026-12-20");
+
+  assert.equal(projectWorkerDetail(entryBody({ subsequent_episode_first_work_date: "20/12/2026" }), ENTRY_ID), null);
+  assert.equal(projectWorkerDetail(entryBody({ suggested_off_date: "not-a-date" }), ENTRY_ID), null);
+  assert.equal(projectWorkerDetail(entryBody({ subsequent_episode_project_name: 123 }), ENTRY_ID), null);
+});

@@ -22,7 +22,7 @@ import {
   fetchWorkerDetail,
   type WorkerPortraitProjection,
 } from "@/lib/direct-entry/worker-detail-projection";
-import { formatVnDate } from "@/lib/vn-date-format";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   WORKER_LOCKED_NATIONAL_ID_HINT,
   WorkerAccountProvisionControl,
@@ -787,6 +787,22 @@ export function RootWorkerProfileDetailBody({
               <dd>{fieldValue(rootProfile.address)}</dd>
               <dt>Số điện thoại</dt>
               <dd>{fieldValue(rootProfile.phone)}</dd>
+              {rootProfile.created_by_display_name ? (
+                <>
+                  <dt>Người tạo hồ sơ</dt>
+                  <dd data-testid="root-worker-detail-created-by">
+                    {rootProfile.created_by_display_name}
+                  </dd>
+                </>
+              ) : null}
+              {rootProfile.created_at ? (
+                <>
+                  <dt>Thời điểm tạo</dt>
+                  <dd data-testid="root-worker-detail-created-at">
+                    {formatVnDateTime(rootProfile.created_at)}
+                  </dd>
+                </>
+              ) : null}
             </dl>
           )}
         </section>

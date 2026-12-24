@@ -37,6 +37,7 @@ import {
 } from "@/lib/crm/crm-contract";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { cn } from "@/lib/utils";
@@ -1053,6 +1054,9 @@ export function CrmInboxWorkspace({
   // Col 3: Quick Tier 1 CCCD Convert / Linked CCCD_12 Handoff
   const [cccdInput, setCccdInput] = useState("");
   const [tier1Name, setTier1Name] = useState(() => initialThread?.contact.full_name ?? "");
+  const [tier1Dob, setTier1Dob] = useState("");
+  const [tier1Gender, setTier1Gender] = useState("");
+  const [tier1ExtraPhone, setTier1ExtraPhone] = useState("");
   const [tier1ProjectId, setTier1ProjectId] = useState(
     () =>
       initialThread?.cycle?.target_project_id ??
@@ -1129,6 +1133,9 @@ export function CrmInboxWorkspace({
     const defaultProj =
       loaded.cycle?.target_project_id ?? loaded.contact.desired_project_id ?? "";
     setTier1Name(loaded.contact.full_name);
+    setTier1Dob("");
+    setTier1Gender("");
+    setTier1ExtraPhone("");
     setTier1ProjectId(defaultProj);
     setTier1ProjectError(null);
     setApptProjectId(defaultProj);
@@ -1577,10 +1584,28 @@ export function CrmInboxWorkspace({
         notify.error({ title: "Thiếu họ tên trên CCCD." });
         return;
       }
+      if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(tier1Dob.trim())) {
+        notify.error({
+          title: "Thiếu ngày sinh",
+          description: "Vui lòng nhập ngày sinh hợp lệ trước khi bàn giao sang dự án.",
+        });
+        return;
+      }
+      if (!tier1Gender.trim()) {
+        notify.error({
+          title: "Thiếu giới tính",
+          description: "Vui lòng chọn giới tính trước khi bàn giao sang dự án.",
+        });
+        return;
+      }
       body = {
         cccd: digits,
         display_name: tier1Name.trim(),
-        phone: !thread.phone_masked ? thread.contact.primary_phone : null,
+        date_of_birth: tier1Dob.trim(),
+        gender: tier1Gender.trim(),
+        phone:
+          tier1ExtraPhone.trim() ||
+          (!thread.phone_masked ? thread.contact.primary_phone : null),
         target_project_id: projectId,
         note: tier1Note.trim() || null,
         idempotency_key: key,
@@ -2735,6 +2760,41 @@ export function CrmInboxWorkspace({
                             className={styles.inputControl}
                             value={tier1Name}
                             onChange={(e) => setTier1Name(e.target.value)}
+                          />
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <VnDateField
+                              id="inbox-tier1-dob-input"
+                              data-testid="inbox-tier1-dob-input"
+                              aria-label="Ngày sinh"
+                              className={styles.inputControl}
+                              value={tier1Dob}
+                              onChange={setTier1Dob}
+                            />
+                            <select
+                              data-testid="inbox-tier1-gender-select"
+                              aria-label="Giới tính"
+                              className={styles.inputControl}
+                              value={tier1Gender}
+                              onChange={(e) => setTier1Gender(e.target.value)}
+                            >
+                              <option value="">Giới tính *</option>
+                              <option value="MALE">Nam</option>
+                              <option value="FEMALE">Nữ</option>
+                              <option value="OTHER">Khác</option>
+                            </select>
+                          </div>
+                          <input
+                            type="tel"
+                            data-testid="inbox-tier1-extra-phone-input"
+                            aria-label="SĐT bổ sung (tùy chọn)"
+                            placeholder={
+                              !thread.phone_masked && thread.contact.primary_phone
+                                ? `SĐT bổ sung (mặc định ${thread.contact.primary_phone})`
+                                : "SĐT bổ sung (tùy chọn)"
+                            }
+                            className={styles.inputControl}
+                            value={tier1ExtraPhone}
+                            onChange={(e) => setTier1ExtraPhone(e.target.value)}
                           />
                         </>
                       )}

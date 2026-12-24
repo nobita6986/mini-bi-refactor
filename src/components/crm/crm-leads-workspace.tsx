@@ -62,6 +62,7 @@ import { cn } from "@/lib/utils";
 import {
   crmApiFetch,
   crmJsonRequest,
+  formatCrmAdsSummary,
   formatCrmMatchNoteVi,
   formatHcmDateTime,
   formatLatestAppointmentBadge,
@@ -1778,6 +1779,12 @@ export function CrmLeadsWorkspace({
                           item.offboarding_origin_kind,
                           item.offboarding_partner_name,
                         );
+                        const adsSummary = formatCrmAdsSummary({
+                          entryType: item.latest_entry_type,
+                          fbCampaignName: item.latest_fb_campaign_name,
+                          adName: item.latest_ad_name,
+                          adId: item.latest_ad_id,
+                        });
                         const latestApptBadge =
                           !item.next_action_due_at && item.stage !== "PENDING_INTAKE"
                             ? formatLatestAppointmentBadge(item)
@@ -1884,6 +1891,16 @@ export function CrmLeadsWorkspace({
                                 <StatusBadge tone="success">{item.worker_code}</StatusBadge>
                               ) : null}
                             </div>
+
+                            {adsSummary?.headline ? (
+                              <p
+                                title={`Quảng cáo: ${adsSummary.headline}`}
+                                data-testid="crm-leads-kanban-ads-headline"
+                                className="text-[11px] font-medium text-primary truncate"
+                              >
+                                Quảng cáo: {adsSummary.headline}
+                              </p>
+                            ) : null}
 
                             {item.target_project_name || item.target_industrial_park_name ? (
                               <p className="text-[11px] text-muted truncate">
@@ -2099,6 +2116,12 @@ export function CrmLeadsWorkspace({
                       item.offboarding_origin_kind,
                       item.offboarding_partner_name,
                     );
+                    const adsSummary = formatCrmAdsSummary({
+                      entryType: item.latest_entry_type,
+                      fbCampaignName: item.latest_fb_campaign_name,
+                      adName: item.latest_ad_name,
+                      adId: item.latest_ad_id,
+                    });
                     const latestApptBadge =
                       !item.next_action_due_at && item.stage !== "PENDING_INTAKE"
                         ? formatLatestAppointmentBadge(item)
@@ -2205,6 +2228,15 @@ export function CrmLeadsWorkspace({
                                   Page chưa gắn CN ({item.source_external_account_id})
                                 </StatusBadge>
                               ) : null}
+                              {adsSummary?.entryTypeLabel &&
+                              item.latest_entry_type !== "ORGANIC_INBOX" ? (
+                                <StatusBadge
+                                  tone="primary"
+                                  dataTestId="crm-leads-entry-type-badge"
+                                >
+                                  {adsSummary.entryTypeLabel}
+                                </StatusBadge>
+                              ) : null}
                               {originBadge ? (
                                 <StatusBadge tone={originBadge.tone}>
                                   {originBadge.label}
@@ -2225,6 +2257,15 @@ export function CrmLeadsWorkspace({
                                 className="text-[11px] text-muted truncate max-w-[14rem]"
                               >
                                 {originBadge.detail}
+                              </p>
+                            ) : null}
+                            {adsSummary?.headline ? (
+                              <p
+                                title={`Quảng cáo: ${adsSummary.headline}`}
+                                data-testid="crm-leads-ads-headline"
+                                className="text-[11px] font-medium text-primary truncate max-w-[15rem]"
+                              >
+                                Quảng cáo: {adsSummary.headline}
                               </p>
                             ) : null}
                             <p className="text-xs text-foreground">

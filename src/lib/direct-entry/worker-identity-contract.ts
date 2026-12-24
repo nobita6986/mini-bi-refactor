@@ -391,6 +391,7 @@ export type WorkerProfileRevision = {
 export type WorkerProfileDetail = Omit<WorkerProfileSummary, "active_episodes"> & {
   requested_worker_id: string;
   merged_from_worker_id: string | null;
+  created_by_display_name?: string | null;
   episodes: WorkerIdentityEpisodeSummary[];
   revisions: WorkerProfileRevision[] | null;
 };
@@ -1878,10 +1879,18 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
       revisions.push(rev);
     }
   }
+  let createdByDisplayName: string | null | undefined;
+  if (value.created_by_display_name !== undefined) {
+    if (value.created_by_display_name !== null && typeof value.created_by_display_name !== "string") {
+      return null;
+    }
+    createdByDisplayName = value.created_by_display_name;
+  }
   return {
     ...base,
     requested_worker_id: value.requested_worker_id,
     merged_from_worker_id: value.merged_from_worker_id,
+    ...(createdByDisplayName !== undefined ? { created_by_display_name: createdByDisplayName } : {}),
     episodes,
     ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
     ...(activeOtherProjects !== undefined ? { active_other_projects: activeOtherProjects } : {}),
