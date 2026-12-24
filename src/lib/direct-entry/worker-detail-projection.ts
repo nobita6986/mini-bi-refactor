@@ -97,6 +97,9 @@ export type WorkerDetailProjection = {
   activeLoanOutProjectName?: string | null;
   pendingLoanTargetEntryId?: string | null;
   pendingLoanTargetProjectName?: string | null;
+  subsequentEpisodeFirstWorkDate?: string | null;
+  subsequentEpisodeProjectName?: string | null;
+  suggestedOffDate?: string | null;
   isBorrowedId?: boolean;
   borrowedHolderFullName?: string | null;
   borrowedHolderCccdMasked?: string | null;
@@ -375,12 +378,22 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
     "loan_home_project_name",
     "active_loan_out_project_name",
     "pending_loan_target_project_name",
+    "subsequent_episode_project_name",
     "borrowed_holder_full_name",
     "borrowed_holder_cccd_masked",
     "borrowed_holder_cccd",
   ] as const) {
     if (Object.hasOwn(entry, strOptKey) && entry[strOptKey] !== null &&
         typeof entry[strOptKey] !== "string") {
+      return null;
+    }
+  }
+  for (const dateOptKey of [
+    "subsequent_episode_first_work_date",
+    "suggested_off_date",
+  ] as const) {
+    if (Object.hasOwn(entry, dateOptKey) && entry[dateOptKey] !== null &&
+        (typeof entry[dateOptKey] !== "string" || !ISO_DATE.test(entry[dateOptKey]))) {
       return null;
     }
   }
@@ -462,6 +475,15 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
       : {}),
     ...(Object.hasOwn(entry, "pending_loan_target_project_name")
       ? { pendingLoanTargetProjectName: entry.pending_loan_target_project_name as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "subsequent_episode_first_work_date")
+      ? { subsequentEpisodeFirstWorkDate: entry.subsequent_episode_first_work_date as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "subsequent_episode_project_name")
+      ? { subsequentEpisodeProjectName: entry.subsequent_episode_project_name as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "suggested_off_date")
+      ? { suggestedOffDate: entry.suggested_off_date as string | null }
       : {}),
     ...(Object.hasOwn(entry, "is_borrowed_id")
       ? { isBorrowedId: entry.is_borrowed_id as boolean }

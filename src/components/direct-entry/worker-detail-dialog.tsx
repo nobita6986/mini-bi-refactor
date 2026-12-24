@@ -88,6 +88,8 @@ export type RootProfileEditSnapshot = {
   phone: string | null;
   phone_masked?: boolean;
   cccd_locked: boolean;
+  created_at?: string | null;
+  created_by_display_name?: string | null;
   allowed_actions: {
     can_intake_edit: boolean;
     can_privileged_edit: boolean;
@@ -147,6 +149,8 @@ export function projectRootProfileForEdit(payload: unknown): RootProfileEditSnap
     phone: nullableString(p.phone),
     phone_masked: p.phone_masked === true,
     cccd_locked: p.cccd_locked === true,
+    created_at: nullableString(p.created_at),
+    created_by_display_name: nullableString(p.created_by_display_name),
     allowed_actions: {
       can_intake_edit: actions.can_intake_edit === true,
       can_privileged_edit: actions.can_privileged_edit === true,

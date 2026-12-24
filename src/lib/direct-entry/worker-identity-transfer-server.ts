@@ -45,6 +45,7 @@ export type ActorTransferNotification = {
   target_entry_id: string;
   target_project_id: string;
   target_project_name?: string | null;
+  target_first_work_date?: string | null;
   action_summary: string;
   deep_link_path: string;
   channel_state: string;
@@ -247,6 +248,11 @@ function projectActorNotification(raw: unknown): ActorTransferNotification | nul
     if (!isNullableString(raw.target_project_name)) return null;
     targetProjectName = raw.target_project_name;
   }
+  let targetFirstWorkDate: string | null | undefined;
+  if (raw.target_first_work_date !== undefined) {
+    if (!isNullableString(raw.target_first_work_date)) return null;
+    targetFirstWorkDate = raw.target_first_work_date;
+  }
   const actionSummary =
     notificationKind === "TEMPORARY_LOAN" &&
     !raw.action_summary.includes(TEMPORARY_LOAN_LEGACY_MOBILE_WARNING)
@@ -266,6 +272,7 @@ function projectActorNotification(raw: unknown): ActorTransferNotification | nul
     target_entry_id: raw.target_entry_id,
     target_project_id: raw.target_project_id,
     ...(targetProjectName !== undefined ? { target_project_name: targetProjectName } : {}),
+    ...(targetFirstWorkDate !== undefined ? { target_first_work_date: targetFirstWorkDate } : {}),
     action_summary: actionSummary,
     deep_link_path: raw.deep_link_path,
     channel_state: raw.channel_state,
