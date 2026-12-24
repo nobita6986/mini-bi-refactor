@@ -320,8 +320,9 @@ test("W06 hotfix: status choices use loaded baseline and a bounded VnDateField i
   assert.match(source, /<VnDateField id="worker-effective-date"/);
   assert.doesNotMatch(source, /type="date"/);
   assert.match(source, /baseline\?\.effectiveDate/);
-  assert.match(source, /max=\{today\}/);
-  assert.match(source, /setEffectiveDate\(hcmTodayDate\(\)\)/);
+  assert.match(source, /baseline\?\.subsequentEpisodeFirstWorkDate/);
+  assert.match(source, /setEffectiveDate\(value\?\.suggestedOffDate \?\? hcmTodayDate\(\)\)/);
+  assert.match(source, /propose-drawer-transfer-off-date-hint/);
 });
 
 test("W06: mobile - bang cuon ngang, min-width, khong hover-only action", () => {
