@@ -59,6 +59,7 @@ import { cn } from "@/lib/utils";
 import {
   crmApiFetch,
   crmJsonRequest,
+  formatCrmAdsSummary,
   formatCrmMatchNoteVi,
   formatHcmDateOnly,
   formatHcmDateTime,
@@ -635,12 +636,21 @@ export function CrmLeadDrawer({
     };
     const list: Entry[] = [];
     for (const src of detail.lead_sources) {
+      const srcAds = formatCrmAdsSummary({
+        rawContext: src.raw_context,
+      });
+      const srcSubtitleParts = [
+        srcAds?.pageName ? `Trang: ${srcAds.pageName}` : null,
+        srcAds?.entryTypeLabel ?? null,
+        srcAds?.headline ? `Quảng cáo: ${srcAds.headline}` : null,
+      ].filter((part): part is string => Boolean(part));
       list.push({
         id: `src-${src.lead_source_id}`,
         atIso: src.captured_at,
         kind: "SOURCE",
         title: `Nguồn: ${CRM_SOURCE_LABELS[src.source_channel] ?? src.source_channel}`,
-        subtitle: null,
+        subtitle:
+          srcSubtitleParts.length > 0 ? srcSubtitleParts.join(" · ") : null,
         tone: "primary",
       });
     }
@@ -1213,6 +1223,20 @@ export function CrmLeadDrawer({
         detail.cycle.offboarding_partner_name,
       )
     : null;
+  const latestAdsSummary = useMemo(() => {
+    if (!detail) return null;
+    const sortedSources = [...detail.lead_sources].sort((a, b) =>
+      b.captured_at.localeCompare(a.captured_at),
+    );
+    let fallback: ReturnType<typeof formatCrmAdsSummary> = null;
+    for (const src of sortedSources) {
+      const summary = formatCrmAdsSummary({ rawContext: src.raw_context });
+      if (!summary) continue;
+      if (summary.headline) return summary;
+      if (!fallback) fallback = summary;
+    }
+    return fallback;
+  }, [detail]);
 
   return (
     <>
@@ -1276,6 +1300,23 @@ export function CrmLeadDrawer({
                     {detail.cycle.latest_source_channel ? (
                       <StatusBadge tone="neutral">
                         {CRM_SOURCE_LABELS[detail.cycle.latest_source_channel]}
+                      </StatusBadge>
+                    ) : null}
+                    {latestAdsSummary?.pageName ? (
+                      <StatusBadge
+                        tone="info"
+                        dataTestId="crm-drawer-page-badge"
+                      >
+                        {latestAdsSummary.pageName}
+                      </StatusBadge>
+                    ) : null}
+                    {latestAdsSummary?.headline ? (
+                      <StatusBadge
+                        tone="primary"
+                        dataTestId="crm-drawer-ads-badge"
+                        className="max-w-[22rem] truncate"
+                      >
+                        Quảng cáo: {latestAdsSummary.headline}
                       </StatusBadge>
                     ) : null}
                     {originBadge ? (

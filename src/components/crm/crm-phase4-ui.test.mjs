@@ -4633,4 +4633,66 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(dialogHtml, /data-testid="crm-cleanup-confirm-btn"/);
     assert.match(dialogHtml, /Xác nhận chạy 1 lần/);
   });
+
+  it("Facebook Ads campaign/ad attribution helper formats Phase 1 and legacy raw_context sources cleanly", async () => {
+    const { formatCrmAdsSummary, formatCrmEntryTypeLabel } = await import(
+      "@/components/crm/crm-client-helpers"
+    );
+
+    assert.equal(formatCrmEntryTypeLabel("LEAD_FORM"), "Lead Form");
+    assert.equal(
+      formatCrmEntryTypeLabel("CLICK_TO_MESSENGER"),
+      "Click-to-Messenger",
+    );
+    assert.equal(formatCrmEntryTypeLabel("COMMENT"), "Bình luận Ads");
+    assert.equal(formatCrmEntryTypeLabel("ORGANIC_INBOX"), "Nhắn tin tự nhiên");
+    assert.equal(formatCrmEntryTypeLabel(null), null);
+
+    // Phase 1 enriched fields (campaign + distinct ad name)
+    assert.deepEqual(
+      formatCrmAdsSummary({
+        entryType: "CLICK_TO_MESSENGER",
+        fbCampaignName: "Tuyển dụng MINDA Q4",
+        adName: "MINDA ca ngày",
+        adId: "52573670376025",
+      }),
+      {
+        entryTypeLabel: "Click-to-Messenger",
+        campaignName: "Tuyển dụng MINDA Q4",
+        adName: "MINDA ca ngày",
+        pageName: null,
+        headline: "Tuyển dụng MINDA Q4 · MINDA ca ngày",
+      },
+    );
+
+    // Legacy raw_context fallback (quang_cao + page_ten)
+    assert.deepEqual(
+      formatCrmAdsSummary({
+        rawContext: {
+          page_ten: "HRP Việt Nam",
+          quang_cao: "ANYDO thưởng 1 (ad_id: 52578039514225)",
+          quang_cao_id: "52578039514225",
+        },
+      }),
+      {
+        entryTypeLabel: null,
+        campaignName: null,
+        adName: "ANYDO thưởng 1 (ad_id: 52578039514225)",
+        pageName: "HRP Việt Nam",
+        headline: "ANYDO thưởng 1 (ad_id: 52578039514225)",
+      },
+    );
+
+    // ID-only fallback when ad title is absent
+    assert.equal(
+      formatCrmAdsSummary({
+        entryType: "LEAD_FORM",
+        adId: "52583268583025",
+      })?.headline,
+      "Quảng cáo #52583268583025",
+    );
+
+    // Empty source returns null
+    assert.equal(formatCrmAdsSummary({ rawContext: { quang_cao: "" } }), null);
+  });
 });
