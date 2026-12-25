@@ -5367,16 +5367,33 @@ function DirectEditFilesSection({
                   type="file"
                   accept={DIRECT_EDIT_DOCUMENT_ACCEPT[kind]}
                   disabled={disabled || !canUpload || status?.state === "uploading"}
-                  className={
-                    inputClass +
-                    " py-1.5 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1 file:text-xs file:font-medium file:text-primary hover:file:bg-primary/15"
-                  }
+                  className="sr-only"
                   onChange={(event) => {
                     const nextFile = event.currentTarget.files?.[0] ?? null;
                     onSelectFile(kind, nextFile);
                     event.currentTarget.value = "";
                   }}
                 />
+                <label
+                  htmlFor={inputId}
+                  className={
+                    "inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary/50 bg-primary/10 px-3.5 text-xs font-semibold text-primary transition-colors " +
+                    (disabled || !canUpload || status?.state === "uploading"
+                      ? "cursor-not-allowed opacity-50 pointer-events-none"
+                      : "cursor-pointer hover:bg-primary/15")
+                  }
+                >
+                  {selectedFile !== undefined
+                    ? "Chọn lại tệp"
+                    : currentVersion > 0
+                      ? "Chọn ảnh / tệp thay thế"
+                      : "Chọn ảnh / tệp tải lên"}
+                </label>
+                <span className="text-xs text-muted">
+                  {selectedFile !== undefined
+                    ? `Tệp đã chọn · ${(selectedFile.size / (1024 * 1024)).toFixed(2)} MiB`
+                    : "Chưa chọn tệp nào"}
+                </span>
                 {selectedFile !== undefined && status?.state !== "uploading" ? (
                   <button
                     type="button"
@@ -5388,11 +5405,6 @@ function DirectEditFilesSection({
                   </button>
                 ) : null}
               </div>
-              {selectedFile !== undefined ? (
-                <p className="text-xs text-muted">
-                  Tệp đã chọn · {(selectedFile.size / (1024 * 1024)).toFixed(2)} MiB
-                </p>
-              ) : null}
               {status !== undefined ? (
                 <div
                   role={status.state === "error" ? "alert" : "status"}

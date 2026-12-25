@@ -4062,7 +4062,7 @@ export function SalaryAdvanceWorkspace() {
                         ) : null}
 
                         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1.5">
                             <label
                               htmlFor="salary-advance-evidence-file-input"
                               className="text-xs font-medium text-[var(--color-text-secondary)]"
@@ -4082,8 +4082,43 @@ export function SalaryAdvanceWorkspace() {
                                 evidenceUploading ||
                                 remainingEvidenceSlots - evidenceFiles.length <= 0
                               }
-                              className="text-xs text-[var(--color-text-primary)]"
+                              className="sr-only"
                             />
+                            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)]/70 px-3 py-2.5">
+                              <button
+                                type="button"
+                                data-testid="salary-advance-evidence-pick-btn"
+                                disabled={
+                                  evidenceUploading ||
+                                  remainingEvidenceSlots - evidenceFiles.length <= 0
+                                }
+                                onClick={() => fileInputRef.current?.click()}
+                                className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-primary)] bg-[var(--color-primary)]/10 px-3.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/30 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <svg
+                                  viewBox="0 0 16 16"
+                                  fill="none"
+                                  aria-hidden="true"
+                                  className="h-4 w-4 shrink-0"
+                                >
+                                  <path
+                                    d="M8 10.5V3.5M8 3.5L5.25 6.25M8 3.5L10.75 6.25M2.75 11.25V12C2.75 12.69 3.31 13.25 4 13.25H12C12.69 13.25 13.25 12.69 13.25 12V11.25"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                                {evidenceFiles.length > 0
+                                  ? "Chọn thêm ảnh"
+                                  : "Chọn ảnh từ thiết bị"}
+                              </button>
+                              <span className="min-w-0 text-xs text-[var(--color-text-secondary)]">
+                                {evidenceFiles.length > 0
+                                  ? `Đã chọn ${evidenceFiles.length}/${remainingEvidenceSlots} ảnh`
+                                  : "Chưa chọn ảnh nào · JPEG/PNG tối đa 10 MB"}
+                              </span>
+                            </div>
                             {evidenceFiles.length > 0 ? (
                               <ul
                                 className="mt-1.5 flex flex-col gap-1"
