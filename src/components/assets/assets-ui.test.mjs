@@ -137,6 +137,9 @@ const {
   normalizeAssetDetailResponse,
   normalizeAssetListResponse,
   normalizeAssetViewerPermissions,
+  buildActiveHoldingsUrl,
+  extractAssetCodeFromQrText,
+  normalizeActiveHoldingsResponse,
   normalizePendingIntakesResponse,
   normalizePersonHoldingsResponse,
   resolveAssetWorkspaceTab,
@@ -250,13 +253,60 @@ function makeSampleHolding(overrides = {}) {
 describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI", () => {
   it("validates shared 15 cost categories, URL builder, normalizers, and expiry warnings", () => {
     assert.equal(ASSET_COST_CATEGORY_CODES.length, 17);
-    assert.equal(ASSET_WORKSPACE_TABS.length, 4);
+    assert.equal(ASSET_WORKSPACE_TABS.length, 6);
     for (const code of ASSET_COST_CATEGORY_CODES) {
       assert.ok(costCategoryLabel(code).length > 3);
     }
 
     assert.equal(resolveAssetWorkspaceTab("pending-intakes"), "pending-intakes");
+    assert.equal(resolveAssetWorkspaceTab("assigned"), "assigned");
+    assert.equal(resolveAssetWorkspaceTab("stocktake"), "stocktake");
     assert.equal(resolveAssetWorkspaceTab("unknown"), "my-holdings");
+
+    assert.equal(
+      extractAssetCodeFromQrText("https://bi.hrpartner.vn/assets/TS-2026-0042?src=qr"),
+      "TS-2026-0042",
+    );
+    assert.equal(extractAssetCodeFromQrText("  bq-2026-0009 "), "BQ-2026-0009");
+
+    const activeHoldingsUrl = buildActiveHoldingsUrl({
+      branchId: BRANCH_BN_ID,
+      ackState: "PENDING",
+      q: "Minh Tuấn",
+      limit: 50,
+      offset: 0,
+    });
+    assert.match(activeHoldingsUrl, /^\/api\/assets\/holdings\?/);
+    assert.match(activeHoldingsUrl, /ack_state=PENDING/);
+
+    const normalizedActiveHoldings = normalizeActiveHoldingsResponse({
+      ok: true,
+      data: {
+        viewer: { can_view_company_assets: true, can_assign_assets: true },
+        summary: {
+          active_holdings_count: 1,
+          unacknowledged_count: 1,
+          acknowledged_count: 0,
+          distinct_holders_count: 1,
+          total_estimated_value_vnd: 250000,
+        },
+        items: [
+          {
+            ...makeSampleHolding(),
+            holder_job_title: "Chuyên viên tuyển dụng",
+            status: "IN_USE",
+            estimated_value_vnd: 250000,
+            total_quantity: 1,
+            available_quantity: 0,
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      },
+    });
+    assert.equal(normalizedActiveHoldings?.items.length, 1);
+    assert.equal(normalizedActiveHoldings?.items[0].holder_job_title, "Chuyên viên tuyển dụng");
 
     const url = buildAssetListUrl({
       scope: "COMPANY",
@@ -867,5 +917,67 @@ describe("Phase 3 & Phase 5 Assets, Warehouses, Custody & Offboarding Guard UI",
     assert.match(intakeDialogHtml, /Nhập kho &amp; Bàn giao cá nhân/);
     assert.match(intakeDialogHtml, /Nguyễn Minh Tuấn/);
     assert.equal(BRAND_LEAK_RE.test(intakeDialogHtml), false);
+
+    // 5. Assigned Holdings Tab & Quick Stocktake Tab render cleanly with direct Return & Camera QR buttons
+    const assignedTabHtml = renderToStaticMarkup(
+      createElement(
+        OrgBrandingProvider,
+        { value: ACME_BRAND },
+        createElement(AssetListWorkspace, {
+          initialViewerAccess: listData.viewer,
+          initialTestState: {
+            activeTab: "assigned",
+            listData,
+            assignedHoldingsData: normalizeActiveHoldingsResponse({
+              ok: true,
+              data: {
+                viewer: listData.viewer,
+                summary: {
+                  active_holdings_count: 1,
+                  unacknowledged_count: 1,
+                  acknowledged_count: 0,
+                  distinct_holders_count: 1,
+                  total_estimated_value_vnd: 250000,
+                },
+                items: [
+                  {
+                    ...makeSampleHolding(),
+                    holder_job_title: "Chuyên viên tuyển dụng",
+                    status: "IN_USE",
+                    estimated_value_vnd: 250000,
+                    total_quantity: 1,
+                    available_quantity: 0,
+                  },
+                ],
+                total: 1,
+                limit: 50,
+                offset: 0,
+              },
+            }),
+          },
+        }),
+      ),
+    );
+    assert.match(assignedTabHtml, /data-testid="assets-panel-assigned"/);
+    assert.match(assignedTabHtml, /data-testid="assigned-return-btn-/);
+    assert.match(assignedTabHtml, /Nguyễn Minh Tuấn/);
+
+    const stocktakeTabHtml = renderToStaticMarkup(
+      createElement(
+        OrgBrandingProvider,
+        { value: ACME_BRAND },
+        createElement(AssetListWorkspace, {
+          initialViewerAccess: listData.viewer,
+          initialTestState: {
+            activeTab: "stocktake",
+            listData,
+            stocktakeData: listData,
+          },
+        }),
+      ),
+    );
+    assert.match(stocktakeTabHtml, /data-testid="assets-panel-stocktake"/);
+    assert.match(stocktakeTabHtml, /data-testid="stocktake-open-camera-btn"/);
+    assert.match(stocktakeTabHtml, /data-testid="stocktake-verify-btn-TS-2026-0001"/);
   });
 });

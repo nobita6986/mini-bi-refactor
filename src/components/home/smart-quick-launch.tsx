@@ -52,6 +52,7 @@ const CATALOG_PATHS_BY_ID: Readonly<Record<string, string>> = {
   "admin-permission-groups": "/admin/access/groups",
   "admin-settings-appearance": "/admin/settings/appearance",
   approvals: "/approvals",
+  "my-assets": "/assets?tab=my-holdings",
 };
 
 export type QuickLaunchStoredState = {
@@ -128,6 +129,7 @@ export function isCatalogEntryAllowedByCapabilities(
       return caps.can_access_leave;
     case "bulletins":
     case "approvals":
+    case "my-assets":
       return true;
     case "admin-users":
     case "admin-permission-groups":

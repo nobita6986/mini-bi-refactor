@@ -182,8 +182,8 @@ test("SalaryAdvanceWorkspace renders a compact single-row desktop filter bar wit
   assert.match(workspaceSource, /data-testid="salary-advance-filter-grid"/);
   assert.match(
     workspaceSource,
-    /grid\s+grid-cols-1\s+gap-2\.5\s+sm:grid-cols-2\s+lg:grid-cols-\[minmax\(0,1\.05fr\)_minmax\(0,0\.95fr\)_minmax\(0,0\.95fr\)_minmax\(0,1\.65fr\)\]\s+lg:items-end/,
-    "Filter grid must wrap cleanly on mobile/tablet and place all 4 controls on one row on desktop with wider search column"
+    /grid\s+grid-cols-1\s+gap-2\.5\s+sm:grid-cols-2\s+lg:grid-cols-\[minmax\(0,1\.25fr\)_minmax\(0,1fr\)_minmax\(0,0\.85fr\)_minmax\(0,0\.85fr\)_minmax\(0,1\.2fr\)\]\s+lg:items-end/,
+    "Filter grid must wrap cleanly on mobile/tablet and place all 5 controls on one row on desktop"
   );
 
   // Action buttons are compact and non-wrapping on the same desktop row
@@ -191,11 +191,14 @@ test("SalaryAdvanceWorkspace renders a compact single-row desktop filter bar wit
   assert.match(workspaceSource, /data-testid="salary-advance-refresh-btn"/);
   assert.match(workspaceSource, /whitespace-nowrap\s+shrink-0/);
 
-  // Concise labels, option texts, and search placeholder
-  assert.match(workspaceSource, /<option value="ALL">Tất cả dự án<\/option>/);
+  // Concise labels, searchable comboboxes for project & creator, and search placeholder
+  assert.match(workspaceSource, /dataTestId="salary-advance-project-filter"/);
+  assert.match(workspaceSource, /allLabel="Tất cả dự án"/);
+  assert.match(workspaceSource, /dataTestId="salary-advance-creator-filter"/);
+  assert.match(workspaceSource, /allLabel="Tất cả người tạo"/);
   assert.match(workspaceSource, /\{\s*value:\s*"ALL",\s*label:\s*"Tất cả trạng thái"\s*\}/);
   assert.match(workspaceSource, /\{\s*value:\s*"ALL",\s*label:\s*"Tất cả ảnh"\s*\}/);
-  assert.match(workspaceSource, /placeholder="Mã NV hoặc tên NLĐ"/);
+  assert.match(workspaceSource, /placeholder="Tên \(có\/không dấu\), mã NLD, mã đợt, SĐT\.\.\."/);
   assert.match(
     workspaceSource,
     /htmlFor="salary-advance-search-input"[\s\S]*?>\s*Tìm NLĐ\s*<\/label>/
@@ -376,9 +379,15 @@ test("SalaryAdvanceWorkspace places PM and Accountant queue tabs/badges in compa
   assert.equal(workspaceSource.includes('dataTestId="salary-advance-business-notice-banner"'), false);
   assert.equal(workspaceSource.includes("currentTabConfig.description"), false);
 
-  // 3. Accountant Excel export uses active filter state and buildSalaryAdvanceExportUrl
+  // 3. Multi-role Excel export opens filter dialog and uses buildSalaryAdvanceExportUrl
   assert.match(workspaceSource, /buildSalaryAdvanceExportUrl/);
   assert.match(workspaceSource, /handleExportExcel/);
+  assert.match(workspaceSource, /dataTestId="salary-advance-export-dialog"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-executed-only"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-payment-method"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-from-date"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-to-date"/);
+  assert.match(workspaceSource, /context\?\.is_supervisory_viewer/);
   assert.match(uiModelSource, /\/api\/salary-advance\/requests\/export/);
 
   // 4. Worker picker filters out OFF workers while preserving remaining workers with explicit ineligibility reasons
@@ -547,4 +556,72 @@ test("SalaryAdvanceWorkspace renders Borrowed CCCD badge and relationship-proof 
   );
   assert.equal(workspaceSource.includes("borrowed_reason"), false);
   assert.equal(uiModelSource.includes("borrowed_reason"), false);
+});
+
+test("SalaryAdvanceWorkspace renders anti-fraud multi-advance photo comparison strip and worker history photo grid", () => {
+  assert.match(workspaceSource, /buildSalaryAdvanceHistoryEvidencePreviewUrl/);
+  assert.match(workspaceSource, /data-testid="salary-advance-prior-photos-strip"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-prior-photo-compare"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-open-photo-grid-btn"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-history-view-toggle"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-history-view-photo-grid"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-history-photo-grid"/);
+  assert.match(workspaceSource, /Lưới so sánh ảnh/);
+  assert.match(workspaceSource, /buildSalaryAdvanceWorkerBankQrPreviewUrl/);
+  assert.match(workspaceSource, /data-testid="salary-advance-worker-bank-qr-section"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-upload-bank-qr-btn"/);
+});
+
+test("Printable salary advance voucher page and component enforce auth gate, semantic @media print CSS, and 3-role signature blocks (Accountant, PM, Worker)", () => {
+  const printPageSource = readFileSync(
+    new URL("../../app/salary-advances/[requestId]/print/page.tsx", import.meta.url),
+    "utf8"
+  );
+  const voucherViewSource = readFileSync(
+    new URL("./salary-advance-voucher-view.tsx", import.meta.url),
+    "utf8"
+  );
+  const voucherCssSource = readFileSync(
+    new URL("./salary-advance-voucher.module.css", import.meta.url),
+    "utf8"
+  );
+
+  // Server-side page gate matches /salary-advances
+  assert.match(printPageSource, /resolveActorForRequest/);
+  assert.match(printPageSource, /resolveSalaryAdvanceAccessForRequest/);
+  assert.match(printPageSource, /decideSalaryAdvancePageAccess/);
+  assert.match(printPageSource, /SalaryAdvanceVoucherView/);
+
+  // Workspace exposes Print Voucher action link
+  assert.match(workspaceSource, /buildSalaryAdvancePrintVoucherUrl/);
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-action-print-voucher"/
+  );
+  assert.match(workspaceSource, /In phiếu ứng lương/);
+
+  // Semantic printable voucher with branding, amount-in-words, cash acknowledgement, and 3 signature blocks
+  assert.equal(
+    voucherViewSource.includes('from "next/image"'),
+    false,
+    "Printable voucher must not rely on /_next/image optimizer; use BiBrandLogo direct static <img>"
+  );
+  assert.match(voucherViewSource, /BiBrandLogo/);
+  assert.match(voucherViewSource, /useOrgBranding/);
+  assert.match(voucherViewSource, /window\.print\(\)/);
+  assert.match(voucherViewSource, /formatVndAmountInWordsVi/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-print-voucher-btn"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-printable-voucher"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-cash-ack"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-sig-accountant"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-sig-pm"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-sig-worker"/);
+  assert.match(voucherViewSource, /Kế toán dự án/);
+  assert.match(voucherViewSource, /Quản lý dự án \(QLDA\)/);
+  assert.match(voucherViewSource, /Người lao động/);
+
+  // Print CSS hides controls and locks 3-column signature grid on A4
+  assert.match(voucherCssSource, /@page/);
+  assert.match(voucherCssSource, /@media print/);
+  assert.match(voucherCssSource, /grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
 });

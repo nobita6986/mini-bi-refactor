@@ -283,7 +283,7 @@ const ENTRY_KEYS = new Set([
   "labor_type", "labor_type_display", "general_note", "cccd_locked", "version", "scope_kind", "payment", "employment_status",
   "documents", "worker_portrait",
   "worker_id", "worker_code", "intake_confirmation_status", "intake_confirmed_at",
-  "transfer_source_entry_id", "can_self_withdraw",
+  "transfer_source_entry_id", "can_self_withdraw", "can_admin_delete_episode",
   "assignment_kind", "loan_home_entry_id", "loan_home_project_name",
   "counts_for_recruitment_kpi", "active_loan_out_project_name",
   "pending_loan_target_entry_id", "pending_loan_target_project_name",
@@ -295,7 +295,7 @@ const WORKER_PROJECTION_KEYS = new Set([
   "display_name", "gender", "date_of_birth", "national_id", "national_id_issued_at",
   "national_id_issued_place", "address", "phone",
 ]);
-const STATUS_KEYS = new Set(["status", "effective_date", "version"]);
+const STATUS_KEYS = new Set(["status", "effective_date", "leave_date", "leave_reason", "version"]);
 const DOCUMENT_KEYS = new Set([
   "document_id", "document_type", "version", "size_bytes", "mime_type",
   "upload_status", "scan_status", "validation_status", "created_at", "updated_at",
@@ -407,6 +407,7 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
       (Object.hasOwn(value, "transfer_source_entry_id") && value.transfer_source_entry_id !== null &&
         (typeof value.transfer_source_entry_id !== "string" || !ENTRY_UUID.test(value.transfer_source_entry_id))) ||
       (Object.hasOwn(value, "can_self_withdraw") && typeof value.can_self_withdraw !== "boolean") ||
+      (Object.hasOwn(value, "can_admin_delete_episode") && typeof value.can_admin_delete_episode !== "boolean") ||
       (Object.hasOwn(value, "assignment_kind") && value.assignment_kind !== null &&
         value.assignment_kind !== "STANDARD" && value.assignment_kind !== "TEMPORARY_LOAN") ||
       (Object.hasOwn(value, "loan_home_entry_id") && value.loan_home_entry_id !== null &&
@@ -449,6 +450,10 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
   if (Object.keys(status).some((key) => !STATUS_KEYS.has(key)) ||
       !["UNCONFIRMED", "ON", "OFF"].includes(String(status.status)) ||
       typeof status.effective_date !== "string" || !isRealCalendarDate(status.effective_date) ||
+      (Object.hasOwn(status, "leave_date") && status.leave_date !== null &&
+        (typeof status.leave_date !== "string" || !isRealCalendarDate(status.leave_date))) ||
+      (Object.hasOwn(status, "leave_reason") && status.leave_reason !== null &&
+        typeof status.leave_reason !== "string") ||
       typeof status.version !== "number" || !Number.isSafeInteger(status.version) ||
       status.version < 1) return null;
   if (value.documents.some((document) => !isRecord(document) ||

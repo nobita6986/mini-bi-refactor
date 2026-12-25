@@ -514,7 +514,16 @@ test("HF Worker Profile: checkDirectEditDocumentFile validates MIME and size per
     "CCCD_FRONT",
     "CCCD_BACK",
     "EMPLOYMENT_CONTRACT",
+    "BANK_QR",
   ]);
+  assert.deepEqual(
+    checkDirectEditDocumentFile("BANK_QR", { size: 1024, type: "image/png" }),
+    { ok: true, mimeType: "image/png", sizeBytes: 1024 },
+  );
+  assert.deepEqual(
+    checkDirectEditDocumentFile("BANK_QR", { size: 1024, type: "application/pdf" }),
+    { ok: false, code: "DOCUMENT_MIME_INVALID" },
+  );
   assert.deepEqual(checkDirectEditDocumentFile("WORKER_PORTRAIT", null), {
     ok: false,
     code: "DOCUMENT_FILE_REQUIRED",

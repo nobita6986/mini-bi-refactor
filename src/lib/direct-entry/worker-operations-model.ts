@@ -1247,6 +1247,7 @@ export const DIRECT_EDIT_DOCUMENT_TYPES = [
   "CCCD_FRONT",
   "CCCD_BACK",
   "EMPLOYMENT_CONTRACT",
+  "BANK_QR",
 ] as const;
 
 export type DirectEditDocumentType = (typeof DIRECT_EDIT_DOCUMENT_TYPES)[number];
@@ -1257,6 +1258,7 @@ export const DIRECT_EDIT_DOCUMENT_LABELS: Readonly<Record<DirectEditDocumentType
     CCCD_FRONT: "CCCD mặt trước",
     CCCD_BACK: "CCCD mặt sau",
     EMPLOYMENT_CONTRACT: "Hợp đồng lao động",
+    BANK_QR: "Ảnh mã QR nhận tiền (Bank / ZaloPay / MoMo)",
   });
 
 export const DIRECT_EDIT_DOCUMENT_ACCEPT: Readonly<Record<DirectEditDocumentType, string>> =
@@ -1265,6 +1267,7 @@ export const DIRECT_EDIT_DOCUMENT_ACCEPT: Readonly<Record<DirectEditDocumentType
     CCCD_FRONT: "image/jpeg,image/png,application/pdf",
     CCCD_BACK: "image/jpeg,image/png,application/pdf",
     EMPLOYMENT_CONTRACT: "image/jpeg,image/png,application/pdf",
+    BANK_QR: "image/jpeg,image/png",
   });
 
 export const DIRECT_EDIT_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -1301,7 +1304,7 @@ export function checkDirectEditDocumentFile(
     return { ok: false, code: "DOCUMENT_SIZE_INVALID" };
   }
   const mime = typeof file.type === "string" ? file.type.trim().toLowerCase() : "";
-  if (docType === "WORKER_PORTRAIT") {
+  if (docType === "WORKER_PORTRAIT" || docType === "BANK_QR") {
     if (mime !== "image/jpeg" && mime !== "image/png") {
       return { ok: false, code: "DOCUMENT_MIME_INVALID" };
     }
@@ -1325,7 +1328,7 @@ export function directEditDocumentErrorMessage(
     return `${label}: Tệp phải lớn hơn 0 và không vượt quá 10 MiB.`;
   }
   if (code === "DOCUMENT_MIME_INVALID") {
-    return docType === "WORKER_PORTRAIT"
+    return docType === "WORKER_PORTRAIT" || docType === "BANK_QR"
       ? `${label}: Chỉ chấp nhận ảnh JPEG hoặc PNG.`
       : `${label}: Chỉ chấp nhận tệp JPEG, PNG hoặc PDF.`;
   }
@@ -1993,10 +1996,11 @@ export function buildDirectEditPaymentPatch(input: {
     };
   }
 
-  if (trimmedAccount !== "" && !/^\d{1,64}$/.test(trimmedAccount)) {
+  if (trimmedAccount !== "" && !/^[A-Za-z0-9]{1,64}$/.test(trimmedAccount)) {
     return {
       kind: "invalid",
-      message: "Số tài khoản ngân hàng chỉ gồm chữ số (tối đa 64 ký tự).",
+      message:
+        "Số tài khoản ngân hàng chỉ gồm chữ cái không dấu và chữ số (tối đa 64 ký tự, không chứa dấu cách).",
     };
   }
 

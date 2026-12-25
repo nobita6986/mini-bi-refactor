@@ -16,6 +16,7 @@ const DOCUMENT_TYPES: readonly DocumentType[] = [
 const DIRECT_ENTRY_DOCUMENT_TYPES: readonly DirectEntryDocumentType[] = [
   ...DOCUMENT_TYPES,
   "WORKER_PORTRAIT",
+  "BANK_QR",
 ];
 type DocumentMimeType = typeof DOCUMENT_MIME_TYPES[number];
 
@@ -54,7 +55,10 @@ export function checkDocumentFile(input: {
   if (!isDocumentMimeType(input.mime_type)) {
     return { ok: false, code: "DOCUMENT_MIME_INVALID" };
   }
-  if (input.document_type === "WORKER_PORTRAIT" && input.mime_type === "application/pdf") {
+  if (
+    (input.document_type === "WORKER_PORTRAIT" || input.document_type === "BANK_QR") &&
+    input.mime_type === "application/pdf"
+  ) {
     return { ok: false, code: "DOCUMENT_MIME_INVALID" };
   }
 

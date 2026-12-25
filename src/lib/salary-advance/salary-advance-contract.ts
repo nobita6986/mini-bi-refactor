@@ -38,6 +38,7 @@ export const SALARY_ADVANCE_TRANSITION_ACTIONS = [
   "REJECT",
   "WITHDRAW",
   "MARK_HANDLED_EXTERNALLY",
+  "CONFIRM_DISBURSED",
 ] as const;
 
 export type SalaryAdvanceTransitionAction =
@@ -68,6 +69,7 @@ export const SALARY_ADVANCE_EVENT_TYPES = [
   "REQUEST_REJECTED",
   "REQUEST_WITHDRAWN",
   "HANDLED_EXTERNALLY_MARKED",
+  "DISBURSEMENT_CONFIRMED",
   "EVIDENCE_UPLOADED",
   "EVIDENCE_REVIEWED",
   "EVIDENCE_RETAKE_REQUESTED",
@@ -294,6 +296,11 @@ export type SalaryAdvanceProjectOption = {
   active: boolean;
 };
 
+export type SalaryAdvanceRequestCreatorOption = {
+  user_id: string;
+  display_name: string;
+};
+
 export type SalaryAdvanceActorContext = {
   app_user_id: string;
   display_name: string;
@@ -305,6 +312,7 @@ export type SalaryAdvanceActorContext = {
   managed_projects: SalaryAdvanceManagedProjectOption[];
   accountant_projects: SalaryAdvanceProjectOption[];
   supervisory_projects: SalaryAdvanceProjectOption[];
+  request_creators?: SalaryAdvanceRequestCreatorOption[];
   authorization_date: string;
   badge_counts?: Partial<Record<"pm" | "accountant" | "supervisory", number>>;
   badge_counts_capped?: Partial<
@@ -332,6 +340,9 @@ export type SalaryAdvancePaymentDestinationSnapshot = {
 
 export type SalaryAdvanceWorkerEligibilitySummary = {
   employment_status: SalaryAdvanceWorkerEmploymentStatus;
+  off_leave_date?: string | null;
+  off_days_since_leave?: number | null;
+  is_recent_off_eligible?: boolean;
   active_on_project_count: number;
   has_duplicate_cccd: boolean;
   is_eligible: boolean;
@@ -341,6 +352,7 @@ export type SalaryAdvanceWorkerEligibilitySummary = {
 export type SalaryAdvanceWorkerOption = {
   worker_entry_id: string;
   employee_code: string;
+  worker_code?: string | null;
   display_name: string;
   first_work_date: string;
   provider_type?: SalaryAdvanceWorkerProviderType;
@@ -348,6 +360,9 @@ export type SalaryAdvanceWorkerOption = {
   recruiter_code?: string | null;
   has_portrait: boolean;
   employment_status?: SalaryAdvanceWorkerEmploymentStatus;
+  off_leave_date?: string | null;
+  off_days_since_leave?: number | null;
+  is_recent_off_eligible?: boolean;
   active_on_project_count?: number;
   has_duplicate_cccd?: boolean;
   is_eligible?: boolean;
@@ -405,6 +420,13 @@ export type SalaryAdvanceAllowedActions = {
   can_review_evidence: boolean;
 };
 
+export type SalaryAdvanceWorkerBankQrMeta = {
+  document_id: string;
+  version: number;
+  mime_type: SalaryAdvanceEvidenceMimeType;
+  size_bytes: number;
+};
+
 export type SalaryAdvanceRequestSummary = {
   request_id: string;
   project_id: string;
@@ -417,6 +439,7 @@ export type SalaryAdvanceRequestSummary = {
   worker_recruiter_code?: string | null;
   worker_provider_type?: SalaryAdvanceWorkerProviderType | null;
   worker_portrait: SalaryAdvanceWorkerPortraitMeta | null;
+  worker_bank_qr?: SalaryAdvanceWorkerBankQrMeta | null;
   worker_eligibility?: SalaryAdvanceWorkerEligibilitySummary;
   is_borrowed_id?: boolean;
   borrowed_holder_full_name?: string | null;
@@ -442,6 +465,11 @@ export type SalaryAdvanceRequestSummary = {
   withdrawn_by_display_name: string | null;
   withdrawn_at: string | null;
   withdrawn_note: string | null;
+  can_confirm_disbursed?: boolean;
+  disbursed_by_user_id?: string | null;
+  disbursed_by_display_name?: string | null;
+  disbursed_at?: string | null;
+  disbursed_note?: string | null;
   current_evidence: SalaryAdvanceCurrentEvidenceMeta | null;
   current_project_accountant: {
     app_user_id: string;
@@ -516,6 +544,8 @@ export type SalaryAdvanceWorkerHistoryItem = {
   initial_content?: string | null;
   request_state: SalaryAdvanceRequestState;
   evidence_review_state: SalaryAdvanceEvidenceReviewState;
+  current_evidence_version?: number | null;
+  evidence_kind?: SalaryAdvanceEvidenceKind | null;
   /** Completion / evidence-review calendar date (`YYYY-MM-DD` in `Asia/Ho_Chi_Minh`) used for period filtering. */
   effective_date: string;
   /** Completion / evidence-review UTC timestamp (`coalesce(evidence_reviewed_at, decided_at, created_at)`). */
@@ -806,6 +836,7 @@ export function parseListSalaryAdvanceRequestsQuery(
       value: {
         queue: SalaryAdvanceQueue;
         project_id: string | null;
+        created_by_user_id: string | null;
         request_state: SalaryAdvanceRequestState | null;
         evidence_review_state: SalaryAdvanceEvidenceReviewState | null;
         search: string | null;
@@ -818,6 +849,7 @@ export function parseListSalaryAdvanceRequestsQuery(
   const allowed = new Set([
     "queue",
     "project_id",
+    "created_by_user_id",
     "request_state",
     "evidence_review_state",
     "search",
@@ -853,6 +885,21 @@ export function parseListSalaryAdvanceRequestsQuery(
     const parsedProj = parseProjectIdParam(rawProjectId);
     if (!parsedProj.ok) return parsedProj;
     projectId = parsedProj.project_id;
+  }
+
+  const rawCreatedBy = url.searchParams.get("created_by_user_id");
+  let createdByUserId: string | null = null;
+  if (
+    rawCreatedBy !== null &&
+    rawCreatedBy.trim().length > 0 &&
+    rawCreatedBy.trim().toUpperCase() !== "ALL"
+  ) {
+    const parsedCreator = parseUuidParam(
+      rawCreatedBy,
+      "SALARY_ADVANCE_QUERY_INVALID",
+    );
+    if (!parsedCreator.ok) return parsedCreator;
+    createdByUserId = parsedCreator.id;
   }
 
   const rawReqState = url.searchParams.get("request_state");
@@ -942,6 +989,7 @@ export function parseListSalaryAdvanceRequestsQuery(
     value: {
       queue,
       project_id: projectId,
+      created_by_user_id: createdByUserId,
       request_state: requestState,
       evidence_review_state: evidenceReviewState,
       search: searchRes.value,
@@ -952,23 +1000,59 @@ export function parseListSalaryAdvanceRequestsQuery(
   };
 }
 
+export function isSalaryAdvanceExecutedState(
+  state: SalaryAdvanceRequestState,
+): boolean {
+  return state === "APPROVED" || state === "HANDLED_EXTERNALLY";
+}
+
+export function formatIsoUtcToHcmDate(
+  iso: string | null | undefined,
+): string | null {
+  if (typeof iso !== "string" || iso.trim().length === 0) {
+    return null;
+  }
+  const parsedMs = Date.parse(iso);
+  if (!Number.isFinite(parsedMs)) {
+    return null;
+  }
+  const hcmMs = parsedMs + 7 * 60 * 60 * 1000;
+  const dt = new Date(hcmMs);
+  const year = dt.getUTCFullYear();
+  const month = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(dt.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export function parseExportSalaryAdvanceRequestsQuery(
   url: URL,
 ):
   | {
       ok: true;
       value: {
+        queue: SalaryAdvanceQueue | null;
         project_id: string | null;
+        created_by_user_id: string | null;
         request_state: SalaryAdvanceRequestState | null;
         evidence_review_state: SalaryAdvanceEvidenceReviewState | null;
+        payment_method: SalaryAdvancePaymentMethod | null;
+        from_date: string | null;
+        to_date: string | null;
+        executed_only: boolean;
         search: string | null;
       };
     }
   | { ok: false; code: SalaryAdvanceErrorCode } {
   const allowed = new Set([
+    "queue",
     "project_id",
+    "created_by_user_id",
     "request_state",
     "evidence_review_state",
+    "payment_method",
+    "from_date",
+    "to_date",
+    "executed_only",
     "search",
   ]);
   for (const key of url.searchParams.keys()) {
@@ -977,40 +1061,126 @@ export function parseExportSalaryAdvanceRequestsQuery(
     }
   }
 
+  const rawQueue = url.searchParams.get("queue");
+  let queue: SalaryAdvanceQueue | null = null;
+  if (rawQueue !== null && rawQueue.trim().length > 0) {
+    const upper = rawQueue.trim().toUpperCase();
+    if (!SALARY_ADVANCE_QUEUES.includes(upper as SalaryAdvanceQueue)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    queue = upper as SalaryAdvanceQueue;
+  }
+
   const rawProjectId = url.searchParams.get("project_id");
   let projectId: string | null = null;
-  if (rawProjectId !== null && rawProjectId.trim().length > 0) {
+  if (
+    rawProjectId !== null &&
+    rawProjectId.trim().length > 0 &&
+    rawProjectId.trim().toUpperCase() !== "ALL"
+  ) {
     const parsedProj = parseProjectIdParam(rawProjectId);
     if (!parsedProj.ok) return parsedProj;
     projectId = parsedProj.project_id;
+  }
+
+  const rawCreatedBy = url.searchParams.get("created_by_user_id");
+  let createdByUserId: string | null = null;
+  if (
+    rawCreatedBy !== null &&
+    rawCreatedBy.trim().length > 0 &&
+    rawCreatedBy.trim().toUpperCase() !== "ALL"
+  ) {
+    const parsedCreator = parseUuidParam(
+      rawCreatedBy,
+      "SALARY_ADVANCE_QUERY_INVALID",
+    );
+    if (!parsedCreator.ok) return parsedCreator;
+    createdByUserId = parsedCreator.id;
   }
 
   const rawReqState = url.searchParams.get("request_state");
   let requestState: SalaryAdvanceRequestState | null = null;
   if (rawReqState !== null && rawReqState.trim().length > 0) {
     const upper = rawReqState.trim().toUpperCase();
-    if (
-      !SALARY_ADVANCE_REQUEST_STATES.includes(
-        upper as SalaryAdvanceRequestState,
-      )
-    ) {
-      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    if (upper !== "ALL") {
+      if (
+        !SALARY_ADVANCE_REQUEST_STATES.includes(
+          upper as SalaryAdvanceRequestState,
+        )
+      ) {
+        return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+      }
+      requestState = upper as SalaryAdvanceRequestState;
     }
-    requestState = upper as SalaryAdvanceRequestState;
   }
 
   const rawEvState = url.searchParams.get("evidence_review_state");
   let evidenceReviewState: SalaryAdvanceEvidenceReviewState | null = null;
   if (rawEvState !== null && rawEvState.trim().length > 0) {
     const upper = rawEvState.trim().toUpperCase();
-    if (
-      !SALARY_ADVANCE_EVIDENCE_REVIEW_STATES.includes(
-        upper as SalaryAdvanceEvidenceReviewState,
-      )
-    ) {
+    if (upper !== "ALL") {
+      if (
+        !SALARY_ADVANCE_EVIDENCE_REVIEW_STATES.includes(
+          upper as SalaryAdvanceEvidenceReviewState,
+        )
+      ) {
+        return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+      }
+      evidenceReviewState = upper as SalaryAdvanceEvidenceReviewState;
+    }
+  }
+
+  const rawPaymentMethod = url.searchParams.get("payment_method");
+  let paymentMethod: SalaryAdvancePaymentMethod | null = null;
+  if (rawPaymentMethod !== null && rawPaymentMethod.trim().length > 0) {
+    const upper = rawPaymentMethod.trim().toUpperCase();
+    if (upper !== "ALL") {
+      if (
+        !SALARY_ADVANCE_PAYMENT_METHODS.includes(
+          upper as SalaryAdvancePaymentMethod,
+        )
+      ) {
+        return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+      }
+      paymentMethod = upper as SalaryAdvancePaymentMethod;
+    }
+  }
+
+  const rawFromDate = url.searchParams.get("from_date");
+  let fromDate: string | null = null;
+  if (rawFromDate !== null && rawFromDate.trim().length > 0) {
+    const trimmed = rawFromDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
       return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
     }
-    evidenceReviewState = upper as SalaryAdvanceEvidenceReviewState;
+    fromDate = trimmed;
+  }
+
+  const rawToDate = url.searchParams.get("to_date");
+  let toDate: string | null = null;
+  if (rawToDate !== null && rawToDate.trim().length > 0) {
+    const trimmed = rawToDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    toDate = trimmed;
+  }
+
+  if (fromDate !== null && toDate !== null && fromDate > toDate) {
+    return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+  }
+
+  const rawExecutedOnly = url.searchParams.get("executed_only");
+  let executedOnly = false;
+  if (rawExecutedOnly !== null && rawExecutedOnly.trim().length > 0) {
+    const normalized = rawExecutedOnly.trim().toLowerCase();
+    if (normalized === "1" || normalized === "true") {
+      executedOnly = true;
+    } else if (normalized === "0" || normalized === "false") {
+      executedOnly = false;
+    } else {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
   }
 
   const rawSearch = url.searchParams.get("search");
@@ -1026,9 +1196,15 @@ export function parseExportSalaryAdvanceRequestsQuery(
   return {
     ok: true,
     value: {
+      queue,
       project_id: projectId,
+      created_by_user_id: createdByUserId,
       request_state: requestState,
       evidence_review_state: evidenceReviewState,
+      payment_method: paymentMethod,
+      from_date: fromDate,
+      to_date: toDate,
+      executed_only: executedOnly,
       search: searchRes.value,
     },
   };

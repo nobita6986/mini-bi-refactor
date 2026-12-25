@@ -5,6 +5,7 @@ import { createServiceSupabaseClient } from "../supabase/server.ts";
 import type {
   AssetAttachmentCategory,
   AssetErrorCode,
+  ParsedActiveHoldingsFilter,
   ParsedAssetListFilter,
 } from "./asset-contract.ts";
 
@@ -71,6 +72,22 @@ export type AssetRepository = {
   ): Promise<AssetOutcome<Record<string, unknown>>>;
   verifyStocktake(
     input: AssetActorRef & { asset_id: string; note: string; idempotency_key: string },
+  ): Promise<AssetOutcome<Record<string, unknown>>>;
+  bulkVerifyStocktake?(
+    input: AssetActorRef & {
+      asset_ids: string[];
+      note: string;
+      idempotency_key: string;
+    },
+  ): Promise<AssetOutcome<Record<string, unknown>>>;
+  listActiveHoldings?(
+    input: AssetActorRef & { filter: ParsedActiveHoldingsFilter },
+  ): Promise<AssetOutcome<Record<string, unknown>>>;
+  listNotifications?(
+    input: AssetActorRef & { limit: number },
+  ): Promise<AssetOutcome<Record<string, unknown>>>;
+  markNotificationsRead?(
+    input: AssetActorRef & { notification_id: string | null; mark_all: boolean },
   ): Promise<AssetOutcome<Record<string, unknown>>>;
   listPersonHoldings(
     input: AssetActorRef & { person_id: string | null },
@@ -281,6 +298,41 @@ export function createAssetRepository(customRpc?: AssetRpcFn): AssetRepository {
         p_asset_id: input.asset_id,
         p_note: input.note,
         p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    bulkVerifyStocktake(input) {
+      return callRecordRpc("asset_bulk_verify_stocktake_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_asset_ids: input.asset_ids,
+        p_note: input.note,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    listActiveHoldings(input) {
+      return callRecordRpc("asset_list_active_holdings_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_filter: input.filter,
+      });
+    },
+
+    listNotifications(input) {
+      return callRecordRpc("asset_list_notifications_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_limit: input.limit,
+      });
+    },
+
+    markNotificationsRead(input) {
+      return callRecordRpc("asset_mark_notifications_read_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_notification_id: input.notification_id,
+        p_mark_all: input.mark_all,
       });
     },
 

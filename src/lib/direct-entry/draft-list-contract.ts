@@ -286,13 +286,13 @@ function projectDraftPaymentAccount(value: unknown): DraftPaymentAccountField | 
   if (!isRecord(value) || typeof value.state !== "string") return null;
   if (value.state === "masked") {
     if (!hasExactKeys(value, ["state", "value"]) || typeof value.value !== "string") return null;
-    const match = /^(?:•{1,60})?([0-9]{1,4})( *)$/.exec(value.value);
+    const match = /^(?:•{1,60})?([A-Za-z0-9]{1,4})( *)$/.exec(value.value);
     return match && match[1].length + match[2].length <= 4
       ? { state: "masked", value: value.value }
       : { state: "redacted", present: true };
   }
   const field = projectDraftField(value);
-  return !field || field.state !== "provided" || /^[0-9]{1,64}$/.test(field.value)
+  return !field || field.state !== "provided" || /^[A-Za-z0-9]{1,64}$/.test(field.value)
     ? field
     : { state: "redacted", present: true };
 }

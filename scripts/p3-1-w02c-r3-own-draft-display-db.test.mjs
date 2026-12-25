@@ -530,9 +530,9 @@ test("6: payment account RPC payloads project safely in a mixed draft list", asy
     + " ($7, 'provided', $8, 's02b_bank', 'Synthetic holder'),"
     + " ($9, 'provided', $10, 's02b_bank', 'Synthetic holder'),"
     + " ($11, 'provided', $12, 's02b_bank', 'Synthetic holder')",
-    [ACTIVE_ENTRY, "000012340056", INACTIVE_ENTRY, "00001234 ", DYNAMIC_ENTRY, "ABCD123X",
+    [ACTIVE_ENTRY, "000012340056", INACTIVE_ENTRY, "00001234 ", DYNAMIC_ENTRY, "ABCD-123!",
       maskedEntry.entryId, "000012340056", legacyWhitespaceEntry.entryId, "00001234",
-      malformedMaskEntry.entryId, "ABCD123X"],
+      malformedMaskEntry.entryId, "ABCD-123!"],
   );
 
   const ownPayload = await listOwnDrafts(db);
@@ -546,7 +546,7 @@ test("6: payment account RPC payloads project safely in a mixed draft list", asy
     "database write guard trims edge whitespace without changing leading zeroes");
   assert.deepEqual(ownByEntry.get(DYNAMIC_ENTRY).profile.payment.account_number,
     { state: "redacted", present: true }, "malformed raw account becomes hidden");
-  assert.equal(JSON.stringify(ownProjected).includes("ABCD123X"), false,
+  assert.equal(JSON.stringify(ownProjected).includes("ABCD-123!"), false,
     "malformed raw account must not escape the projector");
 
   const maskedPayload = await listOwnDrafts(db);
@@ -576,7 +576,7 @@ test("6: payment account RPC payloads project safely in a mixed draft list", asy
     "a masked value with an all-whitespace suffix becomes hidden");
   assert.deepEqual(maskedByEntry.get(malformedMaskEntry.entryId).profile.payment.account_number,
     { state: "redacted", present: true }, "unreadable masked suffix becomes hidden");
-  assert.equal(JSON.stringify(maskedProjected).includes("ABCD123X"), false,
+  assert.equal(JSON.stringify(maskedProjected).includes("ABCD-123!"), false,
     "the raw malformed account must not escape the masked RPC projection");
   assert.equal(JSON.stringify(maskedProjected).includes(legacyWhitespaceAccount), false,
     "legacy account text must not escape the masked RPC projection");

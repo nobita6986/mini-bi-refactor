@@ -397,10 +397,37 @@ test("HF-Worker-Profile: privileged edit accepts and validates banking payment p
     );
   }
 
+  assert.deepEqual(
+    projectPrivilegedEditRequest({
+      expected_entry_version: 2,
+      patch: {
+        payment: {
+          state: "provided",
+          account_number: "  99ZP26286M80196086  ",
+          bank_id: "BVB",
+          account_holder_name: "TRUONG THI TRA MY",
+        },
+      },
+    }),
+    {
+      expected_entry_version: 2,
+      patch: {
+        payment: {
+          state: "provided",
+          account_number: "99ZP26286M80196086",
+          bank_id: "BVB",
+          account_holder_name: "TRUONG THI TRA MY",
+        },
+      },
+      reason: null,
+    },
+  );
+
   for (const badPayment of [
     null,
     {},
-    { state: "provided", account_number: "12A", bank_id: "VCB", account_holder_name: "NGUYEN A" },
+    { state: "provided", account_number: "99ZP 26286", bank_id: "VCB", account_holder_name: "NGUYEN A" },
+    { state: "provided", account_number: "99ZP-26286", bank_id: "VCB", account_holder_name: "NGUYEN A" },
     { state: "provided", account_number: "123456", bank_id: "bad bank", account_holder_name: "NGUYEN A" },
     { state: "provided", account_number: "123456", bank_id: "VCB", account_holder_name: "   " },
     { state: "provided", account_number: "123456", bank_id: "VCB", account_holder_name: "NGUYEN\u0000A" },

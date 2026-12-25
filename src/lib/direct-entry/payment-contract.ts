@@ -20,6 +20,7 @@ export type PaymentProjection = PaymentInput & {
 };
 
 const BANK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const PAYMENT_ACCOUNT_NUMBER_PATTERN = /^[A-Za-z0-9]{1,64}$/;
 const PAYMENT_CONTROLS = /[\u0000-\u001F\u007F-\u009F]/;
 const LEGACY_MASKED_ACCOUNT_NUMBER = /^•+.{4}$/u;
 const FULL_KEYS = [
@@ -70,7 +71,7 @@ export function projectPaymentInput(
     };
   }
 
-  if (typeof account_number !== "string" || !/^\d{1,64}$/.test(account_number) ||
+  if (typeof account_number !== "string" || !PAYMENT_ACCOUNT_NUMBER_PATTERN.test(account_number) ||
       typeof bank_id !== "string" || !BANK_ID.test(bank_id) ||
       (activeBankIds !== undefined && !activeBankIds.has(bank_id)) ||
       typeof account_holder_name !== "string" ||

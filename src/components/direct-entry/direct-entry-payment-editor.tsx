@@ -324,7 +324,7 @@ export function DirectEntryPaymentEditor({
                 <input
                   aria-label="Số tài khoản"
                   type="text"
-                  inputMode="numeric"
+                  inputMode="text"
                   autoComplete="off"
                   value={form.account_number}
                   disabled={!canEdit || status === "saving" || status === "conflict"}

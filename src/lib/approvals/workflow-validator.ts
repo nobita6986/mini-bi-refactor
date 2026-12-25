@@ -89,6 +89,7 @@ export type ApprovalWorkflowNode = {
   node_type: ApprovalNodeType;
   requires_bod_role: boolean;
   forbid_self_approval?: boolean;
+  skip_if_requester_is_approver?: boolean;
   consensus_mode: ApprovalConsensusMode;
   resubmit_mode: ApprovalResubmitMode;
   sla_hours: number | null;
@@ -550,6 +551,14 @@ export function validateWorkflowNodes(
       requires_bod_role: requiresBodRole,
       ...(typeof raw.forbid_self_approval === "boolean"
         ? { forbid_self_approval: raw.forbid_self_approval }
+        : {}),
+      ...(typeof raw.skip_if_requester_is_approver === "boolean"
+        ? {
+            skip_if_requester_is_approver:
+              raw.skip_if_requester_is_approver &&
+              !requiresBodRole &&
+              (nodeType === "APPROVAL" || nodeType === "REVIEW"),
+          }
         : {}),
       consensus_mode: consensusMode,
       resubmit_mode: resubmitMode,

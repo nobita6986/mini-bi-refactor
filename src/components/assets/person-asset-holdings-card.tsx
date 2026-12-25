@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ASSET_NOTIFICATIONS_CHANGED_EVENT } from "@/lib/assets/asset-contract";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -17,6 +18,8 @@ import {
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { formatVnDate } from "@/lib/vn-date-format";
+
+import { AssetReturnDialog, type AssetReturnTarget } from "./asset-return-dialog";
 
 import {
   assetClassBadgeMeta,
@@ -69,6 +72,7 @@ export function PersonAssetHoldingsCard({
   const [error, setError] = useState<string | null>(initialTestState?.error ?? null);
   const [internalTick, setInternalTick] = useState(0);
   const [ackBusyHoldingId, setAckBusyHoldingId] = useState<string | null>(null);
+  const [returnTarget, setReturnTarget] = useState<AssetReturnTarget | null>(null);
 
   const reqSeqRef = useRef(0);
   const onHoldingsLoadedRef = useRef(onHoldingsLoaded);
@@ -167,6 +171,9 @@ export function PersonAssetHoldingsCard({
           title: `Đã xác nhận nhận bàn giao ${holding.display_name}`,
           description: `Mã: ${holding.asset_code}`,
         });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event(ASSET_NOTIFICATIONS_CHANGED_EVENT));
+        }
         setInternalTick((t) => t + 1);
       } catch {
         setAckBusyHoldingId(null);
@@ -385,11 +392,36 @@ export function PersonAssetHoldingsCard({
                                 Xác nhận đã nhận bàn giao
                               </Button>
                             ) : null}
+                            {mode === "admin" && canManage ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() =>
+                                  setReturnTarget({
+                                    holding_id: item.holding_id,
+                                    asset_id: item.asset_id,
+                                    asset_code: item.asset_code,
+                                    display_name: item.display_name,
+                                    holder_display_name: item.holder_display_name,
+                                    holder_employee_code: item.holder_employee_code,
+                                    assigned_quantity: item.assigned_quantity,
+                                    branch_id: item.branch_id,
+                                    warehouse_id: item.warehouse_id,
+                                    warehouse_name: item.warehouse_name,
+                                    version: item.version,
+                                  })
+                                }
+                                data-testid={`person-holding-return-btn-${item.holding_id}`}
+                              >
+                                Thu hồi
+                              </Button>
+                            ) : null}
                             <Link
                               href={detailHref}
                               className={buttonClasses({ variant: "soft", size: "sm" })}
                             >
-                              {mode === "admin" ? "Chi tiết / Thu hồi" : "Xem thẻ"}
+                              {mode === "admin" ? "Xem hồ sơ" : "Xem thẻ"}
                             </Link>
                           </div>
                         </td>
@@ -467,6 +499,11 @@ export function PersonAssetHoldingsCard({
           ) : null}
         </div>
       </Card>
+      <AssetReturnDialog
+        target={returnTarget}
+        onClose={() => setReturnTarget(null)}
+        onCompleted={() => setInternalTick((t) => t + 1)}
+      />
     </div>
   );
 }

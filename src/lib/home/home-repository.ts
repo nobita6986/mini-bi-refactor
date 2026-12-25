@@ -6,11 +6,13 @@ import type { OrgMaintenanceState } from "../maintenance/contract.ts";
 import { evaluateProxyMaintenance } from "../maintenance/maintenance-guard.ts";
 import { getServerMaintenanceState } from "../maintenance/server-maintenance.ts";
 import { createApprovalRepository } from "../approvals/repository.ts";
+import { createAssetRepository } from "../assets/asset-repository.ts";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import { createVendorFinanceRepository } from "../vendor-finance/vendor-finance-repository.ts";
 import type {
   HomeApprovalCountsSummary,
   HomeCardBod0Pii,
+  HomeMyAssetsSummary,
   HomeSummaryPayload,
 } from "./home-contract.ts";
 
@@ -163,6 +165,43 @@ async function fetchApprovalCountsFailOpen(
   }
 }
 
+async function fetchMyAssetsSummaryFailOpen(
+  actor: HomeActorRef,
+): Promise<HomeMyAssetsSummary | null> {
+  try {
+    const outcome = await createAssetRepository().listPersonHoldings({
+      ...actor,
+      person_id: null,
+    });
+    if (!outcome.ok || !outcome.data) return null;
+    const rawSummary =
+      typeof outcome.data.summary === "object" &&
+      outcome.data.summary !== null &&
+      !Array.isArray(outcome.data.summary)
+        ? (outcome.data.summary as Record<string, unknown>)
+        : null;
+    if (!rawSummary) return null;
+    return {
+      active_count:
+        typeof rawSummary.active_count === "number" && Number.isFinite(rawSummary.active_count)
+          ? Math.max(0, Math.trunc(rawSummary.active_count))
+          : 0,
+      unacknowledged_count:
+        typeof rawSummary.unacknowledged_count === "number" &&
+        Number.isFinite(rawSummary.unacknowledged_count)
+          ? Math.max(0, Math.trunc(rawSummary.unacknowledged_count))
+          : 0,
+      total_estimated_value_vnd:
+        typeof rawSummary.total_estimated_value_vnd === "number" &&
+        Number.isFinite(rawSummary.total_estimated_value_vnd)
+          ? Math.max(0, Math.trunc(rawSummary.total_estimated_value_vnd))
+          : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchBodTaxBacklogFailOpen(
   actor: HomeActorRef,
 ): Promise<NonNullable<HomeCardBod0Pii["vendor_finance_tax_backlog"]> | null> {
@@ -185,6 +224,7 @@ export function createHomeRepository(options?: {
   rpc?: HomeRpcCaller;
   now?: () => number;
   getApprovalCounts?: (actor: HomeActorRef) => Promise<HomeApprovalCountsSummary | null>;
+  getMyAssetsSummary?: (actor: HomeActorRef) => Promise<HomeMyAssetsSummary | null>;
   getBodTaxBacklog?: (
     actor: HomeActorRef,
   ) => Promise<NonNullable<HomeCardBod0Pii["vendor_finance_tax_backlog"]> | null>;
@@ -194,6 +234,9 @@ export function createHomeRepository(options?: {
   const resolveApprovalCounts =
     options?.getApprovalCounts ??
     (options?.rpc ? null : fetchApprovalCountsFailOpen);
+  const resolveMyAssetsSummary =
+    options?.getMyAssetsSummary ??
+    (options?.rpc ? null : fetchMyAssetsSummaryFailOpen);
   const resolveBodTaxBacklog =
     options?.getBodTaxBacklog ??
     (options?.rpc ? null : fetchBodTaxBacklogFailOpen);
@@ -202,6 +245,9 @@ export function createHomeRepository(options?: {
     async getSummary(actor, callOptions) {
       const approvalPromise = resolveApprovalCounts
         ? resolveApprovalCounts(actor).catch(() => null)
+        : Promise.resolve(null);
+      const myAssetsPromise = resolveMyAssetsSummary
+        ? resolveMyAssetsSummary(actor).catch(() => null)
         : Promise.resolve(null);
 
       let rpcResult: Awaited<ReturnType<HomeRpcCaller>>;
@@ -222,14 +268,23 @@ export function createHomeRepository(options?: {
       }
 
       const rawPayload = rpcResult.data as HomeSummaryPayload;
-      const approvalCounts =
+      const [approvalCounts, myAssetsSummary] = await Promise.all([
         rawPayload.approval_counts !== undefined
-          ? rawPayload.approval_counts
-          : await approvalPromise;
-      const payload: HomeSummaryPayload =
-        approvalCounts !== null && approvalCounts !== undefined
-          ? { ...rawPayload, approval_counts: approvalCounts }
-          : rawPayload;
+          ? Promise.resolve(rawPayload.approval_counts)
+          : approvalPromise,
+        rawPayload.my_assets_summary !== undefined
+          ? Promise.resolve(rawPayload.my_assets_summary)
+          : myAssetsPromise,
+      ]);
+      const payload: HomeSummaryPayload = {
+        ...rawPayload,
+        ...(approvalCounts !== null && approvalCounts !== undefined
+          ? { approval_counts: approvalCounts }
+          : {}),
+        ...(myAssetsSummary !== null && myAssetsSummary !== undefined
+          ? { my_assets_summary: myAssetsSummary }
+          : {}),
+      };
       const bodStatus = payload.cards_status?.card_bod_0pii;
       const bodAuthorized =
         Boolean(payload.capabilities?.can_view_bod_0pii) ||

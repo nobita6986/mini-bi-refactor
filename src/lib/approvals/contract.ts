@@ -1714,6 +1714,10 @@ function normalizeWorkflowNodeFromDb(
       : typeof raw.allow_self_approve === "boolean"
         ? !raw.allow_self_approve
         : undefined;
+  const skip_if_requester_is_approver =
+    typeof raw.skip_if_requester_is_approver === "boolean"
+      ? raw.skip_if_requester_is_approver
+      : undefined;
   const run_if_json = isRecord(raw.run_if_json) ? raw.run_if_json : null;
 
   // Already in UI shape (assignee_policy present)
@@ -1724,6 +1728,9 @@ function normalizeWorkflowNodeFromDb(
       node_type,
       requires_bod_role,
       ...(forbid_self_approval !== undefined ? { forbid_self_approval } : {}),
+      ...(skip_if_requester_is_approver !== undefined
+        ? { skip_if_requester_is_approver }
+        : {}),
       consensus_mode,
       resubmit_mode,
       sla_hours,
@@ -1809,6 +1816,9 @@ function normalizeWorkflowNodeFromDb(
     node_type,
     requires_bod_role,
     ...(forbid_self_approval !== undefined ? { forbid_self_approval } : {}),
+    ...(skip_if_requester_is_approver !== undefined
+      ? { skip_if_requester_is_approver }
+      : {}),
     consensus_mode,
     resubmit_mode,
     sla_hours,

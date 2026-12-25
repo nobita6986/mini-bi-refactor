@@ -5,7 +5,7 @@
  * Strict-project: chi nhan dung cac field nam trong allow-list; bat ky field la khac
  * (checksum, storage_key, bucket, signed URL, ...) => tra null (fail-closed), khong render.
  */
-import type { DocumentType } from "../contracts/direct-entry-v1.ts";
+import type { WorkerDetailDocumentType } from "./worker-detail-projection.ts";
 import { projectWorkerPortrait, type WorkerPortraitProjection } from "./worker-detail-projection.ts";
 
 /** Cung allow-list voi projectEntry cua server (write-api.ts). */
@@ -16,15 +16,16 @@ const DOCUMENT_KEYS = new Set([
 ]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export const DETAIL_DOCUMENT_TYPES: readonly DocumentType[] = Object.freeze([
+export const DETAIL_DOCUMENT_TYPES: readonly WorkerDetailDocumentType[] = Object.freeze([
   "CCCD_FRONT",
   "CCCD_BACK",
   "EMPLOYMENT_CONTRACT",
+  "BANK_QR",
 ]);
 
 export type DocumentDetailSummary = {
   document_id: string;
-  document_type: DocumentType;
+  document_type: WorkerDetailDocumentType;
   version: number;
   size_bytes: number;
   mime_type: string;
@@ -45,7 +46,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function isDetailDocumentType(value: unknown): value is DocumentType {
+export function isDetailDocumentType(value: unknown): value is WorkerDetailDocumentType {
   return typeof value === "string" && DETAIL_DOCUMENT_TYPES.some((type) => type === value);
 }
 

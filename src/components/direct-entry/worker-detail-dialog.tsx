@@ -61,8 +61,12 @@ import {
 import styles from "./direct-entry-shell.module.css";
 
 const DOCUMENT_ORDER: readonly WorkerDetailDocumentType[] = [
-  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT",
+  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT", "BANK_QR",
 ];
+const DETAIL_DOCUMENT_LABELS: Readonly<Record<WorkerDetailDocumentType, string>> = Object.freeze({
+  ...DOCUMENT_TYPE_LABELS,
+  BANK_QR: "Ảnh mã QR nhận tiền (Bank / ZaloPay / MoMo)",
+});
 
 export const WORKER_DETAIL_PREVIEW_PENDING_NOTE =
   "Ảnh CCCD chỉ xem được khi máy chủ xác nhận hồ sơ đã sẵn sàng và bạn có quyền xem. " +
@@ -425,6 +429,7 @@ export type WorkerDetailDialogProps = {
   workerPortalEnabled?: boolean;
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
+  onAdminDeleteEpisode?: (row: WorkerDirectoryRow) => void;
 };
 
 export function WorkerDetailDialog({
@@ -434,6 +439,7 @@ export function WorkerDetailDialog({
   workerPortalEnabled = false,
   onAccountProvisioned,
   onProfileUpdated,
+  onAdminDeleteEpisode,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
   const headerBorrowedRow = row as (WorkerDirectoryRow & {
@@ -503,6 +509,7 @@ export function WorkerDetailDialog({
                 workerPortalEnabled={workerPortalEnabled}
                 onAccountProvisioned={onAccountProvisioned}
                 onProfileUpdated={onProfileUpdated}
+                onAdminDeleteEpisode={onAdminDeleteEpisode}
               />
             </div>
             <footer
@@ -525,11 +532,13 @@ function WorkerDetailBody({
   workerPortalEnabled = false,
   onAccountProvisioned,
   onProfileUpdated,
+  onAdminDeleteEpisode,
 }: {
   row: WorkerDirectoryRow;
   workerPortalEnabled?: boolean;
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
+  onAdminDeleteEpisode?: (row: WorkerDirectoryRow) => void;
 }) {
   const notify = useNotify();
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -1189,7 +1198,20 @@ function WorkerDetailBody({
         ) : null}
 
         <section className={styles.documentSection} aria-labelledby="worker-detail-job">
-          <h3 className={styles.documentTitle} id="worker-detail-job">Công việc và dự án</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={styles.documentTitle} id="worker-detail-job">Công việc và dự án</h3>
+            {(detail.canAdminDeleteEpisode === true || row.can_admin_delete_episode === true) &&
+            onAdminDeleteEpisode ? (
+              <button
+                type="button"
+                data-testid="worker-detail-admin-delete-episode-btn"
+                onClick={() => onAdminDeleteEpisode(row)}
+                className="inline-flex min-h-8 items-center justify-center rounded-full border border-red-500/40 bg-red-50 px-3 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 dark:bg-red-950/40 dark:text-red-300"
+              >
+                Xóa đợt làm việc
+              </button>
+            ) : null}
+          </div>
           <dl className={styles.profileFieldList}>
             <dt>Dự án</dt>
             <dd>{row.project_display}</dd>
@@ -1245,10 +1267,28 @@ function WorkerDetailBody({
               <StatusBadge tone={workStatusTone} dot>
                 {workStatusDisplay}
               </StatusBadge>
-              <span className="text-xs text-muted">
-                (hiệu lực {formatVnDate(detail.employment.effective_date)})
-              </span>
+              {detail.employment.status !== "OFF" ? (
+                <span className="text-xs text-muted">
+                  (từ {formatVnDate(detail.employment.effective_date)})
+                </span>
+              ) : null}
             </dd>
+            {detail.employment.status === "OFF" ? (
+              <>
+                <dt>Ngày nghỉ việc</dt>
+                <dd data-testid="worker-detail-leave-date" className="font-medium text-foreground">
+                  {formatVnDate(detail.employment.leave_date ?? detail.employment.effective_date)}
+                </dd>
+                {detail.employment.leave_reason && detail.employment.leave_reason.trim().length > 0 ? (
+                  <>
+                    <dt>Lý do nghỉ việc</dt>
+                    <dd data-testid="worker-detail-leave-reason">
+                      {detail.employment.leave_reason}
+                    </dd>
+                  </>
+                ) : null}
+              </>
+            ) : null}
             {confirmationLabel ? (
               <>
                 <dt>Xác nhận tiếp nhận</dt>
@@ -1507,7 +1547,7 @@ function WorkerDetailBody({
               return (
                 <li key={type} className={styles.profileSection}>
                   <p className={styles.documentStatus}>
-                    <strong>{DOCUMENT_TYPE_LABELS[type]}</strong>
+                    <strong>{DETAIL_DOCUMENT_LABELS[type]}</strong>
                     {" · "}
                     {document === null
                       ? "Chưa có hồ sơ"
@@ -1536,7 +1576,7 @@ function WorkerDetailBody({
                     <CccdPreview
                       entryId={detail.entryId}
                       documentId={document.document_id}
-                      label={DOCUMENT_TYPE_LABELS[type]}
+                      label={DETAIL_DOCUMENT_LABELS[type]}
                     />
                   ) : null}
                   {document !== null && type === "EMPLOYMENT_CONTRACT" &&
