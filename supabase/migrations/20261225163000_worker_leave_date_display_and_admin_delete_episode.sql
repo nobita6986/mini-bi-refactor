@@ -59,17 +59,15 @@ declare
   v_source text;
   v_definition text;
   v_next text;
-  v_old_actions text := $old$'allowed_actions', jsonb_build_object('direct_edit', v_can_direct_edit),$old$;
-  v_new_actions text := $new$'allowed_actions', jsonb_build_object(
-      'direct_edit', v_can_direct_edit,
-      'admin_delete_episode', (
-        v_sub_state = 'SUBMITTED'
-        and v_entry.voided_at is null
-        and v_entry.deleted_at is null
-        and (
-          v_is_full_admin
-          or public.direct_entry__internal_is_admin_or_bod(p_app_user_id)
-        )
+  v_old_actions text := $old$'can_self_withdraw', false,$old$;
+  v_new_actions text := $new$'can_self_withdraw', false,
+    'can_admin_delete_episode', (
+      v_sub_state = 'SUBMITTED'
+      and v_entry.voided_at is null
+      and v_entry.deleted_at is null
+      and (
+        v_is_full_admin
+        or public.direct_entry__internal_is_admin_or_bod(p_app_user_id)
       )
     ),$new$;
   v_old_status text := $old$    'employment_status', (
@@ -92,9 +90,9 @@ begin
 
   v_next := replace(v_source, E'\r\n', E'\n');
 
-  if position('''admin_delete_episode''' in v_next) = 0 then
+  if position('''can_admin_delete_episode''' in v_next) = 0 then
     if position(v_old_actions in v_next) = 0 then
-      raise exception 'admin_delete_episode patch drift in direct_entry_read_projection'
+      raise exception 'can_admin_delete_episode patch drift in direct_entry_read_projection'
         using errcode = '55000';
     end if;
     v_next := replace(v_next, v_old_actions, v_new_actions);
@@ -483,6 +481,20 @@ $align_admin_delete_episode_owners$;
 --    as vendor recruitment, multi-project ON, or duplicate CCCD).
 -- =============================================================================
 
+-- Performance indexes for instant Salary Advance worker search & evaluation
+-- (eliminates per-worker full sequential scans of `public.direct_entries`).
+create index if not exists direct_entries_active_canonical_cccd_idx
+  on public.direct_entries (
+    public.direct_entry_canonical_national_id(worker_details->'national_id'->>'value')
+  )
+  where deleted_at is null
+    and voided_at is null
+    and (worker_details->'national_id'->>'state') = 'provided';
+
+create index if not exists direct_entries_project_active_code_idx
+  on public.direct_entries (project_id, employee_code, entry_id)
+  where deleted_at is null and voided_at is null;
+
 create or replace function public.salary_advance__internal_evaluate_worker(
   p_worker_entry_id uuid
 )
@@ -599,21 +611,32 @@ begin
     end if;
   end if;
 
+  -- Index-sargable lookup of all non-deleted/non-voided entries for the same worker
+  -- (UNION allows PostgreSQL to use individual B-tree indexes instead of a full Seq Scan).
   select count(distinct d.project_id)::integer
     into v_active_on_project_count
-    from public.direct_entries d
-   where d.deleted_at is null
-     and d.voided_at is null
-     and (
-       d.entry_id = v_entry.entry_id
-       or d.candidate_id = v_entry.candidate_id
-       or (
-         v_cccd is not null
-         and coalesce(d.worker_details->'national_id'->>'state', '') = 'provided'
-         and public.direct_entry_canonical_national_id(d.worker_details->'national_id'->>'value') = v_cccd
-       )
-     )
-     and coalesce(
+    from (
+      select e1.entry_id, e1.project_id
+        from public.direct_entries e1
+       where e1.entry_id = v_entry.entry_id
+         and e1.deleted_at is null
+         and e1.voided_at is null
+      union
+      select e2.entry_id, e2.project_id
+        from public.direct_entries e2
+       where e2.candidate_id = v_entry.candidate_id
+         and e2.deleted_at is null
+         and e2.voided_at is null
+      union
+      select e3.entry_id, e3.project_id
+        from public.direct_entries e3
+       where v_cccd is not null
+         and e3.deleted_at is null
+         and e3.voided_at is null
+         and (e3.worker_details->'national_id'->>'state') = 'provided'
+         and public.direct_entry_canonical_national_id(e3.worker_details->'national_id'->>'value') = v_cccd
+    ) d
+   where coalesce(
            (
              select st.status
                from public.direct_entry_employment_status_events st
@@ -625,43 +648,18 @@ begin
          ) = 'ON';
 
   -- Borrowed-ID episodes are never blocked with WORKER_DUPLICATE_CCCD due to holder A's CCCD.
+  -- Predicate pushdown on `v_cccd` hits `direct_entries_active_canonical_cccd_idx` directly.
   if not coalesce(v_entry.is_borrowed_id, false) and v_cccd is not null then
     select exists (
-      with canonical as (
-        select d.entry_id,
-               d.project_id,
-               d.first_work_date,
-               public.direct_entry_canonical_national_id(
-                 d.worker_details->'national_id'->>'value'
-               ) as cccd
-          from public.direct_entries d
-         where d.deleted_at is null
-           and d.voided_at is null
-           and d.worker_details->'national_id'->>'state' = 'provided'
-      ),
-      statused as (
-        select c.entry_id,
-               c.cccd,
-               case
-                 when c.project_id is not null and c.first_work_date is not null then
-                   count(*) over (
-                     partition by c.cccd, c.project_id, c.first_work_date
-                   )
-                 else 1
-               end as same_project_day_count
-          from canonical c
-         where public.direct_entry_is_canonical_national_id(c.cccd)
-           and c.cccd = v_cccd
-      ),
-      live as (
-        select s.entry_id,
-               s.cccd
-          from statused s
-         where s.same_project_day_count >= 2
-      )
       select 1
-        from live l
-       group by l.cccd
+        from public.direct_entries d
+       where d.deleted_at is null
+         and d.voided_at is null
+         and (d.worker_details->'national_id'->>'state') = 'provided'
+         and public.direct_entry_canonical_national_id(d.worker_details->'national_id'->>'value') = v_cccd
+         and d.project_id is not null
+         and d.first_work_date is not null
+       group by d.project_id, d.first_work_date
       having count(*) >= 2
     )
       into v_in_duplicate_cccd_group;

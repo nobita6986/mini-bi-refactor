@@ -435,6 +435,9 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
   if (Object.hasOwn(entry, "can_self_withdraw") && typeof entry.can_self_withdraw !== "boolean") {
     return null;
   }
+  if (Object.hasOwn(entry, "can_admin_delete_episode") && typeof entry.can_admin_delete_episode !== "boolean") {
+    return null;
+  }
   const collaboratorId = typeof entry.collaborator_id === "string"
     ? entry.collaborator_id.trim()
     : null;
@@ -449,8 +452,8 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
       ? entry.payment.bank_name.trim() || null
       : null;
   const canAdminDeleteEpisode =
-    isRecord(entry.allowed_actions) && typeof entry.allowed_actions.admin_delete_episode === "boolean"
-      ? entry.allowed_actions.admin_delete_episode
+    typeof entry.can_admin_delete_episode === "boolean"
+      ? entry.can_admin_delete_episode
       : undefined;
   const providerLabel = entry.provider_type === "vendor"
     ? "Vendor"

@@ -846,9 +846,7 @@ export function DirectEntryChangeRequestProposer({
                       <label htmlFor="status-date">
                         {statusDraft.status === "OFF" ? "Ngày nghỉ việc" : "Ngày hiệu lực"}
                       </label>
-                      <VnDateField
-                        id="status-date"
-                        aria-label={statusDraft.status === "OFF" ? "Ngày nghỉ việc" : "Ngày hiệu lực"}
+                      <VnDateField id="status-date" aria-label={statusDraft.status === "OFF" ? "Ngày nghỉ việc" : "Ngày hiệu lực"}
                         value={statusDraft.effectiveDate}
                         required
                         min={contexts[singleEntry.entry_id]?.employmentStatus?.effective_date}

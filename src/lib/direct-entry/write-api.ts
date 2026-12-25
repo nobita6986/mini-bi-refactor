@@ -283,7 +283,7 @@ const ENTRY_KEYS = new Set([
   "labor_type", "labor_type_display", "general_note", "cccd_locked", "version", "scope_kind", "payment", "employment_status",
   "documents", "worker_portrait",
   "worker_id", "worker_code", "intake_confirmation_status", "intake_confirmed_at",
-  "transfer_source_entry_id", "can_self_withdraw",
+  "transfer_source_entry_id", "can_self_withdraw", "can_admin_delete_episode",
   "assignment_kind", "loan_home_entry_id", "loan_home_project_name",
   "counts_for_recruitment_kpi", "active_loan_out_project_name",
   "pending_loan_target_entry_id", "pending_loan_target_project_name",
@@ -368,21 +368,10 @@ function isPaymentReadProjection(value: unknown): boolean {
   return value === null || projectPaymentProjection(value) !== null;
 }
 
-function isEntryAllowedActionsProjection(
-  value: unknown,
-): value is { direct_edit: boolean; admin_delete_episode?: boolean } {
-  if (!isRecord(value) || typeof value.direct_edit !== "boolean") return false;
-  const keys = Object.keys(value);
-  if (keys.some((key) => key !== "direct_edit" && key !== "admin_delete_episode")) {
-    return false;
-  }
-  if (
-    Object.hasOwn(value, "admin_delete_episode") &&
-    typeof value.admin_delete_episode !== "boolean"
-  ) {
-    return false;
-  }
-  return true;
+function isEntryAllowedActionsProjection(value: unknown): value is { direct_edit: boolean } {
+  return isRecord(value) &&
+    hasExactKeys(value, ["direct_edit"]) &&
+    typeof value.direct_edit === "boolean";
 }
 
 export function projectEntry(value: unknown): Record<string, unknown> | null {
@@ -418,6 +407,7 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
       (Object.hasOwn(value, "transfer_source_entry_id") && value.transfer_source_entry_id !== null &&
         (typeof value.transfer_source_entry_id !== "string" || !ENTRY_UUID.test(value.transfer_source_entry_id))) ||
       (Object.hasOwn(value, "can_self_withdraw") && typeof value.can_self_withdraw !== "boolean") ||
+      (Object.hasOwn(value, "can_admin_delete_episode") && typeof value.can_admin_delete_episode !== "boolean") ||
       (Object.hasOwn(value, "assignment_kind") && value.assignment_kind !== null &&
         value.assignment_kind !== "STANDARD" && value.assignment_kind !== "TEMPORARY_LOAN") ||
       (Object.hasOwn(value, "loan_home_entry_id") && value.loan_home_entry_id !== null &&

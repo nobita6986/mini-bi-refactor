@@ -920,6 +920,8 @@ export function SalaryAdvanceWorkspace() {
     []
   );
 
+  const [workersLoadedAllMode, setWorkersLoadedAllMode] = useState(false);
+
   useEffect(() => {
     if (!createDialogOpen || !createProjectId) {
       getRequestTracker(workersTrackerRef).cancelAll();
@@ -928,6 +930,23 @@ export function SalaryAdvanceWorkspace() {
     let cancelled = false;
     const trimmed = workerSearchInput.trim();
     if (trimmed.length === 0) {
+      if (!workersLoadedAllMode) {
+        getRequestTracker(workersTrackerRef).cancelAll();
+        queueMicrotask(() => {
+          if (!cancelled) {
+            setWorkers([]);
+            setWorkersHasMore(false);
+            setWorkersNextCursor(null);
+            setWorkersLoading(false);
+            setWorkersLoadingMore(false);
+            setWorkersError(null);
+          }
+        });
+        return () => {
+          cancelled = true;
+          getRequestTracker(workersTrackerRef).cancelAll();
+        };
+      }
       queueMicrotask(() => {
         if (!cancelled) {
           void loadProjectWorkers(createProjectId, "");
@@ -943,7 +962,7 @@ export function SalaryAdvanceWorkspace() {
       if (!cancelled) {
         void loadProjectWorkers(createProjectId, workerSearchInput);
       }
-    }, 200);
+    }, 220);
     return () => {
       cancelled = true;
       window.clearTimeout(timerId);
@@ -953,6 +972,7 @@ export function SalaryAdvanceWorkspace() {
     createDialogOpen,
     createProjectId,
     workerSearchInput,
+    workersLoadedAllMode,
     loadProjectWorkers,
   ]);
 
@@ -4507,6 +4527,7 @@ export function SalaryAdvanceWorkspace() {
                 setCreateProjectId(nextProjectId);
                 setCreateWorkerEntryId("");
                 setWorkerSearchInput("");
+                setWorkersLoadedAllMode(false);
                 setWorkerPickerOpen(false);
                 setWorkerPickerActiveIndex(-1);
                 setWorkers([]);
@@ -4666,11 +4687,23 @@ export function SalaryAdvanceWorkspace() {
                 <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-secondary)]">
                   <span>
                     {workersLoading && selectableCreateWorkers.length === 0
-                      ? "Đang tải danh sách NLĐ..."
-                      : `${selectableCreateWorkers.length} NLĐ${workersHasMore ? "+" : ""}${workerSearchInput.trim() ? ` khớp "${workerSearchInput.trim()}"` : " trong dự án"}`}
+                      ? "Đang tìm người lao động..."
+                      : workerSearchInput.trim().length === 0 && !workersLoadedAllMode
+                        ? "Gõ tên (không dấu), mã NLD, mã đợt, SĐT hoặc CCCD để tìm nhanh"
+                        : `${selectableCreateWorkers.length} NLĐ${workersHasMore ? "+" : ""}${workerSearchInput.trim() ? ` khớp "${workerSearchInput.trim()}"` : " trong dự án"}`}
                   </span>
                   {workersLoading && selectableCreateWorkers.length > 0 ? (
                     <span>Đang lọc...</span>
+                  ) : workerSearchInput.trim().length === 0 && !workersLoadedAllMode ? (
+                    <button
+                      type="button"
+                      data-testid="salary-advance-browse-all-workers-btn"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setWorkersLoadedAllMode(true)}
+                      className="shrink-0 font-medium text-[var(--color-primary)] hover:underline"
+                    >
+                      Xem danh sách NLĐ
+                    </button>
                   ) : null}
                 </div>
                 <ul
@@ -4685,7 +4718,18 @@ export function SalaryAdvanceWorkspace() {
                       role="presentation"
                       className="px-3 py-2.5 text-xs text-[var(--color-text-secondary)]"
                     >
-                      Đang tải danh sách NLĐ...
+                      Đang tìm người lao động...
+                    </li>
+                  ) : workerSearchInput.trim().length === 0 &&
+                    !workersLoadedAllMode &&
+                    selectableCreateWorkers.length === 0 ? (
+                    <li
+                      role="presentation"
+                      className="px-3 py-3 text-xs text-[var(--color-text-secondary)]"
+                    >
+                      Nhập ít nhất 1 ký tự (VD: <strong>hieu</strong>,{" "}
+                      <strong>NLD-0000867</strong>, <strong>098...</strong>) để gợi ý
+                      tức thì, hoặc bấm <strong>Xem danh sách NLĐ</strong> ở góc trên.
                     </li>
                   ) : selectableCreateWorkers.length === 0 ? (
                     <li
