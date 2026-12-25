@@ -349,19 +349,19 @@ export function HomeWorkspace({
         </div>
       </section>
 
-      <SmartQuickLaunch
-        appUserId={summary.actor.app_user_id}
-        storageScopeKey={storageScopeKey}
-        capabilities={summary.capabilities}
-        activeCardIds={activeCardIds}
-        allowedEntries={allowedEntries}
-        referenceNowMs={referenceNowMs}
-      />
-
       <div
         className={styles.personalTilesGrid}
         data-testid="home-personal-tiles-grid"
       >
+        <SmartQuickLaunch
+          appUserId={summary.actor.app_user_id}
+          storageScopeKey={storageScopeKey}
+          capabilities={summary.capabilities}
+          activeCardIds={activeCardIds}
+          allowedEntries={allowedEntries}
+          referenceNowMs={referenceNowMs}
+        />
+
         {summary.approval_counts ? (
           <section
             aria-label="Trung tâm Phê duyệt"

@@ -70,6 +70,7 @@ export const SALARY_ADVANCE_EVENT_TYPES = [
   "REQUEST_WITHDRAWN",
   "HANDLED_EXTERNALLY_MARKED",
   "DISBURSEMENT_CONFIRMED",
+  "REQUEST_ADMIN_EDITED",
   "EVIDENCE_UPLOADED",
   "EVIDENCE_REVIEWED",
   "EVIDENCE_RETAKE_REQUESTED",
@@ -81,6 +82,7 @@ export type SalaryAdvanceEventType =
 export const SALARY_ADVANCE_ACTOR_ROLES = [
   "PROJECT_MANAGER",
   "PROJECT_ACCOUNTANT",
+  "ADMIN_BOD",
 ] as const;
 
 export type SalaryAdvanceActorRole =
@@ -466,6 +468,7 @@ export type SalaryAdvanceRequestSummary = {
   withdrawn_at: string | null;
   withdrawn_note: string | null;
   can_confirm_disbursed?: boolean;
+  can_admin_edit?: boolean;
   disbursed_by_user_id?: string | null;
   disbursed_by_display_name?: string | null;
   disbursed_at?: string | null;
@@ -2023,6 +2026,173 @@ export function computeFinalizeEvidenceFingerprint(input: {
     request_id: input.request_id,
     upload_id: input.upload_id,
     expected_version: input.expected_version,
+  });
+}
+
+export function parseAdminEditSalaryAdvanceRequestBody(
+  body: unknown,
+  idempotencyHeader: string | null,
+):
+  | {
+      ok: true;
+      value: {
+        expected_version: number;
+        payment_method: SalaryAdvancePaymentMethod;
+        requested_amount_vnd: string;
+        initial_content: string;
+        edit_reason: string;
+        bank_institution_name: string | null;
+        bank_account_number: string | null;
+        bank_account_holder_name: string | null;
+        idempotency_key: string;
+      };
+    }
+  | { ok: false; code: SalaryAdvanceErrorCode } {
+  if (!isPlainObject(body)) {
+    return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+  }
+  const allowedKeys = new Set([
+    "expected_version",
+    "payment_method",
+    "requested_amount_vnd",
+    "initial_content",
+    "edit_reason",
+    "bank_institution_name",
+    "bank_account_number",
+    "bank_account_holder_name",
+    "idempotency_key",
+  ]);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+    }
+  }
+
+  const idem = parseIdempotencyKeyHeader(idempotencyHeader, body.idempotency_key);
+  if (!idem.ok) return idem;
+
+  const ver = parsePositiveVersion(body.expected_version);
+  if (!ver.ok) return ver;
+
+  const rawPaymentMethod =
+    typeof body.payment_method === "string"
+      ? body.payment_method.trim().toUpperCase()
+      : "";
+  if (
+    !SALARY_ADVANCE_PAYMENT_METHODS.includes(
+      rawPaymentMethod as SalaryAdvancePaymentMethod,
+    )
+  ) {
+    return { ok: false, code: "SALARY_ADVANCE_PAYMENT_METHOD_INVALID" };
+  }
+  const paymentMethod = rawPaymentMethod as SalaryAdvancePaymentMethod;
+
+  const amount = parsePositiveAmountVnd(body.requested_amount_vnd);
+  if (!amount.ok) return amount;
+
+  const content = validateTextField(
+    body.initial_content,
+    1,
+    2000,
+    false,
+    "SALARY_ADVANCE_CONTENT_INVALID",
+  );
+  if (!content.ok || content.value === null) {
+    return { ok: false, code: "SALARY_ADVANCE_CONTENT_INVALID" };
+  }
+
+  const reason = validateTextField(
+    body.edit_reason,
+    1,
+    1000,
+    false,
+    "SALARY_ADVANCE_REASON_REQUIRED",
+  );
+  if (!reason.ok || reason.value === null) {
+    return { ok: false, code: "SALARY_ADVANCE_REASON_REQUIRED" };
+  }
+
+  const bankInstitution = validateTextField(
+    body.bank_institution_name,
+    1,
+    160,
+    true,
+    "SALARY_ADVANCE_CONTENT_INVALID",
+  );
+  if (!bankInstitution.ok) return bankInstitution;
+
+  const bankAccountNumber = validateTextField(
+    body.bank_account_number,
+    1,
+    64,
+    true,
+    "SALARY_ADVANCE_CONTENT_INVALID",
+  );
+  if (!bankAccountNumber.ok) return bankAccountNumber;
+
+  const bankAccountHolder = validateTextField(
+    body.bank_account_holder_name,
+    1,
+    160,
+    true,
+    "SALARY_ADVANCE_CONTENT_INVALID",
+  );
+  if (!bankAccountHolder.ok) return bankAccountHolder;
+
+  const hasAnyBankOverride = Boolean(
+    bankInstitution.value || bankAccountNumber.value || bankAccountHolder.value,
+  );
+  if (
+    paymentMethod === "BANK_TRANSFER" &&
+    hasAnyBankOverride &&
+    (!bankInstitution.value ||
+      !bankAccountNumber.value ||
+      !bankAccountHolder.value)
+  ) {
+    return { ok: false, code: "SALARY_ADVANCE_BANK_ACCOUNT_MISSING" };
+  }
+
+  return {
+    ok: true,
+    value: {
+      expected_version: ver.value,
+      payment_method: paymentMethod,
+      requested_amount_vnd: amount.value,
+      initial_content: content.value,
+      edit_reason: reason.value,
+      bank_institution_name:
+        paymentMethod === "BANK_TRANSFER" ? bankInstitution.value : null,
+      bank_account_number:
+        paymentMethod === "BANK_TRANSFER" ? bankAccountNumber.value : null,
+      bank_account_holder_name:
+        paymentMethod === "BANK_TRANSFER" ? bankAccountHolder.value : null,
+      idempotency_key: idem.key,
+    },
+  };
+}
+
+export function computeAdminEditRequestFingerprint(input: {
+  request_id: string;
+  expected_version: number;
+  payment_method: SalaryAdvancePaymentMethod;
+  requested_amount_vnd: string;
+  initial_content: string;
+  edit_reason: string;
+  bank_institution_name: string | null;
+  bank_account_number: string | null;
+  bank_account_holder_name: string | null;
+}): string {
+  return sha256Json({
+    op: "ADMIN_EDIT_REQUEST",
+    request_id: input.request_id,
+    expected_version: input.expected_version,
+    payment_method: input.payment_method,
+    requested_amount_vnd: input.requested_amount_vnd,
+    initial_content: input.initial_content,
+    edit_reason: input.edit_reason,
+    bank_institution_name: input.bank_institution_name,
+    bank_account_number: input.bank_account_number,
+    bank_account_holder_name: input.bank_account_holder_name,
   });
 }
 

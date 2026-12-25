@@ -167,6 +167,22 @@ export type SalaryAdvanceRepository = {
     },
   ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceMutationDetailResponse>>;
 
+  adminEditRequest?(
+    input: SalaryAdvanceActorRef & {
+      request_id: string;
+      expected_version: number;
+      payment_method: SalaryAdvancePaymentMethod;
+      requested_amount_vnd: string;
+      initial_content: string;
+      edit_reason: string;
+      bank_institution_name: string | null;
+      bank_account_number: string | null;
+      bank_account_holder_name: string | null;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceMutationDetailResponse>>;
+
   reserveEvidence(
     input: SalaryAdvanceActorRef & {
       request_id: string;
@@ -586,6 +602,39 @@ export function createSalaryAdvanceRepository(
           p_action: input.action,
           p_expected_version: input.expected_version,
           p_message_text: input.message_text,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            !isPlainObject(raw.request) ||
+            !Array.isArray(raw.events) ||
+            !Array.isArray(raw.evidence_versions) ||
+            typeof raw.replayed !== "boolean"
+          ) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceMutationDetailResponse;
+        },
+      );
+    },
+
+    adminEditRequest(input) {
+      return invoke(
+        "salary_advance_admin_edit_request",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+          p_expected_version: input.expected_version,
+          p_payment_method: input.payment_method,
+          p_requested_amount_vnd: input.requested_amount_vnd,
+          p_initial_content: input.initial_content,
+          p_edit_reason: input.edit_reason,
+          p_bank_institution_name: input.bank_institution_name,
+          p_bank_account_number: input.bank_account_number,
+          p_bank_account_holder_name: input.bank_account_holder_name,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
         },

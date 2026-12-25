@@ -688,3 +688,19 @@ test("SalaryAdvanceWorkspace wires zoomable ImageLightboxDialog for click-to-zoo
   assert.match(lightboxSource, /data-testid="bi-image-lightbox-zoom-out"/);
   assert.match(lightboxSource, /data-testid="bi-image-lightbox-rotate"/);
 });
+
+test("SalaryAdvanceWorkspace gates Admin/BoD edit dialog strictly on can_admin_edit with CASH <-> BANK_TRANSFER switch and PATCH API route", () => {
+  const routeSource = readFileSync(
+    new URL("../../app/api/salary-advance/requests/[requestId]/route.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(routeSource, /export async function PATCH/);
+  assert.match(routeSource, /handlePatchSalaryAdvanceRequest/);
+  assert.match(workspaceSource, /activeDetail\.request\.can_admin_edit/);
+  assert.match(workspaceSource, /data-testid="salary-advance-action-admin-edit"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-dialog"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-method-cash"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-method-bank"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-reason"/);
+  assert.match(workspaceSource, /method:\s*"PATCH"/);
+});
