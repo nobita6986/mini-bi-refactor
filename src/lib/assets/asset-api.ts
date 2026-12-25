@@ -21,10 +21,13 @@ import {
   isAssetUuid,
   isValidAssetRef,
   parseAcknowledgeHoldingBody,
+  parseActiveHoldingsQuery,
   parseAssetAttachmentCategory,
   parseAssetAttachmentTitle,
   parseAssetListQuery,
+  parseAssetNotificationMarkReadBody,
   parseAssignAssetBody,
+  parseBulkStocktakeBody,
   parseIntakeFromApprovalBody,
   parseLifecycleAssetBody,
   parseReturnHoldingBody,
@@ -33,6 +36,7 @@ import {
   resolveAssetIdempotencyKey,
   type AssetErrorCode,
 } from "./asset-contract.ts";
+import type { DispatchAssetNotificationPushInput } from "./asset-push-bridge.ts";
 import type {
   AssetActorRef,
   AssetOutcome,
@@ -48,11 +52,52 @@ const ATTACHMENT_UPLOAD_ALLOWED_FIELDS = new Set([
 
 const MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 
+export type AssetPushDispatcher = (
+  input: DispatchAssetNotificationPushInput,
+) => Promise<unknown>;
+
 export type AssetApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: AssetRepository;
   storage?: BranchAttachmentStorage;
+  dispatchPush?: AssetPushDispatcher;
 };
+
+async function fireAssetPushFailOpen(
+  dependencies: AssetApiDependencies,
+  input: DispatchAssetNotificationPushInput,
+): Promise<void> {
+  if (!dependencies.dispatchPush) return;
+  try {
+    await dependencies.dispatchPush(input);
+  } catch {
+    // Best-effort fail-open push dispatch
+  }
+}
+
+function extractAssetPushMeta(data: Record<string, unknown>): {
+  assetId: string;
+  assetCode: string;
+  displayName: string;
+} {
+  const assetObj =
+    typeof data.asset === "object" && data.asset !== null && !Array.isArray(data.asset)
+      ? (data.asset as Record<string, unknown>)
+      : null;
+  const assetId =
+    (typeof assetObj?.asset_id === "string" && assetObj.asset_id) ||
+    (typeof data.asset_id === "string" && data.asset_id) ||
+    "";
+  const assetCode =
+    (typeof assetObj?.asset_code === "string" && assetObj.asset_code) ||
+    (typeof data.asset_code === "string" && data.asset_code) ||
+    "";
+  const displayName =
+    (typeof assetObj?.display_name === "string" && assetObj.display_name) ||
+    (typeof data.asset_display_name === "string" && data.asset_display_name) ||
+    "Tài sản";
+  return { assetId, assetCode, displayName };
+}
 
 export function assetError(code: AssetErrorCode): Response {
   const message = assetErrorMessage(code);
@@ -328,12 +373,33 @@ export async function handleIntakeAssetFromApproval(
 
   return executeWithActor(
     dependencies,
-    (actor) =>
-      dependencies.repository.intakeFromApproval({
+    async (actor) => {
+      const outcome = await dependencies.repository.intakeFromApproval({
         ...actor,
         payload: parsed.value,
         idempotency_key: idem.key,
-      }),
+      });
+      if (
+        outcome.ok &&
+        outcome.data.replayed !== true &&
+        typeof outcome.data.recipient_app_user_id === "string" &&
+        outcome.data.recipient_app_user_id.trim() !== ""
+      ) {
+        const meta = extractAssetPushMeta(outcome.data);
+        await fireAssetPushFailOpen(dependencies, {
+          event_type: "asset_handover_pending",
+          recipient_app_user_id: outcome.data.recipient_app_user_id,
+          asset_id: meta.assetId,
+          holding_id:
+            typeof outcome.data.holding_id === "string" ? outcome.data.holding_id : null,
+          asset_code: meta.assetCode,
+          title: `Bàn giao tài sản cần xác nhận${meta.assetCode ? `: ${meta.assetCode}` : ""}`,
+          body: `${meta.displayName} — Vui lòng kiểm tra và bấm xác nhận bàn giao.`,
+          deep_link_path: "/assets?tab=my-holdings",
+        });
+      }
+      return outcome;
+    },
     (data) => (data.replayed === true ? 200 : 201),
   );
 }
@@ -448,12 +514,33 @@ export async function handleAssignAsset(
 
   return executeWithActor(
     dependencies,
-    (actor) =>
-      dependencies.repository.assignToPerson({
+    async (actor) => {
+      const outcome = await dependencies.repository.assignToPerson({
         ...actor,
         payload: parsed.value,
         idempotency_key: idem.key,
-      }),
+      });
+      if (
+        outcome.ok &&
+        outcome.data.replayed !== true &&
+        typeof outcome.data.recipient_app_user_id === "string" &&
+        outcome.data.recipient_app_user_id.trim() !== ""
+      ) {
+        const meta = extractAssetPushMeta(outcome.data);
+        await fireAssetPushFailOpen(dependencies, {
+          event_type: "asset_handover_pending",
+          recipient_app_user_id: outcome.data.recipient_app_user_id,
+          asset_id: meta.assetId,
+          holding_id:
+            typeof outcome.data.holding_id === "string" ? outcome.data.holding_id : null,
+          asset_code: meta.assetCode,
+          title: `Bàn giao tài sản cần xác nhận${meta.assetCode ? `: ${meta.assetCode}` : ""}`,
+          body: `${meta.displayName} — Vui lòng kiểm tra và bấm xác nhận bàn giao.`,
+          deep_link_path: "/assets?tab=my-holdings",
+        });
+      }
+      return outcome;
+    },
     (data) => (data.replayed === true ? 200 : 201),
   );
 }
@@ -479,14 +566,38 @@ export async function handleAcknowledgeAssetHolding(
   const parsed = parseAcknowledgeHoldingBody(json.body);
   if (!parsed.ok) return assetError(parsed.code);
 
-  return executeWithActor(dependencies, (actor) =>
-    dependencies.repository.acknowledgeHolding({
+  return executeWithActor(dependencies, async (actor) => {
+    const outcome = await dependencies.repository.acknowledgeHolding({
       ...actor,
       holding_id: parsed.value.holding_id,
       expected_version: parsed.value.expected_version,
       idempotency_key: idem.key,
-    }),
-  );
+    });
+    if (
+      outcome.ok &&
+      outcome.data.replayed !== true &&
+      typeof outcome.data.assigned_by_user_id === "string" &&
+      outcome.data.assigned_by_user_id.trim() !== ""
+    ) {
+      const meta = extractAssetPushMeta(outcome.data);
+      const holderName =
+        typeof outcome.data.holder_display_name === "string" &&
+        outcome.data.holder_display_name.trim() !== ""
+          ? outcome.data.holder_display_name.trim()
+          : "Nhân sự";
+      await fireAssetPushFailOpen(dependencies, {
+        event_type: "asset_handover_acknowledged",
+        recipient_app_user_id: outcome.data.assigned_by_user_id,
+        asset_id: meta.assetId,
+        holding_id: parsed.value.holding_id,
+        asset_code: meta.assetCode,
+        title: `Nhân sự đã ký nhận tài sản${meta.assetCode ? `: ${meta.assetCode}` : ""}`,
+        body: `${holderName} đã xác nhận nhận bàn giao ${meta.displayName}.`,
+        deep_link_path: meta.assetId ? `/assets/${encodeURIComponent(meta.assetId)}` : "/assets?tab=assigned",
+      });
+    }
+    return outcome;
+  });
 }
 
 export async function handleReturnAssetHolding(
@@ -907,4 +1018,123 @@ export async function handleDeleteAssetAttachment(
   }
 
   return assetOk({ replayed: deleted.data.replayed });
+}
+
+// ---------------------------------------------------------------------------
+// 7. Active Assigned Holdings Directory (`GET /api/assets/holdings`)
+// ---------------------------------------------------------------------------
+
+export async function handleListActiveHoldings(
+  request: Request,
+  dependencies: AssetApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return assetError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return assetError("ASSET_INPUT_INVALID");
+
+  const parsedQuery = parseActiveHoldingsQuery(url.searchParams);
+  if (!parsedQuery.ok) return assetError(parsedQuery.code);
+
+  return executeWithActor(dependencies, (actor) => {
+    if (!dependencies.repository.listActiveHoldings) {
+      return Promise.resolve({ ok: false, code: "ASSET_UNAVAILABLE" } as const);
+    }
+    return dependencies.repository.listActiveHoldings({
+      ...actor,
+      filter: parsedQuery.value,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 8. Bulk Quick Stocktake (`POST /api/assets/stocktake/bulk`)
+// ---------------------------------------------------------------------------
+
+export async function handleBulkVerifyStocktake(
+  request: Request,
+  dependencies: AssetApiDependencies,
+): Promise<Response> {
+  const json = await parseMutationJson(request);
+  if (!json.ok) return json.response;
+
+  const rawRec = json.body as Record<string, unknown> | null;
+  const idem = resolveAssetIdempotencyKey(
+    request.headers.get("idempotency-key"),
+    rawRec?.idempotency_key,
+  );
+  if (!idem.ok) return assetError(idem.code);
+
+  const parsed = parseBulkStocktakeBody(json.body);
+  if (!parsed.ok) return assetError(parsed.code);
+
+  return executeWithActor(dependencies, (actor) => {
+    if (!dependencies.repository.bulkVerifyStocktake) {
+      return Promise.resolve({ ok: false, code: "ASSET_UNAVAILABLE" } as const);
+    }
+    return dependencies.repository.bulkVerifyStocktake({
+      ...actor,
+      asset_ids: parsed.value.asset_ids,
+      note: parsed.value.note,
+      idempotency_key: idem.key,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 9. Asset Handover Notifications (`GET & POST /api/assets/notifications`)
+// ---------------------------------------------------------------------------
+
+export async function handleListAssetNotifications(
+  request: Request,
+  dependencies: AssetApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return assetError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return assetError("ASSET_INPUT_INVALID");
+
+  const rawLimit = url.searchParams.get("limit")?.trim() ?? "";
+  let limit = 30;
+  if (rawLimit) {
+    const n = Number(rawLimit);
+    if (!Number.isInteger(n) || n < 1 || n > 100) {
+      return assetError("ASSET_INPUT_INVALID");
+    }
+    limit = n;
+  }
+
+  return executeWithActor(dependencies, (actor) => {
+    if (!dependencies.repository.listNotifications) {
+      return Promise.resolve({ ok: false, code: "ASSET_UNAVAILABLE" } as const);
+    }
+    return dependencies.repository.listNotifications({
+      ...actor,
+      limit,
+    });
+  });
+}
+
+export async function handleMarkAssetNotificationsRead(
+  request: Request,
+  dependencies: AssetApiDependencies,
+): Promise<Response> {
+  const json = await parseMutationJson(request);
+  if (!json.ok) return json.response;
+
+  const parsed = parseAssetNotificationMarkReadBody(json.body);
+  if (!parsed.ok) return assetError(parsed.code);
+
+  return executeWithActor(dependencies, (actor) => {
+    if (!dependencies.repository.markNotificationsRead) {
+      return Promise.resolve({ ok: false, code: "ASSET_UNAVAILABLE" } as const);
+    }
+    return dependencies.repository.markNotificationsRead({
+      ...actor,
+      notification_id: parsed.value.notification_id,
+      mark_all: parsed.value.mark_all,
+    });
+  });
 }

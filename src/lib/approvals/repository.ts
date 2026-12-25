@@ -452,6 +452,10 @@ function serializeWorkflowNodesForDb(
       consensus_mode: node.consensus_mode,
       requires_bod_role: Boolean(node.requires_bod_role),
       allow_self_approve: allowSelf,
+      skip_if_requester_is_approver:
+        Boolean(node.skip_if_requester_is_approver) &&
+        !Boolean(node.requires_bod_role) &&
+        (node.node_type === "APPROVAL" || node.node_type === "REVIEW"),
       run_if_json: node.run_if_json ?? null,
       assignee_spec: assigneeSpec,
     };

@@ -95,6 +95,48 @@ export const ASSET_ATTACHMENT_CATEGORIES = [
 ] as const;
 export type AssetAttachmentCategory = (typeof ASSET_ATTACHMENT_CATEGORIES)[number];
 
+export const ASSET_STOCKTAKE_FILTERS = [
+  "ALL",
+  "NEVER",
+  "OVERDUE_30D",
+  "PENDING_30D",
+  "VERIFIED_30D",
+  "VERIFIED_THIS_MONTH",
+] as const;
+export type AssetStocktakeFilter = (typeof ASSET_STOCKTAKE_FILTERS)[number];
+
+export const ASSET_HOLDING_ACK_STATES = [
+  "ALL",
+  "PENDING",
+  "ACKNOWLEDGED",
+] as const;
+export type AssetHoldingAckState = (typeof ASSET_HOLDING_ACK_STATES)[number];
+
+export const ASSET_NOTIFICATION_TYPES = [
+  "ASSET_HANDOVER_PENDING",
+  "ASSET_HANDOVER_ACKNOWLEDGED",
+  "ASSET_RETURNED",
+] as const;
+export type AssetNotificationType = (typeof ASSET_NOTIFICATION_TYPES)[number];
+
+export type AssetNotificationItem = {
+  notification_id: string;
+  asset_id: string;
+  holding_id: string | null;
+  notification_type: AssetNotificationType;
+  title: string;
+  body: string;
+  deep_link_path: string;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type AssetNotificationsResult = {
+  unread_count: number;
+  items: AssetNotificationItem[];
+};
+
 export const FORBIDDEN_ASSET_SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
@@ -366,6 +408,7 @@ export type ParsedAssetListFilter = {
   asset_class?: AssetClass;
   status?: AssetStatus;
   cost_category_code?: CostCategoryCode;
+  stocktake_filter?: AssetStocktakeFilter;
   q?: string;
   limit: number;
   offset: number;
@@ -418,6 +461,14 @@ export function parseAssetListQuery(
       return { ok: false, code: "ASSET_INPUT_INVALID" };
     }
     out.cost_category_code = rawCat as CostCategoryCode;
+  }
+
+  const rawStocktake = searchParams.get("stocktake_filter")?.trim().toUpperCase() ?? "";
+  if (rawStocktake && rawStocktake !== "ALL") {
+    if (!(ASSET_STOCKTAKE_FILTERS as readonly string[]).includes(rawStocktake)) {
+      return { ok: false, code: "ASSET_INPUT_INVALID" };
+    }
+    out.stocktake_filter = rawStocktake as AssetStocktakeFilter;
   }
 
   const rawQ = searchParams.get("q")?.trim() ?? "";
@@ -889,4 +940,209 @@ export function parseAssetAttachmentTitle(
     return { ok: false, code: "ASSET_ATTACHMENT_INVALID" };
   }
   return { ok: true, value: trimmed };
+}
+
+export type ParsedActiveHoldingsFilter = {
+  branch_id?: string;
+  warehouse_id?: string;
+  holder_person_id?: string;
+  asset_id?: string;
+  asset_class?: AssetClass;
+  cost_category_code?: CostCategoryCode;
+  ack_state?: AssetHoldingAckState;
+  q?: string;
+  limit: number;
+  offset: number;
+};
+
+export function parseActiveHoldingsQuery(
+  searchParams: URLSearchParams,
+): AssetParseResult<ParsedActiveHoldingsFilter> {
+  const out: ParsedActiveHoldingsFilter = { limit: 50, offset: 0 };
+
+  const rawBranch = searchParams.get("branch_id")?.trim() ?? "";
+  if (rawBranch && rawBranch.toUpperCase() !== "ALL") {
+    if (!isAssetUuid(rawBranch)) return { ok: false, code: "ASSET_INPUT_INVALID" };
+    out.branch_id = rawBranch.toLowerCase();
+  }
+
+  const rawWh = searchParams.get("warehouse_id")?.trim() ?? "";
+  if (rawWh && rawWh.toUpperCase() !== "ALL") {
+    if (!isAssetUuid(rawWh)) return { ok: false, code: "ASSET_INPUT_INVALID" };
+    out.warehouse_id = rawWh.toLowerCase();
+  }
+
+  const rawHolder = searchParams.get("holder_person_id")?.trim() ?? "";
+  if (rawHolder && rawHolder.toUpperCase() !== "ALL") {
+    if (!isAssetUuid(rawHolder)) return { ok: false, code: "ASSET_INPUT_INVALID" };
+    out.holder_person_id = rawHolder.toLowerCase();
+  }
+
+  const rawAssetId = searchParams.get("asset_id")?.trim() ?? "";
+  if (rawAssetId && rawAssetId.toUpperCase() !== "ALL") {
+    if (!isAssetUuid(rawAssetId)) return { ok: false, code: "ASSET_INPUT_INVALID" };
+    out.asset_id = rawAssetId.toLowerCase();
+  }
+
+  const rawClass = searchParams.get("asset_class")?.trim().toUpperCase() ?? "";
+  if (rawClass && rawClass !== "ALL") {
+    if (!(ASSET_CLASSES as readonly string[]).includes(rawClass)) {
+      return { ok: false, code: "ASSET_INPUT_INVALID" };
+    }
+    out.asset_class = rawClass as AssetClass;
+  }
+
+  const rawCat = searchParams.get("cost_category_code")?.trim().toUpperCase() ?? "";
+  if (rawCat && rawCat !== "ALL") {
+    if (!(COST_CATEGORY_CODES as readonly string[]).includes(rawCat)) {
+      return { ok: false, code: "ASSET_INPUT_INVALID" };
+    }
+    out.cost_category_code = rawCat as CostCategoryCode;
+  }
+
+  const rawAck = searchParams.get("ack_state")?.trim().toUpperCase() ?? "";
+  if (rawAck && rawAck !== "ALL") {
+    if (!(ASSET_HOLDING_ACK_STATES as readonly string[]).includes(rawAck)) {
+      return { ok: false, code: "ASSET_INPUT_INVALID" };
+    }
+    out.ack_state = rawAck as AssetHoldingAckState;
+  }
+
+  const rawQ = searchParams.get("q")?.trim() ?? "";
+  if (rawQ) {
+    if (rawQ.length > 160) return { ok: false, code: "ASSET_INPUT_INVALID" };
+    out.q = rawQ;
+  }
+
+  const rawLimit = searchParams.get("limit")?.trim() ?? "";
+  if (rawLimit) {
+    const n = Number(rawLimit);
+    if (!Number.isInteger(n) || n < 1 || n > 100) {
+      return { ok: false, code: "ASSET_INPUT_INVALID" };
+    }
+    out.limit = n;
+  }
+
+  const rawOffset = searchParams.get("offset")?.trim() ?? "";
+  if (rawOffset) {
+    const n = Number(rawOffset);
+    if (!Number.isInteger(n) || n < 0 || n > 100_000) {
+      return { ok: false, code: "ASSET_INPUT_INVALID" };
+    }
+    out.offset = n;
+  }
+
+  return { ok: true, value: out };
+}
+
+const BULK_STOCKTAKE_KEYS = new Set(["asset_ids", "note", "idempotency_key"]);
+
+export function parseBulkStocktakeBody(
+  body: unknown,
+): AssetParseResult<{ asset_ids: string[]; note: string }> {
+  if (!isPlainObject(body) || !hasOnlyAllowedKeys(body, BULK_STOCKTAKE_KEYS)) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  if (hasForbiddenSecretInUnknown(body)) {
+    return { ok: false, code: "ASSET_SECRET_FORBIDDEN" };
+  }
+  if (!Array.isArray(body.asset_ids) || body.asset_ids.length < 1 || body.asset_ids.length > 100) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const rawId of body.asset_ids) {
+    if (!isAssetUuid(rawId)) return { ok: false, code: "ASSET_INPUT_INVALID" };
+    const norm = rawId.trim().toLowerCase();
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      uniqueIds.push(norm);
+    }
+  }
+  if (uniqueIds.length < 1 || uniqueIds.length > 100) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  if (body.note !== undefined && body.note !== null && typeof body.note !== "string") {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  const note = typeof body.note === "string" ? body.note.trim() : "";
+  if (note.length > 500) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  return { ok: true, value: { asset_ids: uniqueIds, note } };
+}
+
+const ASSET_NOTIF_MARK_READ_KEYS = new Set(["notification_id", "mark_all"]);
+
+export function parseAssetNotificationMarkReadBody(
+  body: unknown,
+): AssetParseResult<{ notification_id: string | null; mark_all: boolean }> {
+  if (!isPlainObject(body) || !hasOnlyAllowedKeys(body, ASSET_NOTIF_MARK_READ_KEYS)) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  const markAll = body.mark_all === true;
+  if (body.mark_all !== undefined && typeof body.mark_all !== "boolean") {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  const notifRes = parseOptionalUuid(body.notification_id);
+  if (!notifRes.ok) return notifRes;
+  if (!markAll && !notifRes.value) {
+    return { ok: false, code: "ASSET_INPUT_INVALID" };
+  }
+  return {
+    ok: true,
+    value: {
+      notification_id: notifRes.value,
+      mark_all: markAll,
+    },
+  };
+}
+
+export function projectAssetNotificationsResult(
+  raw: unknown,
+): AssetNotificationsResult | null {
+  if (!isPlainObject(raw)) return null;
+  if (
+    typeof raw.unread_count !== "number" ||
+    !Number.isSafeInteger(raw.unread_count) ||
+    raw.unread_count < 0 ||
+    !Array.isArray(raw.items)
+  ) {
+    return null;
+  }
+  const items: AssetNotificationItem[] = [];
+  for (const entry of raw.items) {
+    if (!isPlainObject(entry)) return null;
+    if (
+      typeof entry.notification_id !== "string" ||
+      typeof entry.asset_id !== "string" ||
+      (entry.holding_id !== null && typeof entry.holding_id !== "string") ||
+      typeof entry.notification_type !== "string" ||
+      !(ASSET_NOTIFICATION_TYPES as readonly string[]).includes(entry.notification_type) ||
+      typeof entry.title !== "string" ||
+      typeof entry.body !== "string" ||
+      typeof entry.deep_link_path !== "string" ||
+      typeof entry.is_read !== "boolean" ||
+      (entry.read_at !== null && typeof entry.read_at !== "string") ||
+      typeof entry.created_at !== "string"
+    ) {
+      return null;
+    }
+    items.push({
+      notification_id: entry.notification_id,
+      asset_id: entry.asset_id,
+      holding_id: entry.holding_id,
+      notification_type: entry.notification_type as AssetNotificationType,
+      title: entry.title,
+      body: entry.body,
+      deep_link_path: entry.deep_link_path,
+      is_read: entry.is_read || entry.read_at !== null,
+      read_at: entry.read_at,
+      created_at: entry.created_at,
+    });
+  }
+  return {
+    unread_count: raw.unread_count,
+    items,
+  };
 }

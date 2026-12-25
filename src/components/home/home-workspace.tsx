@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, ArrowRight, ClipboardCheck, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRight, Boxes, ClipboardCheck, RefreshCw } from "lucide-react";
 
 import {
   rankHomeCards,
@@ -406,6 +406,60 @@ export function HomeWorkspace({
           </Link>
         </section>
       ) : null}
+
+      <section
+        aria-label="Tài sản cá nhân của tôi"
+        data-testid="home-my-assets-banner"
+        className={styles.approvalStrip}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <span className={styles.approvalIconBox}>
+            <Boxes className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold text-[var(--navy)]">
+              Tài sản cá nhân của tôi
+            </span>
+            <StatusBadge
+              tone={
+                (summary.my_assets_summary?.active_count ?? 0) > 0
+                  ? "info"
+                  : "neutral"
+              }
+              dataTestId="home-my-assets-active-badge"
+            >
+              {(summary.my_assets_summary?.active_count ?? 0).toLocaleString("vi-VN")} đang giữ
+            </StatusBadge>
+            {(summary.my_assets_summary?.unacknowledged_count ?? 0) > 0 ? (
+              <StatusBadge
+                tone="warning"
+                dot
+                dataTestId="home-my-assets-unack-badge"
+              >
+                {(summary.my_assets_summary?.unacknowledged_count ?? 0).toLocaleString("vi-VN")} chờ xác nhận bàn giao
+              </StatusBadge>
+            ) : null}
+          </div>
+        </div>
+        <Link
+          href="/assets?tab=my-holdings"
+          data-testid="home-my-assets-cta-link"
+          className={buttonClasses({
+            variant:
+              (summary.my_assets_summary?.unacknowledged_count ?? 0) > 0
+                ? "primary"
+                : "outline",
+            size: "sm",
+          })}
+        >
+          <span>
+            {(summary.my_assets_summary?.unacknowledged_count ?? 0) > 0
+              ? "Xác nhận bàn giao"
+              : "Quản lý tài sản"}
+          </span>
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </section>
 
       <ProfileBannerCard banner={summary.profile_banner} />
 

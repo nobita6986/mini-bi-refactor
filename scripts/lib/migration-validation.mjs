@@ -1426,6 +1426,14 @@ export const CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES = Object.freeze([
   "public.crm_upsert_channel_account_v2(uuid, uuid, uuid, integer, text, text, text, text, text, text, text, timestamp with time zone, timestamp with time zone, text, text, boolean, text, uuid, text, uuid[], boolean, text)",
   "public.crm_list_care_cycles_v5(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text, uuid, uuid)",
 ]);
+export const ASSETS_UX_UPGRADES_MIGRATION_NAME =
+  "20261225140000_assets_handover_notifications_holdings_and_quick_stocktake.sql";
+export const ASSETS_UX_UPGRADES_RPC_SIGNATURES = Object.freeze([
+  "public.asset_list_notifications_v1(uuid, uuid, integer)",
+  "public.asset_mark_notifications_read_v1(uuid, uuid, uuid, boolean)",
+  "public.asset_bulk_verify_stocktake_v1(uuid, uuid, uuid[], text, uuid)",
+  "public.asset_list_active_holdings_v1(uuid, uuid, jsonb)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1944,6 +1952,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmMultiFanpageBranchRoutingApplied: has(
       CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME,
     ),
+    assetsUxUpgradesApplied: has(
+      ASSETS_UX_UPGRADES_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2080,6 +2091,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     approvalAdminTemplateToggleAndDeleteVersionApplied = false,
     approvalCustomApproverGroupsApplied = false,
     crmMultiFanpageBranchRoutingApplied = false,
+    assetsUxUpgradesApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2350,6 +2362,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(crmMultiFanpageBranchRoutingApplied
       ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
+      : []),
+    ...(assetsUxUpgradesApplied
+      ? ASSETS_UX_UPGRADES_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

@@ -2019,4 +2019,223 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     const serializedScan = JSON.stringify(scan);
     assert.equal(/credential_vault_ref|national_id|bank_account/i.test(serializedScan), false);
   });
+
+  it("7. verifies Migration #386 bidirectional handover notifications, active holdings directory, bulk quick stocktake, and procurement auto-skip self-approver", async () => {
+    // A. Create a new asset and assign to CUSTODIAN_BN -> creates unread ASSET_HANDOVER_PENDING notification
+    const created = await svcRpc(
+      client,
+      "asset_upsert_v1",
+      "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
+      [
+        FULL_ADMIN.auth,
+        FULL_ADMIN.app,
+        JSON.stringify({
+          branch_id: cnBnId,
+          warehouse_id: bnPhysicalWhId,
+          asset_class: "PHYSICAL",
+          tracking_mode: "SERIALIZED",
+          cost_category_code: "IT_HARDWARE",
+          display_name: "Máy in hóa đơn Epson TM-T82",
+          purchase_cost_vnd: 4200000,
+          serial_or_imei: "EPSON-2026-0099",
+        }),
+        nextUuid(),
+      ],
+    );
+    const assetId = created.asset.asset_id;
+    const assetCode = created.asset.asset_code;
+
+    const assigned = await svcRpc(
+      client,
+      "asset_assign_to_person_v1",
+      "$1::uuid, $2::uuid, $3::jsonb, $4::uuid",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        JSON.stringify({
+          asset_id: assetId,
+          holder_person_id: CUSTODIAN_BN.personId,
+          assigned_quantity: 1,
+          handover_note: "Bàn giao máy in quầy lễ tân BN",
+        }),
+        nextUuid(),
+      ],
+    );
+    assert.equal(assigned.recipient_app_user_id, CUSTODIAN_BN.app);
+
+    // Custodian sees unread ASSET_HANDOVER_PENDING notification
+    const custNotifs = await svcRpc(
+      client,
+      "asset_list_notifications_v1",
+      "$1::uuid, $2::uuid, 30",
+      [CUSTODIAN_BN.auth, CUSTODIAN_BN.app],
+    );
+    const pendingNotif = custNotifs.items.find(
+      (n) => n.holding_id === assigned.holding_id && n.notification_type === "ASSET_HANDOVER_PENDING",
+    );
+    assert.ok(pendingNotif, "Expected ASSET_HANDOVER_PENDING notification for recipient");
+    assert.equal(pendingNotif.is_read, false);
+
+    // B. Active holdings directory lists the assigned asset + holder details, enforces branch scope
+    const activeHoldingsBn = await svcRpc(
+      client,
+      "asset_list_active_holdings_v1",
+      "$1::uuid, $2::uuid, $3::jsonb",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        JSON.stringify({ branch_id: cnBnId, ack_state: "PENDING", q: "EPSON-2026-0099" }),
+      ],
+    );
+    assert.equal(activeHoldingsBn.total, 1);
+    assert.equal(activeHoldingsBn.items[0].asset_code, assetCode);
+    assert.equal(activeHoldingsBn.items[0].holder_person_id, CUSTODIAN_BN.personId);
+    assert.equal(activeHoldingsBn.items[0].holder_display_name, CUSTODIAN_BN.fullName);
+
+    // Staff without company asset scope is denied (42501)
+    await assert.rejects(
+      svcRpc(client, "asset_list_active_holdings_v1", "$1::uuid, $2::uuid, '{}'::jsonb", [
+        STAFF_OUTSIDER.auth,
+        STAFF_OUTSIDER.app,
+      ]),
+      (err) => err?.code === "42501",
+    );
+
+    // C. Employee acknowledges handover -> auto-marks pending notification read AND notifies assigner (MANAGER_BN)
+    const acked = await svcRpc(
+      client,
+      "asset_acknowledge_holding_v1",
+      "$1::uuid, $2::uuid, $3::uuid, 1, $4::uuid",
+      [CUSTODIAN_BN.auth, CUSTODIAN_BN.app, assigned.holding_id, nextUuid()],
+    );
+    assert.equal(acked.assigned_by_user_id, MANAGER_BN.app);
+
+    const custNotifsAfter = await svcRpc(
+      client,
+      "asset_list_notifications_v1",
+      "$1::uuid, $2::uuid, 30",
+      [CUSTODIAN_BN.auth, CUSTODIAN_BN.app],
+    );
+    const pendingNotifAfter = custNotifsAfter.items.find(
+      (n) => n.notification_id === pendingNotif.notification_id,
+    );
+    assert.equal(pendingNotifAfter.is_read, true, "Handover pending notification auto-marked read on ack");
+
+    const mgrNotifs = await svcRpc(
+      client,
+      "asset_list_notifications_v1",
+      "$1::uuid, $2::uuid, 30",
+      [MANAGER_BN.auth, MANAGER_BN.app],
+    );
+    const ackNotif = mgrNotifs.items.find(
+      (n) => n.holding_id === assigned.holding_id && n.notification_type === "ASSET_HANDOVER_ACKNOWLEDGED",
+    );
+    assert.ok(ackNotif, "Assigner receives reverse ASSET_HANDOVER_ACKNOWLEDGED notification");
+    assert.equal(ackNotif.is_read, false);
+
+    const markedMgr = await svcRpc(
+      client,
+      "asset_mark_notifications_read_v1",
+      "$1::uuid, $2::uuid, $3::uuid, false",
+      [MANAGER_BN.auth, MANAGER_BN.app, ackNotif.notification_id],
+    );
+    assert.equal(markedMgr.marked_count, 1);
+
+    // D. Quick stocktake filter & bulk verify (idempotent + audit events)
+    const neverStocktake = await svcRpc(
+      client,
+      "asset_list_v1",
+      "$1::uuid, $2::uuid, $3::jsonb",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        JSON.stringify({ scope: "COMPANY", branch_id: cnBnId, stocktake_filter: "NEVER", q: assetCode }),
+      ],
+    );
+    assert.equal(neverStocktake.total, 1);
+
+    const bulkIdem = nextUuid();
+    const bulkRes1 = await svcRpc(
+      client,
+      "asset_bulk_verify_stocktake_v1",
+      "$1::uuid, $2::uuid, $3::uuid[], $4, $5::uuid",
+      [MANAGER_BN.auth, MANAGER_BN.app, [assetId], "Kiểm kê nhanh T12/2026", bulkIdem],
+    );
+    assert.equal(bulkRes1.replayed, false);
+    assert.equal(bulkRes1.verified_count, 1);
+
+    const bulkRes2 = await svcRpc(
+      client,
+      "asset_bulk_verify_stocktake_v1",
+      "$1::uuid, $2::uuid, $3::uuid[], $4, $5::uuid",
+      [MANAGER_BN.auth, MANAGER_BN.app, [assetId], "Kiểm kê nhanh T12/2026", bulkIdem],
+    );
+    assert.equal(bulkRes2.replayed, true);
+
+    const verifiedList = await svcRpc(
+      client,
+      "asset_list_v1",
+      "$1::uuid, $2::uuid, $3::jsonb",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        JSON.stringify({ scope: "COMPANY", branch_id: cnBnId, stocktake_filter: "VERIFIED_30D", q: assetCode }),
+      ],
+    );
+    assert.equal(verifiedList.total, 1);
+    assert.ok(verifiedList.items[0].last_stocktake_at);
+
+    // E. Procurement AUTO_SKIP when Branch Manager (with no team leader / dept head above) creates request:
+    //    Step 1 (`team_or_dept_review`) auto-skips with SELF_REQUESTER_IS_APPROVER instead of falling back to ADMIN_FALLBACK!
+    const mgrProcDraft = await svcRpc(
+      client,
+      "approval_create_or_update_request_v1",
+      "$1, $2::uuid, null::uuid, null::integer, 'PROCUREMENT_EXPENSE', 'Trưởng CN Bắc Ninh mua bàn làm việc', null, $3::uuid, 3500000, null, $4::jsonb, null, $5::uuid",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        deptByKey.RECRUITMENT,
+        JSON.stringify({
+          items: [
+            {
+              name: "Bàn làm việc Hòa Phát",
+              quantity: 1,
+              unit_price_vnd: 3500000,
+              item_kind: "PHYSICAL_ASSET",
+              cost_category_code: "FURNITURE",
+            },
+          ],
+        }),
+        cnBnId,
+      ],
+    );
+    const mgrProcSub = await svcRpc(
+      client,
+      "approval_submit_request_v1",
+      "$1, $2::uuid, $3::uuid, $4, null",
+      [
+        MANAGER_BN.auth,
+        MANAGER_BN.app,
+        mgrProcDraft.request.request_id,
+        mgrProcDraft.request.version,
+      ],
+    );
+    assert.notEqual(
+      mgrProcSub.request.current_node_key,
+      "team_or_dept_review",
+      "Step 1 must auto-skip when Branch Manager creates request instead of assigning ADMIN_FALLBACK",
+    );
+    const {
+      rows: [skippedRow],
+    } = await client.query(
+      `select status, skip_reason
+         from public.approval_tasks
+        where request_id = $1::uuid
+          and node_key = 'team_or_dept_review'
+        limit 1`,
+      [mgrProcDraft.request.request_id],
+    );
+    assert.equal(skippedRow?.status, "SKIPPED");
+    assert.equal(skippedRow?.skip_reason, "SELF_REQUESTER_IS_APPROVER");
+  });
 });

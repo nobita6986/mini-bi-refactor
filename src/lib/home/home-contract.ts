@@ -598,6 +598,12 @@ export type HomeApprovalCountsSummary = {
   monitoring_total: number;
 };
 
+export type HomeMyAssetsSummary = {
+  active_count: number;
+  unacknowledged_count: number;
+  total_estimated_value_vnd: number;
+};
+
 export type HomeSummaryPayload = {
   generated_at: string;
   today_vn: string;
@@ -614,6 +620,7 @@ export type HomeSummaryPayload = {
   card_admin: HomeCardAdmin | null;
   card_bod_0pii: HomeCardBod0Pii | null;
   approval_counts?: HomeApprovalCountsSummary | null;
+  my_assets_summary?: HomeMyAssetsSummary | null;
 };
 
 export type HomeUrgencyTier = "P0" | "P1" | "P2";
@@ -1102,6 +1109,12 @@ export const QUICK_LAUNCH_CATALOG_META: Readonly<Record<string, QuickLaunchCatal
     shortLabel: "Phê duyệt",
     defaultOrder: 24,
   },
+  "my-assets": {
+    entryId: "my-assets",
+    cardId: "card_attendance_self",
+    shortLabel: "Tài sản của tôi",
+    defaultOrder: 25,
+  },
 };
 
 export const QUICK_LAUNCH_COLD_START_BY_CARD: Readonly<Record<HomeCardId, readonly string[]>> = {
@@ -1116,7 +1129,7 @@ export const QUICK_LAUNCH_COLD_START_BY_CARD: Readonly<Record<HomeCardId, readon
     "worker-attendance-report",
   ],
   card_manager_people: ["leave-approvals", "attendance-report", "work-report-reviews"],
-  card_attendance_self: ["work-reports", "leave", "attendance-explanations", "bulletins"],
+  card_attendance_self: ["my-assets", "work-reports", "leave", "attendance-explanations", "bulletins"],
   card_partner_finance: ["finance", "finance-reports", "salary-advances"],
   card_admin: ["admin-users", "admin-permission-groups", "admin-settings-appearance"],
   card_bod_0pii: ["dashboard", "crm-management", "work-report-analytics"],

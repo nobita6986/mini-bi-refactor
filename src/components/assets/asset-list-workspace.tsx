@@ -42,7 +42,10 @@ import { cn } from "@/lib/utils";
 import { formatVnDate } from "@/lib/vn-date-format";
 
 import { ApprovalAssetIntakeDialog } from "./approval-asset-intake-dialog";
+import { AssetAssignedHoldingsPanel } from "./asset-assigned-holdings-panel";
 import { AssetQrStickerDialog } from "./asset-qr-sticker-dialog";
+import { AssetQuickStocktakePanel } from "./asset-quick-stocktake-panel";
+import { AssetReturnDialog, type AssetReturnTarget } from "./asset-return-dialog";
 import { AssetUpsertFormDialog } from "./asset-upsert-form-dialog";
 import styles from "./assets.module.css";
 import {
@@ -62,6 +65,7 @@ import {
   normalizePendingIntakesResponse,
   resolveAssetWorkspaceTab,
   SECRET_FORBIDDEN_WARNING_MESSAGE,
+  type AssetActiveHoldingsResponseData,
   type AssetBranchOption,
   type AssetCostCategoryCode,
   type AssetHoldingItem,
@@ -94,6 +98,8 @@ export type AssetListInitialTestState = {
   readonly listData?: AssetListResponseData | null;
   readonly pendingIntakes?: PendingAssetIntakeItem[] | null;
   readonly myHoldingsData?: AssetPersonHoldingsResult | null;
+  readonly assignedHoldingsData?: AssetActiveHoldingsResponseData | null;
+  readonly stocktakeData?: AssetListResponseData | null;
   readonly createDialogOpen?: boolean;
   readonly todayIsoForTest?: string;
 };
@@ -158,6 +164,8 @@ export function AssetListWorkspace({
   const [createOpen, setCreateOpen] = useState(initialTestState?.createDialogOpen ?? false);
   const [intakeTarget, setIntakeTarget] = useState<PendingAssetIntakeItem | null>(null);
   const [qrAsset, setQrAsset] = useState<AssetListItem | null>(null);
+  const [quickReturnTarget, setQuickReturnTarget] = useState<AssetReturnTarget | null>(null);
+  const [assignedFilterAssetId, setAssignedFilterAssetId] = useState<string>("");
 
   const reqSeqRef = useRef(0);
 
@@ -173,8 +181,10 @@ export function AssetListWorkspace({
   const viewer = listData?.viewer ?? initialViewerAccess ?? null;
   const canViewCompanyAssets =
     Boolean(viewer?.can_view_company_assets) && !companyScopeForbidden;
-  const canManageAssets =
-    Boolean(viewer?.can_manage_assets) && !companyScopeForbidden;
+  const canAssignAssets =
+    Boolean(viewer?.can_assign_assets || viewer?.can_manage_assets) && !companyScopeForbidden;
+  const canVerifyStocktake =
+    Boolean(viewer?.can_verify_stocktake || viewer?.can_manage_assets) && !companyScopeForbidden;
   const canCreateManualAsset =
     Boolean(viewer?.can_create_manual_asset) && !companyScopeForbidden;
 
@@ -229,7 +239,12 @@ export function AssetListWorkspace({
       return;
     }
 
-    if (activeTab === "my-holdings" || (!canViewCompanyAssets && initialViewerAccess != null)) {
+    if (
+      activeTab === "my-holdings" ||
+      activeTab === "assigned" ||
+      activeTab === "stocktake" ||
+      (!canViewCompanyAssets && initialViewerAccess != null)
+    ) {
       return;
     }
 
@@ -397,6 +412,15 @@ export function AssetListWorkspace({
     setPage(1);
   };
 
+  const visibleTabs = useMemo(
+    () =>
+      ASSET_WORKSPACE_TABS.filter((tab) => {
+        if (tab.id === "stocktake") return canVerifyStocktake;
+        return true;
+      }),
+    [canVerifyStocktake],
+  );
+
   const kpis = listData?.kpis ?? null;
   const items = listData?.items ?? [];
   const total = listData?.total ?? items.length;
@@ -421,16 +445,28 @@ export function AssetListWorkspace({
   return (
     <PageShell dataTestId="assets-workspace-page">
       <PageHeader
-        eyebrow={`Quản trị nguồn lực · Hệ thống vận hành ${brandName}`}
-        title="Trung tâm Kho, Tài sản, CCDC & SIM"
+        eyebrow={
+          canViewCompanyAssets
+            ? `Quản trị nguồn lực · Hệ thống vận hành ${brandName}`
+            : `Không gian cá nhân · Hệ thống vận hành ${brandName}`
+        }
+        title={
+          canViewCompanyAssets
+            ? "Trung tâm Kho, Tài sản, CCDC & SIM"
+            : "Tài sản & CCDC cá nhân của tôi"
+        }
         badge={
-          kpis ? (
+          canViewCompanyAssets && kpis ? (
             <StatusBadge tone="primary" dataTestId="assets-total-badge">
               {kpis.total_assets} thẻ tài sản
             </StatusBadge>
           ) : null
         }
-        description="Quản lý xuyên suốt từ Kho Chi nhánh / HO tới từng cá nhân cầm máy tính, điện thoại, SIM công vụ, đồng phục / lô CCDC và bản quyền số — tích hợp nhập kho 1 bước từ Đề xuất & kiểm kê tem QR."
+        description={
+          canViewCompanyAssets
+            ? "Quản lý xuyên suốt từ Kho Chi nhánh / HO tới từng cá nhân cầm máy tính, điện thoại, SIM công vụ, đồng phục / lô CCDC và bản quyền số — tích hợp nhập kho 1 bước, danh sách tài sản đã cấp & kiểm kê nhanh tem QR."
+            : "Tra cứu và xác nhận bàn giao máy tính, điện thoại, SIM công vụ, đồng phục / CCDC và tài khoản phần mềm công ty đang giao cho bạn."
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -525,7 +561,13 @@ export function AssetListWorkspace({
               </span>
             </div>
 
-            <div
+            <button
+              type="button"
+              onClick={() => {
+                setAssignedFilterAssetId("");
+                setActiveTab("assigned");
+              }}
+              data-active={activeTab === "assigned" ? "true" : "false"}
               data-bi-kpi="true"
               data-testid="assets-kpi-in-use"
               className={styles.kpiCard}
@@ -536,7 +578,7 @@ export function AssetListWorkspace({
               <span data-bi-kpi-value="true" className={styles.kpiValue}>
                 {kpis ? kpis.in_use_count : "—"}
               </span>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -569,7 +611,7 @@ export function AssetListWorkspace({
           className={styles.tabBar}
           data-testid="assets-tab-bar"
         >
-          {ASSET_WORKSPACE_TABS.map((tab) => (
+          {visibleTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -577,6 +619,9 @@ export function AssetListWorkspace({
               aria-selected={activeTab === tab.id}
               className={styles.tabButton}
               onClick={() => {
+                if (tab.id !== "assigned") {
+                  setAssignedFilterAssetId("");
+                }
                 setActiveTab(tab.id);
                 setError(null);
                 setPage(1);
@@ -611,6 +656,34 @@ export function AssetListWorkspace({
               ? { data: initialTestState.myHoldingsData }
               : undefined
           }
+        />
+      ) : null}
+
+      {/* TAB: Assigned Active Holdings Directory (with direct Return button) */}
+      {activeTab === "assigned" && canViewCompanyAssets ? (
+        <AssetAssignedHoldingsPanel
+          branchId={branchId}
+          onBranchIdChange={setBranchId}
+          filterAssetId={assignedFilterAssetId}
+          onClearFilterAssetId={() => setAssignedFilterAssetId("")}
+          fallbackBranches={effectiveBranches}
+          fallbackWarehouses={listData?.warehouses ?? []}
+          fallbackPersons={listData?.person_options ?? []}
+          reloadToken={reloadTick}
+          onMutated={() => setReloadTick((t) => t + 1)}
+          initialTestData={initialTestState?.assignedHoldingsData}
+        />
+      ) : null}
+
+      {/* TAB: Admin Quick Stocktake (QR scan + 1-click & bulk verification) */}
+      {activeTab === "stocktake" && canVerifyStocktake ? (
+        <AssetQuickStocktakePanel
+          branchId={branchId}
+          onBranchIdChange={setBranchId}
+          fallbackBranches={effectiveBranches}
+          reloadToken={reloadTick}
+          onMutated={() => setReloadTick((t) => t + 1)}
+          initialTestData={initialTestState?.stocktakeData}
         />
       ) : null}
 
@@ -1103,6 +1176,51 @@ export function AssetListWorkspace({
                             className={`${DATA_TABLE_TD_CLASS} text-right`}
                           >
                             <RowActionCluster>
+                              {canAssignAssets &&
+                              item.active_holders &&
+                              item.active_holders.length === 1 ? (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    const h = item.active_holders![0];
+                                    setQuickReturnTarget({
+                                      holding_id: h.holding_id,
+                                      asset_id: item.asset_id,
+                                      asset_code: item.asset_code,
+                                      display_name: item.display_name,
+                                      holder_display_name: h.holder_display_name,
+                                      holder_employee_code: h.holder_employee_code,
+                                      assigned_quantity: h.assigned_quantity,
+                                      branch_id: item.branch_id || null,
+                                      warehouse_id: item.warehouse_id || null,
+                                      warehouse_name: item.warehouse_name,
+                                      version: h.version,
+                                    });
+                                  }}
+                                  data-testid={`asset-quick-return-${item.asset_code}`}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Thu hồi
+                                </Button>
+                              ) : canAssignAssets &&
+                                item.active_holders &&
+                                item.active_holders.length > 1 ? (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setAssignedFilterAssetId(item.asset_id);
+                                    setActiveTab("assigned");
+                                  }}
+                                  data-testid={`asset-view-assigned-${item.asset_code}`}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Thu hồi ({item.active_holders.length})
+                                </Button>
+                              ) : null}
                               <Button
                                 type="button"
                                 variant="secondary"
@@ -1171,6 +1289,14 @@ export function AssetListWorkspace({
         item={intakeTarget}
         warehouses={listData?.warehouses}
         personOptions={listData?.person_options}
+      />
+
+      {/* Direct Return Holding Dialog from List Rows */}
+      <AssetReturnDialog
+        target={quickReturnTarget}
+        warehouses={listData?.warehouses ?? []}
+        onClose={() => setQuickReturnTarget(null)}
+        onCompleted={() => setReloadTick((t) => t + 1)}
       />
 
       {/* Printable QR Sticker Dialog */}

@@ -82,6 +82,8 @@ export type AssetWorkspaceTabId =
   | "my-holdings"
   | "physical"
   | "intangible"
+  | "assigned"
+  | "stocktake"
   | "pending-intakes";
 
 export type AssetWorkspaceTabDefinition = {
@@ -93,8 +95,43 @@ export const ASSET_WORKSPACE_TABS: readonly AssetWorkspaceTabDefinition[] = [
   { id: "my-holdings", label: "CCDC & Tài sản của tôi" },
   { id: "physical", label: "Tài sản vật lý & SIM" },
   { id: "intangible", label: "Tài sản số & Bản quyền" },
+  { id: "assigned", label: "Tài sản đã cấp" },
+  { id: "stocktake", label: "Kiểm kê nhanh" },
   { id: "pending-intakes", label: "Chờ nhập kho từ Đề xuất" },
 ];
+
+export type AssetStocktakeFilter =
+  | "ALL"
+  | "NEVER"
+  | "OVERDUE_30D"
+  | "PENDING_30D"
+  | "VERIFIED_30D"
+  | "VERIFIED_THIS_MONTH";
+
+export type AssetHoldingAckState = "ALL" | "PENDING" | "ACKNOWLEDGED";
+
+export function extractAssetCodeFromQrText(rawText: string | null | undefined): string {
+  const trimmed = (rawText ?? "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsedUrl = new URL(trimmed);
+    const match = /\/assets\/([^/?#]+)/i.exec(parsedUrl.pathname);
+    if (match?.[1]) {
+      return decodeURIComponent(match[1]).trim();
+    }
+  } catch {
+    // Not a full URL; inspect raw path/code
+  }
+  const pathMatch = /\/assets\/([^/?#\s]+)/i.exec(trimmed);
+  if (pathMatch?.[1]) {
+    return decodeURIComponent(pathMatch[1]).trim();
+  }
+  const codeMatch = /\b((?:TS|BQ)-\d{4}-\d{3,8})\b/i.exec(trimmed);
+  if (codeMatch?.[1]) {
+    return codeMatch[1].toUpperCase();
+  }
+  return trimmed.slice(0, 128);
+}
 
 export function resolveAssetWorkspaceTab(
   rawTab: string | null | undefined,
@@ -474,6 +511,21 @@ export type AssetPersonOption = {
   phone: string | null;
 };
 
+export type AssetSummaryHolder = {
+  holding_id: string;
+  holder_person_id: string;
+  holder_display_name: string;
+  holder_employee_code: string | null;
+  holder_phone: string | null;
+  holder_job_title: string | null;
+  assigned_quantity: number;
+  seat_or_sub_identifier: string | null;
+  assigned_at: string | null;
+  acknowledged_at: string | null;
+  handover_note: string | null;
+  version: number;
+};
+
 export type AssetListItem = {
   asset_id: string;
   asset_code: string;
@@ -511,6 +563,7 @@ export type AssetListItem = {
   source_approval_line_index: number | null;
   active_holder_summary: string | null;
   active_holders_count: number;
+  active_holders?: AssetSummaryHolder[];
   last_stocktake_at: string | null;
   last_stocktake_by_display_name: string | null;
   version: number;
@@ -626,8 +679,41 @@ export type AssetListResponseData = {
     in_use_count: number;
     intangible_count: number;
     pending_intakes_count: number;
+    active_holdings_count?: number;
+    stocktake_verified_30d_count?: number;
+    stocktake_pending_30d_count?: number;
+    stocktake_verified_this_month_count?: number;
   };
   items: AssetListItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  branches: AssetBranchOption[];
+  warehouses: AssetWarehouseOption[];
+  person_options: AssetPersonOption[];
+};
+
+export type AssetActiveHoldingsListItem = AssetHoldingItem & {
+  holder_job_title: string | null;
+  holder_status: string | null;
+  brand_model: string | null;
+  asset_status: AssetStatus;
+  purchase_cost_vnd: number | null;
+  estimated_value_vnd: number | null;
+  total_quantity: number;
+  available_quantity: number;
+};
+
+export type AssetActiveHoldingsResponseData = {
+  viewer: AssetViewerPermissions;
+  summary: {
+    active_holdings_count: number;
+    unacknowledged_count: number;
+    acknowledged_count: number;
+    distinct_holders_count: number;
+    total_estimated_value_vnd: number;
+  };
+  items: AssetActiveHoldingsListItem[];
   total: number;
   limit: number;
   offset: number;
@@ -790,11 +876,43 @@ export function normalizeAssetListItem(raw: unknown): AssetListItem | null {
   const totalQty = Math.max(1, asInt(rec.total_quantity, 1));
   const availQty = Math.max(0, Math.min(totalQty, asInt(rec.available_quantity, totalQty)));
 
+  const rawHolders = Array.isArray(rec.active_holders) ? rec.active_holders : [];
+  const activeHolders: AssetSummaryHolder[] = [];
+  for (const h of rawHolders) {
+    const hRec = asRecord(h);
+    if (!hRec) continue;
+    const hId = asStr(hRec.holding_id);
+    const pId = asStr(hRec.holder_person_id);
+    if (!hId || !pId) continue;
+    activeHolders.push({
+      holding_id: hId,
+      holder_person_id: pId,
+      holder_display_name: asStr(hRec.holder_name) ?? asStr(hRec.holder_display_name) ?? "Nhân sự",
+      holder_employee_code: asStr(hRec.holder_employee_code),
+      holder_phone: asStr(hRec.holder_phone),
+      holder_job_title: asStr(hRec.holder_job_title),
+      assigned_quantity: Math.max(1, asInt(hRec.assigned_quantity, 1)),
+      seat_or_sub_identifier: asStr(hRec.seat_or_sub_identifier),
+      assigned_at: asStr(hRec.assigned_at),
+      acknowledged_at: asStr(hRec.acknowledged_at),
+      handover_note: asStr(hRec.handover_note),
+      version: Math.max(1, asInt(hRec.version, 1)),
+    });
+  }
+
   const holderSummary =
     asStr(rec.active_holder_summary) ??
     asStr(rec.current_holder_name) ??
     asStr(rec.holder_display_name) ??
-    null;
+    (activeHolders.length === 1
+      ? `${activeHolders[0].holder_display_name}${
+          activeHolders[0].holder_employee_code
+            ? ` (${activeHolders[0].holder_employee_code})`
+            : ""
+        }`
+      : activeHolders.length > 1
+        ? `${activeHolders[0].holder_display_name} +${activeHolders.length - 1} người khác`
+        : null);
 
   return {
     asset_id: assetId,
@@ -835,8 +953,13 @@ export function normalizeAssetListItem(raw: unknown): AssetListItem | null {
     active_holder_summary: holderSummary,
     active_holders_count: asInt(
       rec.active_holders_count,
-      holderSummary ? 1 : Math.max(0, totalQty - availQty),
+      activeHolders.length > 0
+        ? activeHolders.length
+        : holderSummary
+          ? 1
+          : Math.max(0, totalQty - availQty),
     ),
+    active_holders: activeHolders,
     last_stocktake_at: asStr(rec.last_stocktake_at),
     last_stocktake_by_display_name:
       asStr(rec.last_stocktake_by_display_name) ?? asStr(rec.last_stocktake_by_name),
@@ -1040,6 +1163,10 @@ export function normalizeAssetListResponse(payload: unknown): AssetListResponseD
         items.filter((i) => i.asset_class === "INTANGIBLE").length,
       ),
       pending_intakes_count: asInt(kpiRec?.pending_intakes_count, 0),
+      active_holdings_count: asInt(kpiRec?.active_holdings_count, 0),
+      stocktake_verified_30d_count: asInt(kpiRec?.stocktake_verified_30d_count, 0),
+      stocktake_pending_30d_count: asInt(kpiRec?.stocktake_pending_30d_count, 0),
+      stocktake_verified_this_month_count: asInt(kpiRec?.stocktake_verified_this_month_count, 0),
     },
     items,
     total,
@@ -1345,6 +1472,7 @@ export type AssetListFilterState = {
   assetClass: "ALL" | AssetClass;
   status: "ALL" | AssetStatus;
   costCategoryCode: "ALL" | AssetCostCategoryCode;
+  stocktakeFilter?: AssetStocktakeFilter;
   q: string;
   limit: number;
   offset: number;
@@ -1360,10 +1488,104 @@ export function buildAssetListUrl(filters: AssetListFilterState): string {
   if (filters.costCategoryCode !== "ALL") {
     params.set("cost_category_code", filters.costCategoryCode);
   }
+  if (filters.stocktakeFilter && filters.stocktakeFilter !== "ALL") {
+    params.set("stocktake_filter", filters.stocktakeFilter);
+  }
   if (filters.q.trim()) params.set("q", filters.q.trim());
   params.set("limit", String(filters.limit));
   params.set("offset", String(filters.offset));
   return `/api/assets?${params.toString()}`;
+}
+
+export function buildActiveHoldingsUrl(filters: {
+  branchId?: string;
+  warehouseId?: string;
+  holderPersonId?: string;
+  assetId?: string;
+  assetClass?: "ALL" | AssetClass;
+  costCategoryCode?: "ALL" | AssetCostCategoryCode;
+  ackState?: AssetHoldingAckState;
+  q?: string;
+  limit: number;
+  offset: number;
+}): string {
+  const params = new URLSearchParams();
+  if (filters.branchId) params.set("branch_id", filters.branchId);
+  if (filters.warehouseId) params.set("warehouse_id", filters.warehouseId);
+  if (filters.holderPersonId) params.set("holder_person_id", filters.holderPersonId);
+  if (filters.assetId) params.set("asset_id", filters.assetId);
+  if (filters.assetClass && filters.assetClass !== "ALL") {
+    params.set("asset_class", filters.assetClass);
+  }
+  if (filters.costCategoryCode && filters.costCategoryCode !== "ALL") {
+    params.set("cost_category_code", filters.costCategoryCode);
+  }
+  if (filters.ackState && filters.ackState !== "ALL") {
+    params.set("ack_state", filters.ackState);
+  }
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  params.set("limit", String(filters.limit));
+  params.set("offset", String(filters.offset));
+  return `/api/assets/holdings?${params.toString()}`;
+}
+
+export function normalizeActiveHoldingsResponse(
+  payload: unknown,
+): AssetActiveHoldingsResponseData | null {
+  const root = unwrapAssetApiPayload(payload);
+  if (!root || !Array.isArray(root.items)) return null;
+
+  const items: AssetActiveHoldingsListItem[] = [];
+  for (const raw of root.items) {
+    const base = normalizeAssetHoldingItem(raw);
+    const rec = asRecord(raw);
+    if (!base || !rec) continue;
+    const rawStatus = (asStr(rec.status) ?? "IN_USE").toUpperCase();
+    const assetStatus: AssetStatus = (ASSET_STATUSES as readonly string[]).includes(rawStatus)
+      ? (rawStatus as AssetStatus)
+      : "IN_USE";
+    items.push({
+      ...base,
+      holder_job_title: asStr(rec.holder_job_title),
+      holder_status: asStr(rec.holder_status),
+      brand_model: asStr(rec.brand_model),
+      asset_status: assetStatus,
+      purchase_cost_vnd: asNum(rec.purchase_cost_vnd),
+      estimated_value_vnd: asNum(rec.estimated_value_vnd),
+      total_quantity: Math.max(1, asInt(rec.total_quantity, 1)),
+      available_quantity: Math.max(0, asInt(rec.available_quantity, 0)),
+    });
+  }
+
+  const viewer = normalizeAssetViewerPermissions(root.viewer ?? root.access, false);
+  const sumRec = asRecord(root.summary);
+  const total = asInt(root.total ?? root.total_count, items.length);
+
+  return {
+    viewer,
+    summary: {
+      active_holdings_count: asInt(sumRec?.active_holdings_count, total),
+      unacknowledged_count: asInt(
+        sumRec?.unacknowledged_count,
+        items.filter((i) => !i.acknowledged_at).length,
+      ),
+      acknowledged_count: asInt(
+        sumRec?.acknowledged_count,
+        items.filter((i) => Boolean(i.acknowledged_at)).length,
+      ),
+      distinct_holders_count: asInt(sumRec?.distinct_holders_count, 0),
+      total_estimated_value_vnd: asNum(sumRec?.total_estimated_value_vnd) ?? 0,
+    },
+    items,
+    total,
+    limit: Math.max(1, asInt(root.limit, 50)),
+    offset: Math.max(0, asInt(root.offset, 0)),
+    branches: normalizeBranchOptions(root.branches ?? root.branch_options),
+    warehouses: normalizeWarehouseOptions(root.warehouses ?? root.warehouse_options),
+    person_options: normalizePersonOptions(
+      root.person_options ?? root.persons ?? root.employee_options,
+    ),
+  };
 }
 
 // ---------------------------------------------------------------------------
