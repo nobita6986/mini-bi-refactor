@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DEFAULT_BI_SUPPORT_HOTLINE } from "../appearance/contract.ts";
 import {
   parseListMyRecruitmentPostsQuery,
   parseListRecruitmentPostsQuery,
@@ -1130,7 +1131,7 @@ test("Phase 4: Pre-submit 6-item confirmation block, write payload validation, w
   });
   assert.equal(
     summaryWithoutPhone.managerContactDisplay,
-    "Chưa cập nhật số điện thoại trong Hồ sơ cá nhân",
+    `Hotline tuyển dụng (${DEFAULT_BI_SUPPORT_HOTLINE})`,
   );
 
   // Create mode summary syncs from context.actor_phone
@@ -1210,22 +1211,24 @@ test("Phase 4: Pre-submit 6-item confirmation block, write payload validation, w
     );
   }
 
-  // Create mode blocks submit when actor_phone is null/empty and maps RECRUITMENT_POST_ACTOR_PHONE_REQUIRED to /profile message
-  const blockedMissingActorPhone = validateAndBuildRecruitmentPostWritePayload(
-    createDraft,
+  // Create mode allows submit when actor_phone is null/empty (falling back to recruitment hotline) and derives customer_name from selected project when omitted
+  const builtMissingActorPhone = validateAndBuildRecruitmentPostWritePayload(
+    { ...createDraft, customerName: "" },
     {
       actorDisplayName: "Phạm Văn PM",
       context: { ...createContext, actor_phone: null },
     },
   );
-  assert.equal(blockedMissingActorPhone.ok, false);
-  if (!blockedMissingActorPhone.ok) {
+  assert.equal(builtMissingActorPhone.ok, true);
+  if (builtMissingActorPhone.ok && builtMissingActorPhone.mode === "create") {
     assert.equal(
-      blockedMissingActorPhone.code,
-      "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
+      builtMissingActorPhone.requestBody.content.general.manager_phone,
+      DEFAULT_BI_SUPPORT_HOTLINE,
     );
-    assert.deepEqual(blockedMissingActorPhone.fieldErrors, {});
-    assert.match(blockedMissingActorPhone.message, /\/profile/);
+    assert.equal(
+      builtMissingActorPhone.requestBody.content.general.customer_name,
+      "Dự án Điện tử ABC",
+    );
   }
   assert.match(
     recruitmentPostErrorMessage("RECRUITMENT_POST_ACTOR_PHONE_REQUIRED"),

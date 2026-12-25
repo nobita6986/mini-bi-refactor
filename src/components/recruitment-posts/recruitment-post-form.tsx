@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { useOrgBranding } from "@/lib/appearance/branding-context";
+import { DEFAULT_BI_SUPPORT_HOTLINE } from "@/lib/appearance/contract";
 import {
   EDUCATION_REQUIREMENT_LABELS,
   ENVIRONMENT_TYPE_LABELS,
@@ -444,7 +446,9 @@ export function RecruitmentPostForm({
     context.actor_phone.trim().length > 0
       ? context.actor_phone.trim()
       : null;
-  const missingActorPhoneForCreate = mode === "create" && !actorPhone;
+  const branding = useOrgBranding();
+  const fallbackHotline =
+    branding.supportHotline?.trim() || DEFAULT_BI_SUPPORT_HOTLINE;
   const editManagerPhone =
     loadedPost?.general.manager_phone?.trim() || draft.managerPhone.trim();
   const formLocked =
@@ -1759,36 +1763,6 @@ export function RecruitmentPostForm({
               </div>
             ) : null}
 
-            {/* Tên khách hàng */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="recruitment-post-field-customer"
-                className="block text-sm font-medium text-foreground"
-              >
-                Tên khách hàng <span className="text-danger">*</span>
-              </label>
-              <input
-                id="recruitment-post-field-customer"
-                type="text"
-                data-testid="recruitment-post-input-customer-name"
-                readOnly={permissionRevokedReadOnly}
-                disabled={formLocked && !permissionRevokedReadOnly}
-                value={draft.customerName}
-                onChange={(event) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    customerName: event.target.value,
-                  }))
-                }
-                aria-invalid={Boolean(fieldErrors.customerName)}
-                placeholder="Ví dụ: Công ty TNHH Điện tử Luxshare"
-                className={INPUT_CLASS}
-              />
-              {fieldErrors.customerName ? (
-                <p className="text-xs text-danger">{fieldErrors.customerName}</p>
-              ) : null}
-            </div>
-
             {/* Vốn đầu tư */}
             <div className="space-y-1.5">
               <label
@@ -1816,7 +1790,7 @@ export function RecruitmentPostForm({
             </div>
 
             {/* Ngành sản xuất */}
-            <div className="space-y-1.5 sm:col-span-2">
+            <div className="space-y-1.5">
               <label
                 htmlFor="recruitment-post-field-industry"
                 className="block text-sm font-medium text-foreground"
@@ -2061,14 +2035,13 @@ export function RecruitmentPostForm({
                 ) : null}
               </div>
 
-              {/* Số điện thoại người phụ trách (chỉ đọc từ Hồ sơ cá nhân / Hồ sơ nhân sự) */}
+              {/* Số điện thoại người phụ trách (tự động từ Hồ sơ, hoặc dùng Hotline tuyển dụng nếu chưa có) */}
               <div className="space-y-1.5">
                 <span
                   id="recruitment-post-field-manager-phone-label"
                   className="block text-sm font-medium text-foreground"
                 >
-                  Số điện thoại người phụ trách{" "}
-                  <span className="text-danger">*</span>
+                  Số điện thoại người phụ trách
                 </span>
                 <div
                   id="recruitment-post-field-manager-phone"
@@ -2078,10 +2051,10 @@ export function RecruitmentPostForm({
                   {mode === "edit" ? (
                     <div className="space-y-1.5">
                       <div className="flex h-11 w-full items-center rounded-lg border border-border bg-surface-muted/50 px-3 text-sm font-mono tabular-nums text-foreground">
-                        {editManagerPhone || "Chưa cung cấp"}
+                        {editManagerPhone || fallbackHotline}
                       </div>
                       <p className="text-xs text-muted">
-                        Lấy tự động từ Hồ sơ nhân sự người phụ trách
+                        Lấy tự động từ Hồ sơ nhân sự người phụ trách (hoặc Hotline tuyển dụng)
                       </p>
                     </div>
                   ) : actorPhone ? (
@@ -2105,15 +2078,19 @@ export function RecruitmentPostForm({
                     <div
                       role="status"
                       data-testid="recruitment-post-missing-actor-phone-alert"
-                      className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100 space-y-1.5"
+                      className="rounded-lg border border-border bg-surface-muted/50 px-3 py-2.5 text-xs text-foreground space-y-1"
                     >
                       <p className="font-medium">
-                        Bạn chưa cập nhật Số điện thoại trong Hồ sơ cá nhân
+                        Chưa có SĐT cá nhân — hiển thị Hotline tuyển dụng{" "}
+                        <span className="font-mono tabular-nums">
+                          {fallbackHotline}
+                        </span>{" "}
+                        trên Cổng việc làm.
                       </p>
                       <Link
                         href="/profile"
                         data-testid="recruitment-post-missing-actor-phone-link"
-                        className="inline-flex items-center font-semibold text-amber-950 underline hover:opacity-80 dark:text-amber-50"
+                        className="inline-flex items-center font-medium text-primary hover:underline"
                       >
                         Cập nhật số điện thoại tại Hồ sơ cá nhân →
                       </Link>
@@ -3585,7 +3562,7 @@ export function RecruitmentPostForm({
               variant="primary"
               size="md"
               data-testid="recruitment-post-submit-button"
-              disabled={formLocked || missingActorPhoneForCreate}
+              disabled={formLocked}
             >
               {submitting
                 ? "Đang gửi dữ liệu…"

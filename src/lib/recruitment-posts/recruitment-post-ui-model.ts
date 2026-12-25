@@ -1,4 +1,5 @@
 import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
+import { DEFAULT_BI_SUPPORT_HOTLINE } from "../appearance/contract.ts";
 import type { ActorResolution } from "../auth/direct-entry-v2.ts";
 import {
   decideSessionPageAccess,
@@ -2668,7 +2669,7 @@ export function buildRecruitmentPostPreSubmitSummary(input: {
         ? input.loadedPost.general.manager_phone.trim()
         : draft.managerPhone.trim();
   const managerContactDisplay =
-    resolvedPhone || "Chưa cập nhật số điện thoại trong Hồ sơ cá nhân";
+    resolvedPhone || `Hotline tuyển dụng (${DEFAULT_BI_SUPPORT_HOTLINE})`;
 
   return {
     projectDisplay,
@@ -2796,9 +2797,6 @@ export function validateAndBuildRecruitmentPostWritePayload(
     fieldErrors.expectedVersion = "Phiên bản đối chiếu không hợp lệ.";
   }
 
-  if (!draft.customerName.trim()) {
-    fieldErrors.customerName = "Vui lòng nhập tên khách hàng.";
-  }
   if (!draft.jobDescription.trim()) {
     fieldErrors.jobDescription = "Vui lòng nhập mô tả công việc.";
   }
@@ -3000,20 +2998,25 @@ export function validateAndBuildRecruitmentPostWritePayload(
     };
   }
 
-  if (draft.mode === "create" && !actorPhone) {
-    return {
-      ok: false,
-      code: "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
-      message: recruitmentPostErrorMessage(
-        "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
-      ),
-      fieldErrors: {},
-    };
-  }
+  const selectedCreateProject =
+    draft.mode === "create" && context
+      ? context.managed_projects.find(
+          (project) => project.project_id === draft.projectId.trim(),
+        )
+      : null;
+  const effectiveCustomerName =
+    draft.mode === "create"
+      ? draft.customerName.trim() ||
+        selectedCreateProject?.display_name?.trim() ||
+        draft.projectId.trim()
+      : draft.customerName.trim() ||
+        draft.lockedProjectDisplayName.trim() ||
+        options?.loadedPost?.project.display_name?.trim() ||
+        "";
 
   const contentCandidate: RecruitmentPostContentInput = {
     general: {
-      customer_name: draft.customerName.trim(),
+      customer_name: effectiveCustomerName,
       investment_origin: normalizeOptionalDraftText(draft.investmentOrigin),
       manufacturing_industry: normalizeOptionalDraftText(
         draft.manufacturingIndustry,
@@ -3026,8 +3029,8 @@ export function validateAndBuildRecruitmentPostWritePayload(
       manager_name: effectiveManagerName,
       manager_phone:
         draft.mode === "create"
-          ? actorPhone
-          : effectiveEditManagerPhone || "0900000000",
+          ? actorPhone || DEFAULT_BI_SUPPORT_HOTLINE
+          : effectiveEditManagerPhone || DEFAULT_BI_SUPPORT_HOTLINE,
       labor_type_keys: [...draft.laborTypeKeys],
       supply_schedule_text: normalizeOptionalDraftText(
         draft.supplyScheduleText,
@@ -3126,7 +3129,8 @@ export function validateAndBuildRecruitmentPostWritePayload(
     };
     const parsed = parseCreateRecruitmentPostBody(rawBody, {
       actorDisplayName: effectiveManagerName,
-      actorPhone,
+      actorPhone: actorPhone || DEFAULT_BI_SUPPORT_HOTLINE,
+      customerNameFallback: selectedCreateProject?.display_name,
     });
     if (!parsed.ok) {
       return {

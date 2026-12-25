@@ -1052,6 +1052,7 @@ export function parseRecruitmentPostContent(
     managerNameOverride?: string;
     actorPhone?: string;
     managerPhoneOverride?: string;
+    customerNameFallback?: string;
   },
 ): RecruitmentPostParseResult<RecruitmentPostContentInput> {
   const general = raw.general;
@@ -1073,7 +1074,17 @@ export function parseRecruitmentPostContent(
   }
 
   // Section 1: General
-  const customer_name = parseRequiredStringField(general.customer_name, 256);
+  if (typeof general.customer_name !== "string") {
+    return { ok: false, code: "RECRUITMENT_POST_INPUT_INVALID" };
+  }
+  if (CONTROL_CHAR_PATTERN.test(general.customer_name)) {
+    return { ok: false, code: "RECRUITMENT_POST_CONTENT_INVALID" };
+  }
+  const customerNameSource =
+    general.customer_name.trim().length > 0
+      ? general.customer_name
+      : (options?.customerNameFallback ?? general.customer_name);
+  const customer_name = parseRequiredStringField(customerNameSource, 256);
   if (!customer_name.ok) return customer_name;
 
   const investment_origin = parseOptionalStringField(
@@ -1538,7 +1549,11 @@ export type CreateRecruitmentPostRequest = {
 
 export function parseCreateRecruitmentPostBody(
   body: unknown,
-  options?: { actorDisplayName?: string; actorPhone?: string },
+  options?: {
+    actorDisplayName?: string;
+    actorPhone?: string;
+    customerNameFallback?: string;
+  },
 ): RecruitmentPostParseResult<CreateRecruitmentPostRequest> {
   if (containsForbiddenClientAuthorityKey(body)) {
     return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN" };
@@ -1607,7 +1622,11 @@ export type UpdateRecruitmentPostRequest = {
 
 export function parseUpdateRecruitmentPostBody(
   body: unknown,
-  options?: { managerNameOverride?: string; managerPhoneOverride?: string },
+  options?: {
+    managerNameOverride?: string;
+    managerPhoneOverride?: string;
+    customerNameFallback?: string;
+  },
 ): RecruitmentPostParseResult<UpdateRecruitmentPostRequest> {
   if (containsForbiddenClientAuthorityKey(body)) {
     return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN" };
