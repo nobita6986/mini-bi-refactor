@@ -227,14 +227,14 @@ const VALIDATION_STATUSES: readonly DocumentLifecycle["validation_status"][] = [
   "PENDING", "VALIDATED", "REJECTED",
 ];
 const DOCUMENT_TYPES: readonly DirectEntryDocumentType[] = [
-  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT", "WORKER_PORTRAIT",
+  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT", "WORKER_PORTRAIT", "BANK_QR",
 ];
 const DOCUMENT_MIMES: readonly DocumentContext["mime_type"][] = [
   "application/pdf", "image/jpeg", "image/png",
 ];
 const STORAGE_KEY_PATTERN = new RegExp(
   "^p1\\.6/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/" +
-    "(?:CCCD_FRONT|CCCD_BACK|EMPLOYMENT_CONTRACT|WORKER_PORTRAIT)/[1-9]\\d*/" +
+    "(?:CCCD_FRONT|CCCD_BACK|EMPLOYMENT_CONTRACT|WORKER_PORTRAIT|BANK_QR)/[1-9]\\d*/" +
     "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
   "i",
 );

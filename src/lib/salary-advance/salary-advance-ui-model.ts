@@ -1802,6 +1802,7 @@ export type SalaryAdvanceRequestListFetchOutcome =
 export async function fetchSalaryAdvanceRequestListPage(params: {
   queue: Extract<SalaryAdvanceQueue, "PM" | "ACCOUNTANT" | "SUPERVISORY">;
   projectFilter: string;
+  createdByFilter?: string;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
   appliedSearch: string;
@@ -1819,6 +1820,9 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
 
   if (params.projectFilter !== "ALL") {
     queryParams.set("project_id", params.projectFilter);
+  }
+  if (params.createdByFilter && params.createdByFilter !== "ALL") {
+    queryParams.set("created_by_user_id", params.createdByFilter);
   }
   if (params.requestStateFilter !== "ALL") {
     queryParams.set("request_state", params.requestStateFilter);
@@ -1896,6 +1900,7 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
 export function buildSalaryAdvanceExportUrl(params: {
   queue?: SalaryAdvanceQueue | null;
   projectFilter: string;
+  createdByFilter?: string;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
   paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
@@ -1910,6 +1915,9 @@ export function buildSalaryAdvanceExportUrl(params: {
   }
   if (params.projectFilter !== "ALL") {
     queryParams.set("project_id", params.projectFilter);
+  }
+  if (params.createdByFilter && params.createdByFilter !== "ALL") {
+    queryParams.set("created_by_user_id", params.createdByFilter);
   }
   if (params.requestStateFilter !== "ALL") {
     queryParams.set("request_state", params.requestStateFilter);
@@ -2274,6 +2282,22 @@ export function buildSalaryAdvanceHistoryEvidencePreviewUrl(
   return `/api/salary-advance/requests/${encodeURIComponent(
     item.request_id.trim()
   )}/evidence/preview?version=${version}`;
+}
+
+export function buildSalaryAdvanceWorkerBankQrPreviewUrl(
+  requestId: string | null | undefined,
+  documentId?: string | null
+): string | null {
+  if (typeof requestId !== "string" || !requestId.trim()) {
+    return null;
+  }
+  const base = `/api/salary-advance/requests/${encodeURIComponent(
+    requestId.trim()
+  )}/bank-qr`;
+  if (typeof documentId === "string" && documentId.trim().length > 0) {
+    return `${base}?doc=${encodeURIComponent(documentId.trim())}`;
+  }
+  return base;
 }
 
 export function parseSalaryAdvanceWorkerHistoryPayload(raw: unknown):

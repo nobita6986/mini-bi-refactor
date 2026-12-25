@@ -1434,6 +1434,11 @@ export const ASSETS_UX_UPGRADES_RPC_SIGNATURES = Object.freeze([
   "public.asset_bulk_verify_stocktake_v1(uuid, uuid, uuid[], text, uuid)",
   "public.asset_list_active_holdings_v1(uuid, uuid, jsonb)",
 ]);
+export const WORKER_BANK_QR_MIGRATION_NAME =
+  "20261225154500_worker_bank_qr_document_and_salary_advance_preview.sql";
+export const WORKER_BANK_QR_RPC_SIGNATURES = Object.freeze([
+  "public.salary_advance_get_worker_bank_qr_context(uuid, uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1955,6 +1960,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     assetsUxUpgradesApplied: has(
       ASSETS_UX_UPGRADES_MIGRATION_NAME,
     ),
+    workerBankQrApplied: has(
+      WORKER_BANK_QR_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2092,6 +2100,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     approvalCustomApproverGroupsApplied = false,
     crmMultiFanpageBranchRoutingApplied = false,
     assetsUxUpgradesApplied = false,
+    workerBankQrApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2365,6 +2374,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(assetsUxUpgradesApplied
       ? ASSETS_UX_UPGRADES_RPC_SIGNATURES
+      : []),
+    ...(workerBankQrApplied
+      ? WORKER_BANK_QR_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

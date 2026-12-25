@@ -8,6 +8,7 @@ import {
   buildEvidencePhotoPreviewUrl,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
+  buildSalaryAdvanceWorkerBankQrPreviewUrl,
   buildSalaryAdvanceWorkerHistoryUrl,
   buildWorkerPortraitPreviewUrl,
   canAccessSalaryAdvanceContext,
@@ -2395,4 +2396,12 @@ test("buildSalaryAdvanceHistoryEvidencePreviewUrl builds private preview URLs fo
     null
   );
   assert.equal(buildSalaryAdvanceHistoryEvidencePreviewUrl(null), null);
+  assert.equal(
+    buildSalaryAdvanceWorkerBankQrPreviewUrl(
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222"
+    ),
+    "/api/salary-advance/requests/11111111-1111-4111-8111-111111111111/bank-qr?doc=22222222-2222-4222-8222-222222222222"
+  );
+  assert.equal(buildSalaryAdvanceWorkerBankQrPreviewUrl(""), null);
 });

@@ -129,7 +129,10 @@ function parseReserveBody(body: Record<string, unknown>): ReserveBody | { code: 
   }
   const mime = DOCUMENT_MIME_TYPES.find((candidate) => candidate === body.mime_type);
   if (!mime) return { code: "DOCUMENT_MIME_INVALID" };
-  if (body.document_type === "WORKER_PORTRAIT" && mime === "application/pdf") {
+  if (
+    (body.document_type === "WORKER_PORTRAIT" || body.document_type === "BANK_QR") &&
+    mime === "application/pdf"
+  ) {
     return { code: "DOCUMENT_MIME_INVALID" };
   }
   const reason = projectOptionalActionReason(body.reason);

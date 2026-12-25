@@ -294,6 +294,11 @@ export type SalaryAdvanceProjectOption = {
   active: boolean;
 };
 
+export type SalaryAdvanceRequestCreatorOption = {
+  user_id: string;
+  display_name: string;
+};
+
 export type SalaryAdvanceActorContext = {
   app_user_id: string;
   display_name: string;
@@ -305,6 +310,7 @@ export type SalaryAdvanceActorContext = {
   managed_projects: SalaryAdvanceManagedProjectOption[];
   accountant_projects: SalaryAdvanceProjectOption[];
   supervisory_projects: SalaryAdvanceProjectOption[];
+  request_creators?: SalaryAdvanceRequestCreatorOption[];
   authorization_date: string;
   badge_counts?: Partial<Record<"pm" | "accountant" | "supervisory", number>>;
   badge_counts_capped?: Partial<
@@ -341,6 +347,7 @@ export type SalaryAdvanceWorkerEligibilitySummary = {
 export type SalaryAdvanceWorkerOption = {
   worker_entry_id: string;
   employee_code: string;
+  worker_code?: string | null;
   display_name: string;
   first_work_date: string;
   provider_type?: SalaryAdvanceWorkerProviderType;
@@ -405,6 +412,13 @@ export type SalaryAdvanceAllowedActions = {
   can_review_evidence: boolean;
 };
 
+export type SalaryAdvanceWorkerBankQrMeta = {
+  document_id: string;
+  version: number;
+  mime_type: SalaryAdvanceEvidenceMimeType;
+  size_bytes: number;
+};
+
 export type SalaryAdvanceRequestSummary = {
   request_id: string;
   project_id: string;
@@ -417,6 +431,7 @@ export type SalaryAdvanceRequestSummary = {
   worker_recruiter_code?: string | null;
   worker_provider_type?: SalaryAdvanceWorkerProviderType | null;
   worker_portrait: SalaryAdvanceWorkerPortraitMeta | null;
+  worker_bank_qr?: SalaryAdvanceWorkerBankQrMeta | null;
   worker_eligibility?: SalaryAdvanceWorkerEligibilitySummary;
   is_borrowed_id?: boolean;
   borrowed_holder_full_name?: string | null;
@@ -808,6 +823,7 @@ export function parseListSalaryAdvanceRequestsQuery(
       value: {
         queue: SalaryAdvanceQueue;
         project_id: string | null;
+        created_by_user_id: string | null;
         request_state: SalaryAdvanceRequestState | null;
         evidence_review_state: SalaryAdvanceEvidenceReviewState | null;
         search: string | null;
@@ -820,6 +836,7 @@ export function parseListSalaryAdvanceRequestsQuery(
   const allowed = new Set([
     "queue",
     "project_id",
+    "created_by_user_id",
     "request_state",
     "evidence_review_state",
     "search",
@@ -855,6 +872,21 @@ export function parseListSalaryAdvanceRequestsQuery(
     const parsedProj = parseProjectIdParam(rawProjectId);
     if (!parsedProj.ok) return parsedProj;
     projectId = parsedProj.project_id;
+  }
+
+  const rawCreatedBy = url.searchParams.get("created_by_user_id");
+  let createdByUserId: string | null = null;
+  if (
+    rawCreatedBy !== null &&
+    rawCreatedBy.trim().length > 0 &&
+    rawCreatedBy.trim().toUpperCase() !== "ALL"
+  ) {
+    const parsedCreator = parseUuidParam(
+      rawCreatedBy,
+      "SALARY_ADVANCE_QUERY_INVALID",
+    );
+    if (!parsedCreator.ok) return parsedCreator;
+    createdByUserId = parsedCreator.id;
   }
 
   const rawReqState = url.searchParams.get("request_state");
@@ -944,6 +976,7 @@ export function parseListSalaryAdvanceRequestsQuery(
     value: {
       queue,
       project_id: projectId,
+      created_by_user_id: createdByUserId,
       request_state: requestState,
       evidence_review_state: evidenceReviewState,
       search: searchRes.value,
@@ -986,6 +1019,7 @@ export function parseExportSalaryAdvanceRequestsQuery(
       value: {
         queue: SalaryAdvanceQueue | null;
         project_id: string | null;
+        created_by_user_id: string | null;
         request_state: SalaryAdvanceRequestState | null;
         evidence_review_state: SalaryAdvanceEvidenceReviewState | null;
         payment_method: SalaryAdvancePaymentMethod | null;
@@ -999,6 +1033,7 @@ export function parseExportSalaryAdvanceRequestsQuery(
   const allowed = new Set([
     "queue",
     "project_id",
+    "created_by_user_id",
     "request_state",
     "evidence_review_state",
     "payment_method",
@@ -1033,6 +1068,21 @@ export function parseExportSalaryAdvanceRequestsQuery(
     const parsedProj = parseProjectIdParam(rawProjectId);
     if (!parsedProj.ok) return parsedProj;
     projectId = parsedProj.project_id;
+  }
+
+  const rawCreatedBy = url.searchParams.get("created_by_user_id");
+  let createdByUserId: string | null = null;
+  if (
+    rawCreatedBy !== null &&
+    rawCreatedBy.trim().length > 0 &&
+    rawCreatedBy.trim().toUpperCase() !== "ALL"
+  ) {
+    const parsedCreator = parseUuidParam(
+      rawCreatedBy,
+      "SALARY_ADVANCE_QUERY_INVALID",
+    );
+    if (!parsedCreator.ok) return parsedCreator;
+    createdByUserId = parsedCreator.id;
   }
 
   const rawReqState = url.searchParams.get("request_state");
@@ -1135,6 +1185,7 @@ export function parseExportSalaryAdvanceRequestsQuery(
     value: {
       queue,
       project_id: projectId,
+      created_by_user_id: createdByUserId,
       request_state: requestState,
       evidence_review_state: evidenceReviewState,
       payment_method: paymentMethod,

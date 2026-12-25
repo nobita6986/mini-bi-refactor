@@ -182,8 +182,8 @@ test("SalaryAdvanceWorkspace renders a compact single-row desktop filter bar wit
   assert.match(workspaceSource, /data-testid="salary-advance-filter-grid"/);
   assert.match(
     workspaceSource,
-    /grid\s+grid-cols-1\s+gap-2\.5\s+sm:grid-cols-2\s+lg:grid-cols-\[minmax\(0,1\.05fr\)_minmax\(0,0\.95fr\)_minmax\(0,0\.95fr\)_minmax\(0,1\.65fr\)\]\s+lg:items-end/,
-    "Filter grid must wrap cleanly on mobile/tablet and place all 4 controls on one row on desktop with wider search column"
+    /grid\s+grid-cols-1\s+gap-2\.5\s+sm:grid-cols-2\s+lg:grid-cols-\[minmax\(0,1\.25fr\)_minmax\(0,1fr\)_minmax\(0,0\.85fr\)_minmax\(0,0\.85fr\)_minmax\(0,1\.2fr\)\]\s+lg:items-end/,
+    "Filter grid must wrap cleanly on mobile/tablet and place all 5 controls on one row on desktop"
   );
 
   // Action buttons are compact and non-wrapping on the same desktop row
@@ -191,11 +191,14 @@ test("SalaryAdvanceWorkspace renders a compact single-row desktop filter bar wit
   assert.match(workspaceSource, /data-testid="salary-advance-refresh-btn"/);
   assert.match(workspaceSource, /whitespace-nowrap\s+shrink-0/);
 
-  // Concise labels, option texts, and search placeholder
-  assert.match(workspaceSource, /<option value="ALL">Tất cả dự án<\/option>/);
+  // Concise labels, searchable comboboxes for project & creator, and search placeholder
+  assert.match(workspaceSource, /dataTestId="salary-advance-project-filter"/);
+  assert.match(workspaceSource, /allLabel="Tất cả dự án"/);
+  assert.match(workspaceSource, /dataTestId="salary-advance-creator-filter"/);
+  assert.match(workspaceSource, /allLabel="Tất cả người tạo"/);
   assert.match(workspaceSource, /\{\s*value:\s*"ALL",\s*label:\s*"Tất cả trạng thái"\s*\}/);
   assert.match(workspaceSource, /\{\s*value:\s*"ALL",\s*label:\s*"Tất cả ảnh"\s*\}/);
-  assert.match(workspaceSource, /placeholder="Mã NV hoặc tên NLĐ"/);
+  assert.match(workspaceSource, /placeholder="Tên \(có\/không dấu\), mã NLD, mã đợt, SĐT\.\.\."/);
   assert.match(
     workspaceSource,
     /htmlFor="salary-advance-search-input"[\s\S]*?>\s*Tìm NLĐ\s*<\/label>/
@@ -564,4 +567,7 @@ test("SalaryAdvanceWorkspace renders anti-fraud multi-advance photo comparison s
   assert.match(workspaceSource, /data-testid="salary-advance-history-view-photo-grid"/);
   assert.match(workspaceSource, /data-testid="salary-advance-history-photo-grid"/);
   assert.match(workspaceSource, /Lưới so sánh ảnh/);
+  assert.match(workspaceSource, /buildSalaryAdvanceWorkerBankQrPreviewUrl/);
+  assert.match(workspaceSource, /data-testid="salary-advance-worker-bank-qr-section"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-upload-bank-qr-btn"/);
 });

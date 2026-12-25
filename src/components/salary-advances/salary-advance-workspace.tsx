@@ -8,6 +8,10 @@ import { ErrorState } from "@/components/reporting/error-state";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import {
+  CatalogFilterCombobox,
+  type CatalogFilterOption,
+} from "@/components/ui/catalog-filter-combobox";
 import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { DataTableContainer } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
@@ -38,6 +42,7 @@ import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
+  buildSalaryAdvanceWorkerBankQrPreviewUrl,
   SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   canAccessSalaryAdvanceContext,
   countCurrentCycleEvidencePhotos,
@@ -220,6 +225,7 @@ export function SalaryAdvanceWorkspace() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exportDialogError, setExportDialogError] = useState<string | null>(null);
   const [exportProjectFilter, setExportProjectFilter] = useState<string>("ALL");
+  const [exportCreatedByFilter, setExportCreatedByFilter] = useState<string>("ALL");
   const [exportRequestStateFilter, setExportRequestStateFilter] = useState<
     "ALL" | SalaryAdvanceRequestState
   >("ALL");
@@ -236,6 +242,7 @@ export function SalaryAdvanceWorkspace() {
 
   // Queue filter state
   const [projectFilter, setProjectFilter] = useState<string>("ALL");
+  const [createdByFilter, setCreatedByFilter] = useState<string>("ALL");
   const [requestStateFilter, setRequestStateFilter] = useState<
     "ALL" | SalaryAdvanceRequestState
   >("ALL");
@@ -332,6 +339,12 @@ export function SalaryAdvanceWorkspace() {
   const [evidenceReviewSubmitting, setEvidenceReviewSubmitting] =
     useState(false);
 
+  // QLDA quick upload for worker bank QR image (`BANK_QR`) on BANK_TRANSFER requests
+  const [bankQrUploading, setBankQrUploading] = useState(false);
+  const [bankQrUploadError, setBankQrUploadError] = useState<string | null>(null);
+  const [bankQrImgError, setBankQrImgError] = useState(false);
+  const bankQrInputRef = useRef<HTMLInputElement | null>(null);
+
   // Worker salary advance history dialog state (PM / Accountant / Supervisory)
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [historyDialogTarget, setHistoryDialogTarget] =
@@ -422,6 +435,11 @@ export function SalaryAdvanceWorkspace() {
         fileInputRef.current.value = "";
       }
       setEvidenceReviewError(null);
+      setBankQrUploadError(null);
+      setBankQrImgError(false);
+      if (bankQrInputRef.current) {
+        bankQrInputRef.current.value = "";
+      }
       setPriorHistoryItems([]);
       setPriorHistoryLoading(false);
       setSelectedPriorCompareRequestId(null);
@@ -611,6 +629,7 @@ export function SalaryAdvanceWorkspace() {
         const outcome = await fetchSalaryAdvanceRequestListPage({
           queue: currentTabQueue,
           projectFilter,
+          createdByFilter,
           requestStateFilter,
           evidenceStateFilter,
           appliedSearch,
@@ -639,6 +658,7 @@ export function SalaryAdvanceWorkspace() {
         const isUnfilteredView =
           !isAppend &&
           projectFilter === "ALL" &&
+          createdByFilter === "ALL" &&
           requestStateFilter === "ALL" &&
           evidenceStateFilter === "ALL" &&
           appliedSearch.trim().length === 0;
@@ -683,6 +703,7 @@ export function SalaryAdvanceWorkspace() {
       currentTabId,
       currentTabQueue,
       projectFilter,
+      createdByFilter,
       requestStateFilter,
       evidenceStateFilter,
       appliedSearch,
@@ -966,6 +987,7 @@ export function SalaryAdvanceWorkspace() {
     selectRequest(null);
     setActiveTab(nextTabId);
     setProjectFilter("ALL");
+    setCreatedByFilter("ALL");
     setRequestStateFilter("ALL");
     setEvidenceStateFilter("ALL");
     setSearchInput("");
@@ -1342,6 +1364,143 @@ export function SalaryAdvanceWorkspace() {
     }
   };
 
+  const handleUploadWorkerBankQr = async (file: File | null) => {
+    if (!activeDetail || !file || bankQrUploading) return;
+    setBankQrUploadError(null);
+
+    const mime = (file.type || "").trim().toLowerCase();
+    if (mime !== "image/jpeg" && mime !== "image/png") {
+      setBankQrUploadError("Ảnh mã QR chỉ chấp nhận định dạng JPEG hoặc PNG.");
+      return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      setBankQrUploadError("Ảnh mã QR phải lớn hơn 0 và không vượt quá 10 MB.");
+      return;
+    }
+
+    const entryId = activeDetail.request.worker_entry_id;
+    const targetRequestId = activeDetail.request.request_id;
+    setBankQrUploading(true);
+
+    try {
+      const entryRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const entryJson = (await entryRes.json().catch(() => null)) as
+        | { ok?: boolean; entry?: { version?: number } }
+        | null;
+      const entryVersion = entryJson?.entry?.version;
+      if (!entryRes.ok || !entryJson?.ok || typeof entryVersion !== "number") {
+        setBankQrUploadError(
+          "Không đọc được phiên bản hồ sơ NLĐ để tải ảnh mã QR. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      const reserveKey = newSalaryAdvanceIdempotencyKey("qr-res");
+      const reserveRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}/documents`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": reserveKey,
+          },
+          body: JSON.stringify({
+            document_type: "BANK_QR",
+            expected_entry_version: entryVersion,
+            size_bytes: file.size,
+            mime_type: mime,
+            reason: "QLDA tải ảnh mã QR tài khoản nhận tiền",
+          }),
+        }
+      );
+      const reserveJson = (await reserveRes.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            code?: string;
+            document?: { document_id?: string; entry_version?: number };
+            upload?: { url?: string; headers?: Record<string, string> };
+          }
+        | null;
+
+      if (
+        !reserveRes.ok ||
+        !reserveJson?.ok ||
+        !reserveJson.document?.document_id ||
+        !reserveJson.upload?.url
+      ) {
+        setBankQrUploadError(
+          "Không thể khởi tạo phiên tải ảnh mã QR. Vui lòng thử lại hoặc tải trong Hồ sơ NLĐ."
+        );
+        return;
+      }
+
+      const putHeaders: Record<string, string> = {
+        ...(reserveJson.upload.headers ?? {}),
+        "Content-Type": mime,
+      };
+      const putRes = await fetch(reserveJson.upload.url, {
+        method: "PUT",
+        headers: putHeaders,
+        body: file,
+      });
+      if (!putRes.ok) {
+        setBankQrUploadError("Tải tệp ảnh mã QR lên máy chủ lưu trữ thất bại.");
+        return;
+      }
+
+      const finalizeKey = newSalaryAdvanceIdempotencyKey("qr-fin");
+      const finalizeRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(
+          entryId
+        )}/documents/${encodeURIComponent(
+          reserveJson.document.document_id
+        )}/finalize`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": finalizeKey,
+          },
+          body: JSON.stringify({
+            expected_entry_version:
+              reserveJson.document.entry_version ?? entryVersion,
+          }),
+        }
+      );
+      const finalizeJson = (await finalizeRes.json().catch(() => null)) as
+        | { ok?: boolean }
+        | null;
+      if (!finalizeRes.ok || !finalizeJson?.ok) {
+        setBankQrUploadError(
+          "Không thể xác nhận ảnh mã QR đã tải lên. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      setBankQrImgError(false);
+      notify.success({
+        title: "Đã cập nhật ảnh mã QR tài khoản",
+        description:
+          "Kế toán có thể quét mã QR này ngay trên phiếu ứng lương chuyển khoản.",
+      });
+      if (selectedRequestIdRef.current === targetRequestId) {
+        await loadRequestDetail(targetRequestId);
+      }
+    } catch {
+      setBankQrUploadError(
+        "Mất kết nối mạng khi tải ảnh mã QR. Vui lòng thử lại."
+      );
+    } finally {
+      setBankQrUploading(false);
+      if (bankQrInputRef.current) {
+        bankQrInputRef.current.value = "";
+      }
+    }
+  };
+
   const handleOpenCreateDialog = () => {
     const defaultProject =
       activeManagedProjects.find((p) => p.has_active_accountant) ??
@@ -1365,6 +1524,7 @@ export function SalaryAdvanceWorkspace() {
     setExportError(null);
     setExportDialogError(null);
     setExportProjectFilter(projectFilter);
+    setExportCreatedByFilter(createdByFilter);
     setExportRequestStateFilter(requestStateFilter);
     setExportEvidenceStateFilter(evidenceStateFilter);
     setExportPaymentMethodFilter("ALL");
@@ -1425,6 +1585,7 @@ export function SalaryAdvanceWorkspace() {
       const exportUrl = buildSalaryAdvanceExportUrl({
         queue: targetQueue,
         projectFilter: exportProjectFilter,
+        createdByFilter: exportCreatedByFilter,
         requestStateFilter: exportRequestStateFilter,
         evidenceStateFilter: exportEvidenceStateFilter,
         paymentMethodFilter: exportPaymentMethodFilter,
@@ -2114,6 +2275,39 @@ export function SalaryAdvanceWorkspace() {
     return normalized ? formatVndAmount(normalized) : null;
   }, [createAmountRaw]);
 
+  const projectFilterOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      availableProjectsForCurrentTab.map((project) => ({
+        id: project.project_id,
+        label: `${project.display_name}${!project.active ? " (Ngưng HĐ)" : ""}`,
+        keywords: project.project_id,
+      })),
+    [availableProjectsForCurrentTab]
+  );
+
+  const creatorFilterOptions = useMemo<CatalogFilterOption[]>(() => {
+    const byId = new Map<string, string>();
+    for (const creator of context?.request_creators ?? []) {
+      if (creator.user_id && !byId.has(creator.user_id)) {
+        byId.set(
+          creator.user_id,
+          resolveSalaryAdvanceActorDisplayName(creator.display_name)
+        );
+      }
+    }
+    for (const row of requests) {
+      if (row.created_by_user_id && !byId.has(row.created_by_user_id)) {
+        byId.set(
+          row.created_by_user_id,
+          resolveSalaryAdvanceActorDisplayName(row.created_by_display_name)
+        );
+      }
+    }
+    return Array.from(byId.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, "vi"));
+  }, [context?.request_creators, requests]);
+
   if (contextLoading) {
     return (
       <PageShell>
@@ -2270,31 +2464,38 @@ export function SalaryAdvanceWorkspace() {
       >
         <div
           data-testid="salary-advance-filter-grid"
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.65fr)] lg:items-end"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,1.2fr)] lg:items-end"
         >
-          <div className="flex flex-col gap-1 min-w-0">
-            <label
-              htmlFor="salary-advance-project-filter"
-              className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Dự án
-            </label>
-            <select
-              id="salary-advance-project-filter"
-              data-testid="salary-advance-project-filter"
-              value={projectFilter}
-              onChange={(event) => setProjectFilter(event.target.value)}
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-            >
-              <option value="ALL">Tất cả dự án</option>
-              {availableProjectsForCurrentTab.map((project) => (
-                <option key={project.project_id} value={project.project_id}>
-                  {project.display_name}
-                  {!project.active ? " (Ngưng HĐ)" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CatalogFilterCombobox
+            id="salary-advance-project-filter"
+            dataTestId="salary-advance-project-filter"
+            label="Dự án"
+            allLabel="Tất cả dự án"
+            placeholder="Gõ tên dự án để tìm..."
+            options={projectFilterOptions}
+            value={projectFilter === "ALL" ? "" : projectFilter}
+            onChange={(next) => setProjectFilter(next || "ALL")}
+            allowClear
+            containerClassName="relative flex min-w-0 flex-col gap-1"
+            labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+            inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+          />
+
+          <CatalogFilterCombobox
+            id="salary-advance-creator-filter"
+            dataTestId="salary-advance-creator-filter"
+            label="Người tạo phiếu ứng"
+            allLabel="Tất cả người tạo"
+            placeholder="Gõ tên người tạo..."
+            options={creatorFilterOptions}
+            value={createdByFilter === "ALL" ? "" : createdByFilter}
+            onChange={(next) => setCreatedByFilter(next || "ALL")}
+            allowClear
+            searchOptionId={false}
+            containerClassName="relative flex min-w-0 flex-col gap-1"
+            labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+            inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+          />
 
           <div className="flex flex-col gap-1 min-w-0">
             <label
@@ -2367,7 +2568,7 @@ export function SalaryAdvanceWorkspace() {
                   setAppliedSearch(searchInput);
                 }
               }}
-              placeholder="Mã NV hoặc tên NLĐ"
+              placeholder="Tên (có/không dấu), mã NLD, mã đợt, SĐT..."
               className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
             />
           </div>
@@ -3299,6 +3500,109 @@ export function SalaryAdvanceWorkspace() {
                                 </div>
                               </dl>
                             </div>
+
+                            {/* Worker Bank / ZaloPay / MoMo QR Code Image */}
+                            <div
+                              className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
+                              data-testid="salary-advance-worker-bank-qr-section"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                                  Ảnh mã QR nhận tiền (Bank / ZaloPay / MoMo)
+                                </span>
+                                {activeDetail.request.worker_bank_qr ? (
+                                  <StatusBadge tone="info">
+                                    QR v{activeDetail.request.worker_bank_qr.version}
+                                  </StatusBadge>
+                                ) : (
+                                  <StatusBadge tone="neutral">
+                                    Chưa có mã QR
+                                  </StatusBadge>
+                                )}
+                              </div>
+
+                              {bankQrUploadError ? (
+                                <div className="mt-2">
+                                  <StatusBanner tone="error">
+                                    {bankQrUploadError}
+                                  </StatusBanner>
+                                </div>
+                              ) : null}
+
+                              {activeDetail.request.worker_bank_qr ? (
+                                <div className="mt-2.5 flex min-h-[180px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2">
+                                  {!bankQrImgError ? (
+                                    <img
+                                      src={
+                                        buildSalaryAdvanceWorkerBankQrPreviewUrl(
+                                          activeDetail.request.request_id,
+                                          activeDetail.request.worker_bank_qr
+                                            .document_id
+                                        ) ?? ""
+                                      }
+                                      alt={`Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`}
+                                      data-testid="salary-advance-worker-bank-qr-img"
+                                      className="max-h-[260px] w-auto rounded object-contain"
+                                      onError={() => setBankQrImgError(true)}
+                                    />
+                                  ) : (
+                                    <div className="p-3 text-center text-xs text-[var(--color-text-secondary)]">
+                                      <p>Không tải được ảnh mã QR.</p>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="mt-1.5"
+                                        onClick={() => setBankQrImgError(false)}
+                                      >
+                                        Tải lại ảnh QR
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="mt-1.5 text-xs text-[var(--color-text-secondary)]">
+                                  Chưa có ảnh mã QR trong hồ sơ NLĐ. QLDA có thể tải ảnh mã QR (Ngân hàng, ZaloPay, MoMo...) để Kế toán quét chuyển khoản nhanh.
+                                </p>
+                              )}
+
+                              {context?.is_project_manager &&
+                              context.managed_projects.some(
+                                (p) =>
+                                  p.project_id === activeDetail.request.project_id
+                              ) ? (
+                                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                  <input
+                                    ref={bankQrInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/png"
+                                    className="hidden"
+                                    data-testid="salary-advance-upload-bank-qr-input"
+                                    disabled={bankQrUploading}
+                                    onChange={(event) => {
+                                      const picked =
+                                        event.target.files?.[0] ?? null;
+                                      void handleUploadWorkerBankQr(picked);
+                                    }}
+                                  />
+                                  <Button
+                                    type="button"
+                                    variant="secondary"
+                                    size="sm"
+                                    loading={bankQrUploading}
+                                    disabled={bankQrUploading}
+                                    data-testid="salary-advance-upload-bank-qr-btn"
+                                    onClick={() =>
+                                      bankQrInputRef.current?.click()
+                                    }
+                                  >
+                                    {activeDetail.request.worker_bank_qr
+                                      ? "Cập nhật ảnh mã QR"
+                                      : "Tải ảnh mã QR tài khoản"}
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
                           </div>
                         </div>
                       )}
@@ -4112,18 +4416,27 @@ export function SalaryAdvanceWorkspace() {
           ) : null}
 
           <div className="flex flex-col gap-1">
-            <label
-              htmlFor="salary-advance-create-project"
-              className="text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Dự án quản lý (*)
-            </label>
-            <select
+            <CatalogFilterCombobox
               id="salary-advance-create-project"
-              data-testid="salary-advance-create-project"
+              dataTestId="salary-advance-create-project"
+              label="Dự án quản lý (*)"
+              allLabel="-- Chọn dự án --"
+              includeAllOption={false}
+              placeholder="Gõ tên dự án quản lý để tìm nhanh..."
               value={createProjectId}
-              onChange={(event) => {
-                const nextProjectId = event.target.value;
+              disabled={createSubmitting}
+              options={activeManagedProjects.map((project) => ({
+                id: project.project_id,
+                label: `${project.display_name}${
+                  project.has_active_accountant
+                    ? ` (Kế toán: ${resolveSalaryAdvanceActorDisplayName(
+                        project.accountant_display_name
+                      )})`
+                    : " (Chưa gán Kế toán dự án)"
+                }`,
+                keywords: `${project.project_id} ${project.display_name}`,
+              }))}
+              onChange={(nextProjectId) => {
                 getRequestTracker(workersTrackerRef).cancelAll();
                 if (historyDialogTarget?.kind === "project_worker") {
                   resetHistoryDialogState();
@@ -4138,21 +4451,10 @@ export function SalaryAdvanceWorkspace() {
                 setWorkersNextCursor(null);
                 setWorkersError(null);
               }}
-              disabled={createSubmitting}
-              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
-            >
-              <option value="">-- Chọn dự án --</option>
-              {activeManagedProjects.map((project) => (
-                <option key={project.project_id} value={project.project_id}>
-                  {project.display_name}
-                  {project.has_active_accountant
-                    ? ` (Kế toán: ${resolveSalaryAdvanceActorDisplayName(
-                        project.accountant_display_name
-                      )})`
-                    : " (Chưa gán Kế toán dự án)"}
-                </option>
-              ))}
-            </select>
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-65"
+            />
           </div>
 
           {selectedCreateProject &&
@@ -4205,7 +4507,7 @@ export function SalaryAdvanceWorkspace() {
                   workerPickerOpen
                     ? workerSearchInput
                     : selectedCreateWorker
-                      ? `${selectedCreateWorker.display_name} (${selectedCreateWorker.employee_code})`
+                      ? `${selectedCreateWorker.display_name} (${selectedCreateWorker.worker_code ? `${selectedCreateWorker.worker_code} · ` : ""}${selectedCreateWorker.employee_code})`
                       : workerSearchInput
                 }
                 onFocus={(event) => {
@@ -4232,7 +4534,7 @@ export function SalaryAdvanceWorkspace() {
                     ? "Chọn dự án trước..."
                     : workersLoading && selectableCreateWorkers.length === 0
                       ? "Đang tải danh sách NLĐ..."
-                      : "Gõ tên, mã NV để tìm hoặc chọn từ danh sách..."
+                      : "Gõ tên (có/không dấu), mã NLD, mã đợt, SĐT hoặc CCCD..."
                 }
                 className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] pl-3 pr-16 text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-65"
               />
@@ -4363,7 +4665,8 @@ export function SalaryAdvanceWorkspace() {
                                 {worker.display_name}
                               </span>{" "}
                               <span className="font-mono text-xs text-[var(--color-text-secondary)]">
-                                ({worker.employee_code})
+                                ({worker.worker_code ? `${worker.worker_code} · ` : ""}
+                                {worker.employee_code})
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
@@ -5323,30 +5626,38 @@ export function SalaryAdvanceWorkspace() {
           </label>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="salary-advance-export-project"
-                className="text-xs font-medium text-[var(--color-text-secondary)]"
-              >
-                Dự án
-              </label>
-              <select
-                id="salary-advance-export-project"
-                data-testid="salary-advance-export-project"
-                value={exportProjectFilter}
-                disabled={exportingExcel}
-                onChange={(event) => setExportProjectFilter(event.target.value)}
-                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-              >
-                <option value="ALL">Tất cả dự án</option>
-                {availableProjectsForCurrentTab.map((project) => (
-                  <option key={project.project_id} value={project.project_id}>
-                    {project.display_name}
-                    {!project.active ? " (Ngưng HĐ)" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CatalogFilterCombobox
+              id="salary-advance-export-project"
+              dataTestId="salary-advance-export-project"
+              label="Dự án"
+              allLabel="Tất cả dự án"
+              placeholder="Gõ tên dự án để tìm..."
+              options={projectFilterOptions}
+              value={exportProjectFilter === "ALL" ? "" : exportProjectFilter}
+              disabled={exportingExcel}
+              onChange={(next) => setExportProjectFilter(next || "ALL")}
+              allowClear
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <CatalogFilterCombobox
+              id="salary-advance-export-creator"
+              dataTestId="salary-advance-export-creator"
+              label="Người tạo phiếu ứng"
+              allLabel="Tất cả người tạo"
+              placeholder="Gõ tên người tạo..."
+              options={creatorFilterOptions}
+              value={exportCreatedByFilter === "ALL" ? "" : exportCreatedByFilter}
+              disabled={exportingExcel}
+              onChange={(next) => setExportCreatedByFilter(next || "ALL")}
+              allowClear
+              searchOptionId={false}
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
 
             <div className="flex flex-col gap-1">
               <label

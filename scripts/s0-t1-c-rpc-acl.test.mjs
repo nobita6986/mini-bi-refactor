@@ -311,6 +311,8 @@ import {
   CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES,
   ASSETS_UX_UPGRADES_MIGRATION_NAME,
   ASSETS_UX_UPGRADES_RPC_SIGNATURES,
+  WORKER_BANK_QR_MIGRATION_NAME,
+  WORKER_BANK_QR_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1505,6 +1507,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(ASSETS_UX_UPGRADES_MIGRATION_NAME)
           ? ASSETS_UX_UPGRADES_RPC_SIGNATURES
           : []),
+        ...(names.includes(WORKER_BANK_QR_MIGRATION_NAME)
+          ? WORKER_BANK_QR_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1781,6 +1786,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(ASSETS_UX_UPGRADES_MIGRATION_NAME)
             ? ASSETS_UX_UPGRADES_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_BANK_QR_MIGRATION_NAME)
+            ? WORKER_BANK_QR_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -7539,6 +7547,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of ASSETS_UX_UPGRADES_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 386 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(WORKER_BANK_QR_MIGRATION_NAME)) {
+                for (const sig of WORKER_BANK_QR_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 387 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

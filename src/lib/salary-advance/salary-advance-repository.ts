@@ -3,6 +3,7 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
   isOpaqueSalaryAdvanceEvidenceStorageKey,
+  isOpaqueWorkerBankQrStorageKey,
   isOpaqueWorkerPortraitStorageKey,
 } from "./r2-salary-advance-evidence-storage.ts";
 import {
@@ -226,6 +227,12 @@ export type SalaryAdvanceRepository = {
     input: SalaryAdvanceActorRef & {
       request_id: string;
       expected_document_id: string | null;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceWorkerPortraitContextRecord>>;
+
+  getWorkerBankQrContext?(
+    input: SalaryAdvanceActorRef & {
+      request_id: string;
     },
   ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceWorkerPortraitContextRecord>>;
 
@@ -817,6 +824,42 @@ export function createSalaryAdvanceRepository(
             typeof raw.document_id !== "string" ||
             typeof raw.version !== "number" ||
             !isOpaqueWorkerPortraitStorageKey(raw.storage_key) ||
+            (raw.mime_type !== "image/jpeg" && raw.mime_type !== "image/png") ||
+            typeof raw.size_bytes !== "number" ||
+            typeof raw.checksum_sha256 !== "string"
+          ) {
+            return null;
+          }
+          return {
+            request_id: raw.request_id,
+            worker_entry_id: raw.worker_entry_id,
+            document_id: raw.document_id,
+            version: raw.version,
+            storage_key: raw.storage_key,
+            mime_type: raw.mime_type,
+            size_bytes: raw.size_bytes,
+            checksum_sha256: raw.checksum_sha256,
+          };
+        },
+      );
+    },
+
+    getWorkerBankQrContext(input) {
+      return invoke(
+        "salary_advance_get_worker_bank_qr_context",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            typeof raw.request_id !== "string" ||
+            typeof raw.worker_entry_id !== "string" ||
+            typeof raw.document_id !== "string" ||
+            typeof raw.version !== "number" ||
+            !isOpaqueWorkerBankQrStorageKey(raw.storage_key) ||
             (raw.mime_type !== "image/jpeg" && raw.mime_type !== "image/png") ||
             typeof raw.size_bytes !== "number" ||
             typeof raw.checksum_sha256 !== "string"

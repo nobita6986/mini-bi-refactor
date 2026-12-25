@@ -61,8 +61,12 @@ import {
 import styles from "./direct-entry-shell.module.css";
 
 const DOCUMENT_ORDER: readonly WorkerDetailDocumentType[] = [
-  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT",
+  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT", "BANK_QR",
 ];
+const DETAIL_DOCUMENT_LABELS: Readonly<Record<WorkerDetailDocumentType, string>> = Object.freeze({
+  ...DOCUMENT_TYPE_LABELS,
+  BANK_QR: "Ảnh mã QR nhận tiền (Bank / ZaloPay / MoMo)",
+});
 
 export const WORKER_DETAIL_PREVIEW_PENDING_NOTE =
   "Ảnh CCCD chỉ xem được khi máy chủ xác nhận hồ sơ đã sẵn sàng và bạn có quyền xem. " +
@@ -1507,7 +1511,7 @@ function WorkerDetailBody({
               return (
                 <li key={type} className={styles.profileSection}>
                   <p className={styles.documentStatus}>
-                    <strong>{DOCUMENT_TYPE_LABELS[type]}</strong>
+                    <strong>{DETAIL_DOCUMENT_LABELS[type]}</strong>
                     {" · "}
                     {document === null
                       ? "Chưa có hồ sơ"
@@ -1536,7 +1540,7 @@ function WorkerDetailBody({
                     <CccdPreview
                       entryId={detail.entryId}
                       documentId={document.document_id}
-                      label={DOCUMENT_TYPE_LABELS[type]}
+                      label={DETAIL_DOCUMENT_LABELS[type]}
                     />
                   ) : null}
                   {document !== null && type === "EMPLOYMENT_CONTRACT" &&

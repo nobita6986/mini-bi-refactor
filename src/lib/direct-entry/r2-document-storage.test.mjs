@@ -185,6 +185,8 @@ test("object keys require opaque ids and never carry names", () => {
 test("content inspection accepts real signatures and rejects fakes and polyglots", () => {
   assert.equal(inspectDocumentContent({ document_type: "CCCD_FRONT", mime_type: "image/png", bytes: png }).ok, true);
   assert.equal(inspectDocumentContent({ document_type: "CCCD_FRONT", mime_type: "image/jpeg", bytes: jpeg }).ok, true);
+  assert.equal(inspectDocumentContent({ document_type: "BANK_QR", mime_type: "image/png", bytes: png }).ok, true);
+  assert.equal(inspectDocumentContent({ document_type: "BANK_QR", mime_type: "application/pdf", bytes: pdf }).ok, false);
   assert.equal(inspectDocumentContent({ document_type: "EMPLOYMENT_CONTRACT", mime_type: "application/pdf", bytes: pdf }).ok, true);
   assert.equal(inspectDocumentContent({ document_type: "CCCD_FRONT", mime_type: "image/png", bytes: jpeg }).ok, false);
   const text = new TextEncoder().encode("<html><script>alert(1)</script>");

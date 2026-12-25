@@ -34,7 +34,11 @@ export type WorkerPortraitProjection = {
   current: WorkerPortraitCurrent | null;
 };
 
-export type WorkerDetailDocumentType = "CCCD_FRONT" | "CCCD_BACK" | "EMPLOYMENT_CONTRACT";
+export type WorkerDetailDocumentType =
+  | "CCCD_FRONT"
+  | "CCCD_BACK"
+  | "EMPLOYMENT_CONTRACT"
+  | "BANK_QR";
 
 export type WorkerDetailDocument = {
   document_id: string;
@@ -117,7 +121,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const ISO_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const ISO_UTC_MICROS = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/;
 const DOCUMENT_TYPES: readonly WorkerDetailDocumentType[] = [
-  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT",
+  "CCCD_FRONT", "CCCD_BACK", "EMPLOYMENT_CONTRACT", "BANK_QR",
 ];
 const DOCUMENT_KEYS = [
   "document_id", "document_type", "version", "size_bytes", "mime_type",
