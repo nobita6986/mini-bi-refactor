@@ -1727,6 +1727,7 @@ test("offline migration guard rejects ERRCODE = '40001' in post-baseline migrati
         "end",
         "$$;",
         "comment on function public.valid_pt409_demo() is $$PostgREST's PT409 conflict contract$$;",
+        "-- replaces errcode = '40001'",
         "commit;",
         "",
       ].join("\n"),
@@ -1752,6 +1753,7 @@ test("offline migration guard rejects ERRCODE = '40001' in post-baseline migrati
       "create or replace function public.bad_fn() returns void language plpgsql as $$\nbegin\n  raise exception 'VERSION_CONFLICT' using errcode = '40001';\nend\n$$;\n",
       "create or replace function public.bad_upper() returns void language plpgsql as $$\nbegin\n  RAISE EXCEPTION USING ERRCODE   =   '40001', MESSAGE = 'STALE';\nend\n$$;\n",
       "select '--'; create or replace function public.bad_after_quote() returns void language plpgsql as $$ begin raise exception using errcode = '40001'; end $$;\n",
+      "do $$ begin null; -- note $$; create function public.bad_same_line_after_dollar() returns void language plpgsql as $f$ begin raise exception using errcode = '40001'; end $f$;\n",
       "do $$ begin execute 'create function public.bad_dyn() returns void language plpgsql as $f$ begin raise exception using errcode = ''40001''; end $f$'; end $$;\n",
     ]) {
       await writeFile(path.join(migDir, badMigrationName), badSql, "utf8");

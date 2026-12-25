@@ -1703,6 +1703,24 @@ export function stripSqlComments(sql) {
       out += " ";
       continue;
     }
+    if (
+      sql[offset] === "$" &&
+      (offset === 0 || !/[A-Za-z_0-9_$]/.test(sql[offset - 1]))
+    ) {
+      const delimiter = /^\$[A-Za-z_][A-Za-z_0-9]*\$|^\$\$/.exec(
+        sql.slice(offset),
+      )?.[0];
+      if (delimiter) {
+        const close = sql.indexOf(delimiter, offset + delimiter.length);
+        if (close === -1) {
+          throw new Error("Unterminated SQL dollar-quoted body");
+        }
+        const inner = sql.slice(offset + delimiter.length, close);
+        out += `${delimiter}${stripSqlComments(inner)}${delimiter}`;
+        offset = close + delimiter.length;
+        continue;
+      }
+    }
     if (sql[offset] === "'") {
       const start = offset;
       const prefix = sql.slice(0, offset);
