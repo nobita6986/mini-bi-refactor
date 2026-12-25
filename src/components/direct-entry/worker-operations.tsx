@@ -148,6 +148,10 @@ import type {
   WorkerDirectoryRow,
 } from "@/lib/direct-entry/worker-operations-model";
 import {
+  AdminDeleteEpisodeDialog,
+  type AdminDeleteEpisodeTarget,
+} from "./admin-delete-episode-dialog";
+import {
   CancelPendingIntakeDialog,
   IntakeBatchDetailDialog,
   type CancelPendingIntakeTarget,
@@ -477,6 +481,8 @@ export function WorkerOperations({
   const [selectedBatchSubmissionId, setSelectedBatchSubmissionId] = useState<string | null>(null);
   const [batchDetailRefreshSeq, setBatchDetailRefreshSeq] = useState(0);
   const [cancelPendingTarget, setCancelPendingTarget] = useState<CancelPendingIntakeTarget | null>(null);
+  const [adminDeleteTarget, setAdminDeleteTarget] = useState<AdminDeleteEpisodeTarget | null>(null);
+  const adminDeleteOpenerRef = useRef<HTMLElement | null>(null);
   const batchDetailOpenerRef = useRef<HTMLElement | null>(null);
   const cancelPendingOpenerRef = useRef<HTMLElement | null>(null);
   const submissionQueryGeneration = useRef(0);
@@ -2984,6 +2990,18 @@ export function WorkerOperations({
                   allowScopeChoice: false,
                 });
               }}
+              onAdminDeleteEpisode={(row, opener) => {
+                adminDeleteOpenerRef.current = opener;
+                setAdminDeleteTarget({
+                  entryId: row.entry_id,
+                  entryVersion: row.entry_version,
+                  displayName: row.display_name,
+                  workerCode: row.worker_code ?? null,
+                  employeeCode: row.employee_code,
+                  projectDisplay: row.project_display,
+                  firstWorkDate: row.first_work_date,
+                });
+              }}
               onViewDetail={(row, opener) => {
                 detailOpenerRef.current = opener;
                 setDetailRow(row);
@@ -3180,6 +3198,18 @@ export function WorkerOperations({
             setRootSearchRefreshSeq((seq) => seq + 1);
           }
         }}
+        onAdminDeleteEpisode={(row) => {
+          setDetailRow(null);
+          setAdminDeleteTarget({
+            entryId: row.entry_id,
+            entryVersion: row.entry_version,
+            displayName: row.display_name,
+            workerCode: row.worker_code ?? null,
+            employeeCode: row.employee_code,
+            projectDisplay: row.project_display,
+            firstWorkDate: row.first_work_date,
+          });
+        }}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
       />
       <RootWorkerProfileDetailDialog
@@ -3309,6 +3339,18 @@ export function WorkerOperations({
         openerRef={cancelPendingOpenerRef}
         onClose={() => setCancelPendingTarget(null)}
         onCancelled={() => handlePendingIntakeCancelled()}
+      />
+
+      <AdminDeleteEpisodeDialog
+        target={adminDeleteTarget}
+        openerRef={adminDeleteOpenerRef}
+        onClose={() => setAdminDeleteTarget(null)}
+        onDeleted={() => {
+          void reload();
+          if (onlyUnattached || shouldRunGlobalProfileSearch) {
+            setRootSearchRefreshSeq((seq) => seq + 1);
+          }
+        }}
       />
 
     </main>
@@ -3467,7 +3509,7 @@ function SubmissionTable({
 function WorkerTable({
   rows, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
   onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
-  loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision, onCancelPendingIntake,
+  loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision, onCancelPendingIntake, onAdminDeleteEpisode,
 }: {
   rows: readonly WorkerDirectoryDisplayRow[];
   actor?: WorkerOperationsActor | null;
@@ -3494,6 +3536,7 @@ function WorkerTable({
     decision: "APPROVE" | "REJECT",
   ) => Promise<void>;
   onCancelPendingIntake?: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
+  onAdminDeleteEpisode?: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
 }) {
   const compactActionClass =
     " w-full md:!h-7 md:!min-h-7 md:!px-2 md:!py-0.5 md:!text-[11px] justify-center whitespace-nowrap";
@@ -3756,6 +3799,16 @@ function WorkerTable({
                           onClick={(event) => onCancelPendingIntake(row, event.currentTarget)}
                         >
                           Hủy đợt chờ
+                        </button>
+                      ) : null}
+                      {row.can_admin_delete_episode === true && onAdminDeleteEpisode ? (
+                        <button
+                          type="button"
+                          data-testid="worker-row-admin-delete-episode-btn"
+                          className={rowOffboardBtn}
+                          onClick={(event) => onAdminDeleteEpisode(row, event.currentTarget)}
+                        >
+                          Xóa đợt
                         </button>
                       ) : null}
                     </RowActionCluster>
@@ -4971,7 +5024,9 @@ export function ProposeDrawer({
                     ) : null}
                   </div>
                   {targetStatus !== "" ? <div className="flex flex-col gap-1.5">
-                    <label htmlFor="worker-effective-date" className="text-sm font-medium">Ngày hiệu lực</label>
+                    <label htmlFor="worker-effective-date" className="text-sm font-medium">
+                      {targetStatus === "OFF" ? "Ngày nghỉ việc" : "Ngày hiệu lực"}
+                    </label>
                     <VnDateField id="worker-effective-date" className={inputClass}
                       min={(mode === "correction" && canActorFlexibleStatusEdit(actor, row)
                         ? (baseline?.firstWorkDate ?? row?.first_work_date)

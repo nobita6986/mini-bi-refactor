@@ -295,7 +295,7 @@ const WORKER_PROJECTION_KEYS = new Set([
   "display_name", "gender", "date_of_birth", "national_id", "national_id_issued_at",
   "national_id_issued_place", "address", "phone",
 ]);
-const STATUS_KEYS = new Set(["status", "effective_date", "version"]);
+const STATUS_KEYS = new Set(["status", "effective_date", "leave_date", "leave_reason", "version"]);
 const DOCUMENT_KEYS = new Set([
   "document_id", "document_type", "version", "size_bytes", "mime_type",
   "upload_status", "scan_status", "validation_status", "created_at", "updated_at",
@@ -368,10 +368,21 @@ function isPaymentReadProjection(value: unknown): boolean {
   return value === null || projectPaymentProjection(value) !== null;
 }
 
-function isEntryAllowedActionsProjection(value: unknown): value is { direct_edit: boolean } {
-  return isRecord(value) &&
-    hasExactKeys(value, ["direct_edit"]) &&
-    typeof value.direct_edit === "boolean";
+function isEntryAllowedActionsProjection(
+  value: unknown,
+): value is { direct_edit: boolean; admin_delete_episode?: boolean } {
+  if (!isRecord(value) || typeof value.direct_edit !== "boolean") return false;
+  const keys = Object.keys(value);
+  if (keys.some((key) => key !== "direct_edit" && key !== "admin_delete_episode")) {
+    return false;
+  }
+  if (
+    Object.hasOwn(value, "admin_delete_episode") &&
+    typeof value.admin_delete_episode !== "boolean"
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function projectEntry(value: unknown): Record<string, unknown> | null {
@@ -449,6 +460,10 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
   if (Object.keys(status).some((key) => !STATUS_KEYS.has(key)) ||
       !["UNCONFIRMED", "ON", "OFF"].includes(String(status.status)) ||
       typeof status.effective_date !== "string" || !isRealCalendarDate(status.effective_date) ||
+      (Object.hasOwn(status, "leave_date") && status.leave_date !== null &&
+        (typeof status.leave_date !== "string" || !isRealCalendarDate(status.leave_date))) ||
+      (Object.hasOwn(status, "leave_reason") && status.leave_reason !== null &&
+        typeof status.leave_reason !== "string") ||
       typeof status.version !== "number" || !Number.isSafeInteger(status.version) ||
       status.version < 1) return null;
   if (value.documents.some((document) => !isRecord(document) ||

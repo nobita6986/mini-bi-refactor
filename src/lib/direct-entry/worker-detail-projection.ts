@@ -68,6 +68,8 @@ export type WorkerDetailWorker = {
 export type WorkerDetailEmployment = {
   status: "UNCONFIRMED" | "ON" | "OFF";
   effective_date: string;
+  leave_date?: string | null;
+  leave_reason?: string | null;
   version: number;
 };
 
@@ -109,6 +111,7 @@ export type WorkerDetailProjection = {
   borrowedHolderCccdMasked?: string | null;
   borrowedHolderCccd?: string | null;
   canSelfWithdraw?: boolean;
+  canAdminDeleteEpisode?: boolean;
   documents: WorkerDetailDocument[];
   /** null khi actor thieu `document_view` (server khong tra du lieu portrait). */
   portrait: WorkerPortraitProjection | null;
@@ -298,13 +301,27 @@ function projectDocuments(value: unknown): WorkerDetailDocument[] | null {
 }
 
 function projectEmployment(value: unknown): WorkerDetailEmployment | null {
-  if (!isRecord(value) || Object.keys(value).some((key) => !["status", "effective_date", "version"].includes(key))) {
+  if (!isRecord(value) || Object.keys(value).some((key) => !["status", "effective_date", "leave_date", "leave_reason", "version"].includes(key))) {
     return null;
   }
   if (!(value.status === "UNCONFIRMED" || value.status === "ON" || value.status === "OFF")) return null;
   if (typeof value.effective_date !== "string" || !ISO_DATE.test(value.effective_date)) return null;
+  if (Object.hasOwn(value, "leave_date") && value.leave_date !== null &&
+      (typeof value.leave_date !== "string" || !ISO_DATE.test(value.leave_date))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "leave_reason") && value.leave_reason !== null &&
+      typeof value.leave_reason !== "string") {
+    return null;
+  }
   if (!isPositiveInt(value.version)) return null;
-  return { status: value.status, effective_date: value.effective_date, version: value.version };
+  return {
+    status: value.status,
+    effective_date: value.effective_date,
+    ...(Object.hasOwn(value, "leave_date") ? { leave_date: value.leave_date as string | null } : {}),
+    ...(Object.hasOwn(value, "leave_reason") ? { leave_reason: value.leave_reason as string | null } : {}),
+    version: value.version,
+  };
 }
 
 function projectCreator(value: unknown): WorkerDetailCreator | null {
@@ -431,6 +448,10 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
     isRecord(entry.payment) && typeof entry.payment.bank_name === "string"
       ? entry.payment.bank_name.trim() || null
       : null;
+  const canAdminDeleteEpisode =
+    isRecord(entry.allowed_actions) && typeof entry.allowed_actions.admin_delete_episode === "boolean"
+      ? entry.allowed_actions.admin_delete_episode
+      : undefined;
   const providerLabel = entry.provider_type === "vendor"
     ? "Vendor"
     : collaboratorId
@@ -459,6 +480,7 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
     ...(Object.hasOwn(entry, "transfer_source_entry_id")
       ? { transferSourceEntryId: entry.transfer_source_entry_id as string | null }
       : {}),
+    ...(canAdminDeleteEpisode !== undefined ? { canAdminDeleteEpisode } : {}),
     ...(Object.hasOwn(entry, "assignment_kind")
       ? { assignmentKind: entry.assignment_kind as "STANDARD" | "TEMPORARY_LOAN" }
       : {}),

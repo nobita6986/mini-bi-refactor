@@ -843,8 +843,12 @@ export function DirectEntryChangeRequestProposer({
                       </select>
                     </div>
                     <div className={styles.field}>
-                      <label htmlFor="status-date">Ngày hiệu lực</label>
-                      <VnDateField id="status-date" aria-label="Ngày hiệu lực"
+                      <label htmlFor="status-date">
+                        {statusDraft.status === "OFF" ? "Ngày nghỉ việc" : "Ngày hiệu lực"}
+                      </label>
+                      <VnDateField
+                        id="status-date"
+                        aria-label={statusDraft.status === "OFF" ? "Ngày nghỉ việc" : "Ngày hiệu lực"}
                         value={statusDraft.effectiveDate}
                         required
                         min={contexts[singleEntry.entry_id]?.employmentStatus?.effective_date}

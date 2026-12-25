@@ -429,6 +429,7 @@ export type WorkerDetailDialogProps = {
   workerPortalEnabled?: boolean;
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
+  onAdminDeleteEpisode?: (row: WorkerDirectoryRow) => void;
 };
 
 export function WorkerDetailDialog({
@@ -438,6 +439,7 @@ export function WorkerDetailDialog({
   workerPortalEnabled = false,
   onAccountProvisioned,
   onProfileUpdated,
+  onAdminDeleteEpisode,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
   const headerBorrowedRow = row as (WorkerDirectoryRow & {
@@ -507,6 +509,7 @@ export function WorkerDetailDialog({
                 workerPortalEnabled={workerPortalEnabled}
                 onAccountProvisioned={onAccountProvisioned}
                 onProfileUpdated={onProfileUpdated}
+                onAdminDeleteEpisode={onAdminDeleteEpisode}
               />
             </div>
             <footer
@@ -529,11 +532,13 @@ function WorkerDetailBody({
   workerPortalEnabled = false,
   onAccountProvisioned,
   onProfileUpdated,
+  onAdminDeleteEpisode,
 }: {
   row: WorkerDirectoryRow;
   workerPortalEnabled?: boolean;
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
+  onAdminDeleteEpisode?: (row: WorkerDirectoryRow) => void;
 }) {
   const notify = useNotify();
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -1193,7 +1198,20 @@ function WorkerDetailBody({
         ) : null}
 
         <section className={styles.documentSection} aria-labelledby="worker-detail-job">
-          <h3 className={styles.documentTitle} id="worker-detail-job">Công việc và dự án</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={styles.documentTitle} id="worker-detail-job">Công việc và dự án</h3>
+            {(detail.canAdminDeleteEpisode === true || row.can_admin_delete_episode === true) &&
+            onAdminDeleteEpisode ? (
+              <button
+                type="button"
+                data-testid="worker-detail-admin-delete-episode-btn"
+                onClick={() => onAdminDeleteEpisode(row)}
+                className="inline-flex min-h-8 items-center justify-center rounded-full border border-red-500/40 bg-red-50 px-3 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 dark:bg-red-950/40 dark:text-red-300"
+              >
+                Xóa đợt làm việc
+              </button>
+            ) : null}
+          </div>
           <dl className={styles.profileFieldList}>
             <dt>Dự án</dt>
             <dd>{row.project_display}</dd>
@@ -1249,10 +1267,28 @@ function WorkerDetailBody({
               <StatusBadge tone={workStatusTone} dot>
                 {workStatusDisplay}
               </StatusBadge>
-              <span className="text-xs text-muted">
-                (hiệu lực {formatVnDate(detail.employment.effective_date)})
-              </span>
+              {detail.employment.status !== "OFF" ? (
+                <span className="text-xs text-muted">
+                  (từ {formatVnDate(detail.employment.effective_date)})
+                </span>
+              ) : null}
             </dd>
+            {detail.employment.status === "OFF" ? (
+              <>
+                <dt>Ngày nghỉ việc</dt>
+                <dd data-testid="worker-detail-leave-date" className="font-medium text-foreground">
+                  {formatVnDate(detail.employment.leave_date ?? detail.employment.effective_date)}
+                </dd>
+                {detail.employment.leave_reason && detail.employment.leave_reason.trim().length > 0 ? (
+                  <>
+                    <dt>Lý do nghỉ việc</dt>
+                    <dd data-testid="worker-detail-leave-reason">
+                      {detail.employment.leave_reason}
+                    </dd>
+                  </>
+                ) : null}
+              </>
+            ) : null}
             {confirmationLabel ? (
               <>
                 <dt>Xác nhận tiếp nhận</dt>
