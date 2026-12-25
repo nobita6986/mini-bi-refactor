@@ -38,6 +38,7 @@ export const SALARY_ADVANCE_TRANSITION_ACTIONS = [
   "REJECT",
   "WITHDRAW",
   "MARK_HANDLED_EXTERNALLY",
+  "CONFIRM_DISBURSED",
 ] as const;
 
 export type SalaryAdvanceTransitionAction =
@@ -68,6 +69,7 @@ export const SALARY_ADVANCE_EVENT_TYPES = [
   "REQUEST_REJECTED",
   "REQUEST_WITHDRAWN",
   "HANDLED_EXTERNALLY_MARKED",
+  "DISBURSEMENT_CONFIRMED",
   "EVIDENCE_UPLOADED",
   "EVIDENCE_REVIEWED",
   "EVIDENCE_RETAKE_REQUESTED",
@@ -463,6 +465,11 @@ export type SalaryAdvanceRequestSummary = {
   withdrawn_by_display_name: string | null;
   withdrawn_at: string | null;
   withdrawn_note: string | null;
+  can_confirm_disbursed?: boolean;
+  disbursed_by_user_id?: string | null;
+  disbursed_by_display_name?: string | null;
+  disbursed_at?: string | null;
+  disbursed_note?: string | null;
   current_evidence: SalaryAdvanceCurrentEvidenceMeta | null;
   current_project_accountant: {
     app_user_id: string;

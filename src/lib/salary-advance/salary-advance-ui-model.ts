@@ -516,6 +516,7 @@ const EVENT_TYPE_LABELS: Record<SalaryAdvanceEventType, string> = {
   REQUEST_REJECTED: "Từ chối yêu cầu",
   REQUEST_WITHDRAWN: "Rút yêu cầu ứng lương",
   HANDLED_EXTERNALLY_MARKED: "Đánh dấu đã xử lý ngoài BI",
+  DISBURSEMENT_CONFIRMED: "Xác nhận đã chi tiền",
   EVIDENCE_UPLOADED: "Tải lên ảnh NLĐ nhận tiền mặt",
   EVIDENCE_REVIEWED: "Xác nhận đã đối chiếu ảnh nhận tiền",
   EVIDENCE_RETAKE_REQUESTED: "Yêu cầu chụp/gửi lại ảnh nhận tiền",
@@ -1043,6 +1044,7 @@ export function getSalaryAdvanceEventTone(
   switch (eventType) {
     case "REQUEST_APPROVED":
     case "EVIDENCE_REVIEWED":
+    case "DISBURSEMENT_CONFIRMED":
       return "success";
     case "REQUEST_REJECTED":
     case "EVIDENCE_RETAKE_REQUESTED":

@@ -1928,6 +1928,21 @@ export function SalaryAdvanceWorkspace() {
             "Nhập mã chứng từ hoặc ghi chú quy trình ngoài BI...",
         });
         break;
+      case "CONFIRM_DISBURSED":
+        setTransitionDialog({
+          open: true,
+          action: "CONFIRM_DISBURSED",
+          title: "Xác nhận đã chi tiền ứng lương",
+          description:
+            "Xác nhận Kế toán đã thực hiện chi tiền cho NLĐ (tải ảnh Bill/phiếu chi là tùy chọn, không bắt buộc).",
+          submitLabel: "Xác nhận đã chi tiền",
+          submitVariant: "primary",
+          requireMessage: false,
+          messageLabel: "Ghi chú chi tiền (không bắt buộc)",
+          messagePlaceholder:
+            "VD: Đã chuyển khoản ngân hàng lúc 16:30 / Đã giao tiền mặt...",
+        });
+        break;
     }
   };
 
@@ -2723,6 +2738,13 @@ export function SalaryAdvanceWorkspace() {
                                   </StatusBadge>
                                 </div>
                               ) : null}
+                              {item.disbursed_at ? (
+                                <div className="mt-1">
+                                  <StatusBadge tone="success">
+                                    Đã chi tiền
+                                  </StatusBadge>
+                                </div>
+                              ) : null}
                               {attention.needsAttention && attention.label ? (
                                 <div className="mt-1">
                                   <StatusBadge tone={attention.tone} dot>
@@ -2892,6 +2914,14 @@ export function SalaryAdvanceWorkspace() {
                           ).label
                         }
                       </StatusBadge>
+                      {activeDetail.request.disbursed_at ? (
+                        <StatusBadge
+                          tone="success"
+                          dataTestId="salary-advance-detail-disbursed-badge"
+                        >
+                          Đã chi tiền
+                        </StatusBadge>
+                      ) : null}
                       <StatusBadge
                         tone={
                           getEvidenceReviewStateMeta(
@@ -3230,6 +3260,28 @@ export function SalaryAdvanceWorkspace() {
                     </div>
                   ) : null}
 
+                  {activeDetail.request.disbursed_at ? (
+                    <div
+                      className="mt-3"
+                      data-testid="salary-advance-detail-disbursed-banner"
+                    >
+                      <StatusBanner
+                        tone="success"
+                        title={`Đã xác nhận chi tiền${
+                          activeDetail.request.disbursed_by_display_name
+                            ? ` · ${resolveSalaryAdvanceActorDisplayName(
+                                activeDetail.request.disbursed_by_display_name
+                              )}`
+                            : ""
+                        } (${formatDateTimeVi(activeDetail.request.disbursed_at)})`}
+                      >
+                        {activeDetail.request.disbursed_note
+                          ? activeDetail.request.disbursed_note
+                          : "Kế toán dự án đã xác nhận hoàn tất chi tiền ứng lương cho người lao động."}
+                      </StatusBanner>
+                    </div>
+                  ) : null}
+
                   {activeDetail.request.handled_externally_note ? (
                     <div className="mt-3">
                       <StatusBanner
@@ -3276,6 +3328,19 @@ export function SalaryAdvanceWorkspace() {
                       </Button>
                     ) : null}
 
+                    {activeDetail.request.can_confirm_disbursed ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="salary-advance-action-confirm-disbursed"
+                        onClick={() =>
+                          openTransitionActionDialog("CONFIRM_DISBURSED")
+                        }
+                      >
+                        Xác nhận đã chi tiền
+                      </Button>
+                    ) : null}
+
                     {availableActions.canReject ? (
                       <Button
                         variant="danger"
@@ -3283,7 +3348,9 @@ export function SalaryAdvanceWorkspace() {
                         data-testid="salary-advance-action-reject"
                         onClick={() => openTransitionActionDialog("REJECT")}
                       >
-                        Từ chối
+                        {activeDetail.request.request_state === "APPROVED"
+                          ? "Từ chối duyệt chi"
+                          : "Từ chối"}
                       </Button>
                     ) : null}
 
@@ -4062,7 +4129,7 @@ export function SalaryAdvanceWorkspace() {
                           <div className="text-sm font-semibold text-[var(--color-text-primary)]">
                             {comparisonModel.requiresWorkerPortraitComparison
                               ? "Tải lên ảnh NLĐ nhận tiền mặt (QLDA)"
-                              : "Tải lên chứng từ chuyển khoản (Bill)"}
+                              : "Tải lên chứng từ chuyển khoản / Bill (tùy chọn, không bắt buộc)"}
                           </div>
                           <StatusBadge
                             tone={remainingEvidenceSlots > 0 ? "info" : "warning"}
