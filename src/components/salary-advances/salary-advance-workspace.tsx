@@ -3,7 +3,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Printer } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  Printer,
+} from "lucide-react";
 
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -42,6 +50,8 @@ import type {
 } from "@/lib/salary-advance/salary-advance-contract";
 import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
+  SALARY_ADVANCE_LIST_PAGE_SIZE,
+  buildSalaryAdvanceDecisionGuide,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
   buildSalaryAdvancePrintVoucherUrl,
@@ -56,6 +66,7 @@ import {
   evaluateRequestAttentionForTab,
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
+  filterAndPaginateSalaryAdvanceRequests,
   filterSelectableProjectWorkers,
   formatDateTimeVi,
   formatFileSizeBytes,
@@ -264,6 +275,9 @@ export function SalaryAdvanceWorkspace() {
   const [requestsNextCursor, setRequestsNextCursor] = useState<string | null>(
     null
   );
+  const [hideCompleted, setHideCompleted] = useState<boolean>(true);
+  const [listPage, setListPage] = useState<number>(1);
+  const hideCompletedRef = useRef<boolean>(true);
 
   // Selected request detail state
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
@@ -639,7 +653,7 @@ export function SalaryAdvanceWorkspace() {
           cursor: options?.cursor ?? null,
           append: isAppend,
           includeBadge: Boolean(options?.includeBadge && !isAppend),
-          pageSize: 25,
+          pageSize: 100,
           ticket: req,
         });
 
@@ -658,6 +672,9 @@ export function SalaryAdvanceWorkspace() {
           : nextRows;
         requestsRef.current = combined;
         setRequests(combined);
+        if (!isAppend) {
+          setListPage(1);
+        }
         const isUnfilteredView =
           !isAppend &&
           projectFilter === "ALL" &&
@@ -684,9 +701,18 @@ export function SalaryAdvanceWorkspace() {
         setRequestsNextCursor(outcome.data.next_cursor ?? null);
 
         if (!isAppend) {
+          const filteredView = filterAndPaginateSalaryAdvanceRequests({
+            requests: nextRows,
+            hideCompleted: hideCompletedRef.current,
+            requestStateFilter,
+            evidenceStateFilter,
+            appliedSearch,
+            page: 1,
+            pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
+          });
           const nextSelectedId = reconcileSelectedRequestIdFromList(
             selectedRequestIdRef.current,
-            nextRows
+            filteredView.visibleRequests
           );
           if (nextSelectedId !== selectedRequestIdRef.current) {
             selectRequest(nextSelectedId);
@@ -2186,6 +2212,74 @@ export function SalaryAdvanceWorkspace() {
     activeDetail?.request.allowed_actions
   );
 
+  const listView = useMemo(
+    () =>
+      filterAndPaginateSalaryAdvanceRequests({
+        requests,
+        hideCompleted,
+        requestStateFilter,
+        evidenceStateFilter,
+        appliedSearch,
+        page: listPage,
+        pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
+      }),
+    [
+      requests,
+      hideCompleted,
+      requestStateFilter,
+      evidenceStateFilter,
+      appliedSearch,
+      listPage,
+    ]
+  );
+
+  const decisionGuide = activeDetail
+    ? buildSalaryAdvanceDecisionGuide(activeDetail.request, availableActions)
+    : null;
+
+  const handleToggleHideCompleted = useCallback(() => {
+    const next = !hideCompletedRef.current;
+    hideCompletedRef.current = next;
+    setHideCompleted(next);
+    setListPage(1);
+    const nextView = filterAndPaginateSalaryAdvanceRequests({
+      requests: requestsRef.current,
+      hideCompleted: next,
+      requestStateFilter,
+      evidenceStateFilter,
+      appliedSearch,
+      page: 1,
+      pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
+    });
+    const nextSelected = reconcileSelectedRequestIdFromList(
+      selectedRequestIdRef.current,
+      nextView.visibleRequests
+    );
+    if (nextSelected !== selectedRequestIdRef.current) {
+      selectRequest(nextSelected);
+    }
+  }, [requestStateFilter, evidenceStateFilter, appliedSearch, selectRequest]);
+
+  const handleCopyAccountNumber = useCallback(
+    async (accountNumber: string) => {
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(accountNumber);
+          notify.success({
+            title: "Đã sao chép số tài khoản",
+            description: accountNumber,
+          });
+        }
+      } catch {
+        notify.error({
+          title: "Không thể sao chép tự động",
+          description: "Vui lòng bôi đen và sao chép số tài khoản thủ công.",
+        });
+      }
+    },
+    [notify]
+  );
+
   const chronologicalEvents = activeDetail
     ? sortEventsChronologically(activeDetail.events)
     : [];
@@ -2613,28 +2707,62 @@ export function SalaryAdvanceWorkspace() {
         </div>
       </FilterToolbar>
 
-      {/* Main Split Workspace: Request Queue Table + Detail & Photo Comparison Panel */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Main Split Workspace: Request Queue List (zero horizontal scroll, numbered pager) + Decision Detail Panel */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* Left / Top: Queue List */}
-        <div className="xl:col-span-5 flex flex-col gap-4">
-          <Card className="p-0 overflow-hidden">
-            <div className="p-4 border-b border-[var(--color-border)]">
+        <div className="xl:col-span-5 flex flex-col gap-3 xl:sticky xl:top-20">
+          <Card className="p-0 overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-[var(--color-border)] flex flex-wrap items-start justify-between gap-2">
               <CardHeader
                 title={
                   currentTabConfig?.id === "pm"
-                    ? "Danh sách Yêu cầu tôi tạo"
+                    ? "Yêu cầu tôi tạo"
                     : currentTabConfig?.id === "accountant"
-                      ? "Hàng đợi Cần xử lý (Kế toán dự án)"
-                      : "Danh sách Giám sát toàn miền"
+                      ? "Hàng đợi Cần xử lý"
+                      : "Giám sát toàn miền"
                 }
                 description={
                   requestsLoading
                     ? "Đang tải danh sách yêu cầu..."
                     : requestsError
                       ? "Không thể tải danh sách yêu cầu"
-                      : `Hiển thị ${requests.length} yêu cầu`
+                      : listView.totalVisible === 0
+                        ? listView.autoHidingCompleted && listView.completedCount > 0
+                          ? `Không còn phiếu chờ xử lý (đang ẩn ${listView.completedCount} phiếu đã hoàn thành)`
+                          : "Không có yêu cầu phù hợp"
+                        : `Hiển thị ${listView.rangeStart}–${listView.rangeEnd} / ${listView.totalVisible}${requestsHasMore ? "+" : ""} phiếu${
+                            listView.autoHidingCompleted && listView.completedCount > 0
+                              ? ` · ẩn ${listView.completedCount} đã xong`
+                              : ""
+                          }`
                 }
               />
+
+              {listView.completedCount > 0 ? (
+                <button
+                  type="button"
+                  data-testid="salary-advance-toggle-completed"
+                  onClick={handleToggleHideCompleted}
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface)] whitespace-nowrap shrink-0"
+                  title={
+                    hideCompleted
+                      ? "Đang tự động ẩn các phiếu đã hoàn thành / đã đóng. Bấm để xem tất cả."
+                      : "Bấm để tự động ẩn các phiếu đã hoàn thành / đã đóng."
+                  }
+                >
+                  {hideCompleted ? (
+                    <>
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Hiện đã xong ({listView.completedCount})
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      Ẩn đã xong ({listView.completedCount})
+                    </>
+                  )}
+                </button>
+              ) : null}
             </div>
 
             {requestsLoading ? (
@@ -2655,34 +2783,51 @@ export function SalaryAdvanceWorkspace() {
                   Thử lại
                 </Button>
               </div>
-            ) : requests.length === 0 ? (
-              <div className="p-6">
+            ) : listView.totalVisible === 0 ? (
+              <div className="p-6 space-y-3">
                 <EmptyState
-                  title="Chưa có yêu cầu ứng lương phù hợp"
+                  title={
+                    listView.autoHidingCompleted && listView.completedCount > 0
+                      ? "Tất cả phiếu trong danh sách đã hoàn thành"
+                      : "Chưa có yêu cầu ứng lương phù hợp"
+                  }
                   description={
-                    currentTabConfig?.id === "pm"
-                      ? "Bạn có thể nhấn «+ Tạo yêu cầu ứng lương» để gửi đề nghị ứng lương mới cho người lao động trong dự án."
-                      : "Hiện không có yêu cầu ứng lương nào khớp với bộ lọc đang chọn."
+                    listView.autoHidingCompleted && listView.completedCount > 0
+                      ? `Hệ thống đang tự ẩn ${listView.completedCount} phiếu đã hoàn thành để hàng đợi gọn gàng. Bấm «Hiện đã xong» nếu bạn cần tra cứu lại.`
+                      : currentTabConfig?.id === "pm"
+                        ? "Bạn có thể nhấn «+ Tạo yêu cầu ứng lương» để gửi đề nghị ứng lương mới cho người lao động trong dự án."
+                        : "Hiện không có yêu cầu ứng lương nào khớp với bộ lọc đang chọn."
                   }
                 />
+                {listView.autoHidingCompleted && listView.completedCount > 0 ? (
+                  <div className="flex justify-center">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleToggleHideCompleted}
+                    >
+                      Hiện {listView.completedCount} phiếu đã hoàn thành
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             ) : (
               <>
-                <DataTableContainer>
+                <DataTableContainer
+                  className="rounded-none border-0 shadow-none"
+                  scrollClassName="overflow-x-hidden xl:max-h-[calc(100vh-19.5rem)] xl:min-h-[460px] xl:overflow-y-auto"
+                >
                   <table
-                    className="w-full text-left border-collapse r22-card-table"
+                    className="w-full table-fixed text-left border-collapse"
                     data-testid="salary-advance-requests-table"
                   >
-                    <thead>
-                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-secondary)]">
-                        <th className="py-2.5 px-3">Người lao động / Dự án</th>
-                        <th className="py-2.5 px-3">Số tiền ứng</th>
-                        <th className="py-2.5 px-3">Trạng thái</th>
-                        <th className="py-2.5 px-3">Cập nhật</th>
+                    <thead className="sr-only">
+                      <tr>
+                        <th>Danh sách yêu cầu ứng lương</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--color-border)] text-sm">
-                      {requests.map((item) => {
+                      {listView.pageItems.map((item) => {
                         const isSelected =
                           item.request_id === selectedRequestId;
                         const reqMeta = getRequestStateMeta(item.request_state);
@@ -2707,102 +2852,78 @@ export function SalaryAdvanceWorkspace() {
                             key={item.request_id}
                             data-testid={`salary-advance-row-${item.request_id}`}
                             onClick={() => selectRequest(item.request_id)}
-                            className={`cursor-pointer ${
+                            className={`cursor-pointer transition-colors ${
                               isSelected
-                                ? "bg-[var(--color-primary-bg)]"
+                                ? "bg-[var(--selected-bg)]"
                                 : "hover:bg-[var(--color-surface-subtle)]"
                             }`}
                           >
                             <td
-                              data-label="NLĐ / Dự án"
-                              className="py-3 px-3 align-top"
+                              className={`px-3.5 py-3 align-top border-l-[3px] ${
+                                isSelected
+                                  ? "border-l-[var(--primary)]"
+                                  : "border-l-transparent"
+                              }`}
                             >
-                              <div className="font-semibold text-[var(--color-text-primary)]">
-                                {item.worker_display_name}
+                              {/* Line 1: Worker name + prominent Amount */}
+                              <div className="flex items-baseline justify-between gap-2 min-w-0">
+                                <span className="truncate font-semibold text-[var(--color-text-primary)]">
+                                  {item.worker_display_name}
+                                </span>
+                                <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-[var(--color-primary)]">
+                                  {formatVndAmount(item.requested_amount_vnd)}
+                                </span>
                               </div>
-                              <div className="text-xs text-[var(--color-text-secondary)]">
-                                Mã NV: {item.worker_employee_code} ·{" "}
-                                {item.project_display_name}
-                              </div>
-                              {itemBorrowedBadge ? (
-                                <div className="mt-1">
-                                  <StatusBadge
-                                    tone="warning"
-                                    dataTestId={`salary-advance-row-borrowed-badge-${item.request_id}`}
-                                  >
-                                    {itemBorrowedBadge}
-                                  </StatusBadge>
-                                </div>
-                              ) : null}
-                              {itemWorkerElig && !itemWorkerElig.isEligible ? (
-                                <div className="mt-1">
-                                  <StatusBadge tone="danger">
-                                    {itemWorkerElig.statusLabel}
-                                  </StatusBadge>
-                                </div>
-                              ) : null}
-                              {item.disbursed_at ? (
-                                <div className="mt-1">
-                                  <StatusBadge tone="success">
-                                    Đã chi tiền
-                                  </StatusBadge>
-                                </div>
-                              ) : null}
-                              {attention.needsAttention && attention.label ? (
-                                <div className="mt-1">
-                                  <StatusBadge tone={attention.tone} dot>
-                                    {attention.label}
-                                  </StatusBadge>
-                                </div>
-                              ) : null}
-                            </td>
 
-                            <td
-                              data-label="Số tiền ứng"
-                              className="py-3 px-3 align-top font-semibold text-[var(--color-text-primary)] whitespace-nowrap"
-                            >
-                              <div>
-                                {formatVndAmount(item.requested_amount_vnd)}
-                              </div>
-                              <div className="mt-1">
-                                <StatusBadge tone={payMeta.tone}>
+                              {/* Line 2: Code · Project + Payment method */}
+                              <div className="mt-0.5 flex items-center justify-between gap-2 min-w-0">
+                                <span className="truncate text-xs text-[var(--color-text-secondary)]">
+                                  {item.worker_employee_code} ·{" "}
+                                  {item.project_display_name}
+                                </span>
+                                <span className="shrink-0 text-[11px] font-medium text-[var(--color-text-secondary)]">
                                   {payMeta.shortLabel}
-                                </StatusBadge>
+                                </span>
                               </div>
-                            </td>
 
-                            <td
-                              data-label="Trạng thái"
-                              className="py-3 px-3 align-top"
-                            >
-                              <div className="flex flex-col items-start gap-1">
-                                <StatusBadge tone={reqMeta.tone}>
-                                  {reqMeta.shortLabel}
-                                </StatusBadge>
-                                <StatusBadge tone={evMeta.tone}>
-                                  {evMeta.shortLabel}
-                                </StatusBadge>
-                              </div>
-                            </td>
-
-                            <td
-                              data-label="Cập nhật"
-                              className="py-3 px-3 align-top text-xs text-[var(--color-text-secondary)]"
-                            >
-                              <div>
-                                {formatDateTimeVi(item.last_activity_at)}
-                              </div>
-                              <div className="mt-1">
-                                <Button
-                                  variant={isSelected ? "primary" : "ghost"}
-                                  size="sm"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    selectRequest(item.request_id);
-                                  }}
-                                >
-                                  Chi tiết
-                                </Button>
+                              {/* Line 3: Compact status badges + timestamp */}
+                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                  <StatusBadge tone={reqMeta.tone}>
+                                    {reqMeta.shortLabel}
+                                  </StatusBadge>
+                                  {item.disbursed_at ? (
+                                    <StatusBadge tone="success">
+                                      Đã chi tiền
+                                    </StatusBadge>
+                                  ) : null}
+                                  {item.request_state === "APPROVED" ? (
+                                    <StatusBadge tone={evMeta.tone}>
+                                      {evMeta.shortLabel}
+                                    </StatusBadge>
+                                  ) : null}
+                                  {itemBorrowedBadge ? (
+                                    <StatusBadge
+                                      tone="warning"
+                                      dataTestId={`salary-advance-row-borrowed-badge-${item.request_id}`}
+                                    >
+                                      {itemBorrowedBadge}
+                                    </StatusBadge>
+                                  ) : null}
+                                  {itemWorkerElig && !itemWorkerElig.isEligible ? (
+                                    <StatusBadge tone="danger">
+                                      {itemWorkerElig.statusLabel}
+                                    </StatusBadge>
+                                  ) : null}
+                                  {attention.needsAttention && attention.label ? (
+                                    <StatusBadge tone={attention.tone} dot>
+                                      {attention.label}
+                                    </StatusBadge>
+                                  ) : null}
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] text-[var(--color-text-secondary)]">
+                                  {formatDateTimeVi(item.last_activity_at)}
+                                </span>
                               </div>
                             </td>
                           </tr>
@@ -2812,31 +2933,104 @@ export function SalaryAdvanceWorkspace() {
                   </table>
                 </DataTableContainer>
 
-                <div className="p-3 border-t border-[var(--color-border)]">
-                  <CursorLoadMore
-                    hasMore={requestsHasMore}
-                    loading={requestsLoadingMore}
-                    onLoadMore={() =>
-                      void loadRequests({
-                        cursor: requestsNextCursor,
-                        append: true,
-                      })
-                    }
-                    label="Tải thêm yêu cầu ứng lương"
-                  />
+                {/* Numbered Pagination Footer */}
+                <div
+                  className="px-3.5 py-2.5 border-t border-[var(--color-border)] bg-[var(--color-surface)] space-y-2"
+                  data-testid="salary-advance-list-pagination"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-mono tabular-nums text-[var(--color-text-secondary)]">
+                      Trang {listView.safePage}/{listView.totalPages}
+                    </span>
+
+                    <nav
+                      aria-label="Phân trang danh sách phiếu ứng lương"
+                      className="flex items-center gap-1"
+                    >
+                      <button
+                        type="button"
+                        aria-label="Trang trước"
+                        data-testid="salary-advance-page-prev"
+                        disabled={listView.safePage <= 1}
+                        onClick={() =>
+                          setListPage(Math.max(1, listView.safePage - 1))
+                        }
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                      </button>
+
+                      {listView.pageNumbers.map((token, idx) =>
+                        token === "ellipsis" ? (
+                          <span
+                            key={`ellipsis-${idx}`}
+                            className="px-1 text-xs text-[var(--color-text-secondary)]"
+                          >
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={token}
+                            type="button"
+                            data-testid={`salary-advance-page-${token}`}
+                            aria-current={
+                              token === listView.safePage ? "page" : undefined
+                            }
+                            onClick={() => setListPage(token)}
+                            className={`inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs font-semibold tabular-nums transition-colors ${
+                              token === listView.safePage
+                                ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                                : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)]"
+                            }`}
+                          >
+                            {token}
+                          </button>
+                        )
+                      )}
+
+                      <button
+                        type="button"
+                        aria-label="Trang sau"
+                        data-testid="salary-advance-page-next"
+                        disabled={listView.safePage >= listView.totalPages}
+                        onClick={() =>
+                          setListPage(
+                            Math.min(listView.totalPages, listView.safePage + 1)
+                          )
+                        }
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </nav>
+                  </div>
+
+                  {requestsHasMore ? (
+                    <CursorLoadMore
+                      hasMore={requestsHasMore}
+                      loading={requestsLoadingMore}
+                      onLoadMore={() =>
+                        void loadRequests({
+                          cursor: requestsNextCursor,
+                          append: true,
+                        })
+                      }
+                      label="Tải thêm phiếu cũ hơn từ máy chủ"
+                    />
+                  ) : null}
                 </div>
               </>
             )}
           </Card>
         </div>
 
-        {/* Right / Bottom: Detail, Action Bar, Side-by-Side Photo Comparison, & Timeline */}
+        {/* Right / Bottom: Decision-Focused Detail, Action Bar, Side-by-Side Photo Comparison, & Timeline */}
         <div className="xl:col-span-7 flex flex-col gap-5">
           {!selectedRequestId ? (
             <Card>
               <EmptyState
                 title="Chọn một yêu cầu ứng lương để xem chi tiết"
-                description="Nhấn vào một dòng yêu cầu bên trái để xem toàn bộ lịch sử trao đổi, thực hiện phê duyệt hoặc đối chiếu ảnh nhận tiền mặt."
+                description="Nhấn vào một phiếu bên trái để xem hướng dẫn bước xử lý, số tiền, lịch sử ứng 30 ngày và thực hiện phê duyệt hoặc đối chiếu chứng từ."
               />
             </Card>
           ) : detailLoading && !activeDetail ? (
@@ -2874,22 +3068,151 @@ export function SalaryAdvanceWorkspace() {
 
               {/* Request Summary & Allowed Actions Card */}
               <div data-testid="salary-advance-detail-card">
-                <Card>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <CardHeader
-                      title={`${activeDetail.request.worker_display_name} (${activeDetail.request.worker_employee_code})`}
-                      description={`Dự án: ${activeDetail.request.project_display_name} · Phiên bản dữ liệu v${activeDetail.request.version}`}
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      {formatSalaryAdvanceBorrowedIdBadge(activeDetail.request) ? (
+                <Card className="space-y-4">
+                  {/* Tier 1: Guided 3-Step Workflow Strip — What to check & do first */}
+                  {decisionGuide ? (
+                    <div
+                      data-testid="salary-advance-decision-guide"
+                      className={`rounded-xl border px-3.5 py-3 ${
+                        decisionGuide.tone === "success"
+                          ? "border-emerald-500/35 bg-emerald-500/10"
+                          : decisionGuide.tone === "danger"
+                            ? "border-rose-500/35 bg-rose-500/10"
+                            : decisionGuide.tone === "warning"
+                              ? "border-amber-500/40 bg-amber-500/10"
+                              : "border-[var(--primary)]/30 bg-[var(--primary-soft)]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {decisionGuide.steps.map((step, idx) => (
+                          <React.Fragment key={step.id}>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                step.status === "done"
+                                  ? "bg-emerald-600/15 text-emerald-800 dark:text-emerald-200"
+                                  : step.status === "current"
+                                    ? "bg-[var(--primary)] text-white"
+                                    : step.status === "blocked"
+                                      ? "bg-rose-600/15 text-rose-800 dark:text-rose-200"
+                                      : "bg-[var(--color-surface)]/70 text-[var(--color-text-secondary)]"
+                              }`}
+                            >
+                              {step.status === "done" ? (
+                                <CheckCircle2
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                              {step.label}
+                            </span>
+                            {idx < decisionGuide.steps.length - 1 ? (
+                              <span
+                                aria-hidden="true"
+                                className="text-xs text-[var(--color-text-secondary)]"
+                              >
+                                →
+                              </span>
+                            ) : null}
+                          </React.Fragment>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-sm font-bold text-[var(--color-text-primary)]">
+                        {decisionGuide.headline}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
+                        {decisionGuide.checklist}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {/* Tier 2: High-Contrast Hero Header (Who + Giant Focal Amount) */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[var(--color-border)] pb-4">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--color-text-primary)]">
+                          {activeDetail.request.worker_display_name}
+                        </h2>
+                        <span className="rounded bg-[var(--color-surface-subtle)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--color-text-secondary)]">
+                          {activeDetail.request.worker_employee_code}
+                        </span>
+                      </div>
+                      <p className="text-sm text-[var(--color-text-secondary)]">
+                        Dự án:{" "}
+                        <strong className="font-semibold text-[var(--color-text-primary)]">
+                          {activeDetail.request.project_display_name}
+                        </strong>{" "}
+                        <span className="text-xs">
+                          · v{activeDetail.request.version}
+                        </span>
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <StatusBadge
-                          tone="warning"
-                          dataTestId="salary-advance-detail-borrowed-badge"
+                          tone={
+                            getRequestStateMeta(
+                              activeDetail.request.request_state
+                            ).tone
+                          }
                         >
-                          {formatSalaryAdvanceBorrowedIdBadge(activeDetail.request)}
+                          {
+                            getRequestStateMeta(
+                              activeDetail.request.request_state
+                            ).label
+                          }
                         </StatusBadge>
-                      ) : null}
-                      <span data-testid="salary-advance-detail-payment-method">
+                        {activeDetail.request.disbursed_at ? (
+                          <StatusBadge
+                            tone="success"
+                            dataTestId="salary-advance-detail-disbursed-badge"
+                          >
+                            Đã chi tiền
+                          </StatusBadge>
+                        ) : null}
+                        <StatusBadge
+                          tone={
+                            getEvidenceReviewStateMeta(
+                              activeDetail.request.evidence_review_state
+                            ).tone
+                          }
+                        >
+                          {
+                            getEvidenceReviewStateMeta(
+                              activeDetail.request.evidence_review_state
+                            ).label
+                          }
+                        </StatusBadge>
+                        {formatSalaryAdvanceBorrowedIdBadge(
+                          activeDetail.request
+                        ) ? (
+                          <StatusBadge
+                            tone="warning"
+                            dataTestId="salary-advance-detail-borrowed-badge"
+                          >
+                            {formatSalaryAdvanceBorrowedIdBadge(
+                              activeDetail.request
+                            )}
+                          </StatusBadge>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {/* Focal Amount Box */}
+                    <div className="shrink-0 rounded-xl border border-[var(--primary)]/25 bg-[var(--primary-soft)] px-4 py-2.5 sm:text-right">
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                        Số tiền đề nghị ứng
+                      </div>
+                      <div
+                        className="mt-0.5 font-mono text-2xl font-extrabold tabular-nums tracking-tight text-[var(--color-primary)]"
+                        data-testid="salary-advance-detail-amount"
+                      >
+                        {formatVndAmount(
+                          activeDetail.request.requested_amount_vnd
+                        )}
+                      </div>
+                      <div
+                        className="mt-1 inline-flex"
+                        data-testid="salary-advance-detail-payment-method"
+                      >
                         <StatusBadge
                           tone={
                             getPaymentMethodMeta(
@@ -2903,60 +3226,26 @@ export function SalaryAdvanceWorkspace() {
                             ).label
                           }
                         </StatusBadge>
-                      </span>
-                      <StatusBadge
-                        tone={
-                          getRequestStateMeta(
-                            activeDetail.request.request_state
-                          ).tone
-                        }
-                      >
-                        {
-                          getRequestStateMeta(
-                            activeDetail.request.request_state
-                          ).label
-                        }
-                      </StatusBadge>
-                      {activeDetail.request.disbursed_at ? (
-                        <StatusBadge
-                          tone="success"
-                          dataTestId="salary-advance-detail-disbursed-badge"
-                        >
-                          Đã chi tiền
-                        </StatusBadge>
-                      ) : null}
-                      <StatusBadge
-                        tone={
-                          getEvidenceReviewStateMeta(
-                            activeDetail.request.evidence_review_state
-                          ).tone
-                        }
-                      >
-                        {
-                          getEvidenceReviewStateMeta(
-                            activeDetail.request.evidence_review_state
-                          ).label
-                        }
-                      </StatusBadge>
+                      </div>
                     </div>
                   </div>
 
-                  {formatSalaryAdvanceBorrowedIdReminder(activeDetail.request) ? (
-                    <div
-                      className="mt-3"
-                      data-testid="salary-advance-detail-borrowed-id-banner"
-                    >
+                  {/* Risk / Eligibility Banners (Immediate Attention before Deciding) */}
+                  {formatSalaryAdvanceBorrowedIdReminder(
+                    activeDetail.request
+                  ) ? (
+                    <div data-testid="salary-advance-detail-borrowed-id-banner">
                       <StatusBanner tone="warning" title="Hồ sơ mượn CCCD">
-                        {formatSalaryAdvanceBorrowedIdReminder(activeDetail.request)}
+                        {formatSalaryAdvanceBorrowedIdReminder(
+                          activeDetail.request
+                        )}
                       </StatusBanner>
                     </div>
                   ) : null}
 
-                  {activeDetail.request.worker_eligibility?.is_recent_off_eligible ? (
-                    <div
-                      className="mt-3"
-                      data-testid="salary-advance-detail-recent-off-banner"
-                    >
+                  {activeDetail.request.worker_eligibility
+                    ?.is_recent_off_eligible ? (
+                    <div data-testid="salary-advance-detail-recent-off-banner">
                       <StatusBanner
                         tone="warning"
                         title="NLĐ đã nghỉ việc trong 31 ngày gần nhất"
@@ -2964,7 +3253,8 @@ export function SalaryAdvanceWorkspace() {
                         NLĐ đã nghỉ việc
                         {activeDetail.request.worker_eligibility.off_leave_date
                           ? ` từ ngày ${formatVnDate(
-                              activeDetail.request.worker_eligibility.off_leave_date
+                              activeDetail.request.worker_eligibility
+                                .off_leave_date
                             )}`
                           : ""}
                         {typeof activeDetail.request.worker_eligibility
@@ -2975,7 +3265,8 @@ export function SalaryAdvanceWorkspace() {
                                 .off_days_since_leave
                             )} ngày trước)`
                           : ""}{" "}
-                        — vẫn trong hạn 31 ngày chờ thanh toán lương nên được phép ứng lương. Vui lòng đối chiếu số công còn lại trước khi duyệt chi.
+                        — vẫn trong hạn 31 ngày chờ thanh toán lương. Vui lòng
+                        đối chiếu số công còn lại trước khi duyệt chi.
                       </StatusBanner>
                     </div>
                   ) : null}
@@ -2984,10 +3275,7 @@ export function SalaryAdvanceWorkspace() {
                   !describeWorkerEligibility(
                     activeDetail.request.worker_eligibility
                   ).isEligible ? (
-                    <div
-                      className="mt-3"
-                      data-testid="salary-advance-detail-worker-ineligible-banner"
-                    >
+                    <div data-testid="salary-advance-detail-worker-ineligible-banner">
                       <StatusBanner
                         tone="error"
                         title="Cảnh báo: Người lao động hiện không còn đủ điều kiện ứng lương"
@@ -2997,277 +3285,274 @@ export function SalaryAdvanceWorkspace() {
                             activeDetail.request.worker_eligibility
                           ).blockingMessage
                         }{" "}
-                        Không thể chấp thuận (phê duyệt) yêu cầu này khi NLĐ không
-                        đủ điều kiện.
+                        Không thể chấp thuận (phê duyệt) yêu cầu này khi NLĐ
+                        không đủ điều kiện.
                       </StatusBanner>
                     </div>
                   ) : null}
 
-                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-lg bg-[var(--color-surface-subtle)] p-3.5 text-sm">
-                    <div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Số tiền đề nghị ứng
-                      </div>
+                  {/* Tier 3: Compact 2-Column Decision Cards (Risk/History + Payment Channel) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* Card A: Worker History & 30d Advance Check */}
+                    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 space-y-3">
                       <div
-                        className="text-base font-bold text-[var(--color-primary)]"
-                        data-testid="salary-advance-detail-amount"
+                        className="grid grid-cols-2 gap-2 text-sm"
+                        data-testid="salary-advance-detail-work-info"
                       >
-                        {formatVndAmount(
-                          activeDetail.request.requested_amount_vnd
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Phương thức nhận tiền
-                      </div>
-                      <div className="font-medium text-[var(--color-text-primary)]">
-                        {
-                          getPaymentMethodMeta(
-                            activeDetail.request.payment_method
-                          ).label
-                        }
-                      </div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Chứng từ:{" "}
-                        {
-                          getPaymentMethodMeta(
-                            activeDetail.request.payment_method
-                          ).evidenceShortTitle
-                        }
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        QLDA tạo yêu cầu
-                      </div>
-                      <div className="font-medium text-[var(--color-text-primary)]">
-                        {resolveSalaryAdvanceActorDisplayName(
-                          activeDetail.request.created_by_display_name
-                        )}
-                      </div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        {formatDateTimeVi(activeDetail.request.created_at)}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Kế toán dự án phụ trách
-                      </div>
-                      <div className="font-medium text-[var(--color-text-primary)]">
-                        {activeDetail.request.current_project_accountant
-                          ? resolveSalaryAdvanceActorDisplayName(
-                              activeDetail.request.current_project_accountant
-                                .display_name
-                            )
-                          : "Chưa phân công"}
-                      </div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Cập nhật:{" "}
-                        {formatDateTimeVi(
-                          activeDetail.request.last_activity_at
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Worker Work Info: First Work Date & Recruiter */}
-                  <div
-                    className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 text-sm"
-                    data-testid="salary-advance-detail-work-info"
-                  >
-                    <div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Ngày đầu tiên làm việc
-                      </div>
-                      <div
-                        className="font-medium text-[var(--color-text-primary)]"
-                        data-testid="salary-advance-detail-first-work-date"
-                      >
-                        {formatWorkDateVi(
-                          activeDetail.request.worker_first_work_date
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
-                        Người tuyển dụng
-                      </div>
-                      <div
-                        className="font-medium text-[var(--color-text-primary)]"
-                        data-testid="salary-advance-detail-recruiter"
-                      >
-                        {formatWorkerRecruiterLabel({
-                          recruiterDisplayName:
-                            activeDetail.request.worker_recruiter_display_name,
-                          recruiterCode:
-                            activeDetail.request.worker_recruiter_code,
-                          providerType:
-                            activeDetail.request.worker_provider_type,
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 30-day Salary Advance Summary for Accountant / Supervisory */}
-                  {activeWorker30dSummary ? (
-                    <div
-                      className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 text-sm"
-                      data-testid="salary-advance-detail-30d-summary"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <div className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                            Tóm tắt ứng lương 30 ngày gần nhất (Đã duyệt &amp; đối
-                            chiếu nhận tiền)
+                          <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">
+                            Ngày đầu tiên làm việc
                           </div>
-                          <div className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-                            Khoảng ngày:{" "}
-                            <strong>
-                              {formatWorkDateVi(
-                                activeWorker30dSummary.window_from_date
-                              )}
-                            </strong>{" "}
-                            –{" "}
-                            <strong>
-                              {formatWorkDateVi(
-                                activeWorker30dSummary.window_to_date
-                              )}
-                            </strong>
+                          <div
+                            className="mt-0.5 font-semibold text-[var(--color-text-primary)]"
+                            data-testid="salary-advance-detail-first-work-date"
+                          >
+                            {formatWorkDateVi(
+                              activeDetail.request.worker_first_work_date
+                            )}
                           </div>
                         </div>
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">
+                            Người tuyển dụng
+                          </div>
+                          <div
+                            className="mt-0.5 truncate font-semibold text-[var(--color-text-primary)]"
+                            data-testid="salary-advance-detail-recruiter"
+                            title={formatWorkerRecruiterLabel({
+                              recruiterDisplayName:
+                                activeDetail.request
+                                  .worker_recruiter_display_name,
+                              recruiterCode:
+                                activeDetail.request.worker_recruiter_code,
+                              providerType:
+                                activeDetail.request.worker_provider_type,
+                            })}
+                          >
+                            {formatWorkerRecruiterLabel({
+                              recruiterDisplayName:
+                                activeDetail.request
+                                  .worker_recruiter_display_name,
+                              recruiterCode:
+                                activeDetail.request.worker_recruiter_code,
+                              providerType:
+                                activeDetail.request.worker_provider_type,
+                            })}
+                          </div>
+                        </div>
+                      </div>
 
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => handleOpenWorkerHistoryDialog()}
-                          data-testid="salary-advance-open-worker-history-btn"
+                      {activeWorker30dSummary ? (
+                        <div
+                          className="border-t border-[var(--color-border)] pt-2.5 space-y-2"
+                          data-testid="salary-advance-detail-30d-summary"
                         >
-                          Xem lịch sử ứng lương
-                        </Button>
-                      </div>
-
-                      <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
-                        <div>
-                          <div className="text-xs text-[var(--color-text-secondary)]">
-                            Số lần đã ứng trong 30 ngày gần nhất
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]"
+                              title={SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE}
+                            >
+                              Tóm tắt ứng lương 30 ngày gần nhất
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleOpenWorkerHistoryDialog()}
+                              data-testid="salary-advance-open-worker-history-btn"
+                            >
+                              Xem lịch sử
+                            </Button>
                           </div>
+
                           <div
-                            className="text-base font-bold text-[var(--color-text-primary)]"
-                            data-testid="salary-advance-detail-30d-count"
+                            className={`grid grid-cols-2 gap-2 rounded-lg border p-2.5 ${
+                              activeWorker30dSummary.total_count > 0
+                                ? "border-amber-500/40 bg-amber-500/10"
+                                : "border-[var(--color-border)] bg-[var(--color-surface)]"
+                            }`}
                           >
-                            {activeWorker30dSummary.total_count} lần
+                            <div>
+                              <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                Số lần đã ứng
+                              </div>
+                              <div
+                                className="text-base font-bold tabular-nums text-[var(--color-text-primary)]"
+                                data-testid="salary-advance-detail-30d-count"
+                              >
+                                {activeWorker30dSummary.total_count} lần
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                Tổng đã ứng (30 ngày)
+                              </div>
+                              <div
+                                className="font-mono text-base font-bold tabular-nums text-[var(--color-primary)]"
+                                data-testid="salary-advance-detail-30d-amount"
+                              >
+                                {formatVndAmount(
+                                  activeWorker30dSummary.total_amount_vnd
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <details className="text-[11px] text-[var(--color-text-secondary)]">
+                            <summary className="cursor-pointer select-none hover:text-[var(--color-text-primary)]">
+                              Quy tắc tính ({formatWorkDateVi(activeWorker30dSummary.window_from_date)} – {formatWorkDateVi(activeWorker30dSummary.window_to_date)})
+                            </summary>
+                            <p className="mt-1 leading-relaxed">
+                              {SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE}
+                            </p>
+                          </details>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Card B: Payment Channel & Actors */}
+                    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 flex flex-col justify-between gap-3">
+                      {activeDetail.request.payment_method ===
+                        "BANK_TRANSFER" &&
+                      activeDetail.request.payment_destination_snapshot ? (
+                        <div
+                          className="space-y-1.5"
+                          data-testid="salary-advance-detail-bank-destination"
+                        >
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                            {activeDetail.request.is_borrowed_id
+                              ? "Tài khoản nhận CK (Mượn CCCD)"
+                              : "Tài khoản ngân hàng chính chủ"}
+                          </div>
+                          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <strong className="font-mono text-base tracking-wide text-[var(--color-text-primary)] select-all">
+                                {
+                                  activeDetail.request
+                                    .payment_destination_snapshot.account_number
+                                }
+                              </strong>
+                              <button
+                                type="button"
+                                data-testid="salary-advance-copy-account-btn"
+                                onClick={() =>
+                                  void handleCopyAccountNumber(
+                                    activeDetail.request
+                                      .payment_destination_snapshot!
+                                      .account_number
+                                  )
+                                }
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[11px] font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-surface)] shrink-0"
+                              >
+                                <Copy className="h-3 w-3" aria-hidden="true" />
+                                Sao chép
+                              </button>
+                            </div>
+                            <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+                              {
+                                activeDetail.request
+                                  .payment_destination_snapshot
+                                  .account_holder_name
+                              }
+                            </div>
+                            <div className="text-xs text-[var(--color-text-secondary)]">
+                              {
+                                activeDetail.request
+                                  .payment_destination_snapshot.institution_name
+                              }
+                            </div>
                           </div>
                         </div>
-
-                        <div>
-                          <div className="text-xs text-[var(--color-text-secondary)]">
-                            Tổng số tiền đã ứng trong 30 ngày gần nhất
+                      ) : (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                            Hình thức chi trả
                           </div>
-                          <div
-                            className="text-base font-bold text-[var(--color-primary)]"
-                            data-testid="salary-advance-detail-30d-amount"
-                          >
-                            {formatVndAmount(
-                              activeWorker30dSummary.total_amount_vnd
+                          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 text-xs text-[var(--color-text-primary)]">
+                            <strong>
+                              {
+                                getPaymentMethodMeta(
+                                  activeDetail.request.payment_method
+                                ).label
+                              }
+                            </strong>
+                            <p className="mt-0.5 text-[var(--color-text-secondary)]">
+                              Chứng từ:{" "}
+                              {
+                                getPaymentMethodMeta(
+                                  activeDetail.request.payment_method
+                                ).evidenceShortTitle
+                              }
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2 border-t border-[var(--color-border)] pt-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-[var(--color-text-secondary)]">
+                            QLDA tạo yêu cầu
+                          </div>
+                          <div className="truncate font-semibold text-[var(--color-text-primary)]">
+                            {resolveSalaryAdvanceActorDisplayName(
+                              activeDetail.request.created_by_display_name
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-[var(--color-text-secondary)]">
+                            {formatDateTimeVi(activeDetail.request.created_at)}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-[var(--color-text-secondary)]">
+                            Kế toán phụ trách
+                          </div>
+                          <div className="truncate font-semibold text-[var(--color-text-primary)]">
+                            {activeDetail.request.current_project_accountant
+                              ? resolveSalaryAdvanceActorDisplayName(
+                                  activeDetail.request
+                                    .current_project_accountant.display_name
+                                )
+                              : "Chưa phân công"}
+                          </div>
+                          <div className="font-mono text-[11px] text-[var(--color-text-secondary)]">
+                            {formatDateTimeVi(
+                              activeDetail.request.last_activity_at
                             )}
                           </div>
                         </div>
                       </div>
-
-                      <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
-                        {SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE}
-                      </p>
                     </div>
-                  ) : null}
+                  </div>
 
-                  {activeDetail.request.payment_method === "BANK_TRANSFER" &&
-                  activeDetail.request.payment_destination_snapshot ? (
-                    <div
-                      className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 text-sm"
-                      data-testid="salary-advance-detail-bank-destination"
-                    >
-                      <div className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                        {activeDetail.request.is_borrowed_id
-                          ? "Tài khoản ngân hàng nhận chuyển khoản (Mượn CCCD · STK người thân/chủ CCCD)"
-                          : "Tài khoản ngân hàng chính chủ của NLĐ (đã khóa theo yêu cầu)"}
-                      </div>
-                      <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <div>
-                          <span className="text-xs text-[var(--color-text-secondary)]">
-                            Ngân hàng:{" "}
-                          </span>
-                          <strong className="text-[var(--color-text-primary)]">
-                            {
-                              activeDetail.request.payment_destination_snapshot
-                                .institution_name
-                            }
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-xs text-[var(--color-text-secondary)]">
-                            Số tài khoản:{" "}
-                          </span>
-                          <strong className="font-mono text-[var(--color-text-primary)]">
-                            {
-                              activeDetail.request.payment_destination_snapshot
-                                .account_number
-                            }
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-xs text-[var(--color-text-secondary)]">
-                            Chủ tài khoản:{" "}
-                          </span>
-                          <strong className="text-[var(--color-text-primary)]">
-                            {
-                              activeDetail.request.payment_destination_snapshot
-                                .account_holder_name
-                            }
-                          </strong>
-                        </div>
-                      </div>
+                  {/* PM Justification Callout */}
+                  <div className="rounded-xl border border-[var(--color-border)] border-l-4 border-l-[var(--primary)]/60 bg-[var(--color-surface-subtle)]/70 px-3.5 py-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                      Nội dung đề nghị của QLDA
                     </div>
-                  ) : null}
-
-                  <div className="mt-4 rounded-lg border border-[var(--color-border)] p-3.5">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                      Nội dung đề nghị ban đầu của QLDA
-                    </div>
-                    <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--color-text-primary)]">
+                    <p className="mt-1 whitespace-pre-wrap text-sm font-medium text-[var(--color-text-primary)]">
                       {activeDetail.request.initial_content}
                     </p>
                   </div>
 
                   {/* Decision / Rejection / Withdrawal / External Handling Summary */}
                   {activeDetail.request.decision_note ? (
-                    <div className="mt-3">
-                      <StatusBanner
-                        tone={
-                          activeDetail.request.request_state === "REJECTED"
-                            ? "error"
-                            : "info"
-                        }
-                        title={
-                          activeDetail.request.request_state === "REJECTED"
-                            ? "Lý do từ chối của Kế toán dự án"
-                            : "Ghi chú quyết định của Kế toán dự án"
-                        }
-                      >
-                        {activeDetail.request.decision_note}
-                      </StatusBanner>
-                    </div>
+                    <StatusBanner
+                      tone={
+                        activeDetail.request.request_state === "REJECTED"
+                          ? "error"
+                          : "info"
+                      }
+                      title={
+                        activeDetail.request.request_state === "REJECTED"
+                          ? "Lý do từ chối của Kế toán dự án"
+                          : "Ghi chú quyết định của Kế toán dự án"
+                      }
+                    >
+                      {activeDetail.request.decision_note}
+                    </StatusBanner>
                   ) : null}
 
                   {activeDetail.request.disbursed_at ? (
-                    <div
-                      className="mt-3"
-                      data-testid="salary-advance-detail-disbursed-banner"
-                    >
+                    <div data-testid="salary-advance-detail-disbursed-banner">
                       <StatusBanner
                         tone="success"
                         title={`Đã xác nhận chi tiền${
@@ -3286,19 +3571,17 @@ export function SalaryAdvanceWorkspace() {
                   ) : null}
 
                   {activeDetail.request.handled_externally_note ? (
-                    <div className="mt-3">
-                      <StatusBanner
-                        tone="info"
-                        title="Ghi chú xử lý ngoài hệ thống BI"
-                      >
-                        {activeDetail.request.handled_externally_note}
-                      </StatusBanner>
-                    </div>
+                    <StatusBanner
+                      tone="info"
+                      title="Ghi chú xử lý ngoài hệ thống BI"
+                    >
+                      {activeDetail.request.handled_externally_note}
+                    </StatusBanner>
                   ) : null}
 
                   {/* Action Bar driven strictly by server-returned allowed_actions */}
                   <div
-                    className="mt-4 pt-4 border-t border-[var(--color-border)] flex flex-wrap items-center gap-2"
+                    className="pt-3 border-t border-[var(--color-border)] flex flex-wrap items-center gap-2"
                     data-testid="salary-advance-action-bar"
                   >
                     {availableActions.canApprove ? (

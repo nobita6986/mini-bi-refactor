@@ -625,3 +625,20 @@ test("Printable salary advance voucher page and component enforce auth gate, sem
   assert.match(voucherCssSource, /@media print/);
   assert.match(voucherCssSource, /grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
 });
+
+test("SalaryAdvanceWorkspace eliminates left-column horizontal scroll, uses numbered pagination with completed-item auto-hide & vertical scroll, and renders 3-step decision guide on right column", () => {
+  // Left column zero horizontal scroll + vertical scrollbar matching right column
+  assert.match(workspaceSource, /overflow-x-hidden/);
+  assert.match(workspaceSource, /overflow-y-auto/);
+  assert.match(workspaceSource, /table-fixed/);
+  assert.match(workspaceSource, /filterAndPaginateSalaryAdvanceRequests/);
+  assert.match(workspaceSource, /data-testid="salary-advance-toggle-completed"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-list-pagination"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-page-prev"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-page-next"/);
+
+  // Right column decision hierarchy & quick copy
+  assert.match(workspaceSource, /buildSalaryAdvanceDecisionGuide/);
+  assert.match(workspaceSource, /data-testid="salary-advance-decision-guide"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-copy-account-btn"/);
+});
