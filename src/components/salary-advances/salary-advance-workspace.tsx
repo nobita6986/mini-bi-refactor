@@ -26,6 +26,10 @@ import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { DataTableContainer } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
+import {
+  ImageLightboxDialog,
+  type ImageLightboxTarget,
+} from "@/components/ui/image-lightbox-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -297,9 +301,12 @@ export function SalaryAdvanceWorkspace() {
     string | null
   >(null);
 
-  // Image preview retry flags
+  // Image preview retry flags & fullscreen zoom lightbox
   const [portraitImgError, setPortraitImgError] = useState(false);
   const [evidenceImgError, setEvidenceImgError] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<ImageLightboxTarget | null>(
+    null
+  );
 
   // Create request form state (PM)
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -3880,15 +3887,34 @@ export function SalaryAdvanceWorkspace() {
 
                                 <div className="mt-3 flex min-h-[240px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2">
                                   {!portraitImgError ? (
-                                    <img
-                                      src={
-                                        comparisonModel.workerPortrait.previewUrl
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxImage({
+                                          src: comparisonModel.workerPortrait!
+                                            .previewUrl,
+                                          alt: `Ảnh hồ sơ NLĐ ${comparisonModel.workerDisplayName}`,
+                                          title: `Ảnh chân dung hồ sơ NLĐ · ${comparisonModel.workerDisplayName}`,
+                                          subtitle: `Hồ sơ v${comparisonModel.workerPortrait!.version} · ${comparisonModel.workerPortrait!.sourceLabel}`,
+                                        })
                                       }
-                                      alt={`Ảnh hồ sơ NLĐ ${comparisonModel.workerDisplayName}`}
-                                      data-testid="salary-advance-worker-portrait-img"
-                                      className="max-h-[320px] w-auto object-contain rounded"
-                                      onError={() => setPortraitImgError(true)}
-                                    />
+                                      title="Bấm để phóng to xem rõ"
+                                      className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                    >
+                                      <img
+                                        src={
+                                          comparisonModel.workerPortrait
+                                            .previewUrl
+                                        }
+                                        alt={`Ảnh hồ sơ NLĐ ${comparisonModel.workerDisplayName}`}
+                                        data-testid="salary-advance-worker-portrait-img"
+                                        className="max-h-[320px] w-auto object-contain rounded"
+                                        onError={() => setPortraitImgError(true)}
+                                      />
+                                      <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                        Phóng to
+                                      </span>
+                                    </button>
                                   ) : (
                                     <div className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
                                       <p>Không tải được ảnh hồ sơ NLĐ.</p>
@@ -4015,19 +4041,43 @@ export function SalaryAdvanceWorkspace() {
                               {activeDetail.request.worker_bank_qr ? (
                                 <div className="mt-2.5 flex min-h-[180px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2">
                                   {!bankQrImgError ? (
-                                    <img
-                                      src={
-                                        buildSalaryAdvanceWorkerBankQrPreviewUrl(
-                                          activeDetail.request.request_id,
-                                          activeDetail.request.worker_bank_qr
-                                            .document_id
-                                        ) ?? ""
-                                      }
-                                      alt={`Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`}
-                                      data-testid="salary-advance-worker-bank-qr-img"
-                                      className="max-h-[260px] w-auto rounded object-contain"
-                                      onError={() => setBankQrImgError(true)}
-                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const qrUrl =
+                                          buildSalaryAdvanceWorkerBankQrPreviewUrl(
+                                            activeDetail.request.request_id,
+                                            activeDetail.request.worker_bank_qr!
+                                              .document_id
+                                          );
+                                        if (!qrUrl) return;
+                                        setLightboxImage({
+                                          src: qrUrl,
+                                          alt: `Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`,
+                                          title: `Ảnh mã QR nhận tiền · ${comparisonModel.workerDisplayName}`,
+                                          subtitle: `QR v${activeDetail.request.worker_bank_qr!.version}`,
+                                        });
+                                      }}
+                                      title="Bấm để phóng to quét mã QR"
+                                      className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                    >
+                                      <img
+                                        src={
+                                          buildSalaryAdvanceWorkerBankQrPreviewUrl(
+                                            activeDetail.request.request_id,
+                                            activeDetail.request.worker_bank_qr
+                                              .document_id
+                                          ) ?? ""
+                                        }
+                                        alt={`Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`}
+                                        data-testid="salary-advance-worker-bank-qr-img"
+                                        className="max-h-[260px] w-auto rounded object-contain"
+                                        onError={() => setBankQrImgError(true)}
+                                      />
+                                      <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                        Phóng to
+                                      </span>
+                                    </button>
                                   ) : (
                                     <div className="p-3 text-center text-xs text-[var(--color-text-secondary)]">
                                       <p>Không tải được ảnh mã QR.</p>
@@ -4184,16 +4234,34 @@ export function SalaryAdvanceWorkspace() {
 
                               <div className="mt-3 flex min-h-[240px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2">
                                 {!evidenceImgError ? (
-                                  <img
-                                    src={
-                                      comparisonModel.selectedEvidence
-                                        .previewUrl
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        src: comparisonModel.selectedEvidence!
+                                          .previewUrl,
+                                        alt: `${comparisonModel.selectedEvidence!.sourceLabel} phiên bản #${comparisonModel.selectedEvidence!.evidenceVersion}`,
+                                        title: `${comparisonModel.selectedEvidence!.sourceLabel} · Phiên bản #${comparisonModel.selectedEvidence!.evidenceVersion}`,
+                                        subtitle: `${comparisonModel.workerDisplayName} (${comparisonModel.workerEmployeeCode})`,
+                                      })
                                     }
-                                    alt={`${comparisonModel.selectedEvidence.sourceLabel} phiên bản #${comparisonModel.selectedEvidence.evidenceVersion}`}
-                                    data-testid="salary-advance-evidence-photo-img"
-                                    className="max-h-[320px] w-auto object-contain rounded"
-                                    onError={() => setEvidenceImgError(true)}
-                                  />
+                                    title="Bấm để phóng to xem rõ chứng từ"
+                                    className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                  >
+                                    <img
+                                      src={
+                                        comparisonModel.selectedEvidence
+                                          .previewUrl
+                                      }
+                                      alt={`${comparisonModel.selectedEvidence.sourceLabel} phiên bản #${comparisonModel.selectedEvidence.evidenceVersion}`}
+                                      data-testid="salary-advance-evidence-photo-img"
+                                      className="max-h-[320px] w-auto object-contain rounded"
+                                      onError={() => setEvidenceImgError(true)}
+                                    />
+                                    <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                      Phóng to
+                                    </span>
+                                  </button>
                                 ) : (
                                     <div className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
                                       <p>Không tải được ảnh minh chứng.</p>
@@ -4419,16 +4487,38 @@ export function SalaryAdvanceWorkspace() {
                                     ).label}
                                   </div>
                                   <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
-                                    <img
-                                      src={
-                                        buildSalaryAdvanceHistoryEvidencePreviewUrl(
-                                          selectedPriorCompareItem
-                                        ) ?? ""
-                                      }
-                                      alt={`Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`}
-                                      data-testid="salary-advance-prior-compare-img"
-                                      className="max-h-[300px] w-auto rounded object-contain"
-                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const url =
+                                          buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                            selectedPriorCompareItem
+                                          );
+                                        if (!url) return;
+                                        setLightboxImage({
+                                          src: url,
+                                          alt: `Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`,
+                                          title: `Ảnh lần ứng trước (${formatWorkDateVi(selectedPriorCompareItem.effective_date)})`,
+                                          subtitle: `${selectedPriorCompareItem.project_display_name} · ${formatVndAmount(selectedPriorCompareItem.requested_amount_vnd)}`,
+                                        });
+                                      }}
+                                      title="Bấm để phóng to xem rõ"
+                                      className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                    >
+                                      <img
+                                        src={
+                                          buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                            selectedPriorCompareItem
+                                          ) ?? ""
+                                        }
+                                        alt={`Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`}
+                                        data-testid="salary-advance-prior-compare-img"
+                                        className="max-h-[300px] w-auto rounded object-contain"
+                                      />
+                                      <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                        Phóng to
+                                      </span>
+                                    </button>
                                   </div>
                                 </div>
 
@@ -4453,23 +4543,58 @@ export function SalaryAdvanceWorkspace() {
                                   </div>
                                   <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
                                     {comparisonModel.selectedEvidence ? (
-                                      <img
-                                        src={
-                                          comparisonModel.selectedEvidence
-                                            .previewUrl
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            src: comparisonModel
+                                              .selectedEvidence!.previewUrl,
+                                            alt: "Ảnh phiếu ứng lương hiện tại",
+                                            title: `Ảnh phiếu hiện tại (#${comparisonModel.selectedEvidence!.evidenceVersion})`,
+                                            subtitle: `${activeDetail.request.project_display_name} · ${formatVndAmount(activeDetail.request.requested_amount_vnd)}`,
+                                          })
                                         }
-                                        alt="Ảnh phiếu ứng lương hiện tại"
-                                        className="max-h-[300px] w-auto rounded object-contain"
-                                      />
+                                        title="Bấm để phóng to xem rõ"
+                                        className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                      >
+                                        <img
+                                          src={
+                                            comparisonModel.selectedEvidence
+                                              .previewUrl
+                                          }
+                                          alt="Ảnh phiếu ứng lương hiện tại"
+                                          className="max-h-[300px] w-auto rounded object-contain"
+                                        />
+                                        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                          Phóng to
+                                        </span>
+                                      </button>
                                     ) : comparisonModel.workerPortrait ? (
-                                      <img
-                                        src={
-                                          comparisonModel.workerPortrait
-                                            .previewUrl
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            src: comparisonModel.workerPortrait!
+                                              .previewUrl,
+                                            alt: "Ảnh chân dung hồ sơ gốc",
+                                            title: `Ảnh chân dung hồ sơ gốc · ${comparisonModel.workerDisplayName}`,
+                                          })
                                         }
-                                        alt="Ảnh chân dung hồ sơ gốc"
-                                        className="max-h-[300px] w-auto rounded object-contain"
-                                      />
+                                        title="Bấm để phóng to xem rõ"
+                                        className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                      >
+                                        <img
+                                          src={
+                                            comparisonModel.workerPortrait
+                                              .previewUrl
+                                          }
+                                          alt="Ảnh chân dung hồ sơ gốc"
+                                          className="max-h-[300px] w-auto rounded object-contain"
+                                        />
+                                        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                          Phóng to
+                                        </span>
+                                      </button>
                                     ) : (
                                       <p className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
                                         Phiếu hiện tại chưa tải ảnh minh chứng.
@@ -5924,11 +6049,28 @@ export function SalaryAdvanceWorkspace() {
                         </StatusBadge>
                       </div>
                       <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
-                        <img
-                          src={comparisonModel.workerPortrait.previewUrl}
-                          alt="Ảnh chân dung hồ sơ gốc NLĐ"
-                          className="max-h-[260px] w-auto rounded object-contain"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxImage({
+                              src: comparisonModel.workerPortrait!.previewUrl,
+                              alt: "Ảnh chân dung hồ sơ gốc NLĐ",
+                              title: `Ảnh chân dung hồ sơ gốc · ${comparisonModel.workerDisplayName}`,
+                              subtitle: `Hồ sơ v${comparisonModel.workerPortrait!.version}`,
+                            })
+                          }
+                          title="Bấm để phóng to xem rõ"
+                          className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          <img
+                            src={comparisonModel.workerPortrait.previewUrl}
+                            alt="Ảnh chân dung hồ sơ gốc NLĐ"
+                            className="max-h-[260px] w-auto rounded object-contain"
+                          />
+                          <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                            Phóng to
+                          </span>
+                        </button>
                       </div>
                     </div>
                   ) : null}
@@ -5966,12 +6108,29 @@ export function SalaryAdvanceWorkspace() {
                         </div>
                         <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
                           {previewUrl ? (
-                            <img
-                              src={previewUrl}
-                              alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
-                              className="max-h-[260px] w-auto rounded object-contain"
-                              loading="lazy"
-                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxImage({
+                                  src: previewUrl,
+                                  alt: `Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`,
+                                  title: `Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`,
+                                  subtitle: `${item.project_display_name} · ${formatVndAmount(item.requested_amount_vnd)}`,
+                                })
+                              }
+                              title="Bấm để phóng to xem rõ"
+                              className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                            >
+                              <img
+                                src={previewUrl}
+                                alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
+                                className="max-h-[260px] w-auto rounded object-contain"
+                                loading="lazy"
+                              />
+                              <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                Phóng to
+                              </span>
+                            </button>
                           ) : (
                             <span className="text-xs text-[var(--color-text-secondary)]">
                               Chưa có ảnh chứng từ
@@ -6676,6 +6835,11 @@ export function SalaryAdvanceWorkspace() {
           </div>
         </div>
       </FormDialog>
+
+      <ImageLightboxDialog
+        target={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+      />
     </PageShell>
   );
 }

@@ -15,6 +15,11 @@
 import { useRef, useState } from "react";
 
 import {
+  ImageLightboxDialog,
+  type ImageLightboxTarget,
+} from "@/components/ui/image-lightbox-dialog";
+
+import {
   PORTRAIT_HIDDEN_MESSAGE,
   WORKER_PORTRAIT_STATUS_LABELS,
   checkWorkerPortraitFile,
@@ -88,6 +93,7 @@ export function WorkerPortraitPanel({
 }: WorkerPortraitPanelProps) {
   const [previewState, setPreviewState] = useState<PreviewState>("loading");
   const [previewRetry, setPreviewRetry] = useState(0);
+  const [lightbox, setLightbox] = useState<ImageLightboxTarget | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<UploadState>("idle");
   const [message, setMessage] = useState("");
@@ -253,18 +259,38 @@ export function WorkerPortraitPanel({
 
       {current ? (
         <figure className={styles.portraitFigure}>
-          {/* eslint-disable-next-line @next/next/no-img-element -- route preview riêng tư cần session cookie; next/image optimizer chạy server-side nên không có cookie của phiên */}
-          <img
-            key={`${current.document_id}:${previewRetry}`}
-            src={workerPortraitPreviewUrl(entryId, current.document_id)}
-            alt="Ảnh NLĐ"
-            className={styles.portraitImage}
-            onLoad={() => setPreviewState("ready")}
-            onError={() => setPreviewState("error")}
-          />
+          <button
+            type="button"
+            onClick={() => {
+              if (previewState === "error") return;
+              setLightbox({
+                src: workerPortraitPreviewUrl(entryId, current.document_id),
+                alt: "Ảnh NLĐ",
+                title: "Ảnh chân dung NLĐ",
+                subtitle: `v${current.version} · ${formatSize(current.size_bytes)}`,
+              });
+            }}
+            title="Bấm để phóng to xem rõ"
+            className="group relative inline-block cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- route preview riêng tư cần session cookie; next/image optimizer chạy server-side nên không có cookie của phiên */}
+            <img
+              key={`${current.document_id}:${previewRetry}`}
+              src={workerPortraitPreviewUrl(entryId, current.document_id)}
+              alt="Ảnh NLĐ"
+              className={styles.portraitImage}
+              onLoad={() => setPreviewState("ready")}
+              onError={() => setPreviewState("error")}
+            />
+            {previewState === "ready" ? (
+              <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                Phóng to
+              </span>
+            ) : null}
+          </button>
           <figcaption className={styles.documentStatus}>
             {previewState === "loading" ? "Đang tải ảnh NLĐ…" : null}
-            {previewState === "ready" ? "Ảnh NLĐ hiện hành." : null}
+            {previewState === "ready" ? "Ảnh NLĐ hiện hành (bấm ảnh để phóng to)." : null}
             {previewState === "error" ? "Không tải được ảnh NLĐ." : null}
           </figcaption>
           {previewState === "error" ? (
@@ -273,6 +299,7 @@ export function WorkerPortraitPanel({
               Thử tải lại ảnh
             </button>
           ) : null}
+          <ImageLightboxDialog target={lightbox} onClose={() => setLightbox(null)} />
         </figure>
       ) : (
         <p className={styles.documentStatus} role="status">Chưa có ảnh NLĐ được chấp nhận.</p>

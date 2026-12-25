@@ -17,7 +17,6 @@ import {
   ShieldAlert,
   UserCheck,
   UserPlus,
-  X,
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/ui/badge";
@@ -28,6 +27,7 @@ import {
   type CatalogFilterOption,
 } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { ImageLightboxDialog } from "@/components/ui/image-lightbox-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { formatWorkerDateVi } from "@/components/worker-portal/worker-portal-shell";
@@ -1861,30 +1861,19 @@ export function InternalWorkerComplaintsWorkspace({
         ) : null}
       </FormDialog>
 
-      {/* Lightbox */}
-      <FormDialog
-        open={lightboxPhoto !== null}
-        onOpenChange={(open) => {
-          if (!open) setLightboxPhoto(null);
-        }}
-        title={lightboxPhoto?.label ?? "Xem ảnh bằng chứng"}
-        contentClassName="sm:w-[min(52rem,calc(100vw-2rem))]"
-      >
-        {lightboxPhoto ? (
-          <div className="flex flex-col items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={lightboxPhoto.url}
-              alt={lightboxPhoto.label}
-              className="max-h-[70dvh] w-auto rounded-xl border border-border object-contain"
-            />
-            <Button variant="secondary" size="sm" onClick={() => setLightboxPhoto(null)}>
-              <X className="h-4 w-4" aria-hidden />
-              <span>Đóng ảnh</span>
-            </Button>
-          </div>
-        ) : null}
-      </FormDialog>
+      {/* Zoomable Lightbox */}
+      <ImageLightboxDialog
+        target={
+          lightboxPhoto
+            ? {
+                src: lightboxPhoto.url,
+                alt: lightboxPhoto.label,
+                title: lightboxPhoto.label,
+              }
+            : null
+        }
+        onClose={() => setLightboxPhoto(null)}
+      />
     </PageShell>
   );
 }

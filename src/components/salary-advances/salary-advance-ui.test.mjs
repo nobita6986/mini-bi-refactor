@@ -674,3 +674,17 @@ test("Batch printable salary advance vouchers route and view enforce auth gate, 
   assert.match(batchViewSource, /styles\.cutDivider/);
   assert.match(batchViewSource, /window\.print\(\)/);
 });
+
+test("SalaryAdvanceWorkspace wires zoomable ImageLightboxDialog for click-to-zoom inspection across all images", () => {
+  const lightboxSource = readFileSync(
+    new URL("../ui/image-lightbox-dialog.tsx", import.meta.url),
+    "utf8"
+  );
+  assert.match(workspaceSource, /ImageLightboxDialog/);
+  assert.match(workspaceSource, /setLightboxImage/);
+  assert.match(workspaceSource, /cursor-zoom-in/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox"/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox-zoom-in"/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox-zoom-out"/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox-rotate"/);
+});

@@ -6,6 +6,7 @@ import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { ImageLightboxDialog } from "@/components/ui/image-lightbox-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -208,6 +209,11 @@ export function CccdReviewPanel() {
 
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    alt: string;
+    title: string;
+  } | null>(null);
   const [uploadingSide, setUploadingSide] = useState<"CCCD_FRONT" | "CCCD_BACK" | null>(null);
   const [retryingQr, setRetryingQr] = useState(false);
 
@@ -1746,11 +1752,28 @@ export function CccdReviewPanel() {
                         </p>
                       ) : null}
                       {previewUrl ? (
-                        <img
-                          src={previewUrl}
-                          alt={`Ảnh ${label}`}
-                          className="max-h-52 w-full rounded border border-border object-contain bg-black/5"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxImage({
+                              src: previewUrl,
+                              alt: `Ảnh ${label}`,
+                              title: `Ảnh ${label} · ${selectedItem.entered.display_name || selectedItem.employee_code || "Hồ sơ NLĐ"}`,
+                            })
+                          }
+                          title="Bấm để phóng to xem rõ ảnh CCCD"
+                          className="group relative block w-full cursor-zoom-in overflow-hidden rounded border border-border bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element -- Authenticated private CCCD preview */}
+                          <img
+                            src={previewUrl}
+                            alt={`Ảnh ${label}`}
+                            className="max-h-52 w-full object-contain"
+                          />
+                          <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                            Phóng to
+                          </span>
+                        </button>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         {doc ? (
@@ -2226,11 +2249,28 @@ export function CccdReviewPanel() {
                     )}
 
                     {previewUrl ? (
-                      <img
-                        src={previewUrl}
-                        alt={`Ảnh ${label}`}
-                        className="max-h-48 w-full rounded border border-border bg-black/5 object-contain"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightboxImage({
+                            src: previewUrl,
+                            alt: `Ảnh ${label}`,
+                            title: `Ảnh ${label} · ${selectedMissingItem.display_name}`,
+                          })
+                        }
+                        title="Bấm để phóng to xem rõ ảnh"
+                        className="group relative block w-full cursor-zoom-in overflow-hidden rounded border border-border bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element -- Authenticated private document preview */}
+                        <img
+                          src={previewUrl}
+                          alt={`Ảnh ${label}`}
+                          className="max-h-48 w-full object-contain"
+                        />
+                        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                          Phóng to
+                        </span>
+                      </button>
                     ) : null}
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -2314,6 +2354,10 @@ export function CccdReviewPanel() {
           </div>
         </FormDialog>
       ) : null}
+      <ImageLightboxDialog
+        target={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+      />
     </div>
   );
 }
