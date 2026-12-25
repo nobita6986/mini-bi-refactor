@@ -37,6 +37,7 @@ import type {
 import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
   buildSalaryAdvanceExportUrl,
+  buildSalaryAdvanceHistoryEvidencePreviewUrl,
   SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   canAccessSalaryAdvanceContext,
   countCurrentCycleEvidencePhotos,
@@ -355,6 +356,17 @@ export function SalaryAdvanceWorkspace() {
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(
     null
   );
+  const [historyViewMode, setHistoryViewMode] = useState<"TABLE" | "PHOTO_GRID">(
+    "TABLE"
+  );
+
+  // Anti-fraud prior-advance photo strip inside Detail & Comparison panel
+  const [priorHistoryLoading, setPriorHistoryLoading] = useState(false);
+  const [priorHistoryItems, setPriorHistoryItems] = useState<
+    SalaryAdvanceWorkerHistoryItem[]
+  >([]);
+  const [selectedPriorCompareRequestId, setSelectedPriorCompareRequestId] =
+    useState<string | null>(null);
 
   // Idempotency key refs per user intent
   const createIdempotencyKeyRef = useRef<string>(
@@ -373,6 +385,7 @@ export function SalaryAdvanceWorkspace() {
   const detailTrackerRef = useRef<LatestRequestTracker | null>(null);
   const workersTrackerRef = useRef<LatestRequestTracker | null>(null);
   const historyTrackerRef = useRef<LatestRequestTracker | null>(null);
+  const priorHistoryTrackerRef = useRef<LatestRequestTracker | null>(null);
   const selectedRequestIdRef = useRef<string | null>(null);
   const requestsRef = useRef<SalaryAdvanceRequestSummary[]>([]);
 
@@ -390,6 +403,7 @@ export function SalaryAdvanceWorkspace() {
     if (previousRequestId !== nextRequestId) {
       getRequestTracker(detailTrackerRef).cancelAll();
       getRequestTracker(historyTrackerRef).cancelAll();
+      getRequestTracker(priorHistoryTrackerRef).cancelAll();
       setDetail((prev) =>
         prev && nextRequestId && prev.request.request_id === nextRequestId
           ? prev
@@ -408,6 +422,9 @@ export function SalaryAdvanceWorkspace() {
         fileInputRef.current.value = "";
       }
       setEvidenceReviewError(null);
+      setPriorHistoryItems([]);
+      setPriorHistoryLoading(false);
+      setSelectedPriorCompareRequestId(null);
       setHistoryDialogOpen(false);
       setHistoryDialogTarget(null);
       setHistoryData(null);
@@ -1135,7 +1152,13 @@ export function SalaryAdvanceWorkspace() {
   );
 
   const openWorkerHistoryDialogWithTarget = useCallback(
-    (target: WorkerHistoryDialogTarget) => {
+    (
+      target: WorkerHistoryDialogTarget,
+      options?: {
+        initialPeriodMode?: SalaryAdvanceHistoryPeriodMode;
+        initialViewMode?: "TABLE" | "PHOTO_GRID";
+      }
+    ) => {
       const defaultMonth =
         context?.authorization_date?.slice(0, 7) ??
         new Date().toISOString().slice(0, 7);
@@ -1147,7 +1170,8 @@ export function SalaryAdvanceWorkspace() {
         new Date().toISOString().slice(0, 10);
 
       setHistoryDialogTarget(target);
-      setHistoryPeriodMode("THIS_MONTH");
+      setHistoryPeriodMode(options?.initialPeriodMode ?? "THIS_MONTH");
+      setHistoryViewMode(options?.initialViewMode ?? "TABLE");
       setHistoryMonth(defaultMonth);
       setHistoryFromDateInput(defaultFromDate);
       setHistoryToDateInput(defaultToDate);
@@ -1163,17 +1187,74 @@ export function SalaryAdvanceWorkspace() {
     [context?.authorization_date]
   );
 
-  const handleOpenWorkerHistoryDialog = () => {
+  const handleOpenWorkerHistoryDialog = (options?: {
+    initialPeriodMode?: SalaryAdvanceHistoryPeriodMode;
+    initialViewMode?: "TABLE" | "PHOTO_GRID";
+  }) => {
     if (!activeDetail) return;
-    openWorkerHistoryDialogWithTarget({
-      kind: "request",
-      requestId: activeDetail.request.request_id,
-      workerDisplayName: activeDetail.request.worker_display_name,
-      workerEmployeeCode: activeDetail.request.worker_employee_code,
-      windowFromDate: activeWorker30dSummary?.window_from_date ?? null,
-      windowToDate: activeWorker30dSummary?.window_to_date ?? null,
-    });
+    openWorkerHistoryDialogWithTarget(
+      {
+        kind: "request",
+        requestId: activeDetail.request.request_id,
+        workerDisplayName: activeDetail.request.worker_display_name,
+        workerEmployeeCode: activeDetail.request.worker_employee_code,
+        windowFromDate: activeWorker30dSummary?.window_from_date ?? null,
+        windowToDate: activeWorker30dSummary?.window_to_date ?? null,
+      },
+      options
+    );
   };
+
+  const activeDetailRequestId = activeDetail?.request.request_id ?? null;
+
+  useEffect(() => {
+    if (!activeDetailRequestId) {
+      getRequestTracker(priorHistoryTrackerRef).cancelAll();
+      return;
+    }
+    const tracker = getRequestTracker(priorHistoryTrackerRef);
+    const ticket = tracker.begin();
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (cancelled || !ticket.isCurrent()) return;
+      setPriorHistoryLoading(true);
+      void fetchSalaryAdvanceWorkerHistoryPage({
+        requestId: activeDetailRequestId,
+        periodMode: "ALL",
+        pageSize: 8,
+        ticket,
+      }).then((outcome) => {
+        if (cancelled || outcome.status === "stale" || !ticket.isCurrent()) {
+          return;
+        }
+        setPriorHistoryLoading(false);
+        if (outcome.status === "success") {
+          const priorWithPhotos = outcome.data.items.filter(
+            (item) =>
+              item.request_id !== activeDetailRequestId &&
+              Boolean(buildSalaryAdvanceHistoryEvidencePreviewUrl(item))
+          );
+          setPriorHistoryItems(priorWithPhotos.slice(0, 6));
+        } else {
+          setPriorHistoryItems([]);
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      tracker.cancelAll();
+    };
+  }, [activeDetailRequestId]);
+
+  const selectedPriorCompareItem = useMemo(
+    () =>
+      priorHistoryItems.find(
+        (item) => item.request_id === selectedPriorCompareRequestId
+      ) ?? null,
+    [priorHistoryItems, selectedPriorCompareRequestId]
+  );
 
   const handleOpenCreateWorkerHistoryDialog = () => {
     if (!createProjectId || !selectedCreateWorker) return;
@@ -2781,7 +2862,7 @@ export function SalaryAdvanceWorkspace() {
                         <Button
                           variant="secondary"
                           size="sm"
-                          onClick={handleOpenWorkerHistoryDialog}
+                          onClick={() => handleOpenWorkerHistoryDialog()}
                           data-testid="salary-advance-open-worker-history-btn"
                         >
                           Xem lịch sử ứng lương
@@ -3399,6 +3480,221 @@ export function SalaryAdvanceWorkspace() {
                           )}
                         </div>
                       </div>
+                    </div>
+
+                    {/* Anti-Fraud Prior Advance Photos Comparison Strip */}
+                    <div
+                      className="mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5"
+                      data-testid="salary-advance-prior-photos-strip"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                            Đối chiếu ảnh các lần ứng lương trước của NLĐ này
+                          </span>
+                          <StatusBadge
+                            tone={priorHistoryItems.length > 0 ? "info" : "neutral"}
+                          >
+                            {priorHistoryLoading
+                              ? "Đang tải..."
+                              : `${priorHistoryItems.length} lần trước có ảnh`}
+                          </StatusBadge>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="salary-advance-open-photo-grid-btn"
+                          onClick={() =>
+                            handleOpenWorkerHistoryDialog({
+                              initialPeriodMode: "ALL",
+                              initialViewMode: "PHOTO_GRID",
+                            })
+                          }
+                        >
+                          Mở lưới so sánh ảnh
+                        </Button>
+                      </div>
+
+                      {priorHistoryLoading ? (
+                        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
+                          Đang tải ảnh chứng từ các lần ứng lương trước để đối chiếu...
+                        </p>
+                      ) : priorHistoryItems.length === 0 ? (
+                        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
+                          Chưa có ảnh chứng từ từ các lần ứng lương đã hoàn tất trước đó của NLĐ này trong phạm vi quyền xem.
+                        </p>
+                      ) : (
+                        <>
+                          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                            Chọn một ảnh bên dưới để đặt so sánh trực tiếp với ảnh phiếu hiện tại nhằm phát hiện bất thường/gian lận.
+                          </p>
+                          <div className="mt-2.5 flex flex-wrap gap-2.5">
+                            {priorHistoryItems.map((priorItem) => {
+                              const previewUrl =
+                                buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                  priorItem
+                                );
+                              if (!previewUrl) return null;
+                              const isSelectedPrior =
+                                selectedPriorCompareItem?.request_id ===
+                                priorItem.request_id;
+                              const payMeta = getPaymentMethodMeta(
+                                priorItem.payment_method
+                              );
+                              return (
+                                <button
+                                  key={priorItem.request_id}
+                                  type="button"
+                                  data-testid={`salary-advance-prior-photo-thumb-${priorItem.request_id}`}
+                                  onClick={() =>
+                                    setSelectedPriorCompareRequestId((prev) =>
+                                      prev === priorItem.request_id
+                                        ? null
+                                        : priorItem.request_id
+                                    )
+                                  }
+                                  aria-pressed={isSelectedPrior}
+                                  className={`flex w-[148px] flex-col overflow-hidden rounded-lg border bg-[var(--color-surface)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                                    isSelectedPrior
+                                      ? "border-[var(--color-primary)] ring-2 ring-[var(--color-primary)]/25"
+                                      : "border-[var(--color-border)] hover:border-[var(--color-primary)]/60"
+                                  }`}
+                                >
+                                  <div className="relative flex h-24 w-full items-center justify-center bg-[var(--color-surface-subtle)]">
+                                    <img
+                                      src={previewUrl}
+                                      alt={`Ảnh ứng lương ngày ${formatWorkDateVi(priorItem.effective_date)}`}
+                                      className="h-full w-full object-cover"
+                                      loading="lazy"
+                                    />
+                                    <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                      {payMeta.shortLabel}
+                                    </span>
+                                  </div>
+                                  <div className="p-2 text-[11px] leading-snug">
+                                    <div className="font-semibold text-[var(--color-text-primary)]">
+                                      {formatWorkDateVi(priorItem.effective_date)}
+                                    </div>
+                                    <div className="font-semibold text-[var(--color-primary)]">
+                                      {formatVndAmount(priorItem.requested_amount_vnd)}
+                                    </div>
+                                    <div className="truncate text-[var(--color-text-secondary)]">
+                                      {priorItem.project_display_name}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {selectedPriorCompareItem ? (
+                            <div
+                              className="mt-3 rounded-xl border border-[var(--color-primary)]/35 bg-[var(--color-surface)] p-3.5"
+                              data-testid="salary-advance-prior-photo-compare"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-2">
+                                <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+                                  So sánh trực tiếp: Lần ứng ngày{" "}
+                                  {formatWorkDateVi(
+                                    selectedPriorCompareItem.effective_date
+                                  )}{" "}
+                                  vs Phiếu hiện tại
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setSelectedPriorCompareRequestId(null)
+                                  }
+                                >
+                                  Đóng so sánh
+                                </Button>
+                              </div>
+
+                              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2.5">
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-[var(--color-text-primary)]">
+                                      Lần trước ({formatWorkDateVi(selectedPriorCompareItem.effective_date)})
+                                    </span>
+                                    <span className="font-semibold text-[var(--color-primary)]">
+                                      {formatVndAmount(
+                                        selectedPriorCompareItem.requested_amount_vnd
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                                    {selectedPriorCompareItem.project_display_name} ·{" "}
+                                    {getPaymentMethodMeta(
+                                      selectedPriorCompareItem.payment_method
+                                    ).label}
+                                  </div>
+                                  <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                                    <img
+                                      src={
+                                        buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                          selectedPriorCompareItem
+                                        ) ?? ""
+                                      }
+                                      alt={`Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`}
+                                      data-testid="salary-advance-prior-compare-img"
+                                      className="max-h-[300px] w-auto rounded object-contain"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2.5">
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-[var(--color-text-primary)]">
+                                      {comparisonModel.selectedEvidence
+                                        ? `Phiếu hiện tại (#${comparisonModel.selectedEvidence.evidenceVersion})`
+                                        : "Ảnh chân dung hồ sơ gốc"}
+                                    </span>
+                                    <span className="font-semibold text-[var(--color-primary)]">
+                                      {formatVndAmount(
+                                        activeDetail.request.requested_amount_vnd
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                                    {activeDetail.request.project_display_name} ·{" "}
+                                    {getPaymentMethodMeta(
+                                      activeDetail.request.payment_method
+                                    ).label}
+                                  </div>
+                                  <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                                    {comparisonModel.selectedEvidence ? (
+                                      <img
+                                        src={
+                                          comparisonModel.selectedEvidence
+                                            .previewUrl
+                                        }
+                                        alt="Ảnh phiếu ứng lương hiện tại"
+                                        className="max-h-[300px] w-auto rounded object-contain"
+                                      />
+                                    ) : comparisonModel.workerPortrait ? (
+                                      <img
+                                        src={
+                                          comparisonModel.workerPortrait
+                                            .previewUrl
+                                        }
+                                        alt="Ảnh chân dung hồ sơ gốc"
+                                        className="max-h-[300px] w-auto rounded object-contain"
+                                      />
+                                    ) : (
+                                      <p className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
+                                        Phiếu hiện tại chưa tải ảnh minh chứng.
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          ) : null}
+                        </>
+                      )}
                     </div>
 
                     {/* Upload Evidence Section (strictly gated by allowed_actions.can_upload_evidence) */}
@@ -4707,6 +5003,38 @@ export function SalaryAdvanceWorkspace() {
             </div>
           </div>
 
+          <div
+            className="flex flex-wrap items-center justify-between gap-2"
+            data-testid="salary-advance-history-view-toggle"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="salary-advance-history-view-table"
+                onClick={() => setHistoryViewMode("TABLE")}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  historyViewMode === "TABLE"
+                    ? "border-[var(--color-primary-border)] bg-[var(--color-primary-bg)] text-[var(--color-primary)]"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)]"
+                }`}
+              >
+                Bảng chi tiết
+              </button>
+              <button
+                type="button"
+                data-testid="salary-advance-history-view-photo-grid"
+                onClick={() => setHistoryViewMode("PHOTO_GRID")}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  historyViewMode === "PHOTO_GRID"
+                    ? "border-[var(--color-primary-border)] bg-[var(--color-primary-bg)] text-[var(--color-primary)]"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)]"
+                }`}
+              >
+                Lưới so sánh ảnh ({historyItems.filter((item) => Boolean(buildSalaryAdvanceHistoryEvidencePreviewUrl(item))).length})
+              </button>
+            </div>
+          </div>
+
           {historyError ? (
             <StatusBanner tone="error">{historyError}</StatusBanner>
           ) : null}
@@ -4725,85 +5053,187 @@ export function SalaryAdvanceWorkspace() {
             </div>
           ) : (
             <>
-              <DataTableContainer>
-                <table
-                  className="w-full text-left border-collapse r22-card-table"
-                  data-testid="salary-advance-worker-history-table"
+              {historyViewMode === "PHOTO_GRID" ? (
+                <div
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                  data-testid="salary-advance-history-photo-grid"
                 >
-                  <thead>
-                    <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-secondary)]">
-                      <th className="py-2 px-3">Ngày đối chiếu chứng từ</th>
-                      <th className="py-2 px-3">Số tiền ứng</th>
-                      <th className="py-2 px-3">Hình thức</th>
-                      <th className="py-2 px-3">Dự án</th>
-                      <th className="py-2 px-3">Trạng thái / Ghi chú</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--color-border)] text-xs">
-                    {historyItems.map((item) => {
-                      const payMeta = getPaymentMethodMeta(item.payment_method);
-                      const reqMeta = getRequestStateMeta(item.request_state);
-                      const evMeta = getEvidenceReviewStateMeta(
-                        item.evidence_review_state
-                      );
-                      return (
-                        <tr
-                          key={item.request_id}
-                          data-testid={`salary-advance-history-row-${item.request_id}`}
-                        >
-                          <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                            <div className="font-semibold text-[var(--color-text-primary)]">
-                              Hoàn tất đối chiếu:{" "}
-                              {formatWorkDateVi(item.effective_date)}
-                            </div>
-                            {item.evidence_reviewed_at ? (
-                              <div className="text-[11px] text-[var(--color-text-secondary)]">
-                                Giờ đối chiếu:{" "}
-                                {formatDateTimeVi(item.evidence_reviewed_at)}
-                              </div>
-                            ) : null}
-                            <div className="text-[11px] text-[var(--color-text-secondary)]">
-                              Tạo yêu cầu: {formatDateTimeVi(item.created_at)}
-                            </div>
-                          </td>
+                  {historyDialogTarget?.kind === "request" &&
+                  comparisonModel?.workerPortrait ? (
+                    <div className="flex flex-col rounded-xl border-2 border-[var(--color-primary)]/40 bg-[var(--color-surface-subtle)] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--color-primary)]">
+                          Ảnh chân dung hồ sơ gốc (Chuẩn)
+                        </span>
+                        <StatusBadge tone="info">
+                          Hồ sơ v{comparisonModel.workerPortrait.version}
+                        </StatusBadge>
+                      </div>
+                      <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                        <img
+                          src={comparisonModel.workerPortrait.previewUrl}
+                          alt="Ảnh chân dung hồ sơ gốc NLĐ"
+                          className="max-h-[260px] w-auto rounded object-contain"
+                        />
+                      </div>
+                    </div>
+                  ) : null}
 
-                          <td className="py-2.5 px-3 align-top font-semibold text-[var(--color-primary)] whitespace-nowrap">
-                            {formatVndAmount(item.requested_amount_vnd)}
-                          </td>
-
-                          <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                  {historyItems.map((item) => {
+                    const previewUrl =
+                      buildSalaryAdvanceHistoryEvidencePreviewUrl(item);
+                    const payMeta = getPaymentMethodMeta(item.payment_method);
+                    return (
+                      <div
+                        key={item.request_id}
+                        data-testid={`salary-advance-history-photo-card-${item.request_id}`}
+                        className="flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                          <span className="font-semibold text-[var(--color-text-primary)]">
+                            {formatWorkDateVi(item.effective_date)}
+                          </span>
+                          <div className="flex items-center gap-1.5">
                             <StatusBadge tone={payMeta.tone}>
                               {payMeta.shortLabel}
                             </StatusBadge>
-                          </td>
-
-                          <td className="py-2.5 px-3 align-top">
-                            <div className="font-medium text-[var(--color-text-primary)]">
-                              {item.project_display_name}
-                            </div>
-                          </td>
-
-                          <td className="py-2.5 px-3 align-top">
-                            <div className="flex flex-wrap items-center gap-1">
-                              <StatusBadge tone={reqMeta.tone}>
-                                {reqMeta.shortLabel}
-                              </StatusBadge>
-                              <StatusBadge tone={evMeta.tone}>
-                                {evMeta.shortLabel}
-                              </StatusBadge>
-                            </div>
-                            {item.initial_content ? (
-                              <div className="mt-1 text-[var(--color-text-secondary)] line-clamp-2">
-                                {item.initial_content}
+                            <span className="font-semibold text-[var(--color-primary)]">
+                              {formatVndAmount(item.requested_amount_vnd)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                          {item.project_display_name}
+                          {item.evidence_reviewed_by_display_name
+                            ? ` · ĐC: ${resolveSalaryAdvanceActorDisplayName(
+                                item.evidence_reviewed_by_display_name
+                              )}`
+                            : ""}
+                        </div>
+                        <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                          {previewUrl ? (
+                            <img
+                              src={previewUrl}
+                              alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
+                              className="max-h-[260px] w-auto rounded object-contain"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <span className="text-xs text-[var(--color-text-secondary)]">
+                              Chưa có ảnh chứng từ
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <DataTableContainer>
+                  <table
+                    className="w-full text-left border-collapse r22-card-table"
+                    data-testid="salary-advance-worker-history-table"
+                  >
+                    <thead>
+                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-secondary)]">
+                        <th className="py-2 px-3">Ngày đối chiếu chứng từ</th>
+                        <th className="py-2 px-3">Ảnh chứng từ</th>
+                        <th className="py-2 px-3">Số tiền ứng</th>
+                        <th className="py-2 px-3">Hình thức</th>
+                        <th className="py-2 px-3">Dự án</th>
+                        <th className="py-2 px-3">Trạng thái / Ghi chú</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)] text-xs">
+                      {historyItems.map((item) => {
+                        const payMeta = getPaymentMethodMeta(item.payment_method);
+                        const reqMeta = getRequestStateMeta(item.request_state);
+                        const evMeta = getEvidenceReviewStateMeta(
+                          item.evidence_review_state
+                        );
+                        const previewUrl =
+                          buildSalaryAdvanceHistoryEvidencePreviewUrl(item);
+                        return (
+                          <tr
+                            key={item.request_id}
+                            data-testid={`salary-advance-history-row-${item.request_id}`}
+                          >
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                              <div className="font-semibold text-[var(--color-text-primary)]">
+                                Hoàn tất đối chiếu:{" "}
+                                {formatWorkDateVi(item.effective_date)}
                               </div>
-                            ) : null}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </DataTableContainer>
+                              {item.evidence_reviewed_at ? (
+                                <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                  Giờ đối chiếu:{" "}
+                                  {formatDateTimeVi(item.evidence_reviewed_at)}
+                                </div>
+                              ) : null}
+                              <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                Tạo yêu cầu: {formatDateTimeVi(item.created_at)}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top">
+                              {previewUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setHistoryViewMode("PHOTO_GRID")}
+                                  title="Bấm để mở lưới so sánh ảnh"
+                                  className="group overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-primary)]"
+                                >
+                                  <img
+                                    src={previewUrl}
+                                    alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
+                                    className="h-12 w-12 object-cover"
+                                    loading="lazy"
+                                  />
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-[var(--color-text-secondary)]">
+                                  —
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top font-semibold text-[var(--color-primary)] whitespace-nowrap">
+                              {formatVndAmount(item.requested_amount_vnd)}
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                              <StatusBadge tone={payMeta.tone}>
+                                {payMeta.shortLabel}
+                              </StatusBadge>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="font-medium text-[var(--color-text-primary)]">
+                                {item.project_display_name}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <StatusBadge tone={reqMeta.tone}>
+                                  {reqMeta.shortLabel}
+                                </StatusBadge>
+                                <StatusBadge tone={evMeta.tone}>
+                                  {evMeta.shortLabel}
+                                </StatusBadge>
+                              </div>
+                              {item.initial_content ? (
+                                <div className="mt-1 text-[var(--color-text-secondary)] line-clamp-2">
+                                  {item.initial_content}
+                                </div>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </DataTableContainer>
+              )}
 
               {historyHasMore ? (
                 <div>

@@ -2952,3 +2952,76 @@ begin
   end if;
 end;
 $patch_privileged_edit_alphanumeric_bank_account$;
+
+-- =============================================================================
+-- 10. Salary Advance Anti-Fraud Multi-Advance Photo History
+--     Patches `public.salary_advance__internal_query_worker_history` in-place
+--     to expose `current_evidence_version` and `evidence_kind` on each completed
+--     advance history item so Accountants / BoD / PMs can view and compare
+--     private handover/receipt photos across past advances for the same worker.
+-- =============================================================================
+do $patch_worker_history_evidence_fields$
+declare
+  v_signature regprocedure :=
+    'public.salary_advance__internal_query_worker_history(uuid,uuid,boolean,text[],date,text,text,text,text,text,integer)'::regprocedure;
+  v_before_owner oid;
+  v_before_acl aclitem[];
+  v_before_secdef boolean;
+  v_before_config text[];
+  v_source text;
+  v_definition text;
+  v_next text;
+  v_old_select text := $old$           r.request_state,
+           r.evidence_review_state,$old$;
+  v_new_select text := $new$           r.request_state,
+           r.evidence_review_state,
+           r.current_evidence_version,$new$;
+  v_old_json text := $old$               'request_state', t.request_state,
+               'evidence_review_state', t.evidence_review_state,$old$;
+  v_new_json text := $new$               'request_state', t.request_state,
+               'evidence_review_state', t.evidence_review_state,
+               'current_evidence_version', case
+                 when coalesce(t.current_evidence_version, 0) >= 1
+                   then t.current_evidence_version
+                 else null
+               end,
+               'evidence_kind', case
+                 when coalesce(t.current_evidence_version, 0) >= 1 then
+                   case
+                     when t.payment_method = 'BANK_TRANSFER' then 'BANK_TRANSFER_RECEIPT'
+                     else 'CASH_HANDOVER_PHOTO'
+                   end
+                 else null
+               end,$new$;
+begin
+  select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+    into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+    from pg_catalog.pg_proc p
+   where p.oid = v_signature;
+
+  v_next := replace(v_source, E'\r\n', E'\n');
+
+  if position('''current_evidence_version''' in v_next) = 0 then
+    if position(v_old_select in v_next) = 0 or position(v_old_json in v_next) = 0 then
+      raise exception 'worker history evidence fields patch drift in salary_advance__internal_query_worker_history'
+        using errcode = '55000';
+    end if;
+    v_next := replace(v_next, v_old_select, v_new_select);
+    v_next := replace(v_next, v_old_json, v_new_json);
+    execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+  end if;
+
+  if not exists (
+    select 1
+      from pg_catalog.pg_proc p
+     where p.oid = v_signature
+       and p.proowner = v_before_owner
+       and p.proacl is not distinct from v_before_acl
+       and p.prosecdef is not distinct from v_before_secdef
+       and p.proconfig is not distinct from v_before_config
+  ) then
+    raise exception 'worker history evidence fields patch changed security metadata'
+      using errcode = '55000';
+  end if;
+end;
+$patch_worker_history_evidence_fields$;

@@ -7,6 +7,7 @@ import {
   SALARY_ADVANCE_NON_ACCOUNTING_NOTICE,
   buildEvidencePhotoPreviewUrl,
   buildSalaryAdvanceExportUrl,
+  buildSalaryAdvanceHistoryEvidencePreviewUrl,
   buildSalaryAdvanceWorkerHistoryUrl,
   buildWorkerPortraitPreviewUrl,
   canAccessSalaryAdvanceContext,
@@ -2369,4 +2370,29 @@ test("multi-photo evidence upload enforces max 5 photos per submission cycle, re
   }
   assert.deepEqual(reservedVersions, [3, 4, 5]);
   assert.deepEqual(progressCalls, ["1/3", "2/3", "3/3"]);
+});
+
+test("buildSalaryAdvanceHistoryEvidencePreviewUrl builds private preview URLs for completed advances with evidence", () => {
+  assert.equal(
+    buildSalaryAdvanceHistoryEvidencePreviewUrl({
+      request_id: "11111111-1111-4111-8111-111111111111",
+      current_evidence_version: 2,
+    }),
+    "/api/salary-advance/requests/11111111-1111-4111-8111-111111111111/evidence/preview?version=2"
+  );
+  assert.equal(
+    buildSalaryAdvanceHistoryEvidencePreviewUrl({
+      request_id: "11111111-1111-4111-8111-111111111111",
+      current_evidence_version: null,
+    }),
+    null
+  );
+  assert.equal(
+    buildSalaryAdvanceHistoryEvidencePreviewUrl({
+      request_id: "11111111-1111-4111-8111-111111111111",
+      current_evidence_version: 0,
+    }),
+    null
+  );
+  assert.equal(buildSalaryAdvanceHistoryEvidencePreviewUrl(null), null);
 });

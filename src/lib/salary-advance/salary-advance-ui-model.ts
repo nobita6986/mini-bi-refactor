@@ -2255,6 +2255,27 @@ function isValidWorkerHistoryItem(
   return true;
 }
 
+export function buildSalaryAdvanceHistoryEvidencePreviewUrl(
+  item:
+    | Pick<
+        SalaryAdvanceWorkerHistoryItem,
+        "request_id" | "current_evidence_version"
+      >
+    | null
+    | undefined
+): string | null {
+  if (!item || typeof item.request_id !== "string" || !item.request_id.trim()) {
+    return null;
+  }
+  const version = item.current_evidence_version;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    return null;
+  }
+  return `/api/salary-advance/requests/${encodeURIComponent(
+    item.request_id.trim()
+  )}/evidence/preview?version=${version}`;
+}
+
 export function parseSalaryAdvanceWorkerHistoryPayload(raw: unknown):
   | {
       ok: true;

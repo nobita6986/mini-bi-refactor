@@ -516,6 +516,8 @@ export type SalaryAdvanceWorkerHistoryItem = {
   initial_content?: string | null;
   request_state: SalaryAdvanceRequestState;
   evidence_review_state: SalaryAdvanceEvidenceReviewState;
+  current_evidence_version?: number | null;
+  evidence_kind?: SalaryAdvanceEvidenceKind | null;
   /** Completion / evidence-review calendar date (`YYYY-MM-DD` in `Asia/Ho_Chi_Minh`) used for period filtering. */
   effective_date: string;
   /** Completion / evidence-review UTC timestamp (`coalesce(evidence_reviewed_at, decided_at, created_at)`). */

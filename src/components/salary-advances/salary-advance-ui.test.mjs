@@ -554,3 +554,14 @@ test("SalaryAdvanceWorkspace renders Borrowed CCCD badge and relationship-proof 
   assert.equal(workspaceSource.includes("borrowed_reason"), false);
   assert.equal(uiModelSource.includes("borrowed_reason"), false);
 });
+
+test("SalaryAdvanceWorkspace renders anti-fraud multi-advance photo comparison strip and worker history photo grid", () => {
+  assert.match(workspaceSource, /buildSalaryAdvanceHistoryEvidencePreviewUrl/);
+  assert.match(workspaceSource, /data-testid="salary-advance-prior-photos-strip"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-prior-photo-compare"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-open-photo-grid-btn"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-history-view-toggle"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-history-view-photo-grid"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-history-photo-grid"/);
+  assert.match(workspaceSource, /Lưới so sánh ảnh/);
+});
