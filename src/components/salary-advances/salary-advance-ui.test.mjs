@@ -668,6 +668,9 @@ test("Batch printable salary advance vouchers route and view enforce auth gate, 
   assert.match(batchViewSource, /data-testid="salary-advance-batch-cover-sheet"/);
   assert.match(batchViewSource, /data-testid="salary-advance-batch-summary-table"/);
   assert.match(batchViewSource, /data-testid="salary-advance-batch-print-btn"/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-per-page-2"/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-per-page-1"/);
   assert.match(batchViewSource, /styles\.batchPageBreak/);
+  assert.match(batchViewSource, /styles\.cutDivider/);
   assert.match(batchViewSource, /window\.print\(\)/);
 });
