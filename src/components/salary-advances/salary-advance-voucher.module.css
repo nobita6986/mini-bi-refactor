@@ -54,6 +54,11 @@
   height: 4.5rem;
 }
 
+.batchPageBreak {
+  break-after: page;
+  page-break-after: always;
+}
+
 @page {
   size: A4 portrait;
   margin: 12mm;

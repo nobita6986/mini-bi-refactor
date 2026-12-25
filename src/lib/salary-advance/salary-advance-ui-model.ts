@@ -3354,3 +3354,537 @@ export function resolveSalaryAdvanceVoucherAccountantName(
   }
   return null;
 }
+
+export const SALARY_ADVANCE_LIST_PAGE_SIZE = 10;
+
+export function isSalaryAdvanceRequestCompleted(
+  request: Pick<
+    SalaryAdvanceRequestSummary,
+    "request_state" | "evidence_review_state" | "payment_method" | "disbursed_at"
+  >
+): boolean {
+  if (
+    request.request_state === "REJECTED" ||
+    request.request_state === "WITHDRAWN" ||
+    request.request_state === "HANDLED_EXTERNALLY"
+  ) {
+    return true;
+  }
+  if (request.request_state === "APPROVED") {
+    if (request.evidence_review_state === "REVIEWED") {
+      return true;
+    }
+    if (
+      request.payment_method === "BANK_TRANSFER" &&
+      Boolean(request.disbursed_at)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function shouldAutoHideCompletedRequests(params: {
+  hideCompleted: boolean;
+  requestStateFilter: "ALL" | SalaryAdvanceRequestState;
+  evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
+  appliedSearch: string;
+}): boolean {
+  if (!params.hideCompleted) {
+    return false;
+  }
+  if (
+    params.requestStateFilter === "REJECTED" ||
+    params.requestStateFilter === "WITHDRAWN" ||
+    params.requestStateFilter === "HANDLED_EXTERNALLY"
+  ) {
+    return false;
+  }
+  if (params.evidenceStateFilter === "REVIEWED") {
+    return false;
+  }
+  if (params.appliedSearch.trim().length > 0) {
+    return false;
+  }
+  return true;
+}
+
+export type CompactPageToken = number | "ellipsis";
+
+export function buildCompactPageNumbers(
+  currentPage: number,
+  totalPages: number
+): CompactPageToken[] {
+  const safeTotal = Math.max(1, Math.floor(totalPages));
+  const safeCurrent = Math.min(safeTotal, Math.max(1, Math.floor(currentPage)));
+  if (safeTotal <= 7) {
+    return Array.from({ length: safeTotal }, (_, i) => i + 1);
+  }
+  const tokens: CompactPageToken[] = [1];
+  const windowStart = Math.max(2, safeCurrent - 1);
+  const windowEnd = Math.min(safeTotal - 1, safeCurrent + 1);
+  if (windowStart > 2) {
+    tokens.push("ellipsis");
+  }
+  for (let p = windowStart; p <= windowEnd; p += 1) {
+    tokens.push(p);
+  }
+  if (windowEnd < safeTotal - 1) {
+    tokens.push("ellipsis");
+  }
+  tokens.push(safeTotal);
+  return tokens;
+}
+
+export function filterAndPaginateSalaryAdvanceRequests<
+  T extends Pick<
+    SalaryAdvanceRequestSummary,
+    "request_state" | "evidence_review_state" | "payment_method" | "disbursed_at"
+  >,
+>(params: {
+  requests: readonly T[];
+  hideCompleted: boolean;
+  requestStateFilter: "ALL" | SalaryAdvanceRequestState;
+  evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
+  appliedSearch: string;
+  page: number;
+  pageSize?: number;
+}): {
+  completedCount: number;
+  autoHidingCompleted: boolean;
+  visibleRequests: T[];
+  totalVisible: number;
+  totalPages: number;
+  safePage: number;
+  pageItems: T[];
+  pageNumbers: CompactPageToken[];
+  rangeStart: number;
+  rangeEnd: number;
+} {
+  const pageSize = Math.max(
+    1,
+    Math.floor(params.pageSize ?? SALARY_ADVANCE_LIST_PAGE_SIZE)
+  );
+  let completedCount = 0;
+  for (const item of params.requests) {
+    if (isSalaryAdvanceRequestCompleted(item)) {
+      completedCount += 1;
+    }
+  }
+  const autoHidingCompleted = shouldAutoHideCompletedRequests({
+    hideCompleted: params.hideCompleted,
+    requestStateFilter: params.requestStateFilter,
+    evidenceStateFilter: params.evidenceStateFilter,
+    appliedSearch: params.appliedSearch,
+  });
+  const visibleRequests = autoHidingCompleted
+    ? params.requests.filter((item) => !isSalaryAdvanceRequestCompleted(item))
+    : [...params.requests];
+
+  const totalVisible = visibleRequests.length;
+  const totalPages = Math.max(1, Math.ceil(totalVisible / pageSize));
+  const safePage = Math.min(totalPages, Math.max(1, Math.floor(params.page || 1)));
+  const startIdx = (safePage - 1) * pageSize;
+  const pageItems = visibleRequests.slice(startIdx, startIdx + pageSize);
+  const rangeStart = totalVisible === 0 ? 0 : startIdx + 1;
+  const rangeEnd = totalVisible === 0 ? 0 : startIdx + pageItems.length;
+
+  return {
+    completedCount,
+    autoHidingCompleted,
+    visibleRequests,
+    totalVisible,
+    totalPages,
+    safePage,
+    pageItems,
+    pageNumbers: buildCompactPageNumbers(safePage, totalPages),
+    rangeStart,
+    rangeEnd,
+  };
+}
+
+export type SalaryAdvanceDecisionStepStatus =
+  | "done"
+  | "current"
+  | "pending"
+  | "blocked";
+
+export type SalaryAdvanceDecisionGuide = {
+  tone: "info" | "warning" | "success" | "danger";
+  headline: string;
+  checklist: string;
+  steps: {
+    id: "approve" | "disburse" | "evidence";
+    label: string;
+    status: SalaryAdvanceDecisionStepStatus;
+  }[];
+};
+
+export function buildSalaryAdvanceDecisionGuide(
+  request: Pick<
+    SalaryAdvanceRequestSummary,
+    | "request_state"
+    | "evidence_review_state"
+    | "payment_method"
+    | "disbursed_at"
+    | "can_confirm_disbursed"
+    | "worker_eligibility"
+  >,
+  availableActions: Pick<
+    SalaryAdvanceAvailableActionsView,
+    | "canApprove"
+    | "canProvideInfo"
+    | "canUploadEvidence"
+    | "canReviewEvidence"
+  >
+): SalaryAdvanceDecisionGuide {
+  const isBankTransfer = request.payment_method === "BANK_TRANSFER";
+  const isDisbursed = Boolean(request.disbursed_at);
+  const workerBlocked = Boolean(
+    request.worker_eligibility &&
+      !describeWorkerEligibility(request.worker_eligibility).isEligible
+  );
+
+  if (request.request_state === "REJECTED") {
+    return {
+      tone: "danger",
+      headline: "Yêu cầu đã bị từ chối",
+      checklist:
+        "Phiếu đã kết thúc ở trạng thái Từ chối. Xem lý do bên dưới hoặc tạo yêu cầu mới nếu cần.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "blocked" },
+        { id: "disburse", label: "2. Chi tiền", status: "pending" },
+        { id: "evidence", label: "3. Đối chiếu", status: "pending" },
+      ],
+    };
+  }
+
+  if (request.request_state === "WITHDRAWN") {
+    return {
+      tone: "warning",
+      headline: "Yêu cầu đã được QLDA rút lại",
+      checklist: "Phiếu đã đóng do QLDA tự rút trước khi hoàn tất.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "blocked" },
+        { id: "disburse", label: "2. Chi tiền", status: "pending" },
+        { id: "evidence", label: "3. Đối chiếu", status: "pending" },
+      ],
+    };
+  }
+
+  if (request.request_state === "HANDLED_EXTERNALLY") {
+    return {
+      tone: "info",
+      headline: "Đã xử lý ngoài hệ thống BI",
+      checklist: "Kế toán dự án đã đánh dấu xử lý ngoài BI cho khoản ứng này.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+        { id: "disburse", label: "2. Chi tiền", status: "done" },
+        { id: "evidence", label: "3. Đối chiếu", status: "done" },
+      ],
+    };
+  }
+
+  if (request.request_state === "NEEDS_INFO") {
+    return {
+      tone: "warning",
+      headline: "Bước 1/3 · Chờ QLDA bổ sung thông tin",
+      checklist: availableActions.canProvideInfo
+        ? "Đọc yêu cầu của Kế toán trong khung trao đổi, sau đó bấm «Bổ sung thông tin cho Kế toán»."
+        : "Đã yêu cầu QLDA bổ sung thông tin. Đợi QLDA phản hồi trước khi duyệt chi.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "current" },
+        { id: "disburse", label: "2. Chi tiền", status: "pending" },
+        { id: "evidence", label: "3. Đối chiếu", status: "pending" },
+      ],
+    };
+  }
+
+  if (request.request_state === "OPEN") {
+    return {
+      tone: workerBlocked ? "danger" : "info",
+      headline: workerBlocked
+        ? "Bước 1/3 · NLĐ hiện không đủ điều kiện ứng lương"
+        : "Bước 1/3 · Chờ Kế toán duyệt đề nghị",
+      checklist: workerBlocked
+        ? "Kiểm tra cảnh báo điều kiện NLĐ bên dưới. Chỉ có thể Từ chối hoặc yêu cầu QLDA xử lý lại hồ sơ."
+        : availableActions.canApprove
+          ? "Kiểm tra nhanh Số tiền, Lịch sử ứng 30 ngày & Lý do của QLDA bên dưới, rồi bấm «Chấp thuận ứng lương» hoặc «Từ chối»."
+          : "Đề nghị đang chờ Kế toán dự án kiểm tra và phê duyệt.",
+      steps: [
+        {
+          id: "approve",
+          label: "1. Duyệt đề nghị",
+          status: workerBlocked ? "blocked" : "current",
+        },
+        { id: "disburse", label: "2. Chi tiền", status: "pending" },
+        { id: "evidence", label: "3. Đối chiếu", status: "pending" },
+      ],
+    };
+  }
+
+  // APPROVED states
+  if (request.evidence_review_state === "REVIEWED") {
+    return {
+      tone: "success",
+      headline: "Hoàn tất ứng lương & đối chiếu chứng từ",
+      checklist:
+        "Phiếu đã được duyệt chi và xác nhận đầy đủ chứng từ nhận tiền.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+        { id: "disburse", label: "2. Chi tiền", status: "done" },
+        { id: "evidence", label: "3. Đối chiếu", status: "done" },
+      ],
+    };
+  }
+
+  if (request.evidence_review_state === "PENDING_REVIEW") {
+    return {
+      tone: "warning",
+      headline: isBankTransfer
+        ? "Bước 3/3 · Chờ Kế toán đối chiếu Bill chuyển khoản"
+        : "Bước 3/3 · Chờ Kế toán đối chiếu ảnh NLĐ nhận tiền",
+      checklist: availableActions.canReviewEvidence
+        ? "Kéo xuống khung Đối chiếu bên dưới để so khớp thông tin/ảnh và bấm «Xác nhận đã đối chiếu» hoặc «Yêu cầu chụp lại»."
+        : "Chứng từ đã tải lên, đang chờ Kế toán dự án xác nhận đối chiếu.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+        { id: "disburse", label: "2. Chi tiền", status: "done" },
+        { id: "evidence", label: "3. Đối chiếu", status: "current" },
+      ],
+    };
+  }
+
+  if (request.evidence_review_state === "RETAKE_REQUIRED") {
+    return {
+      tone: "warning",
+      headline: "Bước 3/3 · Cần tải lại ảnh / chứng từ rõ nét hơn",
+      checklist: availableActions.canUploadEvidence
+        ? "Kế toán yêu cầu bổ sung lại chứng từ. Kéo xuống khung Đối chiếu bên dưới để tải ảnh mới."
+        : "Đang chờ QLDA tải lại chứng từ rõ nét theo yêu cầu của Kế toán.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+        { id: "disburse", label: "2. Chi tiền", status: "done" },
+        { id: "evidence", label: "3. Đối chiếu", status: "current" },
+      ],
+    };
+  }
+
+  // APPROVED + NOT_UPLOADED
+  if (isDisbursed && isBankTransfer) {
+    return {
+      tone: "success",
+      headline: "Đã chi chuyển khoản (Hoàn tất · Tải bill tùy chọn)",
+      checklist:
+        "Kế toán đã xác nhận chuyển khoản cho NLĐ. Có thể tải thêm Bill chuyển khoản bên dưới nếu cần lưu đối chiếu.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+        { id: "disburse", label: "2. Chi tiền", status: "done" },
+        { id: "evidence", label: "3. Đối chiếu", status: "done" },
+      ],
+    };
+  }
+
+  if (!isDisbursed) {
+    return {
+      tone: "info",
+      headline: isBankTransfer
+        ? "Bước 2/3 · Đã duyệt — Chờ Kế toán chuyển khoản"
+        : "Bước 2/3 · Đã duyệt — Chờ chi tiền mặt & tải ảnh nhận tiền",
+      checklist: request.can_confirm_disbursed
+        ? isBankTransfer
+          ? "Kiểm tra STK chính chủ bên dưới, chuyển tiền rồi bấm «Xác nhận đã chi tiền» (tải bill tùy chọn)."
+          : "Chi tiền mặt cho QLDA/NLĐ rồi bấm «Xác nhận đã chi tiền», hoặc in phiếu để các bên ký xác nhận."
+        : isBankTransfer
+          ? "Phiếu đã được duyệt. Đang chờ Kế toán chuyển khoản vào STK của NLĐ."
+          : "Phiếu đã được duyệt. Sau khi nhận tiền mặt và giao NLĐ, QLDA chụp ảnh NLĐ nhận tiền tải lên bên dưới.",
+      steps: [
+        { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+        { id: "disburse", label: "2. Chi tiền", status: "current" },
+        { id: "evidence", label: "3. Đối chiếu", status: "pending" },
+      ],
+    };
+  }
+
+  // CASH + APPROVED + disbursed_at set + NOT_UPLOADED
+  return {
+    tone: "warning",
+    headline: "Bước 3/3 · Đã chi tiền mặt — Chờ ảnh NLĐ nhận tiền",
+    checklist: availableActions.canUploadEvidence
+      ? "Kế toán đã xác nhận chi tiền. QLDA vui lòng chụp ảnh NLĐ nhận tiền mặt và tải lên khung bên dưới."
+      : "Đã chi tiền mặt. Đang chờ QLDA tải lên ảnh NLĐ nhận tiền để Kế toán đối chiếu.",
+    steps: [
+      { id: "approve", label: "1. Duyệt đề nghị", status: "done" },
+      { id: "disburse", label: "2. Chi tiền", status: "done" },
+      { id: "evidence", label: "3. Đối chiếu", status: "current" },
+    ],
+  };
+}
+
+export const MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS = 100;
+
+export type SalaryAdvanceBatchPrintQueryInput = {
+  queue?: SalaryAdvanceQueue;
+  projectFilter?: string;
+  createdByFilter?: string;
+  requestStateFilter?: "ALL" | SalaryAdvanceRequestState;
+  evidenceStateFilter?: "ALL" | SalaryAdvanceEvidenceReviewState;
+  paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
+  executedOnly?: boolean;
+  fromDate?: string;
+  toDate?: string;
+  search?: string;
+  includeCover?: boolean;
+};
+
+export function buildSalaryAdvanceBatchPrintUrl(
+  params: SalaryAdvanceBatchPrintQueryInput
+): string {
+  const sp = new URLSearchParams();
+  if (params.queue && params.queue !== "ALL") {
+    sp.set("queue", params.queue);
+  }
+  if (params.projectFilter && params.projectFilter !== "ALL") {
+    sp.set("project_id", params.projectFilter);
+  }
+  if (params.createdByFilter && params.createdByFilter !== "ALL") {
+    sp.set("created_by_user_id", params.createdByFilter);
+  }
+  if (params.requestStateFilter && params.requestStateFilter !== "ALL") {
+    sp.set("request_state", params.requestStateFilter);
+  }
+  if (params.evidenceStateFilter && params.evidenceStateFilter !== "ALL") {
+    sp.set("evidence_review_state", params.evidenceStateFilter);
+  }
+  if (params.paymentMethodFilter && params.paymentMethodFilter !== "ALL") {
+    sp.set("payment_method", params.paymentMethodFilter);
+  }
+  if (params.executedOnly) {
+    sp.set("executed_only", "1");
+  }
+  if (params.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(params.fromDate.trim())) {
+    sp.set("from_date", params.fromDate.trim());
+  }
+  if (params.toDate && /^\d{4}-\d{2}-\d{2}$/.test(params.toDate.trim())) {
+    sp.set("to_date", params.toDate.trim());
+  }
+  if (params.search && params.search.trim().length > 0) {
+    sp.set("search", params.search.trim());
+  }
+  if (params.includeCover === false) {
+    sp.set("include_cover", "0");
+  } else {
+    sp.set("include_cover", "1");
+  }
+  const qs = sp.toString();
+  return qs
+    ? `/salary-advances/print-batch?${qs}`
+    : "/salary-advances/print-batch";
+}
+
+function toVietnamIsoDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === "year")?.value;
+  const month = parts.find((p) => p.type === "month")?.value;
+  const day = parts.find((p) => p.type === "day")?.value;
+  if (!year || !month || !day) return null;
+  return `${year}-${month}-${day}`;
+}
+
+export function filterSalaryAdvanceBatchPrintRows<
+  T extends Pick<
+    SalaryAdvanceRequestSummary,
+    | "request_id"
+    | "request_state"
+    | "payment_method"
+    | "requested_amount_vnd"
+    | "created_at"
+  >,
+>(
+  rows: readonly T[],
+  filters: {
+    executedOnly?: boolean;
+    paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
+    fromDate?: string | null;
+    toDate?: string | null;
+    maxRows?: number;
+  }
+): {
+  items: T[];
+  totalMatched: number;
+  truncated: boolean;
+  totalAmountVnd: string;
+} {
+  const maxRows = Math.max(
+    1,
+    Math.floor(filters.maxRows ?? MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS)
+  );
+  const fromDate =
+    filters.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.fromDate.trim())
+      ? filters.fromDate.trim()
+      : null;
+  const toDate =
+    filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate.trim())
+      ? filters.toDate.trim()
+      : null;
+
+  const matched: T[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.request_id)) continue;
+    seen.add(row.request_id);
+
+    if (
+      filters.executedOnly &&
+      row.request_state !== "APPROVED" &&
+      row.request_state !== "HANDLED_EXTERNALLY"
+    ) {
+      continue;
+    }
+    if (
+      filters.paymentMethodFilter &&
+      filters.paymentMethodFilter !== "ALL" &&
+      (row.payment_method ?? "CASH") !== filters.paymentMethodFilter
+    ) {
+      continue;
+    }
+    if (fromDate || toDate) {
+      const vnDate = toVietnamIsoDate(row.created_at);
+      if (!vnDate) continue;
+      if (fromDate && vnDate < fromDate) continue;
+      if (toDate && vnDate > toDate) continue;
+    }
+    matched.push(row);
+  }
+
+  const truncated = matched.length > maxRows;
+  const items = truncated ? matched.slice(0, maxRows) : matched;
+  let total = BigInt(0);
+  for (const item of items) {
+    try {
+      const cleaned = String(item.requested_amount_vnd ?? "0")
+        .trim()
+        .replace(/[.,\s_]/g, "");
+      if (/^-?\d+$/.test(cleaned)) {
+        total += BigInt(cleaned);
+      }
+    } catch {
+      // ignore malformed amount
+    }
+  }
+
+  return {
+    items,
+    totalMatched: matched.length,
+    truncated,
+    totalAmountVnd: total.toString(),
+  };
+}
