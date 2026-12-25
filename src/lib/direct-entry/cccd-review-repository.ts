@@ -105,7 +105,7 @@ function classifyReviewError(error: { code?: string; message?: string }): {
     return { kind: "denied" };
   }
   if (error.code === "P0002") return { kind: "not-found" };
-  if (error.code === "PT409") {
+  if (error.code === "PT409" || error.code === "40001") {
     if (
       error.message === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
       error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
@@ -124,7 +124,6 @@ function classifyReviewError(error: { code?: string; message?: string }): {
     }
     return { kind: "conflict" };
   }
-  if (error.code === "40001") return { kind: "conflict" };
   if (error.code === "23505") {
     if (error.message === "worker_active_episode_exists") {
       return { kind: "invalid", error_code: "WORKER_ACTIVE_EPISODE_EXISTS" };

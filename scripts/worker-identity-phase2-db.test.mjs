@@ -1384,19 +1384,19 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       /WORKER_CCCD_IMMUTABLE_IN_INTAKE/,
     );
 
-    // OCC version conflict on BOTH intake edit and privileged edit -> 40001 VERSION_CONFLICT
+    // OCC version conflict on BOTH intake edit and privileged edit -> PT409 VERSION_CONFLICT
     await expectRpcError(
       "worker_identity_update_profile_intake",
       [OP_A.auth, OP_A.app, workerId, 1, JSON.stringify({ phone: "0905000444" }), nextKey("s5_occ_intake")],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
-      "40001",
+      "PT409",
       /VERSION_CONFLICT/,
     );
     await expectRpcError(
       "worker_identity_privileged_edit_profile",
       [ADMIN.auth, ADMIN.app, workerId, 1, JSON.stringify({ phone: "0905000444" }), "OCC check", nextKey("s5_occ_priv")],
       ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
-      "40001",
+      "PT409",
       /VERSION_CONFLICT/,
     );
 

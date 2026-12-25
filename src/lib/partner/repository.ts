@@ -157,7 +157,7 @@ export function classifyPartnerRpcError(error: {
   if (error.code === "P0002") {
     return "PARTNER_NOT_FOUND";
   }
-  if (error.code === "PT409") {
+  if (error.code === "PT409" || error.code === "40001") {
     if (msg.includes("PARTNER_CODE_CONFLICT")) return "PARTNER_CODE_CONFLICT";
     if (msg.includes("PARTNER_PARENT_INACTIVE")) return "PARTNER_PARENT_INACTIVE";
     if (msg.includes("PARTNER_ACTIVATION_IN_PROGRESS")) {
@@ -172,10 +172,12 @@ export function classifyPartnerRpcError(error: {
     if (msg.includes("PARTNER_ACCOUNT_NOT_PROVISIONED")) {
       return "PARTNER_NOT_PROVISIONED";
     }
-    if (msg.includes("version conflict")) return "VERSION_CONFLICT";
+    if (msg.includes("version conflict") || msg.includes("VERSION_CONFLICT")) {
+      return "VERSION_CONFLICT";
+    }
     return "PARTNER_CONFLICT";
   }
-  if (error.code === "40001" || error.code === "23505") {
+  if (error.code === "23505") {
     return "PARTNER_CONFLICT";
   }
   if (error.code === "22023" || error.code === "23514") {

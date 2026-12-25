@@ -109,8 +109,7 @@ export function classifyProjectHubError(
   if (sqlstate === "42501") return "PROJECT_ADMIN_DENIED";
   if (sqlstate === "P0002") return "PROJECT_NOT_FOUND";
   if (sqlstate === "23505") return "PROJECT_ALREADY_EXISTS";
-  if (sqlstate === "40001") return "VERSION_CONFLICT";
-  if (sqlstate === "PT409") return "IDEMPOTENCY_CONFLICT";
+  if (sqlstate === "40001" || sqlstate === "PT409") return "VERSION_CONFLICT";
   if (sqlstate === "22023" || sqlstate === "23514" || sqlstate === "23503") {
     return "PROJECT_INPUT_INVALID";
   }

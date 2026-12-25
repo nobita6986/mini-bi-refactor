@@ -7,17 +7,20 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  assertNoPostgrest40001ConflictSqlstate,
   composeBeforeApplyMigrationGuards,
   createWp1072bArchiveGuard,
   createWp1072bMissingArchiveGuard,
   createWp1073dArchiveGuard,
   createWp1073dMissingArchiveGuard,
   extractS0T1CAllowlistSignatures,
+  HF_ELIMINATE_POSTGREST_40001_PT409_MIGRATION_NAME,
   isWp1073dMigrationName,
   loadAndVerifyWp1073dArchiveManifest,
   migrationChecksum,
   migrationSqlForTransaction,
   parseLeaveProfileUnitKindArchiveCsv,
+  POSTGREST_40001_GUARD_BASELINE_MIGRATION_NAME,
   R1_2_MIGRATION_NAME,
   R1_2_SERVICE_RPC_SIGNATURE,
   runMigrationApply,
@@ -25,6 +28,7 @@ import {
   S0_T1_C_CURRENT_CHECKSUM,
   S0_T1_C_MIGRATION_NAME,
   S0_T1_C_PRE_PR92_CHECKSUM,
+  stripSqlComments,
   WP10_7_2B_MIGRATION_NAME,
   WP10_7_3D_MIGRATION_SUFFIX,
 } from "./lib/migration-validation.mjs";
@@ -1689,5 +1693,87 @@ test("WP10-7-3D archive gate fails closed BEFORE DDL and schema_migrations write
   } finally {
     await rm(migDir, { recursive: true, force: true });
     await rm(arcDir, { recursive: true, force: true });
+  }
+});
+
+test("offline migration guard rejects ERRCODE = '40001' in post-baseline migrations while allowing comments, PT409, and historical/cutover exemptions", async () => {
+  const migDir = await mkdtemp(path.join(os.tmpdir(), "migration-pt409-guard-"));
+  try {
+    // 1. Historical baseline and PT409 cutover migration itself remain exempt
+    await writeFile(
+      path.join(migDir, POSTGREST_40001_GUARD_BASELINE_MIGRATION_NAME),
+      "create or replace function public.legacy_demo() returns void language plpgsql as $$ begin raise exception 'CONFLICT' using errcode = '40001'; end $$;\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(migDir, HF_ELIMINATE_POSTGREST_40001_PT409_MIGRATION_NAME),
+      "select 'ERRCODE = ''40001'' -> PT409';\n",
+      "utf8",
+    );
+    // 2. Post-baseline migration using PT409, catching native 40001, comments mentioning errcode = '40001', and dollar-quoted apostrophes passes
+    await writeFile(
+      path.join(migDir, "20261226090000_valid_pt409_only.sql"),
+      [
+        "begin;",
+        "-- PostgREST's hasql-transaction retries errcode = '40001' infinitely; never use it!",
+        "/* Multi-line comment: don't write ERRCODE = '40001' /* nested errcode = '40001' */ here */",
+        "create or replace function public.valid_pt409_demo() returns void language plpgsql as $$",
+        "begin",
+        "  -- inside function body: don't use errcode = '40001'",
+        "  raise exception 'VERSION_CONFLICT' using errcode = 'PT409';",
+        "exception",
+        "  when sqlstate '40001' or sqlstate 'PT409' then",
+        "    raise exception 'VERSION_CONFLICT' using errcode = 'PT409';",
+        "end",
+        "$$;",
+        "comment on function public.valid_pt409_demo() is $$PostgREST's PT409 conflict contract$$;",
+        "commit;",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const okResult = await runMigrationValidation({
+      mode: "offline",
+      directory: migDir,
+      loadConfig: async () => {
+        throw new Error("offline must not load config");
+      },
+      createClient: () => {
+        throw new Error("offline must not create DB client");
+      },
+      log() {},
+    });
+    assert.equal(okResult.migrations.length, 3);
+
+    // 3. Post-baseline migration containing active errcode = '40001' fails offline validation with clear PT409 guidance
+    const badMigrationName = "20261226100000_bad_reintroduced_40001.sql";
+    for (const badSql of [
+      "create or replace function public.bad_fn() returns void language plpgsql as $$\nbegin\n  raise exception 'VERSION_CONFLICT' using errcode = '40001';\nend\n$$;\n",
+      "create or replace function public.bad_upper() returns void language plpgsql as $$\nbegin\n  RAISE EXCEPTION USING ERRCODE   =   '40001', MESSAGE = 'STALE';\nend\n$$;\n",
+      "select '--'; create or replace function public.bad_after_quote() returns void language plpgsql as $$ begin raise exception using errcode = '40001'; end $$;\n",
+      "do $$ begin execute 'create function public.bad_dyn() returns void language plpgsql as $f$ begin raise exception using errcode = ''40001''; end $f$'; end $$;\n",
+    ]) {
+      await writeFile(path.join(migDir, badMigrationName), badSql, "utf8");
+      await assert.rejects(
+        runMigrationValidation({
+          mode: "offline",
+          directory: migDir,
+          loadConfig: async () => ({ databaseUrl: "postgres://unused" }),
+          createClient: () => ({}),
+          log() {},
+        }),
+        /PostgREST.*40001.*PT409/i,
+      );
+    }
+
+    assert.doesNotThrow(() =>
+      assertNoPostgrest40001ConflictSqlstate(
+        "20261226110000_comments_only.sql",
+        stripSqlComments("-- errcode = '40001'\n/* errcode = '40001' */\nselect 1;\n"),
+      ),
+    );
+  } finally {
+    await rm(migDir, { recursive: true, force: true });
   }
 });

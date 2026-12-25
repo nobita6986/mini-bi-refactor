@@ -843,7 +843,7 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
     assert.ok(childDet.my_pending_task?.task_id, "BoD has PENDING task on supplement");
   });
 
-  it("6. enforces PARALLEL_ANY 2-connection race + OCC 40001, PARALLEL_ALL, MAJORITY, and SEQUENTIAL", async () => {
+  it("6. enforces PARALLEL_ANY 2-connection race + OCC PT409, PARALLEL_ALL, MAJORITY, and SEQUENTIAL", async () => {
     const modeTplId = nextUuid();
     await client.query(
       `insert into public.approval_templates (template_id, code, name, category, requires_bod_approval)
@@ -903,8 +903,8 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
       const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
       const rejected = outcomes.filter((o) => o.status === "rejected");
       assert.equal(fulfilled.length, 1, "exactly 1 winner in PARALLEL_ANY race");
-      assert.equal(rejected.length, 1, "loser fails with OCC 40001");
-      assert.equal(rejected[0].reason?.code, "40001");
+      assert.equal(rejected.length, 1, "loser fails with OCC PT409");
+      assert.equal(rejected[0].reason?.code, "PT409");
     } finally {
       await c1.end().catch(() => {});
       await c2.end().catch(() => {});
@@ -952,7 +952,7 @@ describe("Approval Hub Phase 2 Dynamic Workflow Engine (PostgreSQL 18)", () => {
       svcRpc(client, "approval_decide_task_v1", "$1, $2::uuid, $3::uuid, $4::uuid, $5, 'APPROVE', null, null, '{}'::jsonb", [
         STAFF_C.sub, STAFF_C.uid, cr.request.request_id, seqC.task_id, det.request.version,
       ]),
-      (err) => err?.code === "40001",
+      (err) => err?.code === "PT409",
     );
     const sBRes = await svcRpc(client, "approval_decide_task_v1", "$1, $2::uuid, $3::uuid, $4::uuid, $5, 'APPROVE', null, null, '{}'::jsonb", [
       STAFF_B.sub, STAFF_B.uid, cr.request.request_id, seqB.task_id, det.request.version,

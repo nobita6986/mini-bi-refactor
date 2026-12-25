@@ -940,7 +940,7 @@ describe("Project Hub 360 (#344, PG18)", () => {
     );
   });
 
-  it("4. enforces GPS RBAC, radius bounds, clear, and OCC (40001)", async () => {
+  it("4. enforces GPS RBAC, radius bounds, clear, and OCC (PT409)", async () => {
     const {
       rows: [pRow],
     } = await setup.query("select version from public.direct_entry_projects where project_id = 'prj_prep_360'");
@@ -971,12 +971,12 @@ describe("Project Hub 360 (#344, PG18)", () => {
       /PROJECT_LOCATION_INVALID/,
     );
 
-    // Stale OCC version -> 40001
+    // Stale OCC version -> PT409
     await expectRpcError(
       "project_hub_update_location_v1",
       [PM_A.auth, PM_A.app, "prj_prep_360", ver - 1, "KCN A", 21.1234567, 106.1234567, 300, false, "Stale OCC", nextUuid()],
       ["uuid", "uuid", "text", "integer", "text", "numeric", "numeric", "integer", "boolean", "text", "text"],
-      "40001",
+      "PT409",
       /VERSION_CONFLICT/,
     );
 
@@ -1478,7 +1478,7 @@ describe("Project Hub 360 (#344, PG18)", () => {
       "project_hub_update_media_album_v1",
       [PM_A.auth, PM_A.app, "prj_prep_360", album1.album_id, 99, JSON.stringify({ sort_order: 5 })],
       ["uuid", "uuid", "text", "uuid", "integer", "jsonb"],
-      "40001",
+      "PT409",
       /VERSION_CONFLICT/,
     );
     const album1Updated = await serviceRpc(

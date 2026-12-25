@@ -1205,7 +1205,7 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
         "$1::uuid, $2::uuid, $3::uuid, 1, $4::uuid",
         [STAFF_BN.auth, STAFF_BN.app, intake1.holding_id, nextUuid()],
       ),
-      (err) => err?.code === "40001",
+      (err) => err?.code === "PT409",
     );
 
     // Person holdings: null -> own profile; HR/Admin/Branch Manager can read STAFF_BN; outsider blocked 42501
@@ -1308,7 +1308,7 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
     assert.equal(h1.asset.available_quantity, 15);
     assert.equal(h1.asset.status, "IN_STOCK");
 
-    // Stale expected_version on asset_assign_to_person_v1 rejects with 40001 VERSION_CONFLICT
+    // Stale expected_version on asset_assign_to_person_v1 rejects with PT409 VERSION_CONFLICT
     await assert.rejects(
       svcRpc(
         client,
@@ -1326,7 +1326,7 @@ describe("Branch 360 Phases 2–5 (#367 & #368, PostgreSQL 18)", () => {
           nextUuid(),
         ],
       ),
-      (err) => err?.code === "40001" && /VERSION_CONFLICT/.test(err.message),
+      (err) => err?.code === "PT409" && /VERSION_CONFLICT/.test(err.message),
     );
 
     // Seed attachments on shared BULK asset: GENERAL, INVOICE, coworker HANDOVER_DOC, and STAFF_BN's own HANDOVER_DOC

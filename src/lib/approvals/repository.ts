@@ -356,7 +356,7 @@ export function classifyApprovalError(
 
   const sqlstate = typeof error.code === "string" ? error.code.trim() : "";
   if (sqlstate === "42501") return "APPROVAL_FORBIDDEN";
-  if (sqlstate === "40001") return "VERSION_CONFLICT";
+  if (sqlstate === "40001" || sqlstate === "PT409") return "VERSION_CONFLICT";
   if (sqlstate === "P0002") return "APPROVAL_NOT_FOUND";
   if (
     sqlstate === "22023" ||

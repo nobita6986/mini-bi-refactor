@@ -256,7 +256,7 @@ export function classifyWorkerPortalRpcError(
     }
     return { code: "NOT_FOUND" };
   }
-  if (error.code === "PT409") {
+  if (error.code === "PT409" || error.code === "40001") {
     if (msg.includes("WORKER_PROFILE_CHANGED")) {
       const code = "WORKER_PROFILE_CHANGED";
       return {
@@ -327,7 +327,7 @@ export function classifyWorkerPortalRpcError(
     }
     return { code: "WORKER_AUTH_CONFLICT" };
   }
-  if (error.code === "40001" || error.code === "23505") {
+  if (error.code === "23505") {
     return { code: "WORKER_AUTH_CONFLICT" };
   }
   if (error.code === "22023" || error.code === "23514") {
