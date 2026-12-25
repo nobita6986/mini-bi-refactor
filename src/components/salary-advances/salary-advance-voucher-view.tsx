@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft, Printer, RefreshCw } from "lucide-react";
+
+import { BiBrandLogo } from "@/components/appearance/bi-brand-logo";
 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
@@ -210,12 +211,14 @@ export function SalaryAdvanceVoucherView({
           {/* Company & Voucher Metadata Header */}
           <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-center gap-3">
-              <Image
-                src="/brand/hrpartner-logo.png"
-                alt={brandName}
-                width={2166}
-                height={1706}
+              <BiBrandLogo
+                defaultName={brandName}
+                defaultLogoSrc="/brand/hrpartner-logo.png"
+                logoAlt={brandName}
+                logoWidth={56}
+                logoHeight={44}
                 className="h-11 w-auto object-contain"
+                showName={false}
               />
               <div>
                 <p className="text-sm font-bold uppercase tracking-wide text-foreground">

@@ -601,6 +601,12 @@ test("Printable salary advance voucher page and component enforce auth gate, sem
   assert.match(workspaceSource, /In phiếu ứng lương/);
 
   // Semantic printable voucher with branding, amount-in-words, cash acknowledgement, and 3 signature blocks
+  assert.equal(
+    voucherViewSource.includes('from "next/image"'),
+    false,
+    "Printable voucher must not rely on /_next/image optimizer; use BiBrandLogo direct static <img>"
+  );
+  assert.match(voucherViewSource, /BiBrandLogo/);
   assert.match(voucherViewSource, /useOrgBranding/);
   assert.match(voucherViewSource, /window\.print\(\)/);
   assert.match(voucherViewSource, /formatVndAmountInWordsVi/);
