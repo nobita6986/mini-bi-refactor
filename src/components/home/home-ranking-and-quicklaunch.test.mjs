@@ -142,6 +142,7 @@ export const ArrowLeft = makeIcon("ArrowLeft");
 export const ArrowRight = makeIcon("ArrowRight");
 export const Banknote = makeIcon("Banknote");
 export const BarChart3 = makeIcon("BarChart3");
+export const Boxes = makeIcon("Boxes");
 export const Briefcase = makeIcon("Briefcase");
 export const Building2 = makeIcon("Building2");
 export const Calendar = makeIcon("Calendar");

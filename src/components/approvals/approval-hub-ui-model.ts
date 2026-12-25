@@ -643,6 +643,8 @@ export function formatDryRunSkipReason(reason: string | null | undefined): strin
       return "Đủ chứng từ khi chi";
     case "RUN_IF_FALSE":
       return "Không thỏa điều kiện";
+    case "SELF_REQUESTER_IS_APPROVER":
+      return "Người đề xuất là cấp duyệt bước này";
     default:
       return "Tự bỏ qua";
   }

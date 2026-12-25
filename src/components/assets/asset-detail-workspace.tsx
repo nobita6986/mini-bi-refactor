@@ -23,6 +23,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { ASSET_NOTIFICATIONS_CHANGED_EVENT } from "@/lib/assets/asset-contract";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -552,6 +553,9 @@ export function AssetDetailWorkspace({
       setAssignBusy(false);
       setAssignOpen(false);
       notify.success({ title: "Đã bàn giao tài sản / CCDC cho cá nhân" });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(ASSET_NOTIFICATIONS_CHANGED_EVENT));
+      }
       setReloadTick((t) => t + 1);
     } catch {
       setAssignBusy(false);
@@ -601,6 +605,9 @@ export function AssetDetailWorkspace({
       setReturnBusy(false);
       setReturnTarget(null);
       notify.success({ title: "Đã thu hồi tài sản / CCDC về Kho đơn vị" });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(ASSET_NOTIFICATIONS_CHANGED_EVENT));
+      }
       setReloadTick((t) => t + 1);
     } catch {
       setReturnBusy(false);
@@ -758,6 +765,9 @@ export function AssetDetailWorkspace({
       }
       setAckBusyId(null);
       notify.success({ title: "Đã ký nhận bàn giao thiết bị / CCDC" });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(ASSET_NOTIFICATIONS_CHANGED_EVENT));
+      }
       setReloadTick((t) => t + 1);
     } catch {
       setAckBusyId(null);

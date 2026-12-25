@@ -322,6 +322,7 @@ export function formatDocumentTypeLabel(raw: unknown): string {
   const value = unwrapped.value;
   if (typeof value !== "string" || value.trim() === "") return "Tài liệu khác";
   const upper = value.trim().toUpperCase();
+  if (upper === "BANK_QR") return "Ảnh mã QR tài khoản";
   return (MISSING_DOCUMENT_TYPE_LABELS as Readonly<Record<string, string>>)[upper] ?? "Tài liệu khác";
 }
 

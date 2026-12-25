@@ -39,6 +39,13 @@ const WORKER_PORTRAIT_STORAGE_KEY_REGEX = new RegExp(
   "i",
 );
 
+const WORKER_BANK_QR_STORAGE_KEY_REGEX = new RegExp(
+  "^p1\\.6/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/" +
+    "BANK_QR/[1-9]\\d*/" +
+    "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+  "i",
+);
+
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const PNG_IEND_TRAILER = [0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82] as const;
 const EMBEDDED_MARKUP_NEEDLES = [
@@ -74,6 +81,14 @@ export function isOpaqueWorkerPortraitStorageKey(
 ): value is string {
   return (
     typeof value === "string" && WORKER_PORTRAIT_STORAGE_KEY_REGEX.test(value)
+  );
+}
+
+export function isOpaqueWorkerBankQrStorageKey(
+  value: unknown,
+): value is string {
+  return (
+    typeof value === "string" && WORKER_BANK_QR_STORAGE_KEY_REGEX.test(value)
   );
 }
 
@@ -211,6 +226,9 @@ export type SalaryAdvanceEvidenceStorage = {
   readWorkerPortraitFinalBounded(
     storageKey: string,
   ): Promise<BoundedObjectReadResult>;
+  readWorkerBankQrFinalBounded?(
+    storageKey: string,
+  ): Promise<BoundedObjectReadResult>;
 };
 
 export const unavailableSalaryAdvanceEvidenceStorage: SalaryAdvanceEvidenceStorage =
@@ -232,6 +250,9 @@ export const unavailableSalaryAdvanceEvidenceStorage: SalaryAdvanceEvidenceStora
       throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
     },
     async readWorkerPortraitFinalBounded() {
+      throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    },
+    async readWorkerBankQrFinalBounded() {
       throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
     },
   };
@@ -457,6 +478,17 @@ export function createR2SalaryAdvanceEvidenceStorage(
     async readWorkerPortraitFinalBounded(storageKey) {
       if (!isOpaqueWorkerPortraitStorageKey(storageKey)) {
         throw new Error("worker portrait storage key invalid");
+      }
+      return readKeyBounded(
+        getClient(),
+        config.bucket,
+        finalObjectKey(config.environment, storageKey),
+      );
+    },
+
+    async readWorkerBankQrFinalBounded(storageKey) {
+      if (!isOpaqueWorkerBankQrStorageKey(storageKey)) {
+        throw new Error("worker bank qr storage key invalid");
       }
       return readKeyBounded(
         getClient(),

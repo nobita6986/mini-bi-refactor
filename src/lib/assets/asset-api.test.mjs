@@ -8,15 +8,19 @@ import { updatePersonAdmin } from "../organization/person-api.ts";
 import {
   handleAcknowledgeAssetHolding,
   handleAssignAsset,
+  handleBulkVerifyStocktake,
   handleCreateAsset,
   handleDeleteAssetAttachment,
   handleDownloadAssetAttachment,
   handleGetAssetDetail,
   handleIntakeAssetFromApproval,
+  handleListActiveHoldings,
   handleListAssetAttachments,
+  handleListAssetNotifications,
   handleListAssets,
   handleListPendingAssetIntakes,
   handleListPersonAssetHoldings,
+  handleMarkAssetNotificationsRead,
   handleMutateAssetLifecycle,
   handleReturnAssetHolding,
   handleUpdateAsset,
@@ -764,4 +768,178 @@ test("Phase 5 Offboarding Asset Guard returns 409 PERSON_HAS_UNRETURNED_ASSETS o
   );
   assert.equal(overrideAccRes.status, 200);
   assert.equal(accountDisabledCalled, true);
+});
+
+test("Migration #386 APIs: active holdings list, bulk stocktake, notifications read/mark-read, and bidirectional handover push dispatch", async () => {
+  const pushedEvents = [];
+  const RECIPIENT_USER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const ASSIGNER_USER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const NOTIF_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+  const repo = {
+    ...createMockRepo(),
+    async assignToPerson(input) {
+      return {
+        ok: true,
+        data: {
+          replayed: false,
+          holding_id: HOLDING_ID,
+          recipient_app_user_id: RECIPIENT_USER,
+          asset: {
+            asset_id: ASSET_ID,
+            asset_code: "TS-2026-0055",
+            display_name: "Laptop Dell Latitude 5440",
+          },
+          holding: { holding_id: HOLDING_ID, holder_person_id: input.payload.holder_person_id },
+        },
+      };
+    },
+    async acknowledgeHolding(input) {
+      return {
+        ok: true,
+        data: {
+          replayed: false,
+          holding_id: input.holding_id,
+          version: input.expected_version + 1,
+          assigned_by_user_id: ASSIGNER_USER,
+          asset_id: ASSET_ID,
+          asset_code: "TS-2026-0055",
+          asset_display_name: "Laptop Dell Latitude 5440",
+          holder_display_name: "Nguyễn Văn A",
+        },
+      };
+    },
+    async listActiveHoldings(input) {
+      return {
+        ok: true,
+        data: {
+          summary: { active_holdings_count: 1, unacknowledged_count: 1 },
+          items: [{ holding_id: HOLDING_ID, asset_code: "TS-2026-0055" }],
+          total: 1,
+          filter_echo: input.filter,
+        },
+      };
+    },
+    async bulkVerifyStocktake(input) {
+      return {
+        ok: true,
+        data: {
+          replayed: false,
+          verified_count: input.asset_ids.length,
+          verified_asset_ids: input.asset_ids,
+        },
+      };
+    },
+    async listNotifications(input) {
+      return {
+        ok: true,
+        data: {
+          unread_count: 1,
+          limit_echo: input.limit,
+          items: [
+            {
+              notification_id: NOTIF_ID,
+              asset_id: ASSET_ID,
+              holding_id: HOLDING_ID,
+              notification_type: "ASSET_HANDOVER_PENDING",
+              title: "Bàn giao tài sản cần xác nhận: TS-2026-0055",
+              body: "Laptop Dell Latitude 5440 (SL: 1)",
+              deep_link_path: "/assets?tab=my-holdings",
+              is_read: false,
+              read_at: null,
+              created_at: "2026-12-25T06:00:00.000Z",
+            },
+          ],
+        },
+      };
+    },
+    async markNotificationsRead(input) {
+      return {
+        ok: true,
+        data: { unread_count: 0, marked_count: input.mark_all ? 2 : 1 },
+      };
+    },
+  };
+
+  const deps = {
+    resolveSession: okSession(),
+    repository: repo,
+    async dispatchPush(evt) {
+      pushedEvents.push(evt);
+    },
+  };
+
+  // 1. Assign triggers push to recipient
+  const assignRes = await handleAssignAsset(
+    jsonRequest(`/api/assets/${ASSET_ID}/assign`, "POST", {
+      holder_person_id: PERSON_ID,
+      assigned_quantity: 1,
+    }),
+    ASSET_ID,
+    deps,
+  );
+  assert.equal(assignRes.status, 201);
+  assert.equal(pushedEvents.length, 1);
+  assert.equal(pushedEvents[0].event_type, "asset_handover_pending");
+  assert.equal(pushedEvents[0].recipient_app_user_id, RECIPIENT_USER);
+
+  // 2. Acknowledge triggers reverse push to assigner
+  const ackRes = await handleAcknowledgeAssetHolding(
+    jsonRequest(`/api/assets/${ASSET_ID}/acknowledge`, "POST", {
+      holding_id: HOLDING_ID,
+      expected_version: 1,
+    }),
+    ASSET_ID,
+    deps,
+  );
+  assert.equal(ackRes.status, 200);
+  assert.equal(pushedEvents.length, 2);
+  assert.equal(pushedEvents[1].event_type, "asset_handover_acknowledged");
+  assert.equal(pushedEvents[1].recipient_app_user_id, ASSIGNER_USER);
+
+  // 3. Active holdings list with ack_state & holder filter
+  const holdingsRes = await handleListActiveHoldings(
+    getRequest(`/api/assets/holdings?branch_id=${BRANCH_ID}&ack_state=PENDING&q=Dell`),
+    deps,
+  );
+  assert.equal(holdingsRes.status, 200);
+  const holdingsJson = await holdingsRes.json();
+  assert.equal(holdingsJson.data.filter_echo.ack_state, "PENDING");
+  assert.equal(holdingsJson.data.items.length, 1);
+
+  // 4. Bulk stocktake verifies unique UUID array & blocks secrets
+  const secretBulk = await handleBulkVerifyStocktake(
+    jsonRequest("/api/assets/stocktake/bulk", "POST", {
+      asset_ids: [ASSET_ID],
+      note: "sk-1234567890123456789012345",
+    }),
+    deps,
+  );
+  assert.equal(secretBulk.status, 400);
+  assert.equal((await secretBulk.json()).code, "ASSET_SECRET_FORBIDDEN");
+
+  const okBulk = await handleBulkVerifyStocktake(
+    jsonRequest("/api/assets/stocktake/bulk", "POST", {
+      asset_ids: [ASSET_ID, ASSET_ID],
+      note: "Kiểm kê định kỳ kho BN",
+    }),
+    deps,
+  );
+  assert.equal(okBulk.status, 200);
+  assert.equal((await okBulk.json()).data.verified_count, 1);
+
+  // 5. Asset notifications GET & POST mark read
+  const notifListRes = await handleListAssetNotifications(
+    getRequest("/api/assets/notifications?limit=20"),
+    deps,
+  );
+  assert.equal(notifListRes.status, 200);
+  assert.equal((await notifListRes.json()).data.unread_count, 1);
+
+  const notifMarkRes = await handleMarkAssetNotificationsRead(
+    jsonRequest("/api/assets/notifications", "POST", { notification_id: NOTIF_ID }, { idem: null }),
+    deps,
+  );
+  assert.equal(notifMarkRes.status, 200);
+  assert.equal((await notifMarkRes.json()).data.marked_count, 1);
 });

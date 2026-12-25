@@ -104,10 +104,17 @@ export default async function HomePage({
       app_user_id: actor.actor.app_user_id.toLowerCase(),
     }),
   ]);
-  const allowedEntries = resolveBiInternalMenuEntries({
-    actor: navActor,
-    directEntryEnabled,
-  });
+  const allowedEntries = [
+    ...resolveBiInternalMenuEntries({
+      actor: navActor,
+      directEntryEnabled,
+    }),
+    {
+      id: "my-assets",
+      label: "Tài sản của tôi",
+      path: "/assets?tab=my-holdings",
+    },
+  ];
 
   return (
     <AppShell actor={navActor}>

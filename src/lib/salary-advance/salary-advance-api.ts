@@ -18,6 +18,8 @@ import {
   computeReserveEvidenceFingerprint,
   computeReviewEvidenceFingerprint,
   computeTransitionRequestFingerprint,
+  formatIsoUtcToHcmDate,
+  isSalaryAdvanceExecutedState,
   parseCreateSalaryAdvanceRequestBody,
   parseEvidenceVersionParam,
   parseExportSalaryAdvanceRequestsQuery,
@@ -522,9 +524,6 @@ export async function handleGetSalaryAdvanceContext(
 }
 
 function isOffProjectWorkerOption(worker: SalaryAdvanceWorkerOption): boolean {
-  if (worker.employment_status === "OFF") {
-    return true;
-  }
   if (worker.provider_type === "vendor") {
     return true;
   }
@@ -532,6 +531,12 @@ function isOffProjectWorkerOption(worker: SalaryAdvanceWorkerOption): boolean {
     Array.isArray(worker.ineligible_reasons) &&
     (worker.ineligible_reasons.includes("WORKER_STATUS_OFF") ||
       worker.ineligible_reasons.includes("WORKER_VENDOR_RECRUITED"))
+  ) {
+    return true;
+  }
+  if (
+    worker.employment_status === "OFF" &&
+    worker.is_recent_off_eligible !== true
   ) {
     return true;
   }
@@ -567,6 +572,7 @@ export async function handleGetSalaryAdvanceProjectWorkers(
   if (!actor.ok) return actor.response;
 
   const targetPageSize = query.value.page_size;
+  const rpcFetchPageSize = Math.min(100, Math.max(targetPageSize, 100));
   const collected: SalaryAdvanceWorkerOption[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | null = query.value.cursor;
@@ -574,7 +580,7 @@ export async function handleGetSalaryAdvanceProjectWorkers(
   let lastNextCursor: string | null = null;
   let iterations = 0;
 
-  while (iterations < 25) {
+  while (iterations < 40) {
     iterations += 1;
     const result = await dependencies.repository.listProjectWorkers({
       auth_subject: actor.auth_subject,
@@ -582,7 +588,7 @@ export async function handleGetSalaryAdvanceProjectWorkers(
       project_id: parsedProjectId.project_id,
       search: query.value.search,
       cursor,
-      page_size: targetPageSize,
+      page_size: rpcFetchPageSize,
     });
     if (!result.ok) return salAdvError(result.code);
 
@@ -656,21 +662,105 @@ export async function handleGetSalaryAdvanceRequests(
   const actor = await resolveSalaryAdvanceActor(dependencies);
   if (!actor.ok) return actor.response;
 
-  const result = await dependencies.repository.listRequests({
-    auth_subject: actor.auth_subject,
-    app_user_id: actor.app_user_id,
-    queue: query.value.queue,
-    project_id: query.value.project_id,
-    request_state: query.value.request_state,
-    evidence_review_state: query.value.evidence_review_state,
-    search: query.value.search,
-    cursor: query.value.cursor,
-    page_size: query.value.page_size,
-  });
-  if (!result.ok) return salAdvError(result.code);
+  let responseData: SalaryAdvanceRequestListResponse;
+  if (query.value.created_by_user_id === null) {
+    const result = await dependencies.repository.listRequests({
+      auth_subject: actor.auth_subject,
+      app_user_id: actor.app_user_id,
+      queue: query.value.queue,
+      project_id: query.value.project_id,
+      request_state: query.value.request_state,
+      evidence_review_state: query.value.evidence_review_state,
+      search: query.value.search,
+      cursor: query.value.cursor,
+      page_size: query.value.page_size,
+    });
+    if (!result.ok) return salAdvError(result.code);
+    responseData = result.data;
+  } else {
+    const targetCreatorId = query.value.created_by_user_id.toLowerCase();
+    const collected: SalaryAdvanceRequestSummary[] = [];
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    const scanPageSize = Math.min(100, Math.max(query.value.page_size * 2, 50));
+    let scanCursor = query.value.cursor;
+    let hasMoreAfterScan = false;
+    let lastScannedCursor: string | null = null;
+
+    for (let pageIdx = 0; pageIdx < 40; pageIdx += 1) {
+      const result = await dependencies.repository.listRequests({
+        auth_subject: actor.auth_subject,
+        app_user_id: actor.app_user_id,
+        queue: query.value.queue,
+        project_id: query.value.project_id,
+        request_state: query.value.request_state,
+        evidence_review_state: query.value.evidence_review_state,
+        search: query.value.search,
+        cursor: scanCursor,
+        page_size: scanPageSize,
+      });
+      if (!result.ok) return salAdvError(result.code);
+
+      let filledWithMoreInPage = false;
+      for (const row of result.data.requests) {
+        if (seenIds.has(row.request_id)) continue;
+        seenIds.add(row.request_id);
+        if ((row.created_by_user_id ?? "").toLowerCase() !== targetCreatorId) {
+          continue;
+        }
+        if (collected.length < query.value.page_size) {
+          collected.push(row);
+        } else {
+          filledWithMoreInPage = true;
+          break;
+        }
+      }
+
+      if (filledWithMoreInPage) {
+        hasMoreAfterScan = true;
+        const lastItem = collected[collected.length - 1];
+        lastScannedCursor = lastItem
+          ? `${lastItem.last_activity_at}|${lastItem.request_id}`
+          : result.data.next_cursor;
+        break;
+      }
+
+      if (!result.data.has_more || !result.data.next_cursor) {
+        hasMoreAfterScan = false;
+        lastScannedCursor = null;
+        break;
+      }
+
+      if (collected.length >= query.value.page_size) {
+        hasMoreAfterScan = true;
+        const lastItem = collected[collected.length - 1];
+        lastScannedCursor = lastItem
+          ? `${lastItem.last_activity_at}|${lastItem.request_id}`
+          : result.data.next_cursor;
+        break;
+      }
+
+      if (seenCursors.has(result.data.next_cursor)) {
+        hasMoreAfterScan = false;
+        lastScannedCursor = null;
+        break;
+      }
+      seenCursors.add(result.data.next_cursor);
+      scanCursor = result.data.next_cursor;
+      hasMoreAfterScan = true;
+      lastScannedCursor = result.data.next_cursor;
+    }
+
+    responseData = {
+      requests: collected,
+      has_more: hasMoreAfterScan,
+      next_cursor: hasMoreAfterScan ? lastScannedCursor : null,
+    };
+  }
 
   const isUnfilteredFirstPage =
     query.value.project_id === null &&
+    query.value.created_by_user_id === null &&
     query.value.request_state === null &&
     query.value.evidence_review_state === null &&
     query.value.search === null &&
@@ -694,18 +784,18 @@ export async function handleGetSalaryAdvanceRequests(
       auth_subject: actor.auth_subject,
       app_user_id: actor.app_user_id,
       queue: query.value.queue,
-      initialUnfilteredFirstPage: isUnfilteredFirstPage ? result.data : null,
+      initialUnfilteredFirstPage: isUnfilteredFirstPage ? responseData : null,
     });
   }
 
   return salAdvOk(
     badgeResult !== null
       ? {
-          ...result.data,
+          ...responseData,
           badge_count: badgeResult.count,
           ...(badgeResult.capped ? { badge_count_capped: true } : {}),
         }
-      : result.data,
+      : responseData,
     200,
   );
 }
@@ -1463,6 +1553,82 @@ export async function handleGetSalaryAdvanceWorkerPortrait(
 }
 
 // -----------------------------------------------------------------------------
+// 12b. GET /api/salary-advance/requests/[requestId]/bank-qr
+// -----------------------------------------------------------------------------
+export async function handleGetSalaryAdvanceWorkerBankQr(
+  request: Request,
+  requestId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url) return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+
+  const parsedRequestId = parseUuidParam(
+    requestId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedRequestId.ok) return salAdvError(parsedRequestId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (
+    !dependencies.storage ||
+    !dependencies.storage.available() ||
+    typeof dependencies.storage.readWorkerBankQrFinalBounded !== "function"
+  ) {
+    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  }
+
+  if (typeof dependencies.repository.getWorkerBankQrContext !== "function") {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const qrCtx = await dependencies.repository.getWorkerBankQrContext({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    request_id: parsedRequestId.id,
+  });
+  if (!qrCtx.ok) return salAdvError(qrCtx.code);
+
+  const qrMeta = qrCtx.data;
+
+  try {
+    const finalRead = await dependencies.storage.readWorkerBankQrFinalBounded(
+      qrMeta.storage_key,
+    );
+    if (finalRead.kind !== "found") {
+      console.error("[salary-advance] worker bank qr object missing or oversized");
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+
+    const inspection = inspectSalaryAdvanceEvidenceContent({
+      mime_type: qrMeta.mime_type,
+      expected_size_bytes: qrMeta.size_bytes,
+      expected_checksum_sha256: qrMeta.checksum_sha256,
+      bytes: finalRead.bytes,
+    });
+    if (!inspection.ok) {
+      console.error("[salary-advance] worker bank qr integrity check failed");
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+
+    return inlineBinaryImageResponse(finalRead.bytes, qrMeta.mime_type);
+  } catch {
+    console.error("[salary-advance] worker bank qr preview failed");
+    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  }
+}
+
+// -----------------------------------------------------------------------------
 // 13. GET /api/salary-advance/requests/export
 // -----------------------------------------------------------------------------
 export async function handleGetExportSalaryAdvanceRequests(
@@ -1507,13 +1673,21 @@ export async function handleGetExportSalaryAdvanceRequests(
   const allRows: SalaryAdvanceRequestSummary[] = [];
   const seenRequestIds = new Set<string>();
   const seenCursors = new Set<string>();
+  const targetQueue: SalaryAdvanceQueue = query.value.queue ?? "ACCOUNTANT";
+  const maxScannedPages = Math.max(200, Math.ceil(maxExportRows / pageSize) * 4);
+  let scannedPages = 0;
   let cursor: string | null = null;
 
   while (true) {
+    scannedPages += 1;
+    if (scannedPages > maxScannedPages) {
+      return salAdvError("SALARY_ADVANCE_EXPORT_LIMIT_EXCEEDED");
+    }
+
     const result = await dependencies.repository.listRequests({
       auth_subject: actor.auth_subject,
       app_user_id: actor.app_user_id,
-      queue: "ACCOUNTANT",
+      queue: targetQueue,
       project_id: query.value.project_id,
       request_state: query.value.request_state,
       evidence_review_state: query.value.evidence_review_state,
@@ -1525,10 +1699,40 @@ export async function handleGetExportSalaryAdvanceRequests(
 
     const page = result.data;
     for (const row of page.requests) {
-      if (!seenRequestIds.has(row.request_id)) {
-        seenRequestIds.add(row.request_id);
-        allRows.push(row);
+      if (seenRequestIds.has(row.request_id)) continue;
+      seenRequestIds.add(row.request_id);
+
+      if (
+        query.value.created_by_user_id !== null &&
+        (row.created_by_user_id ?? "").toLowerCase() !==
+          query.value.created_by_user_id.toLowerCase()
+      ) {
+        continue;
       }
+      if (
+        query.value.executed_only &&
+        !isSalaryAdvanceExecutedState(row.request_state)
+      ) {
+        continue;
+      }
+      if (
+        query.value.payment_method !== null &&
+        row.payment_method !== query.value.payment_method
+      ) {
+        continue;
+      }
+      if (query.value.from_date !== null || query.value.to_date !== null) {
+        const rowHcmDate = formatIsoUtcToHcmDate(row.created_at);
+        if (!rowHcmDate) continue;
+        if (query.value.from_date !== null && rowHcmDate < query.value.from_date) {
+          continue;
+        }
+        if (query.value.to_date !== null && rowHcmDate > query.value.to_date) {
+          continue;
+        }
+      }
+
+      allRows.push(row);
     }
 
     if (allRows.length > maxExportRows) {

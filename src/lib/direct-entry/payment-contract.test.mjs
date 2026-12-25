@@ -43,15 +43,22 @@ test("provided account stays a string including leading zeroes and requires ever
   }
 });
 
-test("provided payment rejects inactive/unknown banks, non-digit values, and extra fields", () => {
+test("provided payment accepts alphanumeric virtual accounts and rejects inactive/unknown banks, spaces/symbols, and extra fields", () => {
   const input = {
     state: "provided",
     account_number: "000012340056",
     bank_id: "bank_synthetic",
     account_holder_name: "Synthetic Account Holder",
   };
+  assert.equal(
+    projectPaymentInput({ ...input, account_number: "99ZP26286M80196086" }, activeBanks)
+      ?.account_number,
+    "99ZP26286M80196086",
+  );
   assert.equal(projectPaymentInput(input, new Set()), null);
   assert.equal(projectPaymentInput({ ...input, account_number: 1234 }, activeBanks), null);
+  assert.equal(projectPaymentInput({ ...input, account_number: "99ZP 26286" }, activeBanks), null);
+  assert.equal(projectPaymentInput({ ...input, account_number: "99ZP-26286" }, activeBanks), null);
   assert.equal(projectPaymentInput({ ...input, legacy_token: "retired" }, activeBanks), null);
   assert.equal(projectPaymentInput({
     state: "unknown",

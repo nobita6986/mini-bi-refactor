@@ -516,6 +516,7 @@ const EVENT_TYPE_LABELS: Record<SalaryAdvanceEventType, string> = {
   REQUEST_REJECTED: "Từ chối yêu cầu",
   REQUEST_WITHDRAWN: "Rút yêu cầu ứng lương",
   HANDLED_EXTERNALLY_MARKED: "Đánh dấu đã xử lý ngoài BI",
+  DISBURSEMENT_CONFIRMED: "Xác nhận đã chi tiền",
   EVIDENCE_UPLOADED: "Tải lên ảnh NLĐ nhận tiền mặt",
   EVIDENCE_REVIEWED: "Xác nhận đã đối chiếu ảnh nhận tiền",
   EVIDENCE_RETAKE_REQUESTED: "Yêu cầu chụp/gửi lại ảnh nhận tiền",
@@ -695,7 +696,7 @@ const WORKER_INELIGIBLE_REASON_LABELS: Record<
   SalaryAdvanceWorkerIneligibleReason,
   string
 > = {
-  WORKER_STATUS_OFF: "NLĐ đã nghỉ việc (OFF)",
+  WORKER_STATUS_OFF: "NLĐ đã nghỉ việc (OFF) quá 31 ngày",
   WORKER_STATUS_UNCONFIRMED: "Trạng thái làm việc chưa xác nhận (UNCONFIRMED)",
   WORKER_VENDOR_RECRUITED:
     "Người lao động do Vendor tuyển dụng không thuộc diện ứng lương trên BI",
@@ -756,6 +757,9 @@ export function describeWorkerEligibility(
     | (Pick<
         SalaryAdvanceWorkerOption,
         | "employment_status"
+        | "off_leave_date"
+        | "off_days_since_leave"
+        | "is_recent_off_eligible"
         | "active_on_project_count"
         | "has_duplicate_cccd"
         | "is_eligible"
@@ -789,8 +793,12 @@ export function describeWorkerEligibility(
       }
     }
   }
+  const isRecentOffEligible =
+    employmentStatus === "OFF" && worker?.is_recent_off_eligible === true;
+
   if (
     employmentStatus === "OFF" &&
+    !isRecentOffEligible &&
     !derivedReasons.includes("WORKER_STATUS_OFF")
   ) {
     derivedReasons.push("WORKER_STATUS_OFF");
@@ -841,6 +849,25 @@ export function describeWorkerEligibility(
       reasonCodes: derivedReasons,
       reasonLabels,
       blockingMessage: `Không thể ứng lương cho NLĐ này: ${joinedReasons}.`,
+    };
+  }
+
+  if (isRecentOffEligible) {
+    const leaveHint =
+      typeof worker?.off_leave_date === "string" &&
+      worker.off_leave_date.trim().length > 0
+        ? ` (nghỉ ${worker.off_leave_date.split("-").reverse().join("/")})`
+        : "";
+    return {
+      employmentStatus,
+      activeOnProjectCount,
+      hasDuplicateCccd,
+      isEligible: true,
+      statusLabel: `Đã nghỉ ≤ 31 ngày${leaveHint}`,
+      tone: "warning",
+      reasonCodes: [],
+      reasonLabels: [],
+      blockingMessage: null,
     };
   }
 
@@ -1017,6 +1044,7 @@ export function getSalaryAdvanceEventTone(
   switch (eventType) {
     case "REQUEST_APPROVED":
     case "EVIDENCE_REVIEWED":
+    case "DISBURSEMENT_CONFIRMED":
       return "success";
     case "REQUEST_REJECTED":
     case "EVIDENCE_RETAKE_REQUESTED":
@@ -1802,6 +1830,7 @@ export type SalaryAdvanceRequestListFetchOutcome =
 export async function fetchSalaryAdvanceRequestListPage(params: {
   queue: Extract<SalaryAdvanceQueue, "PM" | "ACCOUNTANT" | "SUPERVISORY">;
   projectFilter: string;
+  createdByFilter?: string;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
   appliedSearch: string;
@@ -1819,6 +1848,9 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
 
   if (params.projectFilter !== "ALL") {
     queryParams.set("project_id", params.projectFilter);
+  }
+  if (params.createdByFilter && params.createdByFilter !== "ALL") {
+    queryParams.set("created_by_user_id", params.createdByFilter);
   }
   if (params.requestStateFilter !== "ALL") {
     queryParams.set("request_state", params.requestStateFilter);
@@ -1894,20 +1926,47 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
 }
 
 export function buildSalaryAdvanceExportUrl(params: {
+  queue?: SalaryAdvanceQueue | null;
   projectFilter: string;
+  createdByFilter?: string;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
+  paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
+  fromDate?: string | null;
+  toDate?: string | null;
+  executedOnly?: boolean;
   appliedSearch: string;
 }): string {
   const queryParams = new URLSearchParams();
+  if (params.queue) {
+    queryParams.set("queue", params.queue);
+  }
   if (params.projectFilter !== "ALL") {
     queryParams.set("project_id", params.projectFilter);
+  }
+  if (params.createdByFilter && params.createdByFilter !== "ALL") {
+    queryParams.set("created_by_user_id", params.createdByFilter);
   }
   if (params.requestStateFilter !== "ALL") {
     queryParams.set("request_state", params.requestStateFilter);
   }
   if (params.evidenceStateFilter !== "ALL") {
     queryParams.set("evidence_review_state", params.evidenceStateFilter);
+  }
+  if (
+    params.paymentMethodFilter &&
+    params.paymentMethodFilter !== "ALL"
+  ) {
+    queryParams.set("payment_method", params.paymentMethodFilter);
+  }
+  if (typeof params.fromDate === "string" && params.fromDate.trim().length > 0) {
+    queryParams.set("from_date", params.fromDate.trim());
+  }
+  if (typeof params.toDate === "string" && params.toDate.trim().length > 0) {
+    queryParams.set("to_date", params.toDate.trim());
+  }
+  if (params.executedOnly) {
+    queryParams.set("executed_only", "1");
   }
   if (params.appliedSearch.trim().length > 0) {
     queryParams.set("search", params.appliedSearch.trim());
@@ -1922,7 +1981,7 @@ export function isProjectWorkerHiddenFromPicker(
   worker:
     | (Pick<
         SalaryAdvanceWorkerOption,
-        "employment_status" | "ineligible_reasons"
+        "employment_status" | "ineligible_reasons" | "is_recent_off_eligible"
       > & {
         provider_type?: SalaryAdvanceWorkerProviderType | null;
       })
@@ -1930,9 +1989,6 @@ export function isProjectWorkerHiddenFromPicker(
     | undefined
 ): boolean {
   if (!worker) return true;
-  if (worker.employment_status === "OFF") {
-    return true;
-  }
   if (worker.provider_type === "vendor") {
     return true;
   }
@@ -1940,6 +1996,12 @@ export function isProjectWorkerHiddenFromPicker(
     Array.isArray(worker.ineligible_reasons) &&
     (worker.ineligible_reasons.includes("WORKER_STATUS_OFF") ||
       worker.ineligible_reasons.includes("WORKER_VENDOR_RECRUITED"))
+  ) {
+    return true;
+  }
+  if (
+    worker.employment_status === "OFF" &&
+    worker.is_recent_off_eligible !== true
   ) {
     return true;
   }
@@ -2230,6 +2292,43 @@ function isValidWorkerHistoryItem(
     return false;
   }
   return true;
+}
+
+export function buildSalaryAdvanceHistoryEvidencePreviewUrl(
+  item:
+    | Pick<
+        SalaryAdvanceWorkerHistoryItem,
+        "request_id" | "current_evidence_version"
+      >
+    | null
+    | undefined
+): string | null {
+  if (!item || typeof item.request_id !== "string" || !item.request_id.trim()) {
+    return null;
+  }
+  const version = item.current_evidence_version;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    return null;
+  }
+  return `/api/salary-advance/requests/${encodeURIComponent(
+    item.request_id.trim()
+  )}/evidence/preview?version=${version}`;
+}
+
+export function buildSalaryAdvanceWorkerBankQrPreviewUrl(
+  requestId: string | null | undefined,
+  documentId?: string | null
+): string | null {
+  if (typeof requestId !== "string" || !requestId.trim()) {
+    return null;
+  }
+  const base = `/api/salary-advance/requests/${encodeURIComponent(
+    requestId.trim()
+  )}/bank-qr`;
+  if (typeof documentId === "string" && documentId.trim().length > 0) {
+    return `${base}?doc=${encodeURIComponent(documentId.trim())}`;
+  }
+  return base;
 }
 
 export function parseSalaryAdvanceWorkerHistoryPayload(raw: unknown):
@@ -3066,4 +3165,192 @@ export function salaryAdvanceErrorMessage(
     default:
       return "Hệ thống tạm thời chưa xử lý được yêu cầu. Vui lòng thử lại.";
   }
+}
+
+const VI_DIGITS = [
+  "không",
+  "một",
+  "hai",
+  "ba",
+  "bốn",
+  "năm",
+  "sáu",
+  "bảy",
+  "tám",
+  "chín",
+] as const;
+
+function readThreeDigitGroupVi(
+  value: number,
+  isHighestGroup: boolean
+): string {
+  const hundreds = Math.floor(value / 100);
+  const tens = Math.floor((value % 100) / 10);
+  const units = value % 10;
+  const parts: string[] = [];
+
+  if (!isHighestGroup || hundreds > 0) {
+    parts.push(`${VI_DIGITS[hundreds]} trăm`);
+  }
+
+  if (tens === 0) {
+    if (units > 0) {
+      if (!isHighestGroup || hundreds > 0) {
+        parts.push("lẻ", VI_DIGITS[units]);
+      } else {
+        parts.push(VI_DIGITS[units]);
+      }
+    }
+  } else if (tens === 1) {
+    parts.push("mười");
+    if (units === 5) {
+      parts.push("lăm");
+    } else if (units > 0) {
+      parts.push(VI_DIGITS[units]);
+    }
+  } else {
+    parts.push(`${VI_DIGITS[tens]} mươi`);
+    if (units === 1) {
+      parts.push("mốt");
+    } else if (units === 5) {
+      parts.push("lăm");
+    } else if (units > 0) {
+      parts.push(VI_DIGITS[units]);
+    }
+  }
+
+  return parts.join(" ");
+}
+
+/**
+ * Convert a non-negative integer VND amount to formal Vietnamese accounting words
+ * (e.g. `2000000` -> `"Hai triệu đồng chẵn."`).
+ */
+export function formatVndAmountInWordsVi(
+  rawAmount: string | number | bigint | null | undefined
+): string {
+  if (rawAmount === null || rawAmount === undefined) {
+    return "Không đồng.";
+  }
+
+  let amount: bigint;
+  try {
+    if (typeof rawAmount === "bigint") {
+      amount = rawAmount;
+    } else if (typeof rawAmount === "number") {
+      if (!Number.isFinite(rawAmount)) {
+        return "Không đồng.";
+      }
+      amount = BigInt(Math.trunc(rawAmount));
+    } else {
+      const cleaned = rawAmount.trim().replace(/[.,\s_]/g, "");
+      if (!/^-?\d+$/.test(cleaned)) {
+        return "Không đồng.";
+      }
+      amount = BigInt(cleaned);
+    }
+  } catch {
+    return "Không đồng.";
+  }
+
+  const isNegative = amount < BigInt(0);
+  const absAmount = isNegative ? -amount : amount;
+  if (absAmount === BigInt(0)) {
+    return "Không đồng.";
+  }
+
+  const groups: number[] = [];
+  let cursor = absAmount;
+  const thousand = BigInt(1000);
+  while (cursor > BigInt(0)) {
+    groups.push(Number(cursor % thousand));
+    cursor = cursor / thousand;
+  }
+
+  const scaleNames = ["", "nghìn", "triệu", "tỷ"] as const;
+  const chunks: string[] = [];
+  const highestIndex = groups.length - 1;
+
+  for (let i = highestIndex; i >= 0; i -= 1) {
+    const groupValue = groups[i] ?? 0;
+    const isBillionBoundary = i > 0 && i % 3 === 0;
+
+    if (groupValue === 0) {
+      if (isBillionBoundary && chunks.length > 0) {
+        chunks.push("tỷ");
+      }
+      continue;
+    }
+
+    const groupWords = readThreeDigitGroupVi(groupValue, i === highestIndex);
+    const scaleIndex = i % 3;
+    const scale = isBillionBoundary ? "tỷ" : scaleNames[scaleIndex];
+    chunks.push(scale ? `${groupWords} ${scale}` : groupWords);
+  }
+
+  const joined = `${isNegative ? "âm " : ""}${chunks.join(" ").trim()}`;
+  if (!joined) {
+    return "Không đồng.";
+  }
+  const capitalized = joined.charAt(0).toUpperCase() + joined.slice(1);
+  return `${capitalized} đồng chẵn.`;
+}
+
+export function formatSalaryAdvanceVoucherCode(requestId: string): string {
+  const compact = requestId.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (!compact) {
+    return "UL-UNKNOWN";
+  }
+  return `UL-${compact.slice(0, 8)}`;
+}
+
+export function buildSalaryAdvancePrintVoucherUrl(requestId: string): string {
+  return `/salary-advances/${encodeURIComponent(requestId)}/print`;
+}
+
+export function formatVietnamDateLineVi(
+  iso: string | null | undefined
+): string {
+  if (!iso) {
+    return "Ngày …… tháng …… năm …………";
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "Ngày …… tháng …… năm …………";
+  }
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === "day")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const year = parts.find((part) => part.type === "year")?.value;
+  if (!day || !month || !year) {
+    return "Ngày …… tháng …… năm …………";
+  }
+  return `Ngày ${day} tháng ${month} năm ${year}`;
+}
+
+export function resolveSalaryAdvanceVoucherAccountantName(
+  request: Pick<
+    SalaryAdvanceRequestSummary,
+    | "disbursed_by_display_name"
+    | "decided_by_display_name"
+    | "current_project_accountant"
+  >
+): string | null {
+  const candidates = [
+    request.disbursed_by_display_name,
+    request.decided_by_display_name,
+    request.current_project_accountant?.display_name,
+  ];
+  for (const raw of candidates) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed) {
+      return resolveSalaryAdvanceActorDisplayName(trimmed);
+    }
+  }
+  return null;
 }

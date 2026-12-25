@@ -2,12 +2,18 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Printer } from "lucide-react";
 
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import {
+  CatalogFilterCombobox,
+  type CatalogFilterOption,
+} from "@/components/ui/catalog-filter-combobox";
 import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { DataTableContainer } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
@@ -37,6 +43,9 @@ import type {
 import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
   buildSalaryAdvanceExportUrl,
+  buildSalaryAdvanceHistoryEvidencePreviewUrl,
+  buildSalaryAdvancePrintVoucherUrl,
+  buildSalaryAdvanceWorkerBankQrPreviewUrl,
   SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   canAccessSalaryAdvanceContext,
   countCurrentCycleEvidencePhotos,
@@ -216,9 +225,27 @@ export function SalaryAdvanceWorkspace() {
   >({});
   const [exportingExcel, setExportingExcel] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportDialogError, setExportDialogError] = useState<string | null>(null);
+  const [exportProjectFilter, setExportProjectFilter] = useState<string>("ALL");
+  const [exportCreatedByFilter, setExportCreatedByFilter] = useState<string>("ALL");
+  const [exportRequestStateFilter, setExportRequestStateFilter] = useState<
+    "ALL" | SalaryAdvanceRequestState
+  >("ALL");
+  const [exportEvidenceStateFilter, setExportEvidenceStateFilter] = useState<
+    "ALL" | SalaryAdvanceEvidenceReviewState
+  >("ALL");
+  const [exportPaymentMethodFilter, setExportPaymentMethodFilter] = useState<
+    "ALL" | SalaryAdvancePaymentMethod
+  >("ALL");
+  const [exportFromDate, setExportFromDate] = useState<string>("");
+  const [exportToDate, setExportToDate] = useState<string>("");
+  const [exportExecutedOnly, setExportExecutedOnly] = useState<boolean>(true);
+  const [exportSearch, setExportSearch] = useState<string>("");
 
   // Queue filter state
   const [projectFilter, setProjectFilter] = useState<string>("ALL");
+  const [createdByFilter, setCreatedByFilter] = useState<string>("ALL");
   const [requestStateFilter, setRequestStateFilter] = useState<
     "ALL" | SalaryAdvanceRequestState
   >("ALL");
@@ -315,6 +342,12 @@ export function SalaryAdvanceWorkspace() {
   const [evidenceReviewSubmitting, setEvidenceReviewSubmitting] =
     useState(false);
 
+  // QLDA quick upload for worker bank QR image (`BANK_QR`) on BANK_TRANSFER requests
+  const [bankQrUploading, setBankQrUploading] = useState(false);
+  const [bankQrUploadError, setBankQrUploadError] = useState<string | null>(null);
+  const [bankQrImgError, setBankQrImgError] = useState(false);
+  const bankQrInputRef = useRef<HTMLInputElement | null>(null);
+
   // Worker salary advance history dialog state (PM / Accountant / Supervisory)
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [historyDialogTarget, setHistoryDialogTarget] =
@@ -339,6 +372,17 @@ export function SalaryAdvanceWorkspace() {
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(
     null
   );
+  const [historyViewMode, setHistoryViewMode] = useState<"TABLE" | "PHOTO_GRID">(
+    "TABLE"
+  );
+
+  // Anti-fraud prior-advance photo strip inside Detail & Comparison panel
+  const [priorHistoryLoading, setPriorHistoryLoading] = useState(false);
+  const [priorHistoryItems, setPriorHistoryItems] = useState<
+    SalaryAdvanceWorkerHistoryItem[]
+  >([]);
+  const [selectedPriorCompareRequestId, setSelectedPriorCompareRequestId] =
+    useState<string | null>(null);
 
   // Idempotency key refs per user intent
   const createIdempotencyKeyRef = useRef<string>(
@@ -357,6 +401,7 @@ export function SalaryAdvanceWorkspace() {
   const detailTrackerRef = useRef<LatestRequestTracker | null>(null);
   const workersTrackerRef = useRef<LatestRequestTracker | null>(null);
   const historyTrackerRef = useRef<LatestRequestTracker | null>(null);
+  const priorHistoryTrackerRef = useRef<LatestRequestTracker | null>(null);
   const selectedRequestIdRef = useRef<string | null>(null);
   const requestsRef = useRef<SalaryAdvanceRequestSummary[]>([]);
 
@@ -374,6 +419,7 @@ export function SalaryAdvanceWorkspace() {
     if (previousRequestId !== nextRequestId) {
       getRequestTracker(detailTrackerRef).cancelAll();
       getRequestTracker(historyTrackerRef).cancelAll();
+      getRequestTracker(priorHistoryTrackerRef).cancelAll();
       setDetail((prev) =>
         prev && nextRequestId && prev.request.request_id === nextRequestId
           ? prev
@@ -392,6 +438,14 @@ export function SalaryAdvanceWorkspace() {
         fileInputRef.current.value = "";
       }
       setEvidenceReviewError(null);
+      setBankQrUploadError(null);
+      setBankQrImgError(false);
+      if (bankQrInputRef.current) {
+        bankQrInputRef.current.value = "";
+      }
+      setPriorHistoryItems([]);
+      setPriorHistoryLoading(false);
+      setSelectedPriorCompareRequestId(null);
       setHistoryDialogOpen(false);
       setHistoryDialogTarget(null);
       setHistoryData(null);
@@ -578,6 +632,7 @@ export function SalaryAdvanceWorkspace() {
         const outcome = await fetchSalaryAdvanceRequestListPage({
           queue: currentTabQueue,
           projectFilter,
+          createdByFilter,
           requestStateFilter,
           evidenceStateFilter,
           appliedSearch,
@@ -606,6 +661,7 @@ export function SalaryAdvanceWorkspace() {
         const isUnfilteredView =
           !isAppend &&
           projectFilter === "ALL" &&
+          createdByFilter === "ALL" &&
           requestStateFilter === "ALL" &&
           evidenceStateFilter === "ALL" &&
           appliedSearch.trim().length === 0;
@@ -650,6 +706,7 @@ export function SalaryAdvanceWorkspace() {
       currentTabId,
       currentTabQueue,
       projectFilter,
+      createdByFilter,
       requestStateFilter,
       evidenceStateFilter,
       appliedSearch,
@@ -866,6 +923,8 @@ export function SalaryAdvanceWorkspace() {
     []
   );
 
+  const [workersLoadedAllMode, setWorkersLoadedAllMode] = useState(false);
+
   useEffect(() => {
     if (!createDialogOpen || !createProjectId) {
       getRequestTracker(workersTrackerRef).cancelAll();
@@ -874,6 +933,23 @@ export function SalaryAdvanceWorkspace() {
     let cancelled = false;
     const trimmed = workerSearchInput.trim();
     if (trimmed.length === 0) {
+      if (!workersLoadedAllMode) {
+        getRequestTracker(workersTrackerRef).cancelAll();
+        queueMicrotask(() => {
+          if (!cancelled) {
+            setWorkers([]);
+            setWorkersHasMore(false);
+            setWorkersNextCursor(null);
+            setWorkersLoading(false);
+            setWorkersLoadingMore(false);
+            setWorkersError(null);
+          }
+        });
+        return () => {
+          cancelled = true;
+          getRequestTracker(workersTrackerRef).cancelAll();
+        };
+      }
       queueMicrotask(() => {
         if (!cancelled) {
           void loadProjectWorkers(createProjectId, "");
@@ -889,7 +965,7 @@ export function SalaryAdvanceWorkspace() {
       if (!cancelled) {
         void loadProjectWorkers(createProjectId, workerSearchInput);
       }
-    }, 200);
+    }, 220);
     return () => {
       cancelled = true;
       window.clearTimeout(timerId);
@@ -899,6 +975,7 @@ export function SalaryAdvanceWorkspace() {
     createDialogOpen,
     createProjectId,
     workerSearchInput,
+    workersLoadedAllMode,
     loadProjectWorkers,
   ]);
 
@@ -933,6 +1010,7 @@ export function SalaryAdvanceWorkspace() {
     selectRequest(null);
     setActiveTab(nextTabId);
     setProjectFilter("ALL");
+    setCreatedByFilter("ALL");
     setRequestStateFilter("ALL");
     setEvidenceStateFilter("ALL");
     setSearchInput("");
@@ -1119,7 +1197,13 @@ export function SalaryAdvanceWorkspace() {
   );
 
   const openWorkerHistoryDialogWithTarget = useCallback(
-    (target: WorkerHistoryDialogTarget) => {
+    (
+      target: WorkerHistoryDialogTarget,
+      options?: {
+        initialPeriodMode?: SalaryAdvanceHistoryPeriodMode;
+        initialViewMode?: "TABLE" | "PHOTO_GRID";
+      }
+    ) => {
       const defaultMonth =
         context?.authorization_date?.slice(0, 7) ??
         new Date().toISOString().slice(0, 7);
@@ -1131,7 +1215,8 @@ export function SalaryAdvanceWorkspace() {
         new Date().toISOString().slice(0, 10);
 
       setHistoryDialogTarget(target);
-      setHistoryPeriodMode("THIS_MONTH");
+      setHistoryPeriodMode(options?.initialPeriodMode ?? "THIS_MONTH");
+      setHistoryViewMode(options?.initialViewMode ?? "TABLE");
       setHistoryMonth(defaultMonth);
       setHistoryFromDateInput(defaultFromDate);
       setHistoryToDateInput(defaultToDate);
@@ -1147,17 +1232,74 @@ export function SalaryAdvanceWorkspace() {
     [context?.authorization_date]
   );
 
-  const handleOpenWorkerHistoryDialog = () => {
+  const handleOpenWorkerHistoryDialog = (options?: {
+    initialPeriodMode?: SalaryAdvanceHistoryPeriodMode;
+    initialViewMode?: "TABLE" | "PHOTO_GRID";
+  }) => {
     if (!activeDetail) return;
-    openWorkerHistoryDialogWithTarget({
-      kind: "request",
-      requestId: activeDetail.request.request_id,
-      workerDisplayName: activeDetail.request.worker_display_name,
-      workerEmployeeCode: activeDetail.request.worker_employee_code,
-      windowFromDate: activeWorker30dSummary?.window_from_date ?? null,
-      windowToDate: activeWorker30dSummary?.window_to_date ?? null,
-    });
+    openWorkerHistoryDialogWithTarget(
+      {
+        kind: "request",
+        requestId: activeDetail.request.request_id,
+        workerDisplayName: activeDetail.request.worker_display_name,
+        workerEmployeeCode: activeDetail.request.worker_employee_code,
+        windowFromDate: activeWorker30dSummary?.window_from_date ?? null,
+        windowToDate: activeWorker30dSummary?.window_to_date ?? null,
+      },
+      options
+    );
   };
+
+  const activeDetailRequestId = activeDetail?.request.request_id ?? null;
+
+  useEffect(() => {
+    if (!activeDetailRequestId) {
+      getRequestTracker(priorHistoryTrackerRef).cancelAll();
+      return;
+    }
+    const tracker = getRequestTracker(priorHistoryTrackerRef);
+    const ticket = tracker.begin();
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (cancelled || !ticket.isCurrent()) return;
+      setPriorHistoryLoading(true);
+      void fetchSalaryAdvanceWorkerHistoryPage({
+        requestId: activeDetailRequestId,
+        periodMode: "ALL",
+        pageSize: 8,
+        ticket,
+      }).then((outcome) => {
+        if (cancelled || outcome.status === "stale" || !ticket.isCurrent()) {
+          return;
+        }
+        setPriorHistoryLoading(false);
+        if (outcome.status === "success") {
+          const priorWithPhotos = outcome.data.items.filter(
+            (item) =>
+              item.request_id !== activeDetailRequestId &&
+              Boolean(buildSalaryAdvanceHistoryEvidencePreviewUrl(item))
+          );
+          setPriorHistoryItems(priorWithPhotos.slice(0, 6));
+        } else {
+          setPriorHistoryItems([]);
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      tracker.cancelAll();
+    };
+  }, [activeDetailRequestId]);
+
+  const selectedPriorCompareItem = useMemo(
+    () =>
+      priorHistoryItems.find(
+        (item) => item.request_id === selectedPriorCompareRequestId
+      ) ?? null,
+    [priorHistoryItems, selectedPriorCompareRequestId]
+  );
 
   const handleOpenCreateWorkerHistoryDialog = () => {
     if (!createProjectId || !selectedCreateWorker) return;
@@ -1245,6 +1387,143 @@ export function SalaryAdvanceWorkspace() {
     }
   };
 
+  const handleUploadWorkerBankQr = async (file: File | null) => {
+    if (!activeDetail || !file || bankQrUploading) return;
+    setBankQrUploadError(null);
+
+    const mime = (file.type || "").trim().toLowerCase();
+    if (mime !== "image/jpeg" && mime !== "image/png") {
+      setBankQrUploadError("Ảnh mã QR chỉ chấp nhận định dạng JPEG hoặc PNG.");
+      return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      setBankQrUploadError("Ảnh mã QR phải lớn hơn 0 và không vượt quá 10 MB.");
+      return;
+    }
+
+    const entryId = activeDetail.request.worker_entry_id;
+    const targetRequestId = activeDetail.request.request_id;
+    setBankQrUploading(true);
+
+    try {
+      const entryRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const entryJson = (await entryRes.json().catch(() => null)) as
+        | { ok?: boolean; entry?: { version?: number } }
+        | null;
+      const entryVersion = entryJson?.entry?.version;
+      if (!entryRes.ok || !entryJson?.ok || typeof entryVersion !== "number") {
+        setBankQrUploadError(
+          "Không đọc được phiên bản hồ sơ NLĐ để tải ảnh mã QR. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      const reserveKey = newSalaryAdvanceIdempotencyKey("qr-res");
+      const reserveRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}/documents`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": reserveKey,
+          },
+          body: JSON.stringify({
+            document_type: "BANK_QR",
+            expected_entry_version: entryVersion,
+            size_bytes: file.size,
+            mime_type: mime,
+            reason: "QLDA tải ảnh mã QR tài khoản nhận tiền",
+          }),
+        }
+      );
+      const reserveJson = (await reserveRes.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            code?: string;
+            document?: { document_id?: string; entry_version?: number };
+            upload?: { url?: string; headers?: Record<string, string> };
+          }
+        | null;
+
+      if (
+        !reserveRes.ok ||
+        !reserveJson?.ok ||
+        !reserveJson.document?.document_id ||
+        !reserveJson.upload?.url
+      ) {
+        setBankQrUploadError(
+          "Không thể khởi tạo phiên tải ảnh mã QR. Vui lòng thử lại hoặc tải trong Hồ sơ NLĐ."
+        );
+        return;
+      }
+
+      const putHeaders: Record<string, string> = {
+        ...(reserveJson.upload.headers ?? {}),
+        "Content-Type": mime,
+      };
+      const putRes = await fetch(reserveJson.upload.url, {
+        method: "PUT",
+        headers: putHeaders,
+        body: file,
+      });
+      if (!putRes.ok) {
+        setBankQrUploadError("Tải tệp ảnh mã QR lên máy chủ lưu trữ thất bại.");
+        return;
+      }
+
+      const finalizeKey = newSalaryAdvanceIdempotencyKey("qr-fin");
+      const finalizeRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(
+          entryId
+        )}/documents/${encodeURIComponent(
+          reserveJson.document.document_id
+        )}/finalize`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": finalizeKey,
+          },
+          body: JSON.stringify({
+            expected_entry_version:
+              reserveJson.document.entry_version ?? entryVersion,
+          }),
+        }
+      );
+      const finalizeJson = (await finalizeRes.json().catch(() => null)) as
+        | { ok?: boolean }
+        | null;
+      if (!finalizeRes.ok || !finalizeJson?.ok) {
+        setBankQrUploadError(
+          "Không thể xác nhận ảnh mã QR đã tải lên. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      setBankQrImgError(false);
+      notify.success({
+        title: "Đã cập nhật ảnh mã QR tài khoản",
+        description:
+          "Kế toán có thể quét mã QR này ngay trên phiếu ứng lương chuyển khoản.",
+      });
+      if (selectedRequestIdRef.current === targetRequestId) {
+        await loadRequestDetail(targetRequestId);
+      }
+    } catch {
+      setBankQrUploadError(
+        "Mất kết nối mạng khi tải ảnh mã QR. Vui lòng thử lại."
+      );
+    } finally {
+      setBankQrUploading(false);
+      if (bankQrInputRef.current) {
+        bankQrInputRef.current.value = "";
+      }
+    }
+  };
+
   const handleOpenCreateDialog = () => {
     const defaultProject =
       activeManagedProjects.find((p) => p.has_active_accountant) ??
@@ -1264,17 +1543,79 @@ export function SalaryAdvanceWorkspace() {
     setCreateDialogOpen(true);
   };
 
+  const handleOpenExportDialog = () => {
+    setExportError(null);
+    setExportDialogError(null);
+    setExportProjectFilter(projectFilter);
+    setExportCreatedByFilter(createdByFilter);
+    setExportRequestStateFilter(requestStateFilter);
+    setExportEvidenceStateFilter(evidenceStateFilter);
+    setExportPaymentMethodFilter("ALL");
+    setExportFromDate("");
+    setExportToDate("");
+    const defaultExecutedOnly =
+      requestStateFilter === "ALL" ||
+      requestStateFilter === "APPROVED" ||
+      requestStateFilter === "HANDLED_EXTERNALLY";
+    setExportExecutedOnly(defaultExecutedOnly);
+    setExportSearch(appliedSearch);
+    setExportDialogOpen(true);
+  };
+
+  const applyExportDatePreset = (preset: "THIS_MONTH" | "LAST_30_DAYS" | "ALL") => {
+    setExportDialogError(null);
+    if (preset === "ALL") {
+      setExportFromDate("");
+      setExportToDate("");
+      return;
+    }
+    const todayIso =
+      context?.authorization_date &&
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(context.authorization_date)
+        ? context.authorization_date
+        : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (preset === "THIS_MONTH") {
+      setExportFromDate(`${todayIso.slice(0, 7)}-01`);
+      setExportToDate(todayIso);
+      return;
+    }
+    const baseMs = Date.parse(`${todayIso}T00:00:00Z`);
+    const fromIso = new Date(baseMs - 29 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    setExportFromDate(fromIso);
+    setExportToDate(todayIso);
+  };
+
   const handleExportExcel = async () => {
     if (exportingExcel) return;
     setExportError(null);
+    setExportDialogError(null);
+
+    const trimmedFrom = exportFromDate.trim();
+    const trimmedTo = exportToDate.trim();
+    if (trimmedFrom && trimmedTo && trimmedFrom > trimmedTo) {
+      setExportDialogError(
+        "Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng kiểm tra lại khoảng ngày."
+      );
+      return;
+    }
+
     setExportingExcel(true);
 
     try {
+      const targetQueue = currentTabConfig?.queue ?? "ACCOUNTANT";
       const exportUrl = buildSalaryAdvanceExportUrl({
-        projectFilter,
-        requestStateFilter,
-        evidenceStateFilter,
-        appliedSearch,
+        queue: targetQueue,
+        projectFilter: exportProjectFilter,
+        createdByFilter: exportCreatedByFilter,
+        requestStateFilter: exportRequestStateFilter,
+        evidenceStateFilter: exportEvidenceStateFilter,
+        paymentMethodFilter: exportPaymentMethodFilter,
+        fromDate: trimmedFrom || null,
+        toDate: trimmedTo || null,
+        executedOnly: exportExecutedOnly,
+        appliedSearch: exportSearch,
       });
 
       const response = await fetch(exportUrl, {
@@ -1289,6 +1630,7 @@ export function SalaryAdvanceWorkspace() {
         const code = json?.code ?? "SALARY_ADVANCE_UNAVAILABLE";
         const msg = salaryAdvanceErrorMessage(code);
         setExportError(msg);
+        setExportDialogError(msg);
         notify.error({
           title: "Không thể xuất tệp Excel",
           description: msg,
@@ -1313,14 +1655,17 @@ export function SalaryAdvanceWorkspace() {
       document.body.removeChild(anchor);
       URL.revokeObjectURL(objectUrl);
 
+      setExportDialogOpen(false);
       notify.success({
-        title: "Đã xuất tệp Excel đối soát",
-        description:
-          "Tệp Excel theo bộ lọc hiện tại của Kế toán đã được tải xuống.",
+        title: "Đã xuất tệp Excel ứng lương",
+        description: exportExecutedOnly
+          ? "Tệp Excel các khoản ứng lương đã thực hiện theo điều kiện lọc đã được tải xuống."
+          : "Tệp Excel danh sách ứng lương theo điều kiện lọc đã được tải xuống.",
       });
     } catch {
       const msg = salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE");
       setExportError(msg);
+      setExportDialogError(msg);
       notify.error({
         title: "Không thể xuất tệp Excel",
         description: msg,
@@ -1584,6 +1929,21 @@ export function SalaryAdvanceWorkspace() {
           messageLabel: "Ghi chú xử lý ngoài BI (không bắt buộc)",
           messagePlaceholder:
             "Nhập mã chứng từ hoặc ghi chú quy trình ngoài BI...",
+        });
+        break;
+      case "CONFIRM_DISBURSED":
+        setTransitionDialog({
+          open: true,
+          action: "CONFIRM_DISBURSED",
+          title: "Xác nhận đã chi tiền ứng lương",
+          description:
+            "Xác nhận Kế toán đã thực hiện chi tiền cho NLĐ (tải ảnh Bill/phiếu chi là tùy chọn, không bắt buộc).",
+          submitLabel: "Xác nhận đã chi tiền",
+          submitVariant: "primary",
+          requireMessage: false,
+          messageLabel: "Ghi chú chi tiền (không bắt buộc)",
+          messagePlaceholder:
+            "VD: Đã chuyển khoản ngân hàng lúc 16:30 / Đã giao tiền mặt...",
         });
         break;
     }
@@ -1953,6 +2313,39 @@ export function SalaryAdvanceWorkspace() {
     return normalized ? formatVndAmount(normalized) : null;
   }, [createAmountRaw]);
 
+  const projectFilterOptions = useMemo<CatalogFilterOption[]>(
+    () =>
+      availableProjectsForCurrentTab.map((project) => ({
+        id: project.project_id,
+        label: `${project.display_name}${!project.active ? " (Ngưng HĐ)" : ""}`,
+        keywords: project.project_id,
+      })),
+    [availableProjectsForCurrentTab]
+  );
+
+  const creatorFilterOptions = useMemo<CatalogFilterOption[]>(() => {
+    const byId = new Map<string, string>();
+    for (const creator of context?.request_creators ?? []) {
+      if (creator.user_id && !byId.has(creator.user_id)) {
+        byId.set(
+          creator.user_id,
+          resolveSalaryAdvanceActorDisplayName(creator.display_name)
+        );
+      }
+    }
+    for (const row of requests) {
+      if (row.created_by_user_id && !byId.has(row.created_by_user_id)) {
+        byId.set(
+          row.created_by_user_id,
+          resolveSalaryAdvanceActorDisplayName(row.created_by_display_name)
+        );
+      }
+    }
+    return Array.from(byId.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, "vi"));
+  }, [context?.request_creators, requests]);
+
   if (contextLoading) {
     return (
       <PageShell>
@@ -2028,7 +2421,9 @@ export function SalaryAdvanceWorkspace() {
                 ))}
               </div>
             ) : null}
-            {context?.is_project_manager || context?.is_project_accountant ? (
+            {context?.is_project_manager ||
+            context?.is_project_accountant ||
+            context?.is_supervisory_viewer ? (
               <div
                 className="flex flex-wrap items-center gap-2"
                 data-testid="salary-advance-header-cta-actions"
@@ -2043,18 +2438,16 @@ export function SalaryAdvanceWorkspace() {
                     + Tạo yêu cầu ứng lương
                   </Button>
                 ) : null}
-                {context?.is_project_accountant ? (
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    loading={exportingExcel}
-                    disabled={exportingExcel}
-                    onClick={() => void handleExportExcel()}
-                    data-testid="salary-advance-export-excel-btn"
-                  >
-                    {exportingExcel ? "Đang xuất Excel..." : "Xuất Excel"}
-                  </Button>
-                ) : null}
+                <Button
+                  variant="secondary"
+                  size="md"
+                  loading={exportingExcel}
+                  disabled={exportingExcel}
+                  onClick={handleOpenExportDialog}
+                  data-testid="salary-advance-export-excel-btn"
+                >
+                  {exportingExcel ? "Đang xuất Excel..." : "Xuất Excel"}
+                </Button>
               </div>
             ) : null}
           </div>
@@ -2109,31 +2502,38 @@ export function SalaryAdvanceWorkspace() {
       >
         <div
           data-testid="salary-advance-filter-grid"
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.65fr)] lg:items-end"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,1.2fr)] lg:items-end"
         >
-          <div className="flex flex-col gap-1 min-w-0">
-            <label
-              htmlFor="salary-advance-project-filter"
-              className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Dự án
-            </label>
-            <select
-              id="salary-advance-project-filter"
-              data-testid="salary-advance-project-filter"
-              value={projectFilter}
-              onChange={(event) => setProjectFilter(event.target.value)}
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-            >
-              <option value="ALL">Tất cả dự án</option>
-              {availableProjectsForCurrentTab.map((project) => (
-                <option key={project.project_id} value={project.project_id}>
-                  {project.display_name}
-                  {!project.active ? " (Ngưng HĐ)" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CatalogFilterCombobox
+            id="salary-advance-project-filter"
+            dataTestId="salary-advance-project-filter"
+            label="Dự án"
+            allLabel="Tất cả dự án"
+            placeholder="Gõ tên dự án để tìm..."
+            options={projectFilterOptions}
+            value={projectFilter === "ALL" ? "" : projectFilter}
+            onChange={(next) => setProjectFilter(next || "ALL")}
+            allowClear
+            containerClassName="relative flex min-w-0 flex-col gap-1"
+            labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+            inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+          />
+
+          <CatalogFilterCombobox
+            id="salary-advance-creator-filter"
+            dataTestId="salary-advance-creator-filter"
+            label="Người tạo phiếu ứng"
+            allLabel="Tất cả người tạo"
+            placeholder="Gõ tên người tạo..."
+            options={creatorFilterOptions}
+            value={createdByFilter === "ALL" ? "" : createdByFilter}
+            onChange={(next) => setCreatedByFilter(next || "ALL")}
+            allowClear
+            searchOptionId={false}
+            containerClassName="relative flex min-w-0 flex-col gap-1"
+            labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+            inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+          />
 
           <div className="flex flex-col gap-1 min-w-0">
             <label
@@ -2206,7 +2606,7 @@ export function SalaryAdvanceWorkspace() {
                   setAppliedSearch(searchInput);
                 }
               }}
-              placeholder="Mã NV hoặc tên NLĐ"
+              placeholder="Tên (có/không dấu), mã NLD, mã đợt, SĐT..."
               className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
             />
           </div>
@@ -2338,6 +2738,13 @@ export function SalaryAdvanceWorkspace() {
                                 <div className="mt-1">
                                   <StatusBadge tone="danger">
                                     {itemWorkerElig.statusLabel}
+                                  </StatusBadge>
+                                </div>
+                              ) : null}
+                              {item.disbursed_at ? (
+                                <div className="mt-1">
+                                  <StatusBadge tone="success">
+                                    Đã chi tiền
                                   </StatusBadge>
                                 </div>
                               ) : null}
@@ -2510,6 +2917,14 @@ export function SalaryAdvanceWorkspace() {
                           ).label
                         }
                       </StatusBadge>
+                      {activeDetail.request.disbursed_at ? (
+                        <StatusBadge
+                          tone="success"
+                          dataTestId="salary-advance-detail-disbursed-badge"
+                        >
+                          Đã chi tiền
+                        </StatusBadge>
+                      ) : null}
                       <StatusBadge
                         tone={
                           getEvidenceReviewStateMeta(
@@ -2533,6 +2948,34 @@ export function SalaryAdvanceWorkspace() {
                     >
                       <StatusBanner tone="warning" title="Hồ sơ mượn CCCD">
                         {formatSalaryAdvanceBorrowedIdReminder(activeDetail.request)}
+                      </StatusBanner>
+                    </div>
+                  ) : null}
+
+                  {activeDetail.request.worker_eligibility?.is_recent_off_eligible ? (
+                    <div
+                      className="mt-3"
+                      data-testid="salary-advance-detail-recent-off-banner"
+                    >
+                      <StatusBanner
+                        tone="warning"
+                        title="NLĐ đã nghỉ việc trong 31 ngày gần nhất"
+                      >
+                        NLĐ đã nghỉ việc
+                        {activeDetail.request.worker_eligibility.off_leave_date
+                          ? ` từ ngày ${formatVnDate(
+                              activeDetail.request.worker_eligibility.off_leave_date
+                            )}`
+                          : ""}
+                        {typeof activeDetail.request.worker_eligibility
+                          .off_days_since_leave === "number"
+                          ? ` (${Math.max(
+                              0,
+                              activeDetail.request.worker_eligibility
+                                .off_days_since_leave
+                            )} ngày trước)`
+                          : ""}{" "}
+                        — vẫn trong hạn 31 ngày chờ thanh toán lương nên được phép ứng lương. Vui lòng đối chiếu số công còn lại trước khi duyệt chi.
                       </StatusBanner>
                     </div>
                   ) : null}
@@ -2701,7 +3144,7 @@ export function SalaryAdvanceWorkspace() {
                         <Button
                           variant="secondary"
                           size="sm"
-                          onClick={handleOpenWorkerHistoryDialog}
+                          onClick={() => handleOpenWorkerHistoryDialog()}
                           data-testid="salary-advance-open-worker-history-btn"
                         >
                           Xem lịch sử ứng lương
@@ -2820,6 +3263,28 @@ export function SalaryAdvanceWorkspace() {
                     </div>
                   ) : null}
 
+                  {activeDetail.request.disbursed_at ? (
+                    <div
+                      className="mt-3"
+                      data-testid="salary-advance-detail-disbursed-banner"
+                    >
+                      <StatusBanner
+                        tone="success"
+                        title={`Đã xác nhận chi tiền${
+                          activeDetail.request.disbursed_by_display_name
+                            ? ` · ${resolveSalaryAdvanceActorDisplayName(
+                                activeDetail.request.disbursed_by_display_name
+                              )}`
+                            : ""
+                        } (${formatDateTimeVi(activeDetail.request.disbursed_at)})`}
+                      >
+                        {activeDetail.request.disbursed_note
+                          ? activeDetail.request.disbursed_note
+                          : "Kế toán dự án đã xác nhận hoàn tất chi tiền ứng lương cho người lao động."}
+                      </StatusBanner>
+                    </div>
+                  ) : null}
+
                   {activeDetail.request.handled_externally_note ? (
                     <div className="mt-3">
                       <StatusBanner
@@ -2866,6 +3331,19 @@ export function SalaryAdvanceWorkspace() {
                       </Button>
                     ) : null}
 
+                    {activeDetail.request.can_confirm_disbursed ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="salary-advance-action-confirm-disbursed"
+                        onClick={() =>
+                          openTransitionActionDialog("CONFIRM_DISBURSED")
+                        }
+                      >
+                        Xác nhận đã chi tiền
+                      </Button>
+                    ) : null}
+
                     {availableActions.canReject ? (
                       <Button
                         variant="danger"
@@ -2873,7 +3351,9 @@ export function SalaryAdvanceWorkspace() {
                         data-testid="salary-advance-action-reject"
                         onClick={() => openTransitionActionDialog("REJECT")}
                       >
-                        Từ chối
+                        {activeDetail.request.request_state === "APPROVED"
+                          ? "Từ chối duyệt chi"
+                          : "Từ chối"}
                       </Button>
                     ) : null}
 
@@ -2920,6 +3400,19 @@ export function SalaryAdvanceWorkspace() {
                         trạng thái hiện tại.
                       </span>
                     ) : null}
+
+                    <Link
+                      href={buildSalaryAdvancePrintVoucherUrl(
+                        activeDetail.request.request_id
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="salary-advance-action-print-voucher"
+                      className="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
+                    >
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                      In phiếu ứng lương
+                    </Link>
                   </div>
                 </Card>
               </div>
@@ -3138,6 +3631,109 @@ export function SalaryAdvanceWorkspace() {
                                 </div>
                               </dl>
                             </div>
+
+                            {/* Worker Bank / ZaloPay / MoMo QR Code Image */}
+                            <div
+                              className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
+                              data-testid="salary-advance-worker-bank-qr-section"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                                  Ảnh mã QR nhận tiền (Bank / ZaloPay / MoMo)
+                                </span>
+                                {activeDetail.request.worker_bank_qr ? (
+                                  <StatusBadge tone="info">
+                                    QR v{activeDetail.request.worker_bank_qr.version}
+                                  </StatusBadge>
+                                ) : (
+                                  <StatusBadge tone="neutral">
+                                    Chưa có mã QR
+                                  </StatusBadge>
+                                )}
+                              </div>
+
+                              {bankQrUploadError ? (
+                                <div className="mt-2">
+                                  <StatusBanner tone="error">
+                                    {bankQrUploadError}
+                                  </StatusBanner>
+                                </div>
+                              ) : null}
+
+                              {activeDetail.request.worker_bank_qr ? (
+                                <div className="mt-2.5 flex min-h-[180px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2">
+                                  {!bankQrImgError ? (
+                                    <img
+                                      src={
+                                        buildSalaryAdvanceWorkerBankQrPreviewUrl(
+                                          activeDetail.request.request_id,
+                                          activeDetail.request.worker_bank_qr
+                                            .document_id
+                                        ) ?? ""
+                                      }
+                                      alt={`Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`}
+                                      data-testid="salary-advance-worker-bank-qr-img"
+                                      className="max-h-[260px] w-auto rounded object-contain"
+                                      onError={() => setBankQrImgError(true)}
+                                    />
+                                  ) : (
+                                    <div className="p-3 text-center text-xs text-[var(--color-text-secondary)]">
+                                      <p>Không tải được ảnh mã QR.</p>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="mt-1.5"
+                                        onClick={() => setBankQrImgError(false)}
+                                      >
+                                        Tải lại ảnh QR
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="mt-1.5 text-xs text-[var(--color-text-secondary)]">
+                                  Chưa có ảnh mã QR trong hồ sơ NLĐ. QLDA có thể tải ảnh mã QR (Ngân hàng, ZaloPay, MoMo...) để Kế toán quét chuyển khoản nhanh.
+                                </p>
+                              )}
+
+                              {context?.is_project_manager &&
+                              context.managed_projects.some(
+                                (p) =>
+                                  p.project_id === activeDetail.request.project_id
+                              ) ? (
+                                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                  <input
+                                    ref={bankQrInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/png"
+                                    className="hidden"
+                                    data-testid="salary-advance-upload-bank-qr-input"
+                                    disabled={bankQrUploading}
+                                    onChange={(event) => {
+                                      const picked =
+                                        event.target.files?.[0] ?? null;
+                                      void handleUploadWorkerBankQr(picked);
+                                    }}
+                                  />
+                                  <Button
+                                    type="button"
+                                    variant="secondary"
+                                    size="sm"
+                                    loading={bankQrUploading}
+                                    disabled={bankQrUploading}
+                                    data-testid="salary-advance-upload-bank-qr-btn"
+                                    onClick={() =>
+                                      bankQrInputRef.current?.click()
+                                    }
+                                  >
+                                    {activeDetail.request.worker_bank_qr
+                                      ? "Cập nhật ảnh mã QR"
+                                      : "Tải ảnh mã QR tài khoản"}
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
                           </div>
                         </div>
                       )}
@@ -3321,6 +3917,221 @@ export function SalaryAdvanceWorkspace() {
                       </div>
                     </div>
 
+                    {/* Anti-Fraud Prior Advance Photos Comparison Strip */}
+                    <div
+                      className="mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5"
+                      data-testid="salary-advance-prior-photos-strip"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                            Đối chiếu ảnh các lần ứng lương trước của NLĐ này
+                          </span>
+                          <StatusBadge
+                            tone={priorHistoryItems.length > 0 ? "info" : "neutral"}
+                          >
+                            {priorHistoryLoading
+                              ? "Đang tải..."
+                              : `${priorHistoryItems.length} lần trước có ảnh`}
+                          </StatusBadge>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="salary-advance-open-photo-grid-btn"
+                          onClick={() =>
+                            handleOpenWorkerHistoryDialog({
+                              initialPeriodMode: "ALL",
+                              initialViewMode: "PHOTO_GRID",
+                            })
+                          }
+                        >
+                          Mở lưới so sánh ảnh
+                        </Button>
+                      </div>
+
+                      {priorHistoryLoading ? (
+                        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
+                          Đang tải ảnh chứng từ các lần ứng lương trước để đối chiếu...
+                        </p>
+                      ) : priorHistoryItems.length === 0 ? (
+                        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
+                          Chưa có ảnh chứng từ từ các lần ứng lương đã hoàn tất trước đó của NLĐ này trong phạm vi quyền xem.
+                        </p>
+                      ) : (
+                        <>
+                          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                            Chọn một ảnh bên dưới để đặt so sánh trực tiếp với ảnh phiếu hiện tại nhằm phát hiện bất thường/gian lận.
+                          </p>
+                          <div className="mt-2.5 flex flex-wrap gap-2.5">
+                            {priorHistoryItems.map((priorItem) => {
+                              const previewUrl =
+                                buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                  priorItem
+                                );
+                              if (!previewUrl) return null;
+                              const isSelectedPrior =
+                                selectedPriorCompareItem?.request_id ===
+                                priorItem.request_id;
+                              const payMeta = getPaymentMethodMeta(
+                                priorItem.payment_method
+                              );
+                              return (
+                                <button
+                                  key={priorItem.request_id}
+                                  type="button"
+                                  data-testid={`salary-advance-prior-photo-thumb-${priorItem.request_id}`}
+                                  onClick={() =>
+                                    setSelectedPriorCompareRequestId((prev) =>
+                                      prev === priorItem.request_id
+                                        ? null
+                                        : priorItem.request_id
+                                    )
+                                  }
+                                  aria-pressed={isSelectedPrior}
+                                  className={`flex w-[148px] flex-col overflow-hidden rounded-lg border bg-[var(--color-surface)] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                                    isSelectedPrior
+                                      ? "border-[var(--color-primary)] ring-2 ring-[var(--color-primary)]/25"
+                                      : "border-[var(--color-border)] hover:border-[var(--color-primary)]/60"
+                                  }`}
+                                >
+                                  <div className="relative flex h-24 w-full items-center justify-center bg-[var(--color-surface-subtle)]">
+                                    <img
+                                      src={previewUrl}
+                                      alt={`Ảnh ứng lương ngày ${formatWorkDateVi(priorItem.effective_date)}`}
+                                      className="h-full w-full object-cover"
+                                      loading="lazy"
+                                    />
+                                    <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                      {payMeta.shortLabel}
+                                    </span>
+                                  </div>
+                                  <div className="p-2 text-[11px] leading-snug">
+                                    <div className="font-semibold text-[var(--color-text-primary)]">
+                                      {formatWorkDateVi(priorItem.effective_date)}
+                                    </div>
+                                    <div className="font-semibold text-[var(--color-primary)]">
+                                      {formatVndAmount(priorItem.requested_amount_vnd)}
+                                    </div>
+                                    <div className="truncate text-[var(--color-text-secondary)]">
+                                      {priorItem.project_display_name}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {selectedPriorCompareItem ? (
+                            <div
+                              className="mt-3 rounded-xl border border-[var(--color-primary)]/35 bg-[var(--color-surface)] p-3.5"
+                              data-testid="salary-advance-prior-photo-compare"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-2">
+                                <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+                                  So sánh trực tiếp: Lần ứng ngày{" "}
+                                  {formatWorkDateVi(
+                                    selectedPriorCompareItem.effective_date
+                                  )}{" "}
+                                  vs Phiếu hiện tại
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setSelectedPriorCompareRequestId(null)
+                                  }
+                                >
+                                  Đóng so sánh
+                                </Button>
+                              </div>
+
+                              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2.5">
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-[var(--color-text-primary)]">
+                                      Lần trước ({formatWorkDateVi(selectedPriorCompareItem.effective_date)})
+                                    </span>
+                                    <span className="font-semibold text-[var(--color-primary)]">
+                                      {formatVndAmount(
+                                        selectedPriorCompareItem.requested_amount_vnd
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                                    {selectedPriorCompareItem.project_display_name} ·{" "}
+                                    {getPaymentMethodMeta(
+                                      selectedPriorCompareItem.payment_method
+                                    ).label}
+                                  </div>
+                                  <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                                    <img
+                                      src={
+                                        buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                          selectedPriorCompareItem
+                                        ) ?? ""
+                                      }
+                                      alt={`Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`}
+                                      data-testid="salary-advance-prior-compare-img"
+                                      className="max-h-[300px] w-auto rounded object-contain"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2.5">
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-[var(--color-text-primary)]">
+                                      {comparisonModel.selectedEvidence
+                                        ? `Phiếu hiện tại (#${comparisonModel.selectedEvidence.evidenceVersion})`
+                                        : "Ảnh chân dung hồ sơ gốc"}
+                                    </span>
+                                    <span className="font-semibold text-[var(--color-primary)]">
+                                      {formatVndAmount(
+                                        activeDetail.request.requested_amount_vnd
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                                    {activeDetail.request.project_display_name} ·{" "}
+                                    {getPaymentMethodMeta(
+                                      activeDetail.request.payment_method
+                                    ).label}
+                                  </div>
+                                  <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                                    {comparisonModel.selectedEvidence ? (
+                                      <img
+                                        src={
+                                          comparisonModel.selectedEvidence
+                                            .previewUrl
+                                        }
+                                        alt="Ảnh phiếu ứng lương hiện tại"
+                                        className="max-h-[300px] w-auto rounded object-contain"
+                                      />
+                                    ) : comparisonModel.workerPortrait ? (
+                                      <img
+                                        src={
+                                          comparisonModel.workerPortrait
+                                            .previewUrl
+                                        }
+                                        alt="Ảnh chân dung hồ sơ gốc"
+                                        className="max-h-[300px] w-auto rounded object-contain"
+                                      />
+                                    ) : (
+                                      <p className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
+                                        Phiếu hiện tại chưa tải ảnh minh chứng.
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+
                     {/* Upload Evidence Section (strictly gated by allowed_actions.can_upload_evidence) */}
                     {comparisonModel.canUploadEvidence ? (
                       <form
@@ -3334,7 +4145,7 @@ export function SalaryAdvanceWorkspace() {
                           <div className="text-sm font-semibold text-[var(--color-text-primary)]">
                             {comparisonModel.requiresWorkerPortraitComparison
                               ? "Tải lên ảnh NLĐ nhận tiền mặt (QLDA)"
-                              : "Tải lên chứng từ chuyển khoản (Bill)"}
+                              : "Tải lên chứng từ chuyển khoản / Bill (tùy chọn, không bắt buộc)"}
                           </div>
                           <StatusBadge
                             tone={remainingEvidenceSlots > 0 ? "info" : "warning"}
@@ -3382,7 +4193,7 @@ export function SalaryAdvanceWorkspace() {
                         ) : null}
 
                         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1.5">
                             <label
                               htmlFor="salary-advance-evidence-file-input"
                               className="text-xs font-medium text-[var(--color-text-secondary)]"
@@ -3402,8 +4213,43 @@ export function SalaryAdvanceWorkspace() {
                                 evidenceUploading ||
                                 remainingEvidenceSlots - evidenceFiles.length <= 0
                               }
-                              className="text-xs text-[var(--color-text-primary)]"
+                              className="sr-only"
                             />
+                            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)]/70 px-3 py-2.5">
+                              <button
+                                type="button"
+                                data-testid="salary-advance-evidence-pick-btn"
+                                disabled={
+                                  evidenceUploading ||
+                                  remainingEvidenceSlots - evidenceFiles.length <= 0
+                                }
+                                onClick={() => fileInputRef.current?.click()}
+                                className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-primary)] bg-[var(--color-primary)]/10 px-3.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/30 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <svg
+                                  viewBox="0 0 16 16"
+                                  fill="none"
+                                  aria-hidden="true"
+                                  className="h-4 w-4 shrink-0"
+                                >
+                                  <path
+                                    d="M8 10.5V3.5M8 3.5L5.25 6.25M8 3.5L10.75 6.25M2.75 11.25V12C2.75 12.69 3.31 13.25 4 13.25H12C12.69 13.25 13.25 12.69 13.25 12V11.25"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                                {evidenceFiles.length > 0
+                                  ? "Chọn thêm ảnh"
+                                  : "Chọn ảnh từ thiết bị"}
+                              </button>
+                              <span className="min-w-0 text-xs text-[var(--color-text-secondary)]">
+                                {evidenceFiles.length > 0
+                                  ? `Đã chọn ${evidenceFiles.length}/${remainingEvidenceSlots} ảnh`
+                                  : "Chưa chọn ảnh nào · JPEG/PNG tối đa 10 MB"}
+                              </span>
+                            </div>
                             {evidenceFiles.length > 0 ? (
                               <ul
                                 className="mt-1.5 flex flex-col gap-1"
@@ -3736,18 +4582,27 @@ export function SalaryAdvanceWorkspace() {
           ) : null}
 
           <div className="flex flex-col gap-1">
-            <label
-              htmlFor="salary-advance-create-project"
-              className="text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Dự án quản lý (*)
-            </label>
-            <select
+            <CatalogFilterCombobox
               id="salary-advance-create-project"
-              data-testid="salary-advance-create-project"
+              dataTestId="salary-advance-create-project"
+              label="Dự án quản lý (*)"
+              allLabel="-- Chọn dự án --"
+              includeAllOption={false}
+              placeholder="Gõ tên dự án quản lý để tìm nhanh..."
               value={createProjectId}
-              onChange={(event) => {
-                const nextProjectId = event.target.value;
+              disabled={createSubmitting}
+              options={activeManagedProjects.map((project) => ({
+                id: project.project_id,
+                label: `${project.display_name}${
+                  project.has_active_accountant
+                    ? ` (Kế toán: ${resolveSalaryAdvanceActorDisplayName(
+                        project.accountant_display_name
+                      )})`
+                    : " (Chưa gán Kế toán dự án)"
+                }`,
+                keywords: `${project.project_id} ${project.display_name}`,
+              }))}
+              onChange={(nextProjectId) => {
                 getRequestTracker(workersTrackerRef).cancelAll();
                 if (historyDialogTarget?.kind === "project_worker") {
                   resetHistoryDialogState();
@@ -3755,6 +4610,7 @@ export function SalaryAdvanceWorkspace() {
                 setCreateProjectId(nextProjectId);
                 setCreateWorkerEntryId("");
                 setWorkerSearchInput("");
+                setWorkersLoadedAllMode(false);
                 setWorkerPickerOpen(false);
                 setWorkerPickerActiveIndex(-1);
                 setWorkers([]);
@@ -3762,21 +4618,10 @@ export function SalaryAdvanceWorkspace() {
                 setWorkersNextCursor(null);
                 setWorkersError(null);
               }}
-              disabled={createSubmitting}
-              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
-            >
-              <option value="">-- Chọn dự án --</option>
-              {activeManagedProjects.map((project) => (
-                <option key={project.project_id} value={project.project_id}>
-                  {project.display_name}
-                  {project.has_active_accountant
-                    ? ` (Kế toán: ${resolveSalaryAdvanceActorDisplayName(
-                        project.accountant_display_name
-                      )})`
-                    : " (Chưa gán Kế toán dự án)"}
-                </option>
-              ))}
-            </select>
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-65"
+            />
           </div>
 
           {selectedCreateProject &&
@@ -3829,7 +4674,7 @@ export function SalaryAdvanceWorkspace() {
                   workerPickerOpen
                     ? workerSearchInput
                     : selectedCreateWorker
-                      ? `${selectedCreateWorker.display_name} (${selectedCreateWorker.employee_code})`
+                      ? `${selectedCreateWorker.display_name} (${selectedCreateWorker.worker_code ? `${selectedCreateWorker.worker_code} · ` : ""}${selectedCreateWorker.employee_code})`
                       : workerSearchInput
                 }
                 onFocus={(event) => {
@@ -3856,7 +4701,7 @@ export function SalaryAdvanceWorkspace() {
                     ? "Chọn dự án trước..."
                     : workersLoading && selectableCreateWorkers.length === 0
                       ? "Đang tải danh sách NLĐ..."
-                      : "Gõ tên, mã NV để tìm hoặc chọn từ danh sách..."
+                      : "Gõ tên (có/không dấu), mã NLD, mã đợt, SĐT hoặc CCCD..."
                 }
                 className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] pl-3 pr-16 text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-65"
               />
@@ -3925,11 +4770,23 @@ export function SalaryAdvanceWorkspace() {
                 <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-secondary)]">
                   <span>
                     {workersLoading && selectableCreateWorkers.length === 0
-                      ? "Đang tải danh sách NLĐ..."
-                      : `${selectableCreateWorkers.length} NLĐ${workersHasMore ? "+" : ""}${workerSearchInput.trim() ? ` khớp "${workerSearchInput.trim()}"` : " trong dự án"}`}
+                      ? "Đang tìm người lao động..."
+                      : workerSearchInput.trim().length === 0 && !workersLoadedAllMode
+                        ? "Gõ tên (không dấu), mã NLD, mã đợt, SĐT hoặc CCCD để tìm nhanh"
+                        : `${selectableCreateWorkers.length} NLĐ${workersHasMore ? "+" : ""}${workerSearchInput.trim() ? ` khớp "${workerSearchInput.trim()}"` : " trong dự án"}`}
                   </span>
                   {workersLoading && selectableCreateWorkers.length > 0 ? (
                     <span>Đang lọc...</span>
+                  ) : workerSearchInput.trim().length === 0 && !workersLoadedAllMode ? (
+                    <button
+                      type="button"
+                      data-testid="salary-advance-browse-all-workers-btn"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setWorkersLoadedAllMode(true)}
+                      className="shrink-0 font-medium text-[var(--color-primary)] hover:underline"
+                    >
+                      Xem danh sách NLĐ
+                    </button>
                   ) : null}
                 </div>
                 <ul
@@ -3944,7 +4801,18 @@ export function SalaryAdvanceWorkspace() {
                       role="presentation"
                       className="px-3 py-2.5 text-xs text-[var(--color-text-secondary)]"
                     >
-                      Đang tải danh sách NLĐ...
+                      Đang tìm người lao động...
+                    </li>
+                  ) : workerSearchInput.trim().length === 0 &&
+                    !workersLoadedAllMode &&
+                    selectableCreateWorkers.length === 0 ? (
+                    <li
+                      role="presentation"
+                      className="px-3 py-3 text-xs text-[var(--color-text-secondary)]"
+                    >
+                      Nhập ít nhất 1 ký tự (VD: <strong>hieu</strong>,{" "}
+                      <strong>NLD-0000867</strong>, <strong>098...</strong>) để gợi ý
+                      tức thì, hoặc bấm <strong>Xem danh sách NLĐ</strong> ở góc trên.
                     </li>
                   ) : selectableCreateWorkers.length === 0 ? (
                     <li
@@ -3987,13 +4855,19 @@ export function SalaryAdvanceWorkspace() {
                                 {worker.display_name}
                               </span>{" "}
                               <span className="font-mono text-xs text-[var(--color-text-secondary)]">
-                                ({worker.employee_code})
+                                ({worker.worker_code ? `${worker.worker_code} · ` : ""}
+                                {worker.employee_code})
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
                               {formatSalaryAdvanceBorrowedIdBadge(worker) ? (
                                 <StatusBadge tone="warning">
                                   {formatSalaryAdvanceBorrowedIdBadge(worker)}
+                                </StatusBadge>
+                              ) : null}
+                              {worker.is_recent_off_eligible ? (
+                                <StatusBadge tone="warning">
+                                  Đã nghỉ ≤ 31 ngày
                                 </StatusBadge>
                               ) : null}
                               <StatusBadge
@@ -4010,7 +4884,11 @@ export function SalaryAdvanceWorkspace() {
                                 : "text-[var(--color-danger)]"
                             }`}
                           >
-                            Ngày công đầu: {formatVnDate(worker.first_work_date)} ·{" "}
+                            Ngày công đầu: {formatVnDate(worker.first_work_date)}
+                            {worker.is_recent_off_eligible && worker.off_leave_date
+                              ? ` · Nghỉ việc: ${formatVnDate(worker.off_leave_date)}${typeof worker.off_days_since_leave === "number" ? ` (${Math.max(0, worker.off_days_since_leave)} ngày)` : ""}`
+                              : ""}{" "}
+                            ·{" "}
                             {eligibility.isEligible
                               ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? (worker.is_borrowed_id && !worker.bank_account?.is_self_owned ? "Cho phép CK (Mượn CCCD)" : "Có TK chính chủ") : "Chưa đủ TK chính chủ"}`
                               : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}
@@ -4627,6 +5505,38 @@ export function SalaryAdvanceWorkspace() {
             </div>
           </div>
 
+          <div
+            className="flex flex-wrap items-center justify-between gap-2"
+            data-testid="salary-advance-history-view-toggle"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="salary-advance-history-view-table"
+                onClick={() => setHistoryViewMode("TABLE")}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  historyViewMode === "TABLE"
+                    ? "border-[var(--color-primary-border)] bg-[var(--color-primary-bg)] text-[var(--color-primary)]"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)]"
+                }`}
+              >
+                Bảng chi tiết
+              </button>
+              <button
+                type="button"
+                data-testid="salary-advance-history-view-photo-grid"
+                onClick={() => setHistoryViewMode("PHOTO_GRID")}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  historyViewMode === "PHOTO_GRID"
+                    ? "border-[var(--color-primary-border)] bg-[var(--color-primary-bg)] text-[var(--color-primary)]"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)]"
+                }`}
+              >
+                Lưới so sánh ảnh ({historyItems.filter((item) => Boolean(buildSalaryAdvanceHistoryEvidencePreviewUrl(item))).length})
+              </button>
+            </div>
+          </div>
+
           {historyError ? (
             <StatusBanner tone="error">{historyError}</StatusBanner>
           ) : null}
@@ -4645,85 +5555,187 @@ export function SalaryAdvanceWorkspace() {
             </div>
           ) : (
             <>
-              <DataTableContainer>
-                <table
-                  className="w-full text-left border-collapse r22-card-table"
-                  data-testid="salary-advance-worker-history-table"
+              {historyViewMode === "PHOTO_GRID" ? (
+                <div
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                  data-testid="salary-advance-history-photo-grid"
                 >
-                  <thead>
-                    <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-secondary)]">
-                      <th className="py-2 px-3">Ngày đối chiếu chứng từ</th>
-                      <th className="py-2 px-3">Số tiền ứng</th>
-                      <th className="py-2 px-3">Hình thức</th>
-                      <th className="py-2 px-3">Dự án</th>
-                      <th className="py-2 px-3">Trạng thái / Ghi chú</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--color-border)] text-xs">
-                    {historyItems.map((item) => {
-                      const payMeta = getPaymentMethodMeta(item.payment_method);
-                      const reqMeta = getRequestStateMeta(item.request_state);
-                      const evMeta = getEvidenceReviewStateMeta(
-                        item.evidence_review_state
-                      );
-                      return (
-                        <tr
-                          key={item.request_id}
-                          data-testid={`salary-advance-history-row-${item.request_id}`}
-                        >
-                          <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                            <div className="font-semibold text-[var(--color-text-primary)]">
-                              Hoàn tất đối chiếu:{" "}
-                              {formatWorkDateVi(item.effective_date)}
-                            </div>
-                            {item.evidence_reviewed_at ? (
-                              <div className="text-[11px] text-[var(--color-text-secondary)]">
-                                Giờ đối chiếu:{" "}
-                                {formatDateTimeVi(item.evidence_reviewed_at)}
-                              </div>
-                            ) : null}
-                            <div className="text-[11px] text-[var(--color-text-secondary)]">
-                              Tạo yêu cầu: {formatDateTimeVi(item.created_at)}
-                            </div>
-                          </td>
+                  {historyDialogTarget?.kind === "request" &&
+                  comparisonModel?.workerPortrait ? (
+                    <div className="flex flex-col rounded-xl border-2 border-[var(--color-primary)]/40 bg-[var(--color-surface-subtle)] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--color-primary)]">
+                          Ảnh chân dung hồ sơ gốc (Chuẩn)
+                        </span>
+                        <StatusBadge tone="info">
+                          Hồ sơ v{comparisonModel.workerPortrait.version}
+                        </StatusBadge>
+                      </div>
+                      <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                        <img
+                          src={comparisonModel.workerPortrait.previewUrl}
+                          alt="Ảnh chân dung hồ sơ gốc NLĐ"
+                          className="max-h-[260px] w-auto rounded object-contain"
+                        />
+                      </div>
+                    </div>
+                  ) : null}
 
-                          <td className="py-2.5 px-3 align-top font-semibold text-[var(--color-primary)] whitespace-nowrap">
-                            {formatVndAmount(item.requested_amount_vnd)}
-                          </td>
-
-                          <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                  {historyItems.map((item) => {
+                    const previewUrl =
+                      buildSalaryAdvanceHistoryEvidencePreviewUrl(item);
+                    const payMeta = getPaymentMethodMeta(item.payment_method);
+                    return (
+                      <div
+                        key={item.request_id}
+                        data-testid={`salary-advance-history-photo-card-${item.request_id}`}
+                        className="flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                          <span className="font-semibold text-[var(--color-text-primary)]">
+                            {formatWorkDateVi(item.effective_date)}
+                          </span>
+                          <div className="flex items-center gap-1.5">
                             <StatusBadge tone={payMeta.tone}>
                               {payMeta.shortLabel}
                             </StatusBadge>
-                          </td>
-
-                          <td className="py-2.5 px-3 align-top">
-                            <div className="font-medium text-[var(--color-text-primary)]">
-                              {item.project_display_name}
-                            </div>
-                          </td>
-
-                          <td className="py-2.5 px-3 align-top">
-                            <div className="flex flex-wrap items-center gap-1">
-                              <StatusBadge tone={reqMeta.tone}>
-                                {reqMeta.shortLabel}
-                              </StatusBadge>
-                              <StatusBadge tone={evMeta.tone}>
-                                {evMeta.shortLabel}
-                              </StatusBadge>
-                            </div>
-                            {item.initial_content ? (
-                              <div className="mt-1 text-[var(--color-text-secondary)] line-clamp-2">
-                                {item.initial_content}
+                            <span className="font-semibold text-[var(--color-primary)]">
+                              {formatVndAmount(item.requested_amount_vnd)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                          {item.project_display_name}
+                          {item.evidence_reviewed_by_display_name
+                            ? ` · ĐC: ${resolveSalaryAdvanceActorDisplayName(
+                                item.evidence_reviewed_by_display_name
+                              )}`
+                            : ""}
+                        </div>
+                        <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
+                          {previewUrl ? (
+                            <img
+                              src={previewUrl}
+                              alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
+                              className="max-h-[260px] w-auto rounded object-contain"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <span className="text-xs text-[var(--color-text-secondary)]">
+                              Chưa có ảnh chứng từ
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <DataTableContainer>
+                  <table
+                    className="w-full text-left border-collapse r22-card-table"
+                    data-testid="salary-advance-worker-history-table"
+                  >
+                    <thead>
+                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-secondary)]">
+                        <th className="py-2 px-3">Ngày đối chiếu chứng từ</th>
+                        <th className="py-2 px-3">Ảnh chứng từ</th>
+                        <th className="py-2 px-3">Số tiền ứng</th>
+                        <th className="py-2 px-3">Hình thức</th>
+                        <th className="py-2 px-3">Dự án</th>
+                        <th className="py-2 px-3">Trạng thái / Ghi chú</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)] text-xs">
+                      {historyItems.map((item) => {
+                        const payMeta = getPaymentMethodMeta(item.payment_method);
+                        const reqMeta = getRequestStateMeta(item.request_state);
+                        const evMeta = getEvidenceReviewStateMeta(
+                          item.evidence_review_state
+                        );
+                        const previewUrl =
+                          buildSalaryAdvanceHistoryEvidencePreviewUrl(item);
+                        return (
+                          <tr
+                            key={item.request_id}
+                            data-testid={`salary-advance-history-row-${item.request_id}`}
+                          >
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                              <div className="font-semibold text-[var(--color-text-primary)]">
+                                Hoàn tất đối chiếu:{" "}
+                                {formatWorkDateVi(item.effective_date)}
                               </div>
-                            ) : null}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </DataTableContainer>
+                              {item.evidence_reviewed_at ? (
+                                <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                  Giờ đối chiếu:{" "}
+                                  {formatDateTimeVi(item.evidence_reviewed_at)}
+                                </div>
+                              ) : null}
+                              <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                Tạo yêu cầu: {formatDateTimeVi(item.created_at)}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top">
+                              {previewUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setHistoryViewMode("PHOTO_GRID")}
+                                  title="Bấm để mở lưới so sánh ảnh"
+                                  className="group overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-primary)]"
+                                >
+                                  <img
+                                    src={previewUrl}
+                                    alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
+                                    className="h-12 w-12 object-cover"
+                                    loading="lazy"
+                                  />
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-[var(--color-text-secondary)]">
+                                  —
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top font-semibold text-[var(--color-primary)] whitespace-nowrap">
+                              {formatVndAmount(item.requested_amount_vnd)}
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                              <StatusBadge tone={payMeta.tone}>
+                                {payMeta.shortLabel}
+                              </StatusBadge>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="font-medium text-[var(--color-text-primary)]">
+                                {item.project_display_name}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <StatusBadge tone={reqMeta.tone}>
+                                  {reqMeta.shortLabel}
+                                </StatusBadge>
+                                <StatusBadge tone={evMeta.tone}>
+                                  {evMeta.shortLabel}
+                                </StatusBadge>
+                              </div>
+                              {item.initial_content ? (
+                                <div className="mt-1 text-[var(--color-text-secondary)] line-clamp-2">
+                                  {item.initial_content}
+                                </div>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </DataTableContainer>
+              )}
 
               {historyHasMore ? (
                 <div>
@@ -4759,6 +5771,293 @@ export function SalaryAdvanceWorkspace() {
               data-testid="salary-advance-close-worker-history-btn"
             >
               Đóng
+            </Button>
+          </div>
+        </div>
+      </FormDialog>
+
+      {/* Export Excel Filter Dialog */}
+      <FormDialog
+        open={exportDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !exportingExcel) {
+            setExportDialogOpen(false);
+          }
+        }}
+        closeDisabled={exportingExcel}
+        title="Xuất Excel danh sách ứng lương"
+        description={`Phạm vi đang chọn: ${currentTabConfig?.label ?? "Ứng lương"}. Chọn điều kiện lọc để tải tệp đối soát (.xlsx).`}
+        dataTestId="salary-advance-export-dialog"
+      >
+        <div className="flex flex-col gap-3.5">
+          {exportDialogError ? (
+            <StatusBanner tone="error">{exportDialogError}</StatusBanner>
+          ) : null}
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-sm">
+            <input
+              type="checkbox"
+              checked={exportExecutedOnly}
+              disabled={exportingExcel}
+              data-testid="salary-advance-export-executed-only"
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setExportExecutedOnly(checked);
+                if (
+                  checked &&
+                  exportRequestStateFilter !== "ALL" &&
+                  exportRequestStateFilter !== "APPROVED" &&
+                  exportRequestStateFilter !== "HANDLED_EXTERNALLY"
+                ) {
+                  setExportRequestStateFilter("ALL");
+                }
+              }}
+              className="mt-0.5 h-4 w-4 accent-[var(--color-primary)]"
+            />
+            <div className="flex flex-col">
+              <span className="font-semibold text-[var(--color-text-primary)]">
+                Chỉ xuất các ứng lương đã thực hiện
+              </span>
+              <span className="text-xs text-[var(--color-text-secondary)]">
+                Chỉ gồm các phiếu Đã duyệt chi trả và Đã xử lý ngoài hệ thống (loại bỏ phiếu chờ duyệt, bị từ chối hoặc đã rút).
+              </span>
+            </div>
+          </label>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <CatalogFilterCombobox
+              id="salary-advance-export-project"
+              dataTestId="salary-advance-export-project"
+              label="Dự án"
+              allLabel="Tất cả dự án"
+              placeholder="Gõ tên dự án để tìm..."
+              options={projectFilterOptions}
+              value={exportProjectFilter === "ALL" ? "" : exportProjectFilter}
+              disabled={exportingExcel}
+              onChange={(next) => setExportProjectFilter(next || "ALL")}
+              allowClear
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <CatalogFilterCombobox
+              id="salary-advance-export-creator"
+              dataTestId="salary-advance-export-creator"
+              label="Người tạo phiếu ứng"
+              allLabel="Tất cả người tạo"
+              placeholder="Gõ tên người tạo..."
+              options={creatorFilterOptions}
+              value={exportCreatedByFilter === "ALL" ? "" : exportCreatedByFilter}
+              disabled={exportingExcel}
+              onChange={(next) => setExportCreatedByFilter(next || "ALL")}
+              allowClear
+              searchOptionId={false}
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-payment-method"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Phương thức nhận tiền
+              </label>
+              <select
+                id="salary-advance-export-payment-method"
+                data-testid="salary-advance-export-payment-method"
+                value={exportPaymentMethodFilter}
+                disabled={exportingExcel}
+                onChange={(event) =>
+                  setExportPaymentMethodFilter(
+                    event.target.value as "ALL" | SalaryAdvancePaymentMethod
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                <option value="ALL">Tất cả phương thức</option>
+                <option value="CASH">Nhận tiền mặt</option>
+                <option value="BANK_TRANSFER">Chuyển khoản ngân hàng</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-state"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái yêu cầu
+              </label>
+              <select
+                id="salary-advance-export-state"
+                data-testid="salary-advance-export-state"
+                value={exportRequestStateFilter}
+                disabled={exportingExcel}
+                onChange={(event) =>
+                  setExportRequestStateFilter(
+                    event.target.value as "ALL" | SalaryAdvanceRequestState
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {exportExecutedOnly ? (
+                  <>
+                    <option value="ALL">Tất cả đã thực hiện (Đã duyệt &amp; Xử lý ngoài)</option>
+                    <option value="APPROVED">Chỉ phiếu Đã duyệt</option>
+                    <option value="HANDLED_EXTERNALLY">Chỉ phiếu Đã xử lý ngoài</option>
+                  </>
+                ) : (
+                  REQUEST_STATE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-evidence"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái đối chiếu ảnh / bill
+              </label>
+              <select
+                id="salary-advance-export-evidence"
+                data-testid="salary-advance-export-evidence"
+                value={exportEvidenceStateFilter}
+                disabled={exportingExcel}
+                onChange={(event) =>
+                  setExportEvidenceStateFilter(
+                    event.target.value as
+                      | "ALL"
+                      | SalaryAdvanceEvidenceReviewState
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {EVIDENCE_STATE_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+                Khoảng ngày tạo phiếu (tùy chọn)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={exportingExcel}
+                  onClick={() => applyExportDatePreset("THIS_MONTH")}
+                >
+                  Tháng này
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={exportingExcel}
+                  onClick={() => applyExportDatePreset("LAST_30_DAYS")}
+                >
+                  30 ngày gần nhất
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={exportingExcel}
+                  onClick={() => applyExportDatePreset("ALL")}
+                >
+                  Tất cả
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-export-from-date"
+                  className="text-xs text-[var(--color-text-secondary)]"
+                >
+                  Từ ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-export-from-date"
+                  data-testid="salary-advance-export-from-date"
+                  value={exportFromDate}
+                  onChange={(iso) => setExportFromDate(iso)}
+                  disabled={exportingExcel}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-export-to-date"
+                  className="text-xs text-[var(--color-text-secondary)]"
+                >
+                  Đến ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-export-to-date"
+                  data-testid="salary-advance-export-to-date"
+                  value={exportToDate}
+                  onChange={(iso) => setExportToDate(iso)}
+                  disabled={exportingExcel}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="salary-advance-export-search"
+              className="text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              Tìm theo NLĐ (tùy chọn)
+            </label>
+            <input
+              id="salary-advance-export-search"
+              data-testid="salary-advance-export-search"
+              type="search"
+              value={exportSearch}
+              disabled={exportingExcel}
+              onChange={(event) => setExportSearch(event.target.value)}
+              placeholder="Mã NV hoặc họ tên NLĐ..."
+              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={exportingExcel}
+              onClick={() => setExportDialogOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={exportingExcel}
+              disabled={exportingExcel}
+              onClick={() => void handleExportExcel()}
+              data-testid="salary-advance-export-submit-btn"
+            >
+              {exportingExcel ? "Đang tạo tệp Excel..." : "Tải tệp Excel (.xlsx)"}
             </Button>
           </div>
         </div>

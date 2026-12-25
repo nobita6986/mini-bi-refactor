@@ -290,6 +290,7 @@ export type WorkerDirectoryRow = {
   borrowed_holder_full_name?: string | null;
   borrowed_holder_cccd_masked?: string | null;
   can_self_withdraw?: boolean;
+  can_admin_delete_episode?: boolean;
   submission_id?: string | null;
   can_cancel_pending_intake?: boolean;
   sibling_pending_intake_count?: number;
@@ -429,6 +430,7 @@ export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "borrowed_holder_full_name",
   "borrowed_holder_cccd_masked",
   "can_self_withdraw",
+  "can_admin_delete_episode",
   "submission_id",
   "can_cancel_pending_intake",
   "sibling_pending_intake_count",
@@ -463,6 +465,7 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
     "loan_counts_for_recruitment_kpi",
     "is_borrowed_id",
     "can_self_withdraw",
+    "can_admin_delete_episode",
     "can_cancel_pending_intake",
   ] as const) {
     if (Object.hasOwn(value, boolKey) && typeof value[boolKey] !== "boolean") return null;
@@ -660,6 +663,9 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "can_self_withdraw")
       ? { can_self_withdraw: value.can_self_withdraw as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "can_admin_delete_episode")
+      ? { can_admin_delete_episode: value.can_admin_delete_episode as boolean }
       : {}),
     ...(Object.hasOwn(value, "submission_id")
       ? { submission_id: value.submission_id as string | null }
