@@ -23,7 +23,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-import { ASSET_NOTIFICATIONS_CHANGED_EVENT } from "@/components/app-shell/transfer-notifications-control";
+import { ASSET_NOTIFICATIONS_CHANGED_EVENT } from "@/lib/assets/asset-contract";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";

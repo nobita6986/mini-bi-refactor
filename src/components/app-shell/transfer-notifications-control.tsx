@@ -12,6 +12,7 @@ import {
   type ApprovalNotificationsResult,
 } from "@/lib/approvals/contract";
 import {
+  ASSET_NOTIFICATIONS_CHANGED_EVENT,
   projectAssetNotificationsResult,
   type AssetNotificationItem,
   type AssetNotificationsResult,
@@ -25,7 +26,7 @@ export const WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT =
   "bi:worker-transfer-notifications-changed";
 export const CRM_NOTIFICATIONS_CHANGED_EVENT = "bi:crm-notifications-changed";
 export const APPROVAL_NOTIFICATIONS_CHANGED_EVENT = "bi:approval-notifications-changed";
-export const ASSET_NOTIFICATIONS_CHANGED_EVENT = "bi:asset-notifications-changed";
+export { ASSET_NOTIFICATIONS_CHANGED_EVENT };
 
 const NOTIFICATIONS_ENDPOINT = "/api/direct-entry/worker-profiles/notifications";
 const CRM_NOTIFICATIONS_ENDPOINT = "/api/crm/notifications";

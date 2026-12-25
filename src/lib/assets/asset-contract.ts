@@ -13,6 +13,7 @@ export const ASSET_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/;
 export const ASSET_ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export const ASSET_MAX_JSON_BYTES = 64 * 1024;
+export const ASSET_NOTIFICATIONS_CHANGED_EVENT = "bi:asset-notifications-changed";
 
 export const COST_CATEGORY_CODES = [
   "KITCHEN_APPLIANCE",
