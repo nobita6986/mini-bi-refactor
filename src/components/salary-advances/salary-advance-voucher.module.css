@@ -2,16 +2,12 @@
   background: var(--surface);
   color: var(--foreground);
   border: 1px solid var(--border);
-  border-radius: 1rem;
-  padding: 1.5rem;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  border-radius: 0.75rem;
+  padding: 1rem 1.25rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
   overflow-wrap: anywhere;
-}
-
-@media (min-width: 640px) {
-  .voucherSheet {
-    padding: 2rem 2.25rem;
-  }
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .avoidBreak {
@@ -19,39 +15,30 @@
   page-break-inside: avoid;
 }
 
-.amountHighlight {
-  border: 1.5px solid var(--border);
+.amountBand {
   background: var(--surface-muted);
-  border-radius: 0.75rem;
-  padding: 0.875rem 1rem;
-  break-inside: avoid;
-  page-break-inside: avoid;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
-.cashAckBox {
+.cashAckLine {
   border: 1px dashed var(--border);
-  border-radius: 0.75rem;
-  padding: 0.875rem 1rem;
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.65rem;
   break-inside: avoid;
   page-break-inside: avoid;
 }
 
 .signatureGrid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
   break-inside: avoid;
   page-break-inside: avoid;
 }
 
-@media (min-width: 640px) {
-  .signatureGrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 .signatureSpace {
-  height: 4.5rem;
+  height: 3.25rem;
 }
 
 .batchPageBreak {
@@ -59,9 +46,25 @@
   page-break-after: always;
 }
 
+.cutDivider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.cutDivider::before,
+.cutDivider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 8mm 10mm;
 }
 
 @media print {
@@ -78,12 +81,14 @@
   .voucherSheet {
     background: #ffffff !important;
     color: #0f172a !important;
-    border: 1px solid #94a3b8 !important;
+    border: 1px solid #64748b !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 8mm !important;
+    padding: 4.5mm 6mm !important;
     width: 100% !important;
     max-width: none !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .voucherSheet * {
@@ -91,24 +96,34 @@
     border-color: #cbd5e1 !important;
   }
 
-  .amountHighlight {
+  .amountBand {
     background: #f8fafc !important;
-    border: 1.5px solid #475569 !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
 
-  .cashAckBox {
+  .cashAckLine {
     background: #ffffff !important;
     border: 1px dashed #64748b !important;
+    padding: 2mm 3mm !important;
   }
 
   .signatureGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-    gap: 6mm !important;
+    gap: 4mm !important;
   }
 
   .signatureSpace {
-    height: 22mm !important;
+    height: 15mm !important;
+  }
+
+  .cutDivider {
+    margin: 3.5mm 0 !important;
+    color: #64748b !important;
+  }
+
+  .cutDivider::before,
+  .cutDivider::after {
+    border-top: 1px dashed #94a3b8 !important;
   }
 }

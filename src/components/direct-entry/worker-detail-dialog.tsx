@@ -17,6 +17,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
+import {
+  ImageLightboxDialog,
+  type ImageLightboxTarget,
+} from "@/components/ui/image-lightbox-dialog";
+
 import type { WorkerDirectoryRow } from "@/lib/direct-entry/worker-directory-contract";
 import {
   fetchWorkerDetail,
@@ -387,20 +392,41 @@ function CccdPreview({
 }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [retry, setRetry] = useState(0);
+  const [lightbox, setLightbox] = useState<ImageLightboxTarget | null>(null);
+  const previewSrc = workerCccdPreviewUrl(entryId, documentId);
   return (
     <figure className={styles.portraitFigure} data-testid={`cccd-preview-${documentId}`}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- route preview CCCD riêng tư cần session cookie; next/image optimizer chạy server-side nên không có cookie của phiên */}
-      <img
-        key={`${documentId}:${retry}`}
-        src={workerCccdPreviewUrl(entryId, documentId)}
-        alt={"Ảnh " + label + " của người lao động"}
-        className={styles.portraitImage}
-        onLoad={() => setState("ready")}
-        onError={() => setState("error")}
-      />
+      <button
+        type="button"
+        onClick={() => {
+          if (state === "error") return;
+          setLightbox({
+            src: previewSrc,
+            alt: "Ảnh " + label + " của người lao động",
+            title: "Ảnh " + label,
+          });
+        }}
+        title="Bấm để phóng to xem rõ"
+        className="group relative inline-block cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- route preview CCCD riêng tư cần session cookie; next/image optimizer chạy server-side nên không có cookie của phiên */}
+        <img
+          key={`${documentId}:${retry}`}
+          src={previewSrc}
+          alt={"Ảnh " + label + " của người lao động"}
+          className={styles.portraitImage}
+          onLoad={() => setState("ready")}
+          onError={() => setState("error")}
+        />
+        {state === "ready" ? (
+          <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+            Phóng to
+          </span>
+        ) : null}
+      </button>
       <figcaption className={styles.documentStatus}>
         {state === "loading" ? "Đang tải ảnh " + label + "…" : null}
-        {state === "ready" ? "Ảnh " + label + " hiện hành." : null}
+        {state === "ready" ? "Ảnh " + label + " hiện hành (bấm ảnh để phóng to)." : null}
         {state === "error"
           ? "Không xem được ảnh (có thể ngoài phạm vi được phép hoặc hồ sơ chưa sẵn sàng)."
           : null}
@@ -417,6 +443,7 @@ function CccdPreview({
           Thử tải lại ảnh
         </button>
       ) : null}
+      <ImageLightboxDialog target={lightbox} onClose={() => setLightbox(null)} />
     </figure>
   );
 }

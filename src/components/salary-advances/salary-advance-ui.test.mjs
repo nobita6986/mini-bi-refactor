@@ -668,6 +668,39 @@ test("Batch printable salary advance vouchers route and view enforce auth gate, 
   assert.match(batchViewSource, /data-testid="salary-advance-batch-cover-sheet"/);
   assert.match(batchViewSource, /data-testid="salary-advance-batch-summary-table"/);
   assert.match(batchViewSource, /data-testid="salary-advance-batch-print-btn"/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-per-page-2"/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-per-page-1"/);
   assert.match(batchViewSource, /styles\.batchPageBreak/);
+  assert.match(batchViewSource, /styles\.cutDivider/);
   assert.match(batchViewSource, /window\.print\(\)/);
+});
+
+test("SalaryAdvanceWorkspace wires zoomable ImageLightboxDialog for click-to-zoom inspection across all images", () => {
+  const lightboxSource = readFileSync(
+    new URL("../ui/image-lightbox-dialog.tsx", import.meta.url),
+    "utf8"
+  );
+  assert.match(workspaceSource, /ImageLightboxDialog/);
+  assert.match(workspaceSource, /setLightboxImage/);
+  assert.match(workspaceSource, /cursor-zoom-in/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox"/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox-zoom-in"/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox-zoom-out"/);
+  assert.match(lightboxSource, /data-testid="bi-image-lightbox-rotate"/);
+});
+
+test("SalaryAdvanceWorkspace gates Admin/BoD edit dialog strictly on can_admin_edit with CASH <-> BANK_TRANSFER switch and PATCH API route", () => {
+  const routeSource = readFileSync(
+    new URL("../../app/api/salary-advance/requests/[requestId]/route.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(routeSource, /export async function PATCH/);
+  assert.match(routeSource, /handlePatchSalaryAdvanceRequest/);
+  assert.match(workspaceSource, /activeDetail\.request\.can_admin_edit/);
+  assert.match(workspaceSource, /data-testid="salary-advance-action-admin-edit"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-dialog"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-method-cash"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-method-bank"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-reason"/);
+  assert.match(workspaceSource, /method:\s*"PATCH"/);
 });

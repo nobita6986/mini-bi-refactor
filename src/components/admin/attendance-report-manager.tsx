@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { ImageLightboxDialog } from "@/components/ui/image-lightbox-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import {
@@ -600,6 +601,7 @@ function AttendanceCheckinDetailBody({
     item.hq_version_used !== null &&
     currentHq !== null &&
     currentHq.version === item.hq_version_used;
+  const [photoLightboxOpen, setPhotoLightboxOpen] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -620,13 +622,38 @@ function AttendanceCheckinDetailBody({
           ) : null}
 
           {photoState.kind === "ready" ? (
-            /* eslint-disable-next-line @next/next/no-img-element -- blob URL tạo từ endpoint ảnh chấm công riêng tư có AbortController và thu hồi qua URL.revokeObjectURL */
-            <img
-              src={photoState.objectUrl}
-              alt={`Ảnh chấm công của ${employeeIdentity.displayName} lúc ${item.captured_at_local}`}
-              className="mx-auto max-h-[42dvh] w-auto max-w-full rounded-lg object-contain sm:max-h-[48dvh]"
-              onError={onPhotoDecodeError}
-            />
+            <>
+              <button
+                type="button"
+                onClick={() => setPhotoLightboxOpen(true)}
+                title="Bấm để phóng to xem rõ ảnh chấm công"
+                className="group relative cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element -- blob URL tạo từ endpoint ảnh chấm công riêng tư có AbortController và thu hồi qua URL.revokeObjectURL */}
+                <img
+                  src={photoState.objectUrl}
+                  alt={`Ảnh chấm công của ${employeeIdentity.displayName} lúc ${item.captured_at_local}`}
+                  className="mx-auto max-h-[42dvh] w-auto max-w-full rounded-lg object-contain sm:max-h-[48dvh]"
+                  onError={onPhotoDecodeError}
+                />
+                <span className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                  Phóng to
+                </span>
+              </button>
+              <ImageLightboxDialog
+                target={
+                  photoLightboxOpen
+                    ? {
+                        src: photoState.objectUrl,
+                        alt: `Ảnh chấm công của ${employeeIdentity.displayName} lúc ${item.captured_at_local}`,
+                        title: `Ảnh chấm công · ${employeeIdentity.displayName}`,
+                        subtitle: `Thời điểm: ${item.captured_at_local}`,
+                      }
+                    : null
+                }
+                onClose={() => setPhotoLightboxOpen(false)}
+              />
+            </>
           ) : null}
 
           {photoState.kind === "error" ? (

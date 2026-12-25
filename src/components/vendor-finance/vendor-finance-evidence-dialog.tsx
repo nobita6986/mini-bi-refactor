@@ -7,6 +7,10 @@ import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
+import {
+  ImageLightboxDialog,
+  type ImageLightboxTarget,
+} from "@/components/ui/image-lightbox-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import type {
   VendorFinanceEvidenceDownloadResponse,
@@ -37,6 +41,7 @@ export function VendorEvidenceViewerDialog({
 }) {
   const descriptionId = useId();
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [lightbox, setLightbox] = useState<ImageLightboxTarget | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadData, setDownloadData] = useState<VendorFinanceEvidenceDownloadResponse | null>(
@@ -149,14 +154,34 @@ export function VendorEvidenceViewerDialog({
             </div>
           ) : downloadData ? (
             <div className="space-y-3">
-              <div className="overflow-hidden rounded-xl border border-border bg-surface-muted/30 p-2">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={downloadData.download.url}
-                  alt={`Ảnh bằng chứng cho ${contextLabel}`}
-                  className="mx-auto max-h-[60dvh] w-auto rounded-lg object-contain"
-                />
+              <div className="flex justify-center overflow-hidden rounded-xl border border-border bg-surface-muted/30 p-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightbox({
+                      src: downloadData.download.url,
+                      alt: `Ảnh bằng chứng cho ${contextLabel}`,
+                      title: `Ảnh bằng chứng · ${contextLabel}`,
+                    })
+                  }
+                  title="Bấm để phóng to xem rõ"
+                  className="group relative cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={downloadData.download.url}
+                    alt={`Ảnh bằng chứng cho ${contextLabel}`}
+                    className="mx-auto max-h-[60dvh] w-auto rounded-lg object-contain"
+                  />
+                  <span className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white opacity-85 group-hover:opacity-100">
+                    Phóng to
+                  </span>
+                </button>
               </div>
+              <ImageLightboxDialog
+                target={lightbox}
+                onClose={() => setLightbox(null)}
+              />
               <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-muted">
                 <span className="font-medium text-foreground">SHA-256: </span>
                 <span className="break-all font-mono">{evidence.checksum_sha256}</span>

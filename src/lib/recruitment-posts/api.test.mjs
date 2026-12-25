@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { DEFAULT_BI_SUPPORT_HOTLINE } from "../appearance/contract.ts";
 import {
   handleRecruitmentPostContext,
   handleRecruitmentPostCreate,
@@ -472,7 +473,7 @@ test("create enforces manager_name and manager_phone from server context and ign
     "0901112233",
   );
 
-  // Missing actor_phone in DB context fails closed with 400 RECRUITMENT_POST_ACTOR_PHONE_REQUIRED without calling create
+  // Missing actor_phone in DB context falls back to DEFAULT_BI_SUPPORT_HOTLINE and empty customer_name falls back to selected project display_name
   const missingPhoneDeps = makeDeps(
     {
       ok: true,
@@ -487,23 +488,29 @@ test("create enforces manager_name and manager_phone from server context and ign
       },
     },
   );
+  const contentWithoutCustomerName = makeValidContent();
+  contentWithoutCustomerName.general.customer_name = "";
   const missingPhoneRes = await handleRecruitmentPostCreate(
     makeMutationRequest({
       project_id: "PROJ_A",
       industrial_park_id: PARK_ID,
-      content: makeValidContent(),
+      content: contentWithoutCustomerName,
     }),
     "true",
     missingPhoneDeps.dependencies,
   );
-  assert.equal(missingPhoneRes.status, 400);
-  assert.deepEqual(await missingPhoneRes.json(), {
-    ok: false,
-    code: "RECRUITMENT_POST_ACTOR_PHONE_REQUIRED",
-  });
+  assert.equal(missingPhoneRes.status, 201);
   assert.deepEqual(
     missingPhoneDeps.calls.map(([name]) => name),
-    ["getContext"],
+    ["getContext", "create"],
+  );
+  assert.equal(
+    missingPhoneDeps.calls[1][1].payload.general.manager_phone,
+    DEFAULT_BI_SUPPORT_HOTLINE,
+  );
+  assert.equal(
+    missingPhoneDeps.calls[1][1].payload.general.customer_name,
+    "Dự án A",
   );
 
   // Failed getContext during create returns context error code without calling create

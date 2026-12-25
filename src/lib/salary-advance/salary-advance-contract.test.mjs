@@ -14,6 +14,7 @@ import {
 import {
   MAX_PG_BIGINT,
   SALARY_ADVANCE_EVIDENCE_MAX_BYTES,
+  computeAdminEditRequestFingerprint,
   computeCreateRequestFingerprint,
   computeFinalizeEvidenceFingerprint,
   computePostMessageFingerprint,
@@ -22,6 +23,7 @@ import {
   computeTransitionRequestFingerprint,
   isSelfOwnedBankAccountNameMatch,
   normalizeSalaryAdvancePersonName,
+  parseAdminEditSalaryAdvanceRequestBody,
   parseCreateSalaryAdvanceRequestBody,
   parseEvidenceVersionParam,
   parseExportSalaryAdvanceRequestsQuery,
@@ -728,4 +730,72 @@ test("parseListWorkerHistoryQuery validates THIS_MONTH, LAST_30_DAYS, MONTH, ALL
     const res = parseListWorkerHistoryQuery(new URL(badRangeUrl));
     assert.equal(res.ok, false, `Expected ${badRangeUrl} to fail`);
   }
+});
+
+test("parseAdminEditSalaryAdvanceRequestBody validates CASH <-> BANK_TRANSFER switch, alphanumeric MoMo/ZaloPay STK, mandatory edit_reason, and deterministic fingerprint", () => {
+  const bankSwitch = parseAdminEditSalaryAdvanceRequestBody(
+    {
+      expected_version: 2,
+      payment_method: "BANK_TRANSFER",
+      requested_amount_vnd: "1000000",
+      initial_content: "Ứng lương tháng 12",
+      edit_reason: "Đổi luồng từ Tiền mặt sang Chuyển khoản theo bill MoMo",
+      bank_institution_name: "BVBank",
+      bank_account_number: "99MM25362M50194647",
+      bank_account_holder_name: "MOMO_NGUYEN THI HIEN",
+    },
+    IDEM_KEY,
+  );
+  assert.equal(bankSwitch.ok, true);
+  if (bankSwitch.ok) {
+    assert.equal(bankSwitch.value.payment_method, "BANK_TRANSFER");
+    assert.equal(bankSwitch.value.bank_account_number, "99MM25362M50194647");
+    const fp = computeAdminEditRequestFingerprint({
+      request_id: REQ_ID,
+      expected_version: bankSwitch.value.expected_version,
+      payment_method: bankSwitch.value.payment_method,
+      requested_amount_vnd: bankSwitch.value.requested_amount_vnd,
+      initial_content: bankSwitch.value.initial_content,
+      edit_reason: bankSwitch.value.edit_reason,
+      bank_institution_name: bankSwitch.value.bank_institution_name,
+      bank_account_number: bankSwitch.value.bank_account_number,
+      bank_account_holder_name: bankSwitch.value.bank_account_holder_name,
+    });
+    assert.equal(fp.length, 64);
+  }
+
+  // Partial bank override fails with SALARY_ADVANCE_BANK_ACCOUNT_MISSING
+  const partialBank = parseAdminEditSalaryAdvanceRequestBody(
+    {
+      expected_version: 2,
+      payment_method: "BANK_TRANSFER",
+      requested_amount_vnd: "1000000",
+      initial_content: "Ứng lương",
+      edit_reason: "Đổi sang CK",
+      bank_institution_name: "BVBank",
+      bank_account_number: null,
+      bank_account_holder_name: null,
+    },
+    IDEM_KEY,
+  );
+  assert.deepEqual(partialBank, {
+    ok: false,
+    code: "SALARY_ADVANCE_BANK_ACCOUNT_MISSING",
+  });
+
+  // Missing edit_reason fails closed
+  const missingReason = parseAdminEditSalaryAdvanceRequestBody(
+    {
+      expected_version: 2,
+      payment_method: "CASH",
+      requested_amount_vnd: "1000000",
+      initial_content: "Ứng lương",
+      edit_reason: "   ",
+    },
+    IDEM_KEY,
+  );
+  assert.deepEqual(missingReason, {
+    ok: false,
+    code: "SALARY_ADVANCE_REASON_REQUIRED",
+  });
 });

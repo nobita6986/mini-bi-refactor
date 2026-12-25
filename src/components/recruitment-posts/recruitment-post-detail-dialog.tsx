@@ -217,10 +217,13 @@ export function RecruitmentPostDetailDialog({
                   label="Dự án"
                   value={detail.section1General.projectName}
                 />
-                <DetailField
-                  label="Tên khách hàng"
-                  value={detail.section1General.customerNameDisplay}
-                />
+                {detail.section1General.customerNameDisplay.trim().toLowerCase() !==
+                detail.section1General.projectName.trim().toLowerCase() ? (
+                  <DetailField
+                    label="Tên khách hàng"
+                    value={detail.section1General.customerNameDisplay}
+                  />
+                ) : null}
                 <DetailField
                   label="Tỉnh/Thành"
                   value={detail.section1General.provinceName}

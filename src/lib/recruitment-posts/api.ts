@@ -1,5 +1,6 @@
 import "server-only";
 
+import { DEFAULT_BI_SUPPORT_HOTLINE } from "../appearance/contract.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -472,14 +473,24 @@ export async function handleRecruitmentPostCreate(
     if (!context.ok) {
       return recruitmentPostError(context.code);
     }
-    const actorPhone = context.data.actor_phone?.trim() ?? "";
-    if (!actorPhone) {
-      return recruitmentPostError("RECRUITMENT_POST_ACTOR_PHONE_REQUIRED");
-    }
+    const actorPhone =
+      context.data.actor_phone?.trim() || DEFAULT_BI_SUPPORT_HOTLINE;
+    const requestedProjectId =
+      boundedBody.value &&
+      typeof boundedBody.value === "object" &&
+      "project_id" in boundedBody.value &&
+      typeof (boundedBody.value as { project_id?: unknown }).project_id ===
+        "string"
+        ? (boundedBody.value as { project_id: string }).project_id.trim()
+        : "";
+    const matchedProject = context.data.managed_projects.find(
+      (project) => project.project_id === requestedProjectId,
+    );
 
     const parsedBody = parseCreateRecruitmentPostBody(boundedBody.value, {
       actorDisplayName: actor.display_name,
       actorPhone,
+      customerNameFallback: matchedProject?.display_name,
     });
     if (!parsedBody.ok) {
       return recruitmentPostError(parsedBody.code);
@@ -556,6 +567,7 @@ export async function handleRecruitmentPostUpdate(
   const precheckedBody = parseUpdateRecruitmentPostBody(boundedBody.value, {
     managerNameOverride: "__LOCKED_ORIGINAL_MANAGER_NAME__",
     managerPhoneOverride: "0900000000",
+    customerNameFallback: "__LOCKED_PROJECT_DISPLAY_NAME__",
   });
   if (!precheckedBody.ok) {
     return recruitmentPostError(precheckedBody.code);
@@ -572,6 +584,9 @@ export async function handleRecruitmentPostUpdate(
     const parsedBody = parseUpdateRecruitmentPostBody(boundedBody.value, {
       managerNameOverride: existing.data.post.general.manager_name,
       managerPhoneOverride: existing.data.post.general.manager_phone,
+      customerNameFallback:
+        existing.data.post.project.display_name ||
+        existing.data.post.general.customer_name,
     });
     if (!parsedBody.ok) {
       return recruitmentPostError(parsedBody.code);

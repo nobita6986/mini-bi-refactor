@@ -1257,7 +1257,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       /data-testid="recruitment-post-readonly-manager-phone"[\s\S]*0912345678[\s\S]*href="\/profile"[\s\S]*Đổi SĐT tại Hồ sơ[\s\S]*Lấy tự động từ Hồ sơ cá nhân/,
     );
 
-    // When context.actor_phone is null in create mode: renders amber prompt box + /profile link and disables submit button
+    // When context.actor_phone is null in create mode: renders non-blocking Hotline fallback info + /profile link and keeps submit button enabled
     const missingActorPhoneHtml = renderToStaticMarkup(
       createElement(RecruitmentPostForm, {
         mode: "create",
@@ -1271,9 +1271,9 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     );
     assert.match(
       missingActorPhoneHtml,
-      /data-testid="recruitment-post-readonly-manager-phone"[\s\S]*Bạn chưa cập nhật Số điện thoại trong Hồ sơ cá nhân[\s\S]*href="\/profile"[\s\S]*Cập nhật số điện thoại tại Hồ sơ cá nhân/,
+      /data-testid="recruitment-post-readonly-manager-phone"[\s\S]*Chưa có SĐT cá nhân[\s\S]*Hotline tuyển dụng[\s\S]*href="\/profile"[\s\S]*Cập nhật số điện thoại tại Hồ sơ cá nhân/,
     );
-    assert.match(
+    assert.doesNotMatch(
       missingActorPhoneHtml,
       /<button[^>]*disabled=""[^>]*data-testid="recruitment-post-submit-button"/,
     );
@@ -1297,7 +1297,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     assert.match(createHtml, />0912345678</);
     assert.doesNotMatch(createHtml, /Trần Thị PM · 0912345678/);
 
-    // Single managed project auto-defaults projectId and customerName on initial create render while keeping customerName editable
+    // Redundant customer_name input is removed from the form (auto-derived from selected Project) and manager_name remains hidden
     const autoDefaultCreateHtml = renderToStaticMarkup(
       createElement(RecruitmentPostForm, {
         mode: "create",
@@ -1308,13 +1308,9 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
         },
       }),
     );
-    assert.match(
-      autoDefaultCreateHtml,
-      /data-testid="recruitment-post-input-customer-name"[^>]*value="Dự án Điện tử ABC"/,
-    );
     assert.doesNotMatch(
       autoDefaultCreateHtml,
-      /<input[^>]*data-testid="recruitment-post-input-customer-name"[^>]*readOnly=""/,
+      /data-testid="recruitment-post-input-customer-name"/,
     );
     assert.doesNotMatch(
       autoDefaultCreateHtml,
@@ -1369,9 +1365,9 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     assert.match(editStaleHtml, /data-testid="recruitment-post-locked-project"/);
     assert.match(editStaleHtml, /data-testid="recruitment-post-derived-province"/);
     assert.match(editStaleHtml, /data-testid="recruitment-post-locked-park"/);
-    assert.match(
+    assert.doesNotMatch(
       editStaleHtml,
-      /data-testid="recruitment-post-input-customer-name"[^>]*value="Công ty TNHH Linh Kiện Điện Tử ABC"/,
+      /data-testid="recruitment-post-input-customer-name"/,
     );
     assert.doesNotMatch(
       editStaleHtml,
@@ -2369,7 +2365,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     assert.doesNotMatch(repostFormHtml, /old\.login/);
     assert.match(
       repostFormHtml,
-      /Công ty TNHH Linh Kiện Điện Tử ABC/,
+      /Lắp ráp bảng mạch, kiểm tra ngoại quan bằng kính hiển vi\./,
     );
 
     // 2. Manual deep-link (/recruitment-posts/new?copy_from=<briefId>) when actor no longer manages PROJ_ABC (even if managing PROJ_XYZ):

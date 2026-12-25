@@ -1444,6 +1444,11 @@ export const ADMIN_DELETE_EPISODE_MIGRATION_NAME =
 export const ADMIN_DELETE_EPISODE_RPC_SIGNATURES = Object.freeze([
   "public.direct_entry_admin_delete_episode(uuid, uuid, uuid, integer, text, text)",
 ]);
+export const SALARY_ADVANCE_ADMIN_BOD_EDIT_MIGRATION_NAME =
+  "20261225180000_salary_advance_admin_bod_edit.sql";
+export const SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES = Object.freeze([
+  "public.salary_advance_admin_edit_request(uuid, uuid, uuid, integer, text, text, text, text, text, text, text, text, text)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2100,6 +2105,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     adminDeleteEpisodeApplied: has(
       ADMIN_DELETE_EPISODE_MIGRATION_NAME,
     ),
+    salaryAdvanceAdminBodEditApplied: has(
+      SALARY_ADVANCE_ADMIN_BOD_EDIT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2239,6 +2247,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     assetsUxUpgradesApplied = false,
     workerBankQrApplied = false,
     adminDeleteEpisodeApplied = false,
+    salaryAdvanceAdminBodEditApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2518,6 +2527,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(adminDeleteEpisodeApplied
       ? ADMIN_DELETE_EPISODE_RPC_SIGNATURES
+      : []),
+    ...(salaryAdvanceAdminBodEditApplied
+      ? SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

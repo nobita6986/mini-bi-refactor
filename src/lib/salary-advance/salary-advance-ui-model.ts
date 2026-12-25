@@ -517,6 +517,7 @@ const EVENT_TYPE_LABELS: Record<SalaryAdvanceEventType, string> = {
   REQUEST_WITHDRAWN: "Rút yêu cầu ứng lương",
   HANDLED_EXTERNALLY_MARKED: "Đánh dấu đã xử lý ngoài BI",
   DISBURSEMENT_CONFIRMED: "Xác nhận đã chi tiền",
+  REQUEST_ADMIN_EDITED: "Admin/BoD chỉnh sửa phiếu",
   EVIDENCE_UPLOADED: "Tải lên ảnh NLĐ nhận tiền mặt",
   EVIDENCE_REVIEWED: "Xác nhận đã đối chiếu ảnh nhận tiền",
   EVIDENCE_RETAKE_REQUESTED: "Yêu cầu chụp/gửi lại ảnh nhận tiền",
@@ -525,6 +526,7 @@ const EVENT_TYPE_LABELS: Record<SalaryAdvanceEventType, string> = {
 const ACTOR_ROLE_LABELS: Record<SalaryAdvanceActorRole, string> = {
   PROJECT_MANAGER: "Quản lý dự án (QLDA)",
   PROJECT_ACCOUNTANT: "Kế toán dự án",
+  ADMIN_BOD: "Admin / Ban Giám đốc",
 };
 
 const CONFLICT_ERROR_CODES = new Set<string>([
@@ -1054,6 +1056,7 @@ export function getSalaryAdvanceEventTone(
       return "warning";
     case "INFO_PROVIDED":
     case "MESSAGE_POSTED":
+    case "REQUEST_ADMIN_EDITED":
       return "info";
     case "HANDLED_EXTERNALLY_MARKED":
       return "primary";
@@ -1586,7 +1589,9 @@ export function evaluateEvidenceComparisonPanel(
             resolvedVersionItem.evidence_version
           ),
           sourceLabel:
-            (resolvedVersionItem.evidence_kind ?? evidenceKind) ===
+            (isViewingCurrentEvidence
+              ? evidenceKind
+              : (resolvedVersionItem.evidence_kind ?? evidenceKind)) ===
             "BANK_TRANSFER_RECEIPT"
               ? "Chứng từ chuyển khoản (bill) đã tải lên"
               : "Ảnh NLĐ nhận tiền mặt do QLDA tải lên",

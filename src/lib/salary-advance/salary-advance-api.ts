@@ -12,6 +12,7 @@ import {
 import {
   MAX_SALARY_ADVANCE_EXPORT_ROWS,
   SALARY_ADVANCE_EXPORT_PAGE_SIZE,
+  computeAdminEditRequestFingerprint,
   computeCreateRequestFingerprint,
   computeFinalizeEvidenceFingerprint,
   computePostMessageFingerprint,
@@ -20,6 +21,7 @@ import {
   computeTransitionRequestFingerprint,
   formatIsoUtcToHcmDate,
   isSalaryAdvanceExecutedState,
+  parseAdminEditSalaryAdvanceRequestBody,
   parseCreateSalaryAdvanceRequestBody,
   parseEvidenceVersionParam,
   parseExportSalaryAdvanceRequestsQuery,
@@ -901,6 +903,88 @@ export async function handleGetSalaryAdvanceRequestDetail(
   if (!result.ok) return salAdvError(result.code);
 
   return salAdvOk(result.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 5b. PATCH /api/salary-advance/requests/[requestId] (Full Admin / BoD edit)
+// -----------------------------------------------------------------------------
+export async function handlePatchSalaryAdvanceRequest(
+  request: Request,
+  requestId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return salAdvError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const parsedRequestId = parseUuidParam(
+    requestId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedRequestId.ok) return salAdvError(parsedRequestId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_SALARY_ADVANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return salAdvError(boundedBody.code);
+
+  const parsedBody = parseAdminEditSalaryAdvanceRequestBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return salAdvError(parsedBody.code);
+
+  if (!dependencies.repository.adminEditRequest) {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const fingerprint = computeAdminEditRequestFingerprint({
+    request_id: parsedRequestId.id,
+    expected_version: parsedBody.value.expected_version,
+    payment_method: parsedBody.value.payment_method,
+    requested_amount_vnd: parsedBody.value.requested_amount_vnd,
+    initial_content: parsedBody.value.initial_content,
+    edit_reason: parsedBody.value.edit_reason,
+    bank_institution_name: parsedBody.value.bank_institution_name,
+    bank_account_number: parsedBody.value.bank_account_number,
+    bank_account_holder_name: parsedBody.value.bank_account_holder_name,
+  });
+
+  const saved = await dependencies.repository.adminEditRequest({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    request_id: parsedRequestId.id,
+    expected_version: parsedBody.value.expected_version,
+    payment_method: parsedBody.value.payment_method,
+    requested_amount_vnd: parsedBody.value.requested_amount_vnd,
+    initial_content: parsedBody.value.initial_content,
+    edit_reason: parsedBody.value.edit_reason,
+    bank_institution_name: parsedBody.value.bank_institution_name,
+    bank_account_number: parsedBody.value.bank_account_number,
+    bank_account_holder_name: parsedBody.value.bank_account_holder_name,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return salAdvError(saved.code);
+
+  return salAdvOk(saved.data, 200);
 }
 
 // -----------------------------------------------------------------------------

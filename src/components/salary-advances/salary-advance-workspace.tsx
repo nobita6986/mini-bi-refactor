@@ -10,6 +10,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Pencil,
   Printer,
 } from "lucide-react";
 
@@ -26,6 +27,10 @@ import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { DataTableContainer } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
+import {
+  ImageLightboxDialog,
+  type ImageLightboxTarget,
+} from "@/components/ui/image-lightbox-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -297,9 +302,12 @@ export function SalaryAdvanceWorkspace() {
     string | null
   >(null);
 
-  // Image preview retry flags
+  // Image preview retry flags & fullscreen zoom lightbox
   const [portraitImgError, setPortraitImgError] = useState(false);
   const [evidenceImgError, setEvidenceImgError] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<ImageLightboxTarget | null>(
+    null
+  );
 
   // Create request form state (PM)
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -402,6 +410,21 @@ export function SalaryAdvanceWorkspace() {
   const [selectedPriorCompareRequestId, setSelectedPriorCompareRequestId] =
     useState<string | null>(null);
 
+  // Admin/BoD edit dialog state (switching CASH <-> BANK_TRANSFER, bank info, amount, content)
+  const [adminEditOpen, setAdminEditOpen] = useState(false);
+  const [adminEditPaymentMethod, setAdminEditPaymentMethod] =
+    useState<SalaryAdvancePaymentMethod>("CASH");
+  const [adminEditAmountVnd, setAdminEditAmountVnd] = useState("");
+  const [adminEditInitialContent, setAdminEditInitialContent] = useState("");
+  const [adminEditBankInstitution, setAdminEditBankInstitution] = useState("");
+  const [adminEditBankAccountNumber, setAdminEditBankAccountNumber] =
+    useState("");
+  const [adminEditBankAccountHolder, setAdminEditBankAccountHolder] =
+    useState("");
+  const [adminEditReason, setAdminEditReason] = useState("");
+  const [adminEditSubmitting, setAdminEditSubmitting] = useState(false);
+  const [adminEditError, setAdminEditError] = useState<string | null>(null);
+
   // Idempotency key refs per user intent
   const createIdempotencyKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-create")
@@ -411,6 +434,9 @@ export function SalaryAdvanceWorkspace() {
   );
   const transitionIdempotencyKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-act")
+  );
+  const adminEditIdempotencyKeyRef = useRef<string>(
+    newSalaryAdvanceIdempotencyKey("sa-admin-edit")
   );
   const evidenceReviewKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-ev-rev")
@@ -448,6 +474,8 @@ export function SalaryAdvanceWorkspace() {
       setConflictBannerMessage(null);
       setTransitionDialog(null);
       setTransitionError(null);
+      setAdminEditOpen(false);
+      setAdminEditError(null);
       setMessageError(null);
       setEvidenceUploadError(null);
       setEvidenceFiles([]);
@@ -2133,6 +2161,165 @@ export function SalaryAdvanceWorkspace() {
     }
   };
 
+  const openAdminEditDialog = () => {
+    if (!activeDetail || !activeDetail.request.can_admin_edit) return;
+    const req = activeDetail.request;
+    const snap = req.payment_destination_snapshot ?? null;
+    adminEditIdempotencyKeyRef.current =
+      newSalaryAdvanceIdempotencyKey("sa-admin-edit");
+    setAdminEditPaymentMethod(req.payment_method ?? "CASH");
+    setAdminEditAmountVnd(req.requested_amount_vnd);
+    setAdminEditInitialContent(req.initial_content);
+    setAdminEditBankInstitution(snap?.institution_name ?? "");
+    setAdminEditBankAccountNumber(snap?.account_number ?? "");
+    setAdminEditBankAccountHolder(snap?.account_holder_name ?? "");
+    setAdminEditReason("");
+    setAdminEditError(null);
+    setAdminEditOpen(true);
+  };
+
+  const handleSubmitAdminEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeDetail || adminEditSubmitting) return;
+    const targetRequest = activeDetail.request;
+
+    const trimmedAmount = adminEditAmountVnd.replace(/[^0-9]/g, "");
+    if (!trimmedAmount || trimmedAmount === "0") {
+      setAdminEditError("Vui lòng nhập số tiền đề nghị ứng hợp lệ (VNĐ > 0).");
+      return;
+    }
+    const trimmedContent = adminEditInitialContent.trim();
+    if (!trimmedContent) {
+      setAdminEditError("Vui lòng nhập nội dung đề nghị ứng lương.");
+      return;
+    }
+    const trimmedReason = adminEditReason.trim();
+    if (!trimmedReason) {
+      setAdminEditError(
+        "Vui lòng nhập lý do chỉnh sửa để lưu nhật ký kiểm toán."
+      );
+      return;
+    }
+
+    const bankInst = adminEditBankInstitution.trim();
+    const bankAcc = adminEditBankAccountNumber.trim();
+    const bankHolder = adminEditBankAccountHolder.trim();
+    const hasAnyBank = Boolean(bankInst || bankAcc || bankHolder);
+    if (
+      adminEditPaymentMethod === "BANK_TRANSFER" &&
+      hasAnyBank &&
+      (!bankInst || !bankAcc || !bankHolder)
+    ) {
+      setAdminEditError(
+        "Khi nhập thông tin tài khoản nhận tiền, vui lòng điền đủ Ngân hàng/Ví, Số tài khoản và Tên chủ tài khoản (hoặc để trống cả 3 để lấy theo hồ sơ NLĐ)."
+      );
+      return;
+    }
+
+    setAdminEditSubmitting(true);
+    setAdminEditError(null);
+    try {
+      const response = await fetch(
+        `/api/salary-advance/requests/${encodeURIComponent(targetRequest.request_id)}`,
+        {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": adminEditIdempotencyKeyRef.current,
+          },
+          body: JSON.stringify({
+            expected_version: targetRequest.version,
+            payment_method: adminEditPaymentMethod,
+            requested_amount_vnd: trimmedAmount,
+            initial_content: trimmedContent,
+            edit_reason: trimmedReason,
+            bank_institution_name:
+              adminEditPaymentMethod === "BANK_TRANSFER" && bankInst
+                ? bankInst
+                : null,
+            bank_account_number:
+              adminEditPaymentMethod === "BANK_TRANSFER" && bankAcc
+                ? bankAcc
+                : null,
+            bank_account_holder_name:
+              adminEditPaymentMethod === "BANK_TRANSFER" && bankHolder
+                ? bankHolder
+                : null,
+          }),
+        }
+      );
+
+      const json = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        code?: string;
+        data?: SalaryAdvanceMutationDetailResponse;
+      } | null;
+
+      if (!response.ok || !json?.ok || !json.data) {
+        const code =
+          json?.code ??
+          (response.status === 401
+            ? "UNAUTHENTICATED"
+            : response.status === 403
+              ? "SALARY_ADVANCE_ACCESS_DENIED"
+              : "SALARY_ADVANCE_UNAVAILABLE");
+        if (isSalaryAdvanceConflictError(response.status, code)) {
+          adminEditIdempotencyKeyRef.current =
+            newSalaryAdvanceIdempotencyKey("sa-admin-edit");
+        }
+        if (code === "SALARY_ADVANCE_BANK_ACCOUNT_MISSING") {
+          setAdminEditError(
+            "Hồ sơ NLĐ chưa có STK ngân hàng. Vui lòng nhập trực tiếp Ngân hàng/Ví, Số tài khoản và Tên chủ tài khoản bên trên."
+          );
+          return;
+        }
+        const failureOutcome = resolveScopedMutationFailureOutcome({
+          targetRequestId: targetRequest.request_id,
+          currentSelectedRequestId: selectedRequestIdRef.current,
+          status: response.status,
+          code,
+        });
+        if (
+          !failureOutcome.shouldUpdateSelectedRequestUi ||
+          selectedRequestIdRef.current !== targetRequest.request_id
+        ) {
+          if (failureOutcome.shouldReloadRequestList) {
+            await loadRequests({ includeBadge: true });
+          }
+          return;
+        }
+        if (failureOutcome.shouldReloadSelectedDetail) {
+          setAdminEditOpen(false);
+          await handleConflictReload(targetRequest.request_id, code);
+          return;
+        }
+        setAdminEditError(failureOutcome.errorMessage);
+        return;
+      }
+
+      adminEditIdempotencyKeyRef.current =
+        newSalaryAdvanceIdempotencyKey("sa-admin-edit");
+      if (selectedRequestIdRef.current === targetRequest.request_id) {
+        setAdminEditOpen(false);
+        setAdminEditReason("");
+      }
+      applyMutationDetailResponse(json.data);
+      notify.success({
+        title: "Đã cập nhật phiếu ứng lương",
+        description: `Phương thức: ${getPaymentMethodMeta(json.data.request.payment_method).label} · ${formatVndAmount(json.data.request.requested_amount_vnd)}`,
+      });
+      await loadRequests({ includeBadge: true });
+    } catch {
+      if (selectedRequestIdRef.current === targetRequest.request_id) {
+        setAdminEditError(
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+        );
+      }
+    } finally {
+      setAdminEditSubmitting(false);
+    }
+  };
+
   const currentCycleEvidenceCount = activeDetail
     ? countCurrentCycleEvidencePhotos(activeDetail)
     : 0;
@@ -3746,7 +3933,21 @@ export function SalaryAdvanceWorkspace() {
                       </Button>
                     ) : null}
 
-                    {!availableActions.hasAnyMutation ? (
+                    {activeDetail.request.can_admin_edit ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="salary-advance-action-admin-edit"
+                        onClick={openAdminEditDialog}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        Chỉnh sửa phiếu (Admin/BoD)
+                      </Button>
+                    ) : null}
+
+                    {!availableActions.hasAnyMutation &&
+                    !activeDetail.request.can_admin_edit &&
+                    !activeDetail.request.can_confirm_disbursed ? (
                       <span className="text-xs text-[var(--color-text-secondary)]">
                         Chế độ chỉ xem — không có thao tác cập nhật khả dụng ở
                         trạng thái hiện tại.
@@ -3880,15 +4081,34 @@ export function SalaryAdvanceWorkspace() {
 
                                 <div className="mt-3 flex min-h-[240px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2">
                                   {!portraitImgError ? (
-                                    <img
-                                      src={
-                                        comparisonModel.workerPortrait.previewUrl
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxImage({
+                                          src: comparisonModel.workerPortrait!
+                                            .previewUrl,
+                                          alt: `Ảnh hồ sơ NLĐ ${comparisonModel.workerDisplayName}`,
+                                          title: `Ảnh chân dung hồ sơ NLĐ · ${comparisonModel.workerDisplayName}`,
+                                          subtitle: `Hồ sơ v${comparisonModel.workerPortrait!.version} · ${comparisonModel.workerPortrait!.sourceLabel}`,
+                                        })
                                       }
-                                      alt={`Ảnh hồ sơ NLĐ ${comparisonModel.workerDisplayName}`}
-                                      data-testid="salary-advance-worker-portrait-img"
-                                      className="max-h-[320px] w-auto object-contain rounded"
-                                      onError={() => setPortraitImgError(true)}
-                                    />
+                                      title="Bấm để phóng to xem rõ"
+                                      className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                    >
+                                      <img
+                                        src={
+                                          comparisonModel.workerPortrait
+                                            .previewUrl
+                                        }
+                                        alt={`Ảnh hồ sơ NLĐ ${comparisonModel.workerDisplayName}`}
+                                        data-testid="salary-advance-worker-portrait-img"
+                                        className="max-h-[320px] w-auto object-contain rounded"
+                                        onError={() => setPortraitImgError(true)}
+                                      />
+                                      <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                        Phóng to
+                                      </span>
+                                    </button>
                                   ) : (
                                     <div className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
                                       <p>Không tải được ảnh hồ sơ NLĐ.</p>
@@ -4015,19 +4235,43 @@ export function SalaryAdvanceWorkspace() {
                               {activeDetail.request.worker_bank_qr ? (
                                 <div className="mt-2.5 flex min-h-[180px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-2">
                                   {!bankQrImgError ? (
-                                    <img
-                                      src={
-                                        buildSalaryAdvanceWorkerBankQrPreviewUrl(
-                                          activeDetail.request.request_id,
-                                          activeDetail.request.worker_bank_qr
-                                            .document_id
-                                        ) ?? ""
-                                      }
-                                      alt={`Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`}
-                                      data-testid="salary-advance-worker-bank-qr-img"
-                                      className="max-h-[260px] w-auto rounded object-contain"
-                                      onError={() => setBankQrImgError(true)}
-                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const qrUrl =
+                                          buildSalaryAdvanceWorkerBankQrPreviewUrl(
+                                            activeDetail.request.request_id,
+                                            activeDetail.request.worker_bank_qr!
+                                              .document_id
+                                          );
+                                        if (!qrUrl) return;
+                                        setLightboxImage({
+                                          src: qrUrl,
+                                          alt: `Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`,
+                                          title: `Ảnh mã QR nhận tiền · ${comparisonModel.workerDisplayName}`,
+                                          subtitle: `QR v${activeDetail.request.worker_bank_qr!.version}`,
+                                        });
+                                      }}
+                                      title="Bấm để phóng to quét mã QR"
+                                      className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                    >
+                                      <img
+                                        src={
+                                          buildSalaryAdvanceWorkerBankQrPreviewUrl(
+                                            activeDetail.request.request_id,
+                                            activeDetail.request.worker_bank_qr
+                                              .document_id
+                                          ) ?? ""
+                                        }
+                                        alt={`Ảnh mã QR tài khoản của ${comparisonModel.workerDisplayName}`}
+                                        data-testid="salary-advance-worker-bank-qr-img"
+                                        className="max-h-[260px] w-auto rounded object-contain"
+                                        onError={() => setBankQrImgError(true)}
+                                      />
+                                      <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                        Phóng to
+                                      </span>
+                                    </button>
                                   ) : (
                                     <div className="p-3 text-center text-xs text-[var(--color-text-secondary)]">
                                       <p>Không tải được ảnh mã QR.</p>
@@ -4184,16 +4428,34 @@ export function SalaryAdvanceWorkspace() {
 
                               <div className="mt-3 flex min-h-[240px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2">
                                 {!evidenceImgError ? (
-                                  <img
-                                    src={
-                                      comparisonModel.selectedEvidence
-                                        .previewUrl
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        src: comparisonModel.selectedEvidence!
+                                          .previewUrl,
+                                        alt: `${comparisonModel.selectedEvidence!.sourceLabel} phiên bản #${comparisonModel.selectedEvidence!.evidenceVersion}`,
+                                        title: `${comparisonModel.selectedEvidence!.sourceLabel} · Phiên bản #${comparisonModel.selectedEvidence!.evidenceVersion}`,
+                                        subtitle: `${comparisonModel.workerDisplayName} (${comparisonModel.workerEmployeeCode})`,
+                                      })
                                     }
-                                    alt={`${comparisonModel.selectedEvidence.sourceLabel} phiên bản #${comparisonModel.selectedEvidence.evidenceVersion}`}
-                                    data-testid="salary-advance-evidence-photo-img"
-                                    className="max-h-[320px] w-auto object-contain rounded"
-                                    onError={() => setEvidenceImgError(true)}
-                                  />
+                                    title="Bấm để phóng to xem rõ chứng từ"
+                                    className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                  >
+                                    <img
+                                      src={
+                                        comparisonModel.selectedEvidence
+                                          .previewUrl
+                                      }
+                                      alt={`${comparisonModel.selectedEvidence.sourceLabel} phiên bản #${comparisonModel.selectedEvidence.evidenceVersion}`}
+                                      data-testid="salary-advance-evidence-photo-img"
+                                      className="max-h-[320px] w-auto object-contain rounded"
+                                      onError={() => setEvidenceImgError(true)}
+                                    />
+                                    <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                      Phóng to
+                                    </span>
+                                  </button>
                                 ) : (
                                     <div className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
                                       <p>Không tải được ảnh minh chứng.</p>
@@ -4419,16 +4681,38 @@ export function SalaryAdvanceWorkspace() {
                                     ).label}
                                   </div>
                                   <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
-                                    <img
-                                      src={
-                                        buildSalaryAdvanceHistoryEvidencePreviewUrl(
-                                          selectedPriorCompareItem
-                                        ) ?? ""
-                                      }
-                                      alt={`Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`}
-                                      data-testid="salary-advance-prior-compare-img"
-                                      className="max-h-[300px] w-auto rounded object-contain"
-                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const url =
+                                          buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                            selectedPriorCompareItem
+                                          );
+                                        if (!url) return;
+                                        setLightboxImage({
+                                          src: url,
+                                          alt: `Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`,
+                                          title: `Ảnh lần ứng trước (${formatWorkDateVi(selectedPriorCompareItem.effective_date)})`,
+                                          subtitle: `${selectedPriorCompareItem.project_display_name} · ${formatVndAmount(selectedPriorCompareItem.requested_amount_vnd)}`,
+                                        });
+                                      }}
+                                      title="Bấm để phóng to xem rõ"
+                                      className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                    >
+                                      <img
+                                        src={
+                                          buildSalaryAdvanceHistoryEvidencePreviewUrl(
+                                            selectedPriorCompareItem
+                                          ) ?? ""
+                                        }
+                                        alt={`Ảnh lần ứng trước ngày ${formatWorkDateVi(selectedPriorCompareItem.effective_date)}`}
+                                        data-testid="salary-advance-prior-compare-img"
+                                        className="max-h-[300px] w-auto rounded object-contain"
+                                      />
+                                      <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                        Phóng to
+                                      </span>
+                                    </button>
                                   </div>
                                 </div>
 
@@ -4453,23 +4737,58 @@ export function SalaryAdvanceWorkspace() {
                                   </div>
                                   <div className="mt-2 flex min-h-[220px] items-center justify-center overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
                                     {comparisonModel.selectedEvidence ? (
-                                      <img
-                                        src={
-                                          comparisonModel.selectedEvidence
-                                            .previewUrl
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            src: comparisonModel
+                                              .selectedEvidence!.previewUrl,
+                                            alt: "Ảnh phiếu ứng lương hiện tại",
+                                            title: `Ảnh phiếu hiện tại (#${comparisonModel.selectedEvidence!.evidenceVersion})`,
+                                            subtitle: `${activeDetail.request.project_display_name} · ${formatVndAmount(activeDetail.request.requested_amount_vnd)}`,
+                                          })
                                         }
-                                        alt="Ảnh phiếu ứng lương hiện tại"
-                                        className="max-h-[300px] w-auto rounded object-contain"
-                                      />
+                                        title="Bấm để phóng to xem rõ"
+                                        className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                      >
+                                        <img
+                                          src={
+                                            comparisonModel.selectedEvidence
+                                              .previewUrl
+                                          }
+                                          alt="Ảnh phiếu ứng lương hiện tại"
+                                          className="max-h-[300px] w-auto rounded object-contain"
+                                        />
+                                        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                          Phóng to
+                                        </span>
+                                      </button>
                                     ) : comparisonModel.workerPortrait ? (
-                                      <img
-                                        src={
-                                          comparisonModel.workerPortrait
-                                            .previewUrl
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            src: comparisonModel.workerPortrait!
+                                              .previewUrl,
+                                            alt: "Ảnh chân dung hồ sơ gốc",
+                                            title: `Ảnh chân dung hồ sơ gốc · ${comparisonModel.workerDisplayName}`,
+                                          })
                                         }
-                                        alt="Ảnh chân dung hồ sơ gốc"
-                                        className="max-h-[300px] w-auto rounded object-contain"
-                                      />
+                                        title="Bấm để phóng to xem rõ"
+                                        className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                      >
+                                        <img
+                                          src={
+                                            comparisonModel.workerPortrait
+                                              .previewUrl
+                                          }
+                                          alt="Ảnh chân dung hồ sơ gốc"
+                                          className="max-h-[300px] w-auto rounded object-contain"
+                                        />
+                                        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                          Phóng to
+                                        </span>
+                                      </button>
                                     ) : (
                                       <p className="p-4 text-center text-xs text-[var(--color-text-secondary)]">
                                         Phiếu hiện tại chưa tải ảnh minh chứng.
@@ -5924,11 +6243,28 @@ export function SalaryAdvanceWorkspace() {
                         </StatusBadge>
                       </div>
                       <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
-                        <img
-                          src={comparisonModel.workerPortrait.previewUrl}
-                          alt="Ảnh chân dung hồ sơ gốc NLĐ"
-                          className="max-h-[260px] w-auto rounded object-contain"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxImage({
+                              src: comparisonModel.workerPortrait!.previewUrl,
+                              alt: "Ảnh chân dung hồ sơ gốc NLĐ",
+                              title: `Ảnh chân dung hồ sơ gốc · ${comparisonModel.workerDisplayName}`,
+                              subtitle: `Hồ sơ v${comparisonModel.workerPortrait!.version}`,
+                            })
+                          }
+                          title="Bấm để phóng to xem rõ"
+                          className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          <img
+                            src={comparisonModel.workerPortrait.previewUrl}
+                            alt="Ảnh chân dung hồ sơ gốc NLĐ"
+                            className="max-h-[260px] w-auto rounded object-contain"
+                          />
+                          <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                            Phóng to
+                          </span>
+                        </button>
                       </div>
                     </div>
                   ) : null}
@@ -5966,12 +6302,29 @@ export function SalaryAdvanceWorkspace() {
                         </div>
                         <div className="mt-2 flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5">
                           {previewUrl ? (
-                            <img
-                              src={previewUrl}
-                              alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
-                              className="max-h-[260px] w-auto rounded object-contain"
-                              loading="lazy"
-                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxImage({
+                                  src: previewUrl,
+                                  alt: `Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`,
+                                  title: `Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`,
+                                  subtitle: `${item.project_display_name} · ${formatVndAmount(item.requested_amount_vnd)}`,
+                                })
+                              }
+                              title="Bấm để phóng to xem rõ"
+                              className="group relative cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                            >
+                              <img
+                                src={previewUrl}
+                                alt={`Ảnh ứng lương ngày ${formatWorkDateVi(item.effective_date)}`}
+                                className="max-h-[260px] w-auto rounded object-contain"
+                                loading="lazy"
+                              />
+                              <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-85 group-hover:opacity-100">
+                                Phóng to
+                              </span>
+                            </button>
                           ) : (
                             <span className="text-xs text-[var(--color-text-secondary)]">
                               Chưa có ảnh chứng từ
@@ -6676,6 +7029,246 @@ export function SalaryAdvanceWorkspace() {
           </div>
         </div>
       </FormDialog>
+
+      <FormDialog
+        open={adminEditOpen}
+        onOpenChange={(open) => {
+          if (!adminEditSubmitting) {
+            setAdminEditOpen(open);
+            if (!open) setAdminEditError(null);
+          }
+        }}
+        title="Chỉnh sửa phiếu ứng lương (Admin / BoD)"
+        description={
+          activeDetail
+            ? `${activeDetail.request.worker_display_name} (${activeDetail.request.worker_employee_code}) · ${activeDetail.request.project_display_name}`
+            : undefined
+        }
+      >
+        <form
+          onSubmit={(event) => void handleSubmitAdminEdit(event)}
+          className="space-y-4"
+          data-testid="salary-advance-admin-edit-dialog"
+        >
+          {adminEditError ? (
+            <StatusBanner tone="error" title="Không thể cập nhật phiếu">
+              {adminEditError}
+            </StatusBanner>
+          ) : null}
+
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-[var(--color-text-primary)]">
+              Phương thức nhận tiền (*)
+            </span>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label
+                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition-colors ${
+                  adminEditPaymentMethod === "CASH"
+                    ? "border-[var(--color-primary)] bg-[var(--color-primary)]/5"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-primary)]/50"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="admin_edit_payment_method"
+                  value="CASH"
+                  checked={adminEditPaymentMethod === "CASH"}
+                  onChange={() => setAdminEditPaymentMethod("CASH")}
+                  data-testid="salary-advance-admin-edit-method-cash"
+                  className="mt-0.5"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[var(--color-text-primary)]">
+                    Tiền mặt
+                  </div>
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    QLDA chi tiền mặt &amp; đối chiếu ảnh chân dung NLĐ
+                  </p>
+                </div>
+              </label>
+
+              <label
+                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition-colors ${
+                  adminEditPaymentMethod === "BANK_TRANSFER"
+                    ? "border-[var(--color-primary)] bg-[var(--color-primary)]/5"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-primary)]/50"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="admin_edit_payment_method"
+                  value="BANK_TRANSFER"
+                  checked={adminEditPaymentMethod === "BANK_TRANSFER"}
+                  onChange={() => setAdminEditPaymentMethod("BANK_TRANSFER")}
+                  data-testid="salary-advance-admin-edit-method-bank"
+                  className="mt-0.5"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[var(--color-text-primary)]">
+                    Chuyển khoản (Bank / Ví)
+                  </div>
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    Đối chiếu Bill chuyển khoản (MB, VCB, MoMo, ZaloPay...)
+                  </p>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          {adminEditPaymentMethod === "BANK_TRANSFER" ? (
+            <div className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5">
+              <div>
+                <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+                  Thông tin tài khoản / ví nhận tiền
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                  Để trống cả 3 ô nếu muốn tự động lấy theo STK đã lưu trên hồ
+                  sơ NLĐ, hoặc nhập trực tiếp thông tin từ bill chuyển khoản
+                  (hỗ trợ STK có chữ như MoMo/ZaloPay).
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="salary-advance-admin-edit-bank-inst"
+                    className="block text-xs font-medium text-[var(--color-text-secondary)]"
+                  >
+                    Ngân hàng / Ví nhận
+                  </label>
+                  <input
+                    id="salary-advance-admin-edit-bank-inst"
+                    type="text"
+                    value={adminEditBankInstitution}
+                    onChange={(e) => setAdminEditBankInstitution(e.target.value)}
+                    placeholder="VD: BVBank, MBBank, VCB..."
+                    data-testid="salary-advance-admin-edit-bank-inst"
+                    className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="salary-advance-admin-edit-bank-acc"
+                    className="block text-xs font-medium text-[var(--color-text-secondary)]"
+                  >
+                    Số tài khoản nhận
+                  </label>
+                  <input
+                    id="salary-advance-admin-edit-bank-acc"
+                    type="text"
+                    value={adminEditBankAccountNumber}
+                    onChange={(e) =>
+                      setAdminEditBankAccountNumber(e.target.value)
+                    }
+                    placeholder="VD: 99MM25362M50194647"
+                    data-testid="salary-advance-admin-edit-bank-acc"
+                    className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 font-mono text-sm text-[var(--color-text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <label
+                    htmlFor="salary-advance-admin-edit-bank-holder"
+                    className="block text-xs font-medium text-[var(--color-text-secondary)]"
+                  >
+                    Tên chủ tài khoản nhận
+                  </label>
+                  <input
+                    id="salary-advance-admin-edit-bank-holder"
+                    type="text"
+                    value={adminEditBankAccountHolder}
+                    onChange={(e) =>
+                      setAdminEditBankAccountHolder(e.target.value)
+                    }
+                    placeholder="VD: MOMO_NGUYEN THI HIEN hoặc NGUYEN VAN A"
+                    data-testid="salary-advance-admin-edit-bank-holder"
+                    className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="space-y-1">
+            <label
+              htmlFor="salary-advance-admin-edit-amount"
+              className="block text-xs font-semibold text-[var(--color-text-primary)]"
+            >
+              Số tiền đề nghị ứng (VNĐ) (*)
+            </label>
+            <input
+              id="salary-advance-admin-edit-amount"
+              type="text"
+              inputMode="numeric"
+              value={adminEditAmountVnd}
+              onChange={(e) =>
+                setAdminEditAmountVnd(e.target.value.replace(/[^0-9]/g, ""))
+              }
+              data-testid="salary-advance-admin-edit-amount"
+              className="h-10 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 font-mono text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="salary-advance-admin-edit-content"
+              className="block text-xs font-semibold text-[var(--color-text-primary)]"
+            >
+              Nội dung đề nghị ứng lương (*)
+            </label>
+            <textarea
+              id="salary-advance-admin-edit-content"
+              rows={2}
+              value={adminEditInitialContent}
+              onChange={(e) => setAdminEditInitialContent(e.target.value)}
+              data-testid="salary-advance-admin-edit-content"
+              className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="salary-advance-admin-edit-reason"
+              className="block text-xs font-semibold text-[var(--color-text-primary)]"
+            >
+              Lý do chỉnh sửa (bắt buộc lưu lịch sử) (*)
+            </label>
+            <textarea
+              id="salary-advance-admin-edit-reason"
+              rows={2}
+              value={adminEditReason}
+              onChange={(e) => setAdminEditReason(e.target.value)}
+              placeholder="VD: Đổi luồng từ Tiền mặt sang Chuyển khoản theo chứng từ chuyển tiền thực tế"
+              data-testid="salary-advance-admin-edit-reason"
+              className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={adminEditSubmitting}
+              onClick={() => setAdminEditOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={adminEditSubmitting}
+              data-testid="salary-advance-admin-edit-submit"
+            >
+              {adminEditSubmitting ? "Đang lưu..." : "Lưu thay đổi phiếu"}
+            </Button>
+          </div>
+        </form>
+      </FormDialog>
+
+      <ImageLightboxDialog
+        target={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+      />
     </PageShell>
   );
 }

@@ -68,6 +68,7 @@ export function SalaryAdvanceBatchPrintView({
   const { brandName, companyLegalName } = useOrgBranding();
   const [reloadNonce, setReloadNonce] = useState(0);
   const [includeCover, setIncludeCover] = useState(initialIncludeCover);
+  const [vouchersPerPage, setVouchersPerPage] = useState<1 | 2>(2);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [items, setItems] = useState<SalaryAdvanceRequestSummary[]>([]);
@@ -238,6 +239,36 @@ export function SalaryAdvanceBatchPrintView({
             />
             In kèm Bảng kê tổng hợp
           </label>
+
+          <div
+            className="inline-flex items-center rounded-lg border border-border bg-surface-muted p-0.5 text-xs"
+            data-testid="salary-advance-batch-layout-toggle"
+          >
+            <button
+              type="button"
+              onClick={() => setVouchersPerPage(2)}
+              data-testid="salary-advance-batch-per-page-2"
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                vouchersPerPage === 2
+                  ? "bg-surface text-foreground shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              2 phiếu / A4 (tiết kiệm giấy)
+            </button>
+            <button
+              type="button"
+              onClick={() => setVouchersPerPage(1)}
+              data-testid="salary-advance-batch-per-page-1"
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                vouchersPerPage === 1
+                  ? "bg-surface text-foreground shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              1 phiếu / A4
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -499,17 +530,36 @@ export function SalaryAdvanceBatchPrintView({
             </article>
           ) : null}
 
-          {/* Individual Vouchers: 1 clean A4 sheet per request */}
-          {items.map((item, idx) => (
-            <SalaryAdvanceVoucherSheet
-              key={item.request_id}
-              request={item}
-              brandName={brandName}
-              companyLegalName={companyLegalName}
-              sheetIndexLabel={`${idx + 1}/${items.length}`}
-              className={idx < items.length - 1 ? styles.batchPageBreak : ""}
-            />
-          ))}
+          {/* Individual Vouchers: 2 per A4 (default, with cut line) or 1 per A4 */}
+          {items.map((item, idx) => {
+            const isLast = idx === items.length - 1;
+            const shouldBreakAfter =
+              !isLast &&
+              (vouchersPerPage === 1 || idx % 2 === 1);
+            const showCutDivider =
+              !isLast && vouchersPerPage === 2 && idx % 2 === 0;
+            return (
+              <div
+                key={item.request_id}
+                className={shouldBreakAfter ? styles.batchPageBreak : ""}
+              >
+                <SalaryAdvanceVoucherSheet
+                  request={item}
+                  brandName={brandName}
+                  companyLegalName={companyLegalName}
+                  sheetIndexLabel={`${idx + 1}/${items.length}`}
+                />
+                {showCutDivider ? (
+                  <div
+                    aria-hidden="true"
+                    className={styles.cutDivider}
+                  >
+                    Đường cắt đôi khổ A5
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       )}
     </PageShell>
