@@ -51,6 +51,7 @@ import type {
 import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
   SALARY_ADVANCE_LIST_PAGE_SIZE,
+  buildSalaryAdvanceBatchPrintUrl,
   buildSalaryAdvanceDecisionGuide,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
@@ -253,6 +254,9 @@ export function SalaryAdvanceWorkspace() {
   const [exportToDate, setExportToDate] = useState<string>("");
   const [exportExecutedOnly, setExportExecutedOnly] = useState<boolean>(true);
   const [exportSearch, setExportSearch] = useState<string>("");
+  const [batchPrintDialogOpen, setBatchPrintDialogOpen] = useState(false);
+  const [batchPrintIncludeCover, setBatchPrintIncludeCover] =
+    useState<boolean>(true);
 
   // Queue filter state
   const [projectFilter, setProjectFilter] = useState<string>("ALL");
@@ -1588,7 +1592,58 @@ export function SalaryAdvanceWorkspace() {
     setExportDialogOpen(true);
   };
 
-  const applyExportDatePreset = (preset: "THIS_MONTH" | "LAST_30_DAYS" | "ALL") => {
+  const handleOpenBatchPrintDialog = () => {
+    setExportDialogError(null);
+    setExportProjectFilter(projectFilter);
+    setExportCreatedByFilter(createdByFilter);
+    setExportRequestStateFilter(requestStateFilter);
+    setExportEvidenceStateFilter(evidenceStateFilter);
+    setExportPaymentMethodFilter("ALL");
+    setExportFromDate("");
+    setExportToDate("");
+    const defaultExecutedOnly =
+      requestStateFilter === "ALL" ||
+      requestStateFilter === "APPROVED" ||
+      requestStateFilter === "HANDLED_EXTERNALLY";
+    setExportExecutedOnly(defaultExecutedOnly);
+    setExportSearch(appliedSearch);
+    setBatchPrintIncludeCover(true);
+    setBatchPrintDialogOpen(true);
+  };
+
+  const handleLaunchBatchPrint = () => {
+    setExportDialogError(null);
+    const trimmedFrom = exportFromDate.trim();
+    const trimmedTo = exportToDate.trim();
+    if (trimmedFrom && trimmedTo && trimmedFrom > trimmedTo) {
+      setExportDialogError(
+        "Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng kiểm tra lại khoảng ngày."
+      );
+      return;
+    }
+    const targetQueue = currentTabConfig?.queue ?? "ACCOUNTANT";
+    const batchUrl = buildSalaryAdvanceBatchPrintUrl({
+      queue: targetQueue,
+      projectFilter: exportProjectFilter,
+      createdByFilter: exportCreatedByFilter,
+      requestStateFilter: exportRequestStateFilter,
+      evidenceStateFilter: exportEvidenceStateFilter,
+      paymentMethodFilter: exportPaymentMethodFilter,
+      executedOnly: exportExecutedOnly,
+      fromDate: trimmedFrom || undefined,
+      toDate: trimmedTo || undefined,
+      search: exportSearch,
+      includeCover: batchPrintIncludeCover,
+    });
+    if (typeof window !== "undefined") {
+      window.open(batchUrl, "_blank", "noopener,noreferrer");
+    }
+    setBatchPrintDialogOpen(false);
+  };
+
+  const applyExportDatePreset = (
+    preset: "TODAY" | "THIS_MONTH" | "LAST_30_DAYS" | "ALL"
+  ) => {
     setExportDialogError(null);
     if (preset === "ALL") {
       setExportFromDate("");
@@ -1600,6 +1655,11 @@ export function SalaryAdvanceWorkspace() {
       /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(context.authorization_date)
         ? context.authorization_date
         : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (preset === "TODAY") {
+      setExportFromDate(todayIso);
+      setExportToDate(todayIso);
+      return;
+    }
     if (preset === "THIS_MONTH") {
       setExportFromDate(`${todayIso.slice(0, 7)}-01`);
       setExportToDate(todayIso);
@@ -2532,6 +2592,15 @@ export function SalaryAdvanceWorkspace() {
                     + Tạo yêu cầu ứng lương
                   </Button>
                 ) : null}
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={handleOpenBatchPrintDialog}
+                  data-testid="salary-advance-open-batch-print-btn"
+                >
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  In hàng loạt
+                </Button>
                 <Button
                   variant="secondary"
                   size="md"
@@ -6341,6 +6410,268 @@ export function SalaryAdvanceWorkspace() {
               data-testid="salary-advance-export-submit-btn"
             >
               {exportingExcel ? "Đang tạo tệp Excel..." : "Tải tệp Excel (.xlsx)"}
+            </Button>
+          </div>
+        </div>
+      </FormDialog>
+
+      {/* Batch Print Filter Dialog */}
+      <FormDialog
+        open={batchPrintDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setBatchPrintDialogOpen(false);
+          }
+        }}
+        title="In hàng loạt phiếu ứng lương"
+        description={`Phạm vi đang chọn: ${currentTabConfig?.label ?? "Ứng lương"}. Chọn điều kiện lọc để mở bộ phiếu in A4 (tối đa 100 phiếu/đợt).`}
+        dataTestId="salary-advance-batch-print-dialog"
+      >
+        <div className="flex flex-col gap-3.5">
+          {exportDialogError ? (
+            <StatusBanner tone="error">{exportDialogError}</StatusBanner>
+          ) : null}
+
+          <div className="space-y-2">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={exportExecutedOnly}
+                data-testid="salary-advance-batch-print-executed-only"
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setExportExecutedOnly(checked);
+                  if (
+                    checked &&
+                    exportRequestStateFilter !== "ALL" &&
+                    exportRequestStateFilter !== "APPROVED" &&
+                    exportRequestStateFilter !== "HANDLED_EXTERNALLY"
+                  ) {
+                    setExportRequestStateFilter("ALL");
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 accent-[var(--color-primary)]"
+              />
+              <div className="flex flex-col">
+                <span className="font-semibold text-[var(--color-text-primary)]">
+                  Chỉ in các phiếu đã thực hiện (Đã duyệt / Xử lý ngoài)
+                </span>
+                <span className="text-xs text-[var(--color-text-secondary)]">
+                  Bỏ chọn nếu muốn in cả các phiếu đang chờ duyệt để ký đề nghị trước.
+                </span>
+              </div>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={batchPrintIncludeCover}
+                data-testid="salary-advance-batch-print-include-cover"
+                onChange={(event) =>
+                  setBatchPrintIncludeCover(event.target.checked)
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--color-primary)]"
+              />
+              <div className="flex flex-col">
+                <span className="font-semibold text-[var(--color-text-primary)]">
+                  In kèm trang Bảng kê tổng hợp đầu tập
+                </span>
+                <span className="text-xs text-[var(--color-text-secondary)]">
+                  Trang 1 liệt kê toàn bộ phiếu, tổng số tiền bằng số &amp; bằng chữ kèm ô ký bàn giao bộ chứng từ.
+                </span>
+              </div>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <CatalogFilterCombobox
+              id="salary-advance-batch-project"
+              dataTestId="salary-advance-batch-project"
+              label="Dự án"
+              allLabel="Tất cả dự án"
+              placeholder="Gõ tên dự án để tìm..."
+              options={projectFilterOptions}
+              value={exportProjectFilter === "ALL" ? "" : exportProjectFilter}
+              onChange={(next) => setExportProjectFilter(next || "ALL")}
+              allowClear
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <CatalogFilterCombobox
+              id="salary-advance-batch-creator"
+              dataTestId="salary-advance-batch-creator"
+              label="Người tạo phiếu ứng"
+              allLabel="Tất cả người tạo"
+              placeholder="Gõ tên người tạo..."
+              options={creatorFilterOptions}
+              value={
+                exportCreatedByFilter === "ALL" ? "" : exportCreatedByFilter
+              }
+              onChange={(next) => setExportCreatedByFilter(next || "ALL")}
+              allowClear
+              searchOptionId={false}
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-batch-payment-method"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Phương thức nhận tiền
+              </label>
+              <select
+                id="salary-advance-batch-payment-method"
+                data-testid="salary-advance-batch-payment-method"
+                value={exportPaymentMethodFilter}
+                onChange={(event) =>
+                  setExportPaymentMethodFilter(
+                    event.target.value as "ALL" | SalaryAdvancePaymentMethod
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                <option value="ALL">Tất cả phương thức</option>
+                <option value="CASH">Nhận tiền mặt</option>
+                <option value="BANK_TRANSFER">Chuyển khoản ngân hàng</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-batch-state"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái yêu cầu
+              </label>
+              <select
+                id="salary-advance-batch-state"
+                data-testid="salary-advance-batch-state"
+                value={exportRequestStateFilter}
+                onChange={(event) =>
+                  setExportRequestStateFilter(
+                    event.target.value as "ALL" | SalaryAdvanceRequestState
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {exportExecutedOnly ? (
+                  <>
+                    <option value="ALL">
+                      Tất cả đã thực hiện (Đã duyệt &amp; Xử lý ngoài)
+                    </option>
+                    <option value="APPROVED">Chỉ phiếu Đã duyệt</option>
+                    <option value="HANDLED_EXTERNALLY">
+                      Chỉ phiếu Đã xử lý ngoài
+                    </option>
+                  </>
+                ) : (
+                  REQUEST_STATE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+                Khoảng ngày tạo phiếu (tùy chọn)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => applyExportDatePreset("TODAY")}
+                >
+                  Hôm nay
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => applyExportDatePreset("THIS_MONTH")}
+                >
+                  Tháng này
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => applyExportDatePreset("LAST_30_DAYS")}
+                >
+                  30 ngày
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => applyExportDatePreset("ALL")}
+                >
+                  Tất cả
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-batch-from-date"
+                  className="text-xs text-[var(--color-text-secondary)]"
+                >
+                  Từ ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-batch-from-date"
+                  data-testid="salary-advance-batch-from-date"
+                  value={exportFromDate}
+                  onChange={(iso) => setExportFromDate(iso)}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-batch-to-date"
+                  className="text-xs text-[var(--color-text-secondary)]"
+                >
+                  Đến ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-batch-to-date"
+                  data-testid="salary-advance-batch-to-date"
+                  value={exportToDate}
+                  onChange={(iso) => setExportToDate(iso)}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setBatchPrintDialogOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleLaunchBatchPrint}
+              data-testid="salary-advance-batch-print-submit-btn"
+            >
+              <Printer className="h-4 w-4" aria-hidden="true" />
+              Mở bản in hàng loạt
             </Button>
           </div>
         </div>

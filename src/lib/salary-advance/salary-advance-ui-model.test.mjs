@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS,
   SALARY_ADVANCE_LIST_PAGE_SIZE,
   SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   SALARY_ADVANCE_MISSING_PORTRAIT_WARNING,
   SALARY_ADVANCE_NON_ACCOUNTING_NOTICE,
   buildCompactPageNumbers,
   buildEvidencePhotoPreviewUrl,
+  buildSalaryAdvanceBatchPrintUrl,
   buildSalaryAdvanceDecisionGuide,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
@@ -28,6 +30,7 @@ import {
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
   filterAndPaginateSalaryAdvanceRequests,
+  filterSalaryAdvanceBatchPrintRows,
   filterSelectableProjectWorkers,
   formatFileSizeBytes,
   formatSalaryAdvanceBorrowedIdBadge,
@@ -2711,4 +2714,83 @@ test("buildSalaryAdvanceDecisionGuide highlights exact step and checklist for re
     doneGuide.steps.map((s) => s.status),
     ["done", "done", "done"]
   );
+});
+
+test("buildSalaryAdvanceBatchPrintUrl and filterSalaryAdvanceBatchPrintRows build filter URLs, sum BigInt totals, and enforce batch cap", () => {
+  const url = buildSalaryAdvanceBatchPrintUrl({
+    queue: "ACCOUNTANT",
+    projectFilter: "PRJ_NORTH",
+    createdByFilter: "55555555-5555-4555-8555-555555555555",
+    requestStateFilter: "APPROVED",
+    paymentMethodFilter: "CASH",
+    executedOnly: true,
+    fromDate: "2026-12-01",
+    toDate: "2026-12-25",
+    search: "Nguyen",
+    includeCover: true,
+  });
+  assert.match(url, /^\/salary-advances\/print-batch\?/);
+  assert.match(url, /queue=ACCOUNTANT/);
+  assert.match(url, /project_id=PRJ_NORTH/);
+  assert.match(url, /payment_method=CASH/);
+  assert.match(url, /executed_only=1/);
+  assert.match(url, /from_date=2026-12-01/);
+  assert.match(url, /to_date=2026-12-25/);
+  assert.match(url, /include_cover=1/);
+
+  const rows = [
+    {
+      request_id: "r1",
+      request_state: "APPROVED",
+      payment_method: "CASH",
+      requested_amount_vnd: "2000000",
+      created_at: "2026-12-25T05:00:00Z", // 2026-12-25 VN
+    },
+    {
+      request_id: "r2",
+      request_state: "OPEN",
+      payment_method: "CASH",
+      requested_amount_vnd: "1000000",
+      created_at: "2026-12-25T05:00:00Z",
+    },
+    {
+      request_id: "r3",
+      request_state: "APPROVED",
+      payment_method: "BANK_TRANSFER",
+      requested_amount_vnd: "3500000",
+      created_at: "2026-12-25T05:00:00Z",
+    },
+    {
+      request_id: "r4",
+      request_state: "APPROVED",
+      payment_method: "CASH",
+      requested_amount_vnd: "1500000",
+      created_at: "2026-11-15T05:00:00Z", // outside Dec
+    },
+  ];
+
+  const filtered = filterSalaryAdvanceBatchPrintRows(rows, {
+    executedOnly: true,
+    paymentMethodFilter: "CASH",
+    fromDate: "2026-12-01",
+    toDate: "2026-12-25",
+  });
+  assert.deepEqual(
+    filtered.items.map((x) => x.request_id),
+    ["r1"]
+  );
+  assert.equal(filtered.totalAmountVnd, "2000000");
+  assert.equal(filtered.truncated, false);
+
+  const allDec = filterSalaryAdvanceBatchPrintRows(rows, {
+    executedOnly: true,
+    paymentMethodFilter: "ALL",
+    fromDate: "2026-12-01",
+    toDate: "2026-12-25",
+    maxRows: 1,
+  });
+  assert.equal(allDec.items.length, 1);
+  assert.equal(allDec.totalMatched, 2);
+  assert.equal(allDec.truncated, true);
+  assert.equal(MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS, 100);
 });

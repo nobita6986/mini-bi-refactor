@@ -3720,3 +3720,171 @@ export function buildSalaryAdvanceDecisionGuide(
     ],
   };
 }
+
+export const MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS = 100;
+
+export type SalaryAdvanceBatchPrintQueryInput = {
+  queue?: SalaryAdvanceQueue;
+  projectFilter?: string;
+  createdByFilter?: string;
+  requestStateFilter?: "ALL" | SalaryAdvanceRequestState;
+  evidenceStateFilter?: "ALL" | SalaryAdvanceEvidenceReviewState;
+  paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
+  executedOnly?: boolean;
+  fromDate?: string;
+  toDate?: string;
+  search?: string;
+  includeCover?: boolean;
+};
+
+export function buildSalaryAdvanceBatchPrintUrl(
+  params: SalaryAdvanceBatchPrintQueryInput
+): string {
+  const sp = new URLSearchParams();
+  if (params.queue && params.queue !== "ALL") {
+    sp.set("queue", params.queue);
+  }
+  if (params.projectFilter && params.projectFilter !== "ALL") {
+    sp.set("project_id", params.projectFilter);
+  }
+  if (params.createdByFilter && params.createdByFilter !== "ALL") {
+    sp.set("created_by_user_id", params.createdByFilter);
+  }
+  if (params.requestStateFilter && params.requestStateFilter !== "ALL") {
+    sp.set("request_state", params.requestStateFilter);
+  }
+  if (params.evidenceStateFilter && params.evidenceStateFilter !== "ALL") {
+    sp.set("evidence_review_state", params.evidenceStateFilter);
+  }
+  if (params.paymentMethodFilter && params.paymentMethodFilter !== "ALL") {
+    sp.set("payment_method", params.paymentMethodFilter);
+  }
+  if (params.executedOnly) {
+    sp.set("executed_only", "1");
+  }
+  if (params.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(params.fromDate.trim())) {
+    sp.set("from_date", params.fromDate.trim());
+  }
+  if (params.toDate && /^\d{4}-\d{2}-\d{2}$/.test(params.toDate.trim())) {
+    sp.set("to_date", params.toDate.trim());
+  }
+  if (params.search && params.search.trim().length > 0) {
+    sp.set("search", params.search.trim());
+  }
+  if (params.includeCover === false) {
+    sp.set("include_cover", "0");
+  } else {
+    sp.set("include_cover", "1");
+  }
+  const qs = sp.toString();
+  return qs
+    ? `/salary-advances/print-batch?${qs}`
+    : "/salary-advances/print-batch";
+}
+
+function toVietnamIsoDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === "year")?.value;
+  const month = parts.find((p) => p.type === "month")?.value;
+  const day = parts.find((p) => p.type === "day")?.value;
+  if (!year || !month || !day) return null;
+  return `${year}-${month}-${day}`;
+}
+
+export function filterSalaryAdvanceBatchPrintRows<
+  T extends Pick<
+    SalaryAdvanceRequestSummary,
+    | "request_id"
+    | "request_state"
+    | "payment_method"
+    | "requested_amount_vnd"
+    | "created_at"
+  >,
+>(
+  rows: readonly T[],
+  filters: {
+    executedOnly?: boolean;
+    paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
+    fromDate?: string | null;
+    toDate?: string | null;
+    maxRows?: number;
+  }
+): {
+  items: T[];
+  totalMatched: number;
+  truncated: boolean;
+  totalAmountVnd: string;
+} {
+  const maxRows = Math.max(
+    1,
+    Math.floor(filters.maxRows ?? MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS)
+  );
+  const fromDate =
+    filters.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.fromDate.trim())
+      ? filters.fromDate.trim()
+      : null;
+  const toDate =
+    filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate.trim())
+      ? filters.toDate.trim()
+      : null;
+
+  const matched: T[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.request_id)) continue;
+    seen.add(row.request_id);
+
+    if (
+      filters.executedOnly &&
+      row.request_state !== "APPROVED" &&
+      row.request_state !== "HANDLED_EXTERNALLY"
+    ) {
+      continue;
+    }
+    if (
+      filters.paymentMethodFilter &&
+      filters.paymentMethodFilter !== "ALL" &&
+      (row.payment_method ?? "CASH") !== filters.paymentMethodFilter
+    ) {
+      continue;
+    }
+    if (fromDate || toDate) {
+      const vnDate = toVietnamIsoDate(row.created_at);
+      if (!vnDate) continue;
+      if (fromDate && vnDate < fromDate) continue;
+      if (toDate && vnDate > toDate) continue;
+    }
+    matched.push(row);
+  }
+
+  const truncated = matched.length > maxRows;
+  const items = truncated ? matched.slice(0, maxRows) : matched;
+  let total = BigInt(0);
+  for (const item of items) {
+    try {
+      const cleaned = String(item.requested_amount_vnd ?? "0")
+        .trim()
+        .replace(/[.,\s_]/g, "");
+      if (/^-?\d+$/.test(cleaned)) {
+        total += BigInt(cleaned);
+      }
+    } catch {
+      // ignore malformed amount
+    }
+  }
+
+  return {
+    items,
+    totalMatched: matched.length,
+    truncated,
+    totalAmountVnd: total.toString(),
+  };
+}

@@ -642,3 +642,32 @@ test("SalaryAdvanceWorkspace eliminates left-column horizontal scroll, uses numb
   assert.match(workspaceSource, /data-testid="salary-advance-decision-guide"/);
   assert.match(workspaceSource, /data-testid="salary-advance-copy-account-btn"/);
 });
+
+test("Batch printable salary advance vouchers route and view enforce auth gate, summary cover table, page breaks, and zero next/image optimizer dependency", () => {
+  const batchPageSource = readFileSync(
+    new URL("../../app/salary-advances/print-batch/page.tsx", import.meta.url),
+    "utf8"
+  );
+  const batchViewSource = readFileSync(
+    new URL("./salary-advance-batch-print-view.tsx", import.meta.url),
+    "utf8"
+  );
+
+  assert.match(batchPageSource, /resolveActorForRequest/);
+  assert.match(batchPageSource, /resolveSalaryAdvanceAccessForRequest/);
+  assert.match(batchPageSource, /decideSalaryAdvancePageAccess/);
+  assert.match(batchPageSource, /SalaryAdvanceBatchPrintView/);
+
+  assert.match(workspaceSource, /data-testid="salary-advance-open-batch-print-btn"/);
+  assert.match(workspaceSource, /dataTestId="salary-advance-batch-print-dialog"/);
+  assert.match(workspaceSource, /buildSalaryAdvanceBatchPrintUrl/);
+
+  assert.equal(batchViewSource.includes('from "next/image"'), false);
+  assert.match(batchViewSource, /BiBrandLogo/);
+  assert.match(batchViewSource, /SalaryAdvanceVoucherSheet/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-cover-sheet"/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-summary-table"/);
+  assert.match(batchViewSource, /data-testid="salary-advance-batch-print-btn"/);
+  assert.match(batchViewSource, /styles\.batchPageBreak/);
+  assert.match(batchViewSource, /window\.print\(\)/);
+});
