@@ -524,9 +524,6 @@ export async function handleGetSalaryAdvanceContext(
 }
 
 function isOffProjectWorkerOption(worker: SalaryAdvanceWorkerOption): boolean {
-  if (worker.employment_status === "OFF") {
-    return true;
-  }
   if (worker.provider_type === "vendor") {
     return true;
   }
@@ -534,6 +531,12 @@ function isOffProjectWorkerOption(worker: SalaryAdvanceWorkerOption): boolean {
     Array.isArray(worker.ineligible_reasons) &&
     (worker.ineligible_reasons.includes("WORKER_STATUS_OFF") ||
       worker.ineligible_reasons.includes("WORKER_VENDOR_RECRUITED"))
+  ) {
+    return true;
+  }
+  if (
+    worker.employment_status === "OFF" &&
+    worker.is_recent_off_eligible !== true
   ) {
     return true;
   }

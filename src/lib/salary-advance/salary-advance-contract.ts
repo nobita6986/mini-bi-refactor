@@ -338,6 +338,9 @@ export type SalaryAdvancePaymentDestinationSnapshot = {
 
 export type SalaryAdvanceWorkerEligibilitySummary = {
   employment_status: SalaryAdvanceWorkerEmploymentStatus;
+  off_leave_date?: string | null;
+  off_days_since_leave?: number | null;
+  is_recent_off_eligible?: boolean;
   active_on_project_count: number;
   has_duplicate_cccd: boolean;
   is_eligible: boolean;
@@ -355,6 +358,9 @@ export type SalaryAdvanceWorkerOption = {
   recruiter_code?: string | null;
   has_portrait: boolean;
   employment_status?: SalaryAdvanceWorkerEmploymentStatus;
+  off_leave_date?: string | null;
+  off_days_since_leave?: number | null;
+  is_recent_off_eligible?: boolean;
   active_on_project_count?: number;
   has_duplicate_cccd?: boolean;
   is_eligible?: boolean;

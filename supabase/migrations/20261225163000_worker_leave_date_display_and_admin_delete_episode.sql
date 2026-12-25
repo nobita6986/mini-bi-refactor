@@ -474,3 +474,492 @@ begin
   end loop;
 end;
 $align_admin_delete_episode_owners$;
+
+-- =============================================================================
+-- 5. Salary Advance Eligibility: Allow recently-OFF workers (off <= 31 days)
+--    Because company payroll settlement typically happens 15-30 days after work,
+--    workers whose leave date is within 31 days of today (Asia/Ho_Chi_Minh)
+--    remain eligible for salary advances (unless blocked by another guard such
+--    as vendor recruitment, multi-project ON, or duplicate CCCD).
+-- =============================================================================
+
+create or replace function public.salary_advance__internal_evaluate_worker(
+  p_worker_entry_id uuid
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_entry public.direct_entries%rowtype;
+  v_sub_state text;
+  v_today date := public.direct_entry_authorization_date();
+  v_display_name text := '';
+  v_normalized_worker_name text := '';
+  v_latest_status text := 'OFF';
+  v_latest_leave_date date := null;
+  v_off_days integer := null;
+  v_is_recent_off_eligible boolean := false;
+  v_cccd text := null;
+  v_active_on_project_count integer := 0;
+  v_in_duplicate_cccd_group boolean := false;
+  v_recruiter_info jsonb;
+  v_is_vendor_recruited boolean := false;
+  v_reasons jsonb := '[]'::jsonb;
+  v_is_eligible boolean := false;
+  v_pay record;
+  v_account_number text := null;
+  v_account_masked text := null;
+  v_institution_name text := null;
+  v_account_holder_name text := null;
+  v_normalized_holder_name text := '';
+  v_has_complete_bank boolean := false;
+  v_is_self_owned_bank boolean := false;
+  v_bank_transfer_eligible boolean := false;
+  v_bank_ineligible_reason text := 'BANK_ACCOUNT_MISSING';
+  v_bank_json jsonb := null;
+begin
+  select e.*
+    into v_entry
+    from public.direct_entries e
+   where e.entry_id = p_worker_entry_id;
+
+  if not found then
+    return pg_catalog.jsonb_build_object(
+      'employment_status', 'OFF',
+      'off_leave_date', null,
+      'off_days_since_leave', null,
+      'is_recent_off_eligible', false,
+      'active_on_project_count', 0,
+      'has_duplicate_cccd', false,
+      'is_vendor_recruited', false,
+      'provider_type', 'hrp',
+      'recruiter_display_name', 'Chưa cập nhật',
+      'recruiter_code', null,
+      'is_eligible', false,
+      'ineligible_reasons', pg_catalog.jsonb_build_array('WORKER_STATUS_OFF'),
+      'bank_transfer_eligible', false,
+      'bank_ineligible_reason', 'BANK_ACCOUNT_MISSING',
+      'bank_account', null,
+      'is_borrowed_id', false,
+      'borrowed_holder_full_name', null,
+      'borrowed_holder_cccd_masked', null
+    );
+  end if;
+
+  select s.state
+    into v_sub_state
+    from public.direct_entry_submissions s
+   where s.submission_id = v_entry.submission_id;
+
+  v_display_name := public.salary_advance__internal_worker_display_name(v_entry.worker_details);
+  v_normalized_worker_name := public.salary_advance__internal_normalize_person_name(v_display_name);
+  v_recruiter_info := public.salary_advance__internal_worker_recruiter_info(v_entry.entry_id);
+  v_is_vendor_recruited := coalesce((v_recruiter_info->>'is_vendor_recruited')::boolean, false);
+
+  if v_entry.deleted_at is not null
+     or v_entry.voided_at is not null
+     or coalesce(v_sub_state, '') <> 'SUBMITTED' then
+    v_latest_status := 'OFF';
+    v_latest_leave_date := null;
+    v_off_days := null;
+    v_is_recent_off_eligible := false;
+  else
+    select st.status,
+           coalesce(st.leave_date, st.effective_date)
+      into v_latest_status, v_latest_leave_date
+      from public.direct_entry_employment_status_events st
+     where st.entry_id = v_entry.entry_id
+     order by st.version desc
+     limit 1;
+
+    if not found or v_latest_status is null then
+      v_latest_status := 'UNCONFIRMED';
+      v_latest_leave_date := null;
+    end if;
+
+    if v_latest_status = 'OFF' and v_latest_leave_date is not null then
+      v_off_days := (v_today - v_latest_leave_date);
+      v_is_recent_off_eligible := (v_off_days <= 31);
+    else
+      v_latest_leave_date := null;
+      v_off_days := null;
+      v_is_recent_off_eligible := false;
+    end if;
+  end if;
+
+  if coalesce(v_entry.worker_details->'national_id'->>'state', '') = 'provided' then
+    v_cccd := public.direct_entry_canonical_national_id(
+      v_entry.worker_details->'national_id'->>'value'
+    );
+    if not public.direct_entry_is_canonical_national_id(v_cccd) then
+      v_cccd := null;
+    end if;
+  end if;
+
+  select count(distinct d.project_id)::integer
+    into v_active_on_project_count
+    from public.direct_entries d
+   where d.deleted_at is null
+     and d.voided_at is null
+     and (
+       d.entry_id = v_entry.entry_id
+       or d.candidate_id = v_entry.candidate_id
+       or (
+         v_cccd is not null
+         and coalesce(d.worker_details->'national_id'->>'state', '') = 'provided'
+         and public.direct_entry_canonical_national_id(d.worker_details->'national_id'->>'value') = v_cccd
+       )
+     )
+     and coalesce(
+           (
+             select st.status
+               from public.direct_entry_employment_status_events st
+              where st.entry_id = d.entry_id
+              order by st.version desc
+              limit 1
+           ),
+           'UNCONFIRMED'
+         ) = 'ON';
+
+  -- Borrowed-ID episodes are never blocked with WORKER_DUPLICATE_CCCD due to holder A's CCCD.
+  if not coalesce(v_entry.is_borrowed_id, false) and v_cccd is not null then
+    select exists (
+      with canonical as (
+        select d.entry_id,
+               d.project_id,
+               d.first_work_date,
+               public.direct_entry_canonical_national_id(
+                 d.worker_details->'national_id'->>'value'
+               ) as cccd
+          from public.direct_entries d
+         where d.deleted_at is null
+           and d.voided_at is null
+           and d.worker_details->'national_id'->>'state' = 'provided'
+      ),
+      statused as (
+        select c.entry_id,
+               c.cccd,
+               case
+                 when c.project_id is not null and c.first_work_date is not null then
+                   count(*) over (
+                     partition by c.cccd, c.project_id, c.first_work_date
+                   )
+                 else 1
+               end as same_project_day_count
+          from canonical c
+         where public.direct_entry_is_canonical_national_id(c.cccd)
+           and c.cccd = v_cccd
+      ),
+      live as (
+        select s.entry_id,
+               s.cccd
+          from statused s
+         where s.same_project_day_count >= 2
+      )
+      select 1
+        from live l
+       group by l.cccd
+      having count(*) >= 2
+    )
+      into v_in_duplicate_cccd_group;
+  end if;
+
+  if v_latest_status = 'OFF' and not v_is_recent_off_eligible then
+    v_reasons := v_reasons || pg_catalog.jsonb_build_array('WORKER_STATUS_OFF');
+  elsif v_latest_status not in ('ON', 'OFF') then
+    v_reasons := v_reasons || pg_catalog.jsonb_build_array('WORKER_STATUS_UNCONFIRMED');
+  end if;
+
+  if v_active_on_project_count >= 2 then
+    v_reasons := v_reasons || pg_catalog.jsonb_build_array('WORKER_MULTI_PROJECT_ON');
+  end if;
+
+  if v_in_duplicate_cccd_group then
+    v_reasons := v_reasons || pg_catalog.jsonb_build_array('WORKER_DUPLICATE_CCCD');
+  end if;
+
+  if v_is_vendor_recruited then
+    v_reasons := v_reasons || pg_catalog.jsonb_build_array('WORKER_VENDOR_RECRUITED');
+  end if;
+
+  v_is_eligible := (
+    (v_latest_status = 'ON' or (v_latest_status = 'OFF' and v_is_recent_off_eligible))
+    and v_active_on_project_count < 2
+    and not v_in_duplicate_cccd_group
+    and not v_is_vendor_recruited
+  );
+
+  select p.state,
+         p.account_number,
+         p.bank_id,
+         p.bank_name,
+         p.account_holder_name,
+         p.version as payment_version,
+         b.display_name as catalog_bank_name
+    into v_pay
+    from public.direct_entry_payments p
+    left join public.direct_entry_banks b
+      on b.bank_id = p.bank_id
+   where p.entry_id = v_entry.entry_id;
+
+  if found and coalesce(v_pay.state, '') = 'provided' then
+    v_account_number := nullif(pg_catalog.btrim(coalesce(v_pay.account_number, '')), '');
+    v_institution_name := coalesce(
+      nullif(pg_catalog.btrim(coalesce(v_pay.bank_name, '')), ''),
+      nullif(pg_catalog.btrim(coalesce(v_pay.catalog_bank_name, '')), ''),
+      public.direct_entry_vietqr_bank_display_name(v_pay.bank_id),
+      nullif(pg_catalog.btrim(coalesce(v_pay.bank_id, '')), '')
+    );
+    v_account_holder_name := nullif(pg_catalog.btrim(coalesce(v_pay.account_holder_name, '')), '');
+    v_normalized_holder_name := public.salary_advance__internal_normalize_person_name(v_account_holder_name);
+
+    if v_account_number is not null then
+      if pg_catalog.char_length(v_account_number) <= 4 then
+        v_account_masked := v_account_number;
+      else
+        v_account_masked := pg_catalog.repeat(
+          '•',
+          greatest(pg_catalog.char_length(v_account_number) - 4, 2)
+        ) || pg_catalog.right(v_account_number, 4);
+      end if;
+    end if;
+
+    v_has_complete_bank := (
+      v_account_number is not null
+      and v_account_holder_name is not null
+      and v_normalized_holder_name <> ''
+    );
+
+    if v_has_complete_bank then
+      v_is_self_owned_bank := (
+        v_normalized_worker_name <> ''
+        and v_normalized_holder_name = v_normalized_worker_name
+      );
+      v_bank_transfer_eligible := (
+        v_is_self_owned_bank
+        or coalesce(v_entry.is_borrowed_id, false)
+      );
+      v_bank_ineligible_reason := case
+        when v_bank_transfer_eligible then null
+        else 'BANK_ACCOUNT_NOT_SELF_OWNED'
+      end;
+    else
+      v_is_self_owned_bank := false;
+      v_bank_transfer_eligible := false;
+      v_bank_ineligible_reason := 'BANK_ACCOUNT_MISSING';
+    end if;
+
+    if v_account_number is not null or v_institution_name is not null or v_account_holder_name is not null then
+      v_bank_json := pg_catalog.jsonb_build_object(
+        'bank_id', v_pay.bank_id,
+        'institution_name', v_institution_name,
+        'account_number', v_account_number,
+        'account_number_masked', v_account_masked,
+        'account_holder_name', v_account_holder_name,
+        'normalized_holder_name', nullif(v_normalized_holder_name, ''),
+        'normalized_worker_name', nullif(v_normalized_worker_name, ''),
+        'has_bank_account', v_has_complete_bank,
+        'is_self_owned', v_is_self_owned_bank,
+        'payment_version', coalesce(v_pay.payment_version, 1)
+      );
+    end if;
+  end if;
+
+  return pg_catalog.jsonb_build_object(
+    'employment_status', v_latest_status,
+    'off_leave_date', case
+      when v_latest_status = 'OFF' and v_latest_leave_date is not null
+        then pg_catalog.to_char(v_latest_leave_date, 'YYYY-MM-DD')
+      else null
+    end,
+    'off_days_since_leave', v_off_days,
+    'is_recent_off_eligible', v_is_recent_off_eligible,
+    'active_on_project_count', v_active_on_project_count,
+    'has_duplicate_cccd', v_in_duplicate_cccd_group,
+    'is_vendor_recruited', v_is_vendor_recruited,
+    'provider_type', coalesce(v_recruiter_info->>'provider_type', 'hrp'),
+    'recruiter_display_name', coalesce(v_recruiter_info->>'recruiter_display_name', 'Chưa cập nhật'),
+    'recruiter_code', v_recruiter_info->'recruiter_code',
+    'is_eligible', v_is_eligible,
+    'ineligible_reasons', v_reasons,
+    'bank_transfer_eligible', v_bank_transfer_eligible,
+    'bank_ineligible_reason', v_bank_ineligible_reason,
+    'bank_account', v_bank_json,
+    'is_borrowed_id', coalesce(v_entry.is_borrowed_id, false),
+    'borrowed_holder_full_name', case when coalesce(v_entry.is_borrowed_id, false) then v_entry.borrowed_holder_full_name else null end,
+    'borrowed_holder_cccd_masked', case
+      when coalesce(v_entry.is_borrowed_id, false) then public.direct_entry__internal_mask_borrowed_cccd(v_entry.borrowed_holder_cccd_normalized)
+      else null
+    end
+  );
+end;
+$function$;
+
+revoke all on function public.salary_advance__internal_evaluate_worker(uuid)
+  from public, anon, authenticated, service_role;
+
+-- Patch `salary_advance_create_request` and `salary_advance_transition_request` in-place
+-- to honor `is_recent_off_eligible` (OFF <= 31 days).
+do $patch_salary_advance_recent_off_guards$
+declare
+  v_sig regprocedure;
+  v_before_owner oid;
+  v_before_acl aclitem[];
+  v_before_secdef boolean;
+  v_before_config text[];
+  v_source text;
+  v_definition text;
+  v_next text;
+  v_old text := $old$  if coalesce(v_worker_eval->>'employment_status', 'UNCONFIRMED') <> 'ON' then$old$;
+  v_new text := $new$  if coalesce(v_worker_eval->>'employment_status', 'UNCONFIRMED') <> 'ON'
+     and not coalesce((v_worker_eval->>'is_recent_off_eligible')::boolean, false) then$new$;
+begin
+  foreach v_sig in array array[
+    'public.salary_advance_create_request(uuid,uuid,text,uuid,text,text,text,text,text)'::regprocedure,
+    'public.salary_advance_transition_request(uuid,uuid,uuid,text,integer,text,text,text)'::regprocedure
+  ] loop
+    select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+      into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+      from pg_catalog.pg_proc p
+     where p.oid = v_sig;
+
+    v_next := replace(v_source, E'\r\n', E'\n');
+
+    if position('is_recent_off_eligible' in v_next) = 0 then
+      if position(v_old in v_next) = 0 then
+        raise exception 'is_recent_off_eligible patch drift in %', v_sig
+          using errcode = '55000';
+      end if;
+      v_next := replace(v_next, v_old, v_new);
+      execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+    end if;
+
+    if not exists (
+      select 1
+        from pg_catalog.pg_proc p
+       where p.oid = v_sig
+         and p.proowner = v_before_owner
+         and p.proacl is not distinct from v_before_acl
+         and p.prosecdef is not distinct from v_before_secdef
+         and p.proconfig is not distinct from v_before_config
+    ) then
+      raise exception 'patch changed security metadata on %', v_sig
+        using errcode = '55000';
+    end if;
+  end loop;
+end;
+$patch_salary_advance_recent_off_guards$;
+
+-- Patch `salary_advance_list_project_workers` and `salary_advance__internal_project_request_summary`
+-- in-place to expose `off_leave_date`, `off_days_since_leave`, and `is_recent_off_eligible`.
+do $patch_salary_advance_recent_off_projections$
+declare
+  v_sig regprocedure;
+  v_before_owner oid;
+  v_before_acl aclitem[];
+  v_before_secdef boolean;
+  v_before_config text[];
+  v_source text;
+  v_definition text;
+  v_next text;
+  v_old_picker text := $old$               'employment_status', t.eval->>'employment_status',$old$;
+  v_new_picker text := $new$               'employment_status', t.eval->>'employment_status',
+               'off_leave_date', t.eval->>'off_leave_date',
+               'off_days_since_leave', case
+                 when t.eval->>'off_days_since_leave' is not null then (t.eval->>'off_days_since_leave')::integer
+                 else null
+               end,
+               'is_recent_off_eligible', coalesce((t.eval->>'is_recent_off_eligible')::boolean, false),$new$;
+  v_old_summary text := $old$      'employment_status', v_worker_eval->>'employment_status',$old$;
+  v_new_summary text := $new$      'employment_status', v_worker_eval->>'employment_status',
+      'off_leave_date', v_worker_eval->>'off_leave_date',
+      'off_days_since_leave', case
+        when v_worker_eval->>'off_days_since_leave' is not null then (v_worker_eval->>'off_days_since_leave')::integer
+        else null
+      end,
+      'is_recent_off_eligible', coalesce((v_worker_eval->>'is_recent_off_eligible')::boolean, false),$new$;
+begin
+  -- 1. salary_advance_list_project_workers
+  v_sig := 'public.salary_advance_list_project_workers(uuid,uuid,text,text,text,integer)'::regprocedure;
+  select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+    into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+    from pg_catalog.pg_proc p
+   where p.oid = v_sig;
+
+  v_next := replace(v_source, E'\r\n', E'\n');
+  if position('''is_recent_off_eligible''' in v_next) = 0 then
+    if position(v_old_picker in v_next) = 0 then
+      raise exception 'is_recent_off_eligible projection patch drift in salary_advance_list_project_workers'
+        using errcode = '55000';
+    end if;
+    v_next := replace(v_next, v_old_picker, v_new_picker);
+    execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+  end if;
+
+  if not exists (
+    select 1 from pg_catalog.pg_proc p
+     where p.oid = v_sig
+       and p.proowner = v_before_owner
+       and p.proacl is not distinct from v_before_acl
+       and p.prosecdef is not distinct from v_before_secdef
+       and p.proconfig is not distinct from v_before_config
+  ) then
+    raise exception 'patch changed security metadata on salary_advance_list_project_workers'
+      using errcode = '55000';
+  end if;
+
+  -- 2. salary_advance__internal_project_request_summary
+  v_sig := 'public.salary_advance__internal_project_request_summary(public.salary_advance_requests,jsonb,uuid)'::regprocedure;
+  select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+    into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+    from pg_catalog.pg_proc p
+   where p.oid = v_sig;
+
+  v_next := replace(v_source, E'\r\n', E'\n');
+  if position('''is_recent_off_eligible''' in v_next) = 0 then
+    if position(v_old_summary in v_next) = 0 then
+      raise exception 'is_recent_off_eligible projection patch drift in salary_advance__internal_project_request_summary'
+        using errcode = '55000';
+    end if;
+    v_next := replace(v_next, v_old_summary, v_new_summary);
+    execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+  end if;
+
+  if not exists (
+    select 1 from pg_catalog.pg_proc p
+     where p.oid = v_sig
+       and p.proowner = v_before_owner
+       and p.proacl is not distinct from v_before_acl
+       and p.prosecdef is not distinct from v_before_secdef
+       and p.proconfig is not distinct from v_before_config
+  ) then
+    raise exception 'patch changed security metadata on salary_advance__internal_project_request_summary'
+      using errcode = '55000';
+  end if;
+end;
+$patch_salary_advance_recent_off_projections$;
+
+-- Align owner of replaced `salary_advance__internal_evaluate_worker`.
+do $align_evaluate_worker_owner$
+declare
+  v_base_owner_oid oid;
+  v_base_owner name;
+  v_proc_owner_oid oid;
+  v_fn pg_catalog.regprocedure := 'public.salary_advance__internal_evaluate_worker(uuid)'::regprocedure;
+begin
+  select c.relowner, r.rolname
+    into v_base_owner_oid, v_base_owner
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_roles r on r.oid = c.relowner
+   where c.oid = 'public.direct_entries'::pg_catalog.regclass;
+
+  select p.proowner into v_proc_owner_oid from pg_catalog.pg_proc p where p.oid = v_fn;
+  if v_proc_owner_oid is distinct from v_base_owner_oid
+     and pg_catalog.pg_has_role(current_user, v_base_owner_oid, 'SET') then
+    execute pg_catalog.format('alter function %s owner to %I', v_fn, v_base_owner);
+  end if;
+end;
+$align_evaluate_worker_owner$;

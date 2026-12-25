@@ -695,7 +695,7 @@ const WORKER_INELIGIBLE_REASON_LABELS: Record<
   SalaryAdvanceWorkerIneligibleReason,
   string
 > = {
-  WORKER_STATUS_OFF: "NLĐ đã nghỉ việc (OFF)",
+  WORKER_STATUS_OFF: "NLĐ đã nghỉ việc (OFF) quá 31 ngày",
   WORKER_STATUS_UNCONFIRMED: "Trạng thái làm việc chưa xác nhận (UNCONFIRMED)",
   WORKER_VENDOR_RECRUITED:
     "Người lao động do Vendor tuyển dụng không thuộc diện ứng lương trên BI",
@@ -756,6 +756,9 @@ export function describeWorkerEligibility(
     | (Pick<
         SalaryAdvanceWorkerOption,
         | "employment_status"
+        | "off_leave_date"
+        | "off_days_since_leave"
+        | "is_recent_off_eligible"
         | "active_on_project_count"
         | "has_duplicate_cccd"
         | "is_eligible"
@@ -789,8 +792,12 @@ export function describeWorkerEligibility(
       }
     }
   }
+  const isRecentOffEligible =
+    employmentStatus === "OFF" && worker?.is_recent_off_eligible === true;
+
   if (
     employmentStatus === "OFF" &&
+    !isRecentOffEligible &&
     !derivedReasons.includes("WORKER_STATUS_OFF")
   ) {
     derivedReasons.push("WORKER_STATUS_OFF");
@@ -841,6 +848,25 @@ export function describeWorkerEligibility(
       reasonCodes: derivedReasons,
       reasonLabels,
       blockingMessage: `Không thể ứng lương cho NLĐ này: ${joinedReasons}.`,
+    };
+  }
+
+  if (isRecentOffEligible) {
+    const leaveHint =
+      typeof worker?.off_leave_date === "string" &&
+      worker.off_leave_date.trim().length > 0
+        ? ` (nghỉ ${worker.off_leave_date.split("-").reverse().join("/")})`
+        : "";
+    return {
+      employmentStatus,
+      activeOnProjectCount,
+      hasDuplicateCccd,
+      isEligible: true,
+      statusLabel: `Đã nghỉ ≤ 31 ngày${leaveHint}`,
+      tone: "warning",
+      reasonCodes: [],
+      reasonLabels: [],
+      blockingMessage: null,
     };
   }
 
@@ -1953,7 +1979,7 @@ export function isProjectWorkerHiddenFromPicker(
   worker:
     | (Pick<
         SalaryAdvanceWorkerOption,
-        "employment_status" | "ineligible_reasons"
+        "employment_status" | "ineligible_reasons" | "is_recent_off_eligible"
       > & {
         provider_type?: SalaryAdvanceWorkerProviderType | null;
       })
@@ -1961,9 +1987,6 @@ export function isProjectWorkerHiddenFromPicker(
     | undefined
 ): boolean {
   if (!worker) return true;
-  if (worker.employment_status === "OFF") {
-    return true;
-  }
   if (worker.provider_type === "vendor") {
     return true;
   }
@@ -1971,6 +1994,12 @@ export function isProjectWorkerHiddenFromPicker(
     Array.isArray(worker.ineligible_reasons) &&
     (worker.ineligible_reasons.includes("WORKER_STATUS_OFF") ||
       worker.ineligible_reasons.includes("WORKER_VENDOR_RECRUITED"))
+  ) {
+    return true;
+  }
+  if (
+    worker.employment_status === "OFF" &&
+    worker.is_recent_off_eligible !== true
   ) {
     return true;
   }

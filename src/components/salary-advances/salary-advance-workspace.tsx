@@ -2899,6 +2899,34 @@ export function SalaryAdvanceWorkspace() {
                     </div>
                   ) : null}
 
+                  {activeDetail.request.worker_eligibility?.is_recent_off_eligible ? (
+                    <div
+                      className="mt-3"
+                      data-testid="salary-advance-detail-recent-off-banner"
+                    >
+                      <StatusBanner
+                        tone="warning"
+                        title="NLĐ đã nghỉ việc trong 31 ngày gần nhất"
+                      >
+                        NLĐ đã nghỉ việc
+                        {activeDetail.request.worker_eligibility.off_leave_date
+                          ? ` từ ngày ${formatVnDate(
+                              activeDetail.request.worker_eligibility.off_leave_date
+                            )}`
+                          : ""}
+                        {typeof activeDetail.request.worker_eligibility
+                          .off_days_since_leave === "number"
+                          ? ` (${Math.max(
+                              0,
+                              activeDetail.request.worker_eligibility
+                                .off_days_since_leave
+                            )} ngày trước)`
+                          : ""}{" "}
+                        — vẫn trong hạn 31 ngày chờ thanh toán lương nên được phép ứng lương. Vui lòng đối chiếu số công còn lại trước khi duyệt chi.
+                      </StatusBanner>
+                    </div>
+                  ) : null}
+
                   {activeDetail.request.worker_eligibility &&
                   !describeWorkerEligibility(
                     activeDetail.request.worker_eligibility
@@ -4710,6 +4738,11 @@ export function SalaryAdvanceWorkspace() {
                                   {formatSalaryAdvanceBorrowedIdBadge(worker)}
                                 </StatusBadge>
                               ) : null}
+                              {worker.is_recent_off_eligible ? (
+                                <StatusBadge tone="warning">
+                                  Đã nghỉ ≤ 31 ngày
+                                </StatusBadge>
+                              ) : null}
                               <StatusBadge
                                 tone={eligibility.isEligible ? "success" : "danger"}
                               >
@@ -4724,7 +4757,11 @@ export function SalaryAdvanceWorkspace() {
                                 : "text-[var(--color-danger)]"
                             }`}
                           >
-                            Ngày công đầu: {formatVnDate(worker.first_work_date)} ·{" "}
+                            Ngày công đầu: {formatVnDate(worker.first_work_date)}
+                            {worker.is_recent_off_eligible && worker.off_leave_date
+                              ? ` · Nghỉ việc: ${formatVnDate(worker.off_leave_date)}${typeof worker.off_days_since_leave === "number" ? ` (${Math.max(0, worker.off_days_since_leave)} ngày)` : ""}`
+                              : ""}{" "}
+                            ·{" "}
                             {eligibility.isEligible
                               ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? (worker.is_borrowed_id && !worker.bank_account?.is_self_owned ? "Cho phép CK (Mượn CCCD)" : "Có TK chính chủ") : "Chưa đủ TK chính chủ"}`
                               : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}
