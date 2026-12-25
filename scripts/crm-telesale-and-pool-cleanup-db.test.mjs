@@ -1964,5 +1964,57 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.ok(Array.isArray(analytics.by_branch));
     assert.ok(analytics.by_channel_account.some((x) => x.channel_account_id === pageBnId && x.cycle_count >= 1));
     assert.ok(analytics.by_branch.some((x) => x.branch_id === branchBn && x.cycle_count >= 1));
+
+    // 7. Migration #385: Legacy n8n raw_context keys (page_id, page_ten, quang_cao, quang_cao_id, nguoi_gui)
+    //    auto-resolve channel account, branch routing, entry_type, and clean ad_name without top-level Phase 1 keys
+    const leadLegacy = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        `n8n-oa-facebook-0913850001-${nextIdem("leg1")}`,
+        "FACEBOOK", "Ứng viên Legacy n8n 385", "0913850001", null, null, null, null,
+        "Bắc Ninh", "Mong muốn: Làm phòng thường", 1997, null, "facebook:fb_page_bn_383:psid_legacy_385",
+        {
+          kenh: "facebook",
+          page_id: "fb_page_bn_383",
+          page_ten: "Fanpage Bắc Ninh 383",
+          nguoi_gui: "psid_legacy_385",
+          quang_cao: "EP vina (ad_id: 52569962585425)",
+          quang_cao_id: "52569962585425",
+        },
+      ],
+      CASTS.ingestExternal,
+    );
+    assert.equal(leadLegacy.queue_state, "ASSIGNED");
+    assert.equal(leadLegacy.assigned_app_user_id, actors.plainStaffA.app, "Legacy raw_context page_id must still route strictly to BN branch Telesale");
+    const { rows: [legCycle] } = await db.query(
+      `select source_branch_id, source_channel_account_id, source_external_account_id,
+              latest_entry_type, latest_ad_id, latest_ad_name
+         from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [leadLegacy.care_cycle_id],
+    );
+    assert.equal(legCycle.source_branch_id, branchBn);
+    assert.equal(legCycle.source_channel_account_id, pageBnId);
+    assert.equal(legCycle.source_external_account_id, "fb_page_bn_383");
+    assert.equal(legCycle.latest_entry_type, "CLICK_TO_MESSENGER");
+    assert.equal(legCycle.latest_ad_id, "52569962585425");
+    assert.equal(legCycle.latest_ad_name, "EP vina");
+
+    const v5Legacy = await rpcOn(
+      db,
+      "crm_list_care_cycles_v5",
+      [
+        actors.manager.auth, actors.manager.app, null, null, "FACEBOOK",
+        null, null, null, null, "0913850001", false, false, false, 1, 20, null,
+        null, "ALL", null, null, null, null, false, null,
+        branchBn, pageBnId,
+      ],
+      CASTS.listCyclesV5,
+    );
+    assert.equal(v5Legacy.items.length, 1);
+    assert.equal(v5Legacy.items[0].source_channel_name, "Fanpage Bắc Ninh 383");
+    assert.equal(v5Legacy.items[0].source_branch_name, "Chi nhánh Bắc Ninh 383");
+    assert.equal(v5Legacy.items[0].latest_ad_name, "EP vina");
+    assert.equal(v5Legacy.items[0].latest_entry_type, "CLICK_TO_MESSENGER");
   });
 });
