@@ -1686,6 +1686,134 @@ export function migrationSqlForTransaction(sql) {
     : sql;
 }
 
+export const POSTGREST_40001_GUARD_BASELINE_MIGRATION_NAME =
+  "20261225171500_salary_advance_accountant_disbursement_and_cancel.sql";
+export const HF_ELIMINATE_POSTGREST_40001_PT409_MIGRATION_NAME =
+  "20261225173000_hf_eliminate_postgrest_40001_infinite_retry_pt409.sql";
+
+export function stripSqlComments(sql) {
+  let out = "";
+  let offset = 0;
+
+  while (offset < sql.length) {
+    if (sql.startsWith("--", offset)) {
+      const newline = sql.indexOf("\n", offset + 2);
+      if (newline === -1) break;
+      out += "\n";
+      offset = newline + 1;
+      continue;
+    }
+    if (sql.startsWith("/*", offset)) {
+      let depth = 1;
+      offset += 2;
+      while (depth > 0 && offset < sql.length) {
+        if (sql.startsWith("/*", offset)) {
+          depth += 1;
+          offset += 2;
+        } else if (sql.startsWith("*/", offset)) {
+          depth -= 1;
+          offset += 2;
+        } else {
+          offset += 1;
+        }
+      }
+      if (depth > 0) throw new Error("Unterminated SQL block comment");
+      out += " ";
+      continue;
+    }
+    if (
+      sql[offset] === "$" &&
+      (offset === 0 || !/[A-Za-z_0-9_$]/.test(sql[offset - 1]))
+    ) {
+      const delimiter = /^\$[A-Za-z_][A-Za-z_0-9]*\$|^\$\$/.exec(
+        sql.slice(offset),
+      )?.[0];
+      if (delimiter) {
+        const close = sql.indexOf(delimiter, offset + delimiter.length);
+        if (close === -1) {
+          throw new Error("Unterminated SQL dollar-quoted body");
+        }
+        const inner = sql.slice(offset + delimiter.length, close);
+        out += `${delimiter}${stripSqlComments(inner)}${delimiter}`;
+        offset = close + delimiter.length;
+        continue;
+      }
+    }
+    if (sql[offset] === "'") {
+      const start = offset;
+      const prefix = sql.slice(0, offset);
+      const escapeString = /[Ee]$/.test(prefix) && !/[A-Za-z_0-9$]$/.test(prefix.slice(0, -1));
+      let cursor = offset + 1;
+      let closed = false;
+      while (cursor < sql.length) {
+        if (escapeString && sql[cursor] === "\\") {
+          cursor += 2;
+        } else if (sql.startsWith("''", cursor)) {
+          cursor += 2;
+        } else if (sql[cursor] === "'") {
+          cursor += 1;
+          closed = true;
+          break;
+        } else {
+          cursor += 1;
+        }
+      }
+      if (closed) {
+        out += sql.slice(start, cursor);
+        offset = cursor;
+      } else {
+        out += sql[offset];
+        offset += 1;
+      }
+      continue;
+    }
+    if (sql[offset] === '"') {
+      const start = offset;
+      let cursor = offset + 1;
+      let closed = false;
+      while (cursor < sql.length) {
+        if (sql.startsWith('""', cursor)) {
+          cursor += 2;
+        } else if (sql[cursor] === '"') {
+          cursor += 1;
+          closed = true;
+          break;
+        } else {
+          cursor += 1;
+        }
+      }
+      if (closed) {
+        out += sql.slice(start, cursor);
+        offset = cursor;
+      } else {
+        out += sql[offset];
+        offset += 1;
+      }
+      continue;
+    }
+    out += sql[offset];
+    offset += 1;
+  }
+
+  return out;
+}
+
+export function assertNoPostgrest40001ConflictSqlstate(name, sql) {
+  if (
+    typeof name !== "string" ||
+    name <= POSTGREST_40001_GUARD_BASELINE_MIGRATION_NAME ||
+    name === HF_ELIMINATE_POSTGREST_40001_PT409_MIGRATION_NAME
+  ) {
+    return;
+  }
+  const sqlWithoutComments = stripSqlComments(sql);
+  if (/\berrcode\s*=\s*'+40001'+/i.test(sqlWithoutComments)) {
+    throw new Error(
+      `Forbidden ERRCODE = '40001' in ${name}: PostgREST 14.18 (hasql-transaction) retries SQLSTATE '40001' infinitely without returning HTTP 409. Use ERRCODE = 'PT409' for application conflicts instead.`,
+    );
+  }
+}
+
 export async function readMigrations(directory) {
   const names = (await readdir(directory))
     .filter((name) => name.endsWith(".sql"))
@@ -1701,6 +1829,7 @@ export async function readMigrations(directory) {
     } catch (error) {
       throw new Error(`Invalid transaction wrapper in ${name}: ${error.message}`, { cause: error });
     }
+    assertNoPostgrest40001ConflictSqlstate(name, sql);
     return { name, sql, checksum: migrationChecksum(sql) };
   }));
 }

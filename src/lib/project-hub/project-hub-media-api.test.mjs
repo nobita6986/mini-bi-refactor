@@ -884,6 +884,7 @@ test("repository invokes all 10 media RPCs with exact names and classifies error
   assert.equal(classifyProjectMediaError({ code: "P0002", message: "PROJECT_MEDIA_PHOTO_NOT_FOUND" }), "PROJECT_MEDIA_PHOTO_NOT_FOUND");
   assert.equal(classifyProjectMediaError({ code: "23505", message: "PROJECT_MEDIA_ALBUM_TITLE_EXISTS" }), "PROJECT_MEDIA_ALBUM_TITLE_EXISTS");
   assert.equal(classifyProjectMediaError({ code: "PT409", message: "PROJECT_MEDIA_ALBUM_NOT_EMPTY" }), "PROJECT_MEDIA_ALBUM_NOT_EMPTY");
+  assert.equal(classifyProjectMediaError({ code: "PT409", message: "stale album version" }), "VERSION_CONFLICT");
 });
 
 test("portal host allowlist & source safety invariants", () => {

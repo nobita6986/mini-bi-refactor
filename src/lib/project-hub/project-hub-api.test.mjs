@@ -629,6 +629,7 @@ test("SQLSTATE/message error classification & sanitized Vietnamese responses", a
     [{ code: "P0002", message: "TEAM_NOT_FOUND" }, "TEAM_NOT_FOUND", 404],
     [{ code: "23505", message: "PROJECT_ALREADY_EXISTS" }, "PROJECT_ALREADY_EXISTS", 409],
     [{ code: "40001", message: "VERSION_CONFLICT" }, "VERSION_CONFLICT", 409],
+    [{ code: "PT409", message: "project version conflict" }, "VERSION_CONFLICT", 409],
     [{ code: "PT409", message: "IDEMPOTENCY_CONFLICT" }, "IDEMPOTENCY_CONFLICT", 409],
     [{ code: "PT409", message: "PROJECT_TEAM_MAPPING_CONFLICT" }, "PROJECT_TEAM_MAPPING_CONFLICT", 409],
     [

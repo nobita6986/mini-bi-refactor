@@ -56,7 +56,11 @@ function classifyChangeRequestFailure(
   if (error.code === "23P01") {
     return { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" };
   }
-  if (error.code === "PT409" && error.message && SAFE_CHANGE_REQUEST_PT409_CODES.has(error.message)) {
+  if (
+    (error.code === "PT409" || error.code === "40001") &&
+    error.message &&
+    SAFE_CHANGE_REQUEST_PT409_CODES.has(error.message)
+  ) {
     return { ok: false, kind: "conflict", code: error.message };
   }
   if (error.code === "23505" && error.message === "WORKER_IDENTITY_DUPLICATE_CCCD") {

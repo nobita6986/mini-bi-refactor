@@ -395,7 +395,7 @@ export function classifyDatabaseError(error) {
   const message = typeof error?.message === "string" ? error.message : "";
   if (code === "42P01") return { code: "MIGRATION_LEDGER_UNAVAILABLE", sqlstate: code };
   if (code === "42501") return { code: "AUTHORITY_DENIED", sqlstate: code };
-  if (code === "40001") return { code: "VERSION_CONFLICT", sqlstate: code };
+  if (code === "40001" || code === "PT409") return { code: "VERSION_CONFLICT", sqlstate: code };
   if (code === "23505") {
     if (message.includes("worker_active_episode_exists")) {
       return { code: "ACTIVE_EPISODE_EXISTS", sqlstate: code };

@@ -1331,10 +1331,7 @@ export function classifyWorkerIdentityRpcError(error: {
   if (sqlstate === "P0002") {
     return { status: 404, code: "WORKER_PROFILE_NOT_FOUND" };
   }
-  if (sqlstate === "40001") {
-    return { status: 409, code: "VERSION_CONFLICT" };
-  }
-  if (sqlstate === "PT409") {
+  if (sqlstate === "PT409" || sqlstate === "40001") {
     if (
       message === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
       message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||

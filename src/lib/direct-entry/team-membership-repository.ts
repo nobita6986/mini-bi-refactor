@@ -83,12 +83,12 @@ function serviceRoleRpc(): Rpc {
 export function classifyTeamMembershipError(
   error: { code?: string; message?: string },
 ): TeamMembershipErrorKind {
-  if (error.code === "PT409") {
+  if (error.code === "PT409" || error.code === "40001") {
     return error.message === "recruiter holds active or restorable team leader assignment"
       ? "active-team-leader"
       : "conflict";
   }
-  if (error.code === "40001" || error.code === "23505") return "conflict";
+  if (error.code === "23505") return "conflict";
   if (error.code === "23P01") return "overlap";
   if (error.code === "42501") return "denied";
   if (error.code === "P0002") return "not-found";

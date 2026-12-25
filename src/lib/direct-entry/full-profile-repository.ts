@@ -106,13 +106,12 @@ function classify(error: { code?: string; message?: string }): FullProfileReposi
   if (error.code === "23P01") {
     return { ok: false, kind: "conflict", code: "WORKER_CLOSED_EPISODE_OVERLAP" };
   }
-  if (error.code === "PT409") {
+  if (error.code === "PT409" || error.code === "40001") {
     return error.message && SAFE_CONFLICT_CODES.has(error.message)
       ? { ok: false, kind: "conflict", code: error.message }
       : { ok: false, kind: "conflict" };
   }
-  if (error.code === "40001" ||
-      (error.code === "22023" && error.message === "idempotency key reused with different input")) {
+  if (error.code === "22023" && error.message === "idempotency key reused with different input") {
     return { ok: false, kind: "conflict" };
   }
   if (error.code === "22023" || error.code === "22008" || error.code === "23514") {

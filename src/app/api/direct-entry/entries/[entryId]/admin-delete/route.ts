@@ -48,7 +48,7 @@ function mapRpcError(error: { code?: string; message?: string }): {
   if (error.code === "P0002") {
     return { code: "EPISODE_NOT_FOUND", status: 404 };
   }
-  if (error.code === "40001" || error.code === "23505") {
+  if (error.code === "PT409" || error.code === "40001" || error.code === "23505") {
     return { code: "EPISODE_VERSION_CONFLICT", status: 409 };
   }
   if (error.code === "22023") {

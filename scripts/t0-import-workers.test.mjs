@@ -12,8 +12,8 @@ import { PGlite } from "@electric-sql/pglite";
 
 import { parseImportArgs, runImport } from "./t0-import-workers.mjs";
 import {
-  IMPORT_REQUIRED_MIGRATIONS, IMPORT_WORKER_DETAIL_KEYS, buildImportPlan, deterministicUuid,
-  readImportSource, resolveOperator, validateManifest, toContractRow,
+  IMPORT_REQUIRED_MIGRATIONS, IMPORT_WORKER_DETAIL_KEYS, buildImportPlan, classifyDatabaseError,
+  deterministicUuid, readImportSource, resolveOperator, validateManifest, toContractRow,
 } from "./lib/t0-operator-import.mjs";
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -255,6 +255,17 @@ function assertNoLeak(payload, extra = []) {
     assert.equal(serialized.includes(secret), false, "leaked: " + secret);
   }
 }
+
+test("classifyDatabaseError maps both PostgREST-safe PT409 and legacy 40001 to VERSION_CONFLICT", () => {
+  assert.deepEqual(
+    classifyDatabaseError({ code: "PT409", message: "submission version conflict" }),
+    { code: "VERSION_CONFLICT", sqlstate: "PT409" },
+  );
+  assert.deepEqual(
+    classifyDatabaseError({ code: "40001", message: "submission version conflict" }),
+    { code: "VERSION_CONFLICT", sqlstate: "40001" },
+  );
+});
 
 test("R5B-R2: worker_details is a canonical subset and never carries display_name", () => {
   const base = {

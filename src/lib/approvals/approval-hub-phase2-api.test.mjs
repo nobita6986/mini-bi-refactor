@@ -1122,6 +1122,7 @@ test("Phase 2 routes, guards, error mapping, and portal host isolation", async (
     [{ code: "22023", message: "APPROVAL_NODE_UNRESOLVED" }, "APPROVAL_NODE_UNRESOLVED", 400],
     [{ code: "22023", message: "APPROVAL_DELEGATION_CYCLE" }, "APPROVAL_DELEGATION_CYCLE", 400],
     [{ code: "40001", message: "VERSION_CONFLICT" }, "VERSION_CONFLICT", 409],
+    [{ code: "PT409", message: "stale row version" }, "VERSION_CONFLICT", 409],
     [{ code: "22023", message: "IDEMPOTENCY_CONFLICT" }, "IDEMPOTENCY_CONFLICT", 409],
   ]) {
     assert.equal(classifyApprovalError(sqlErr), expectedCode);

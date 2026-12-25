@@ -367,10 +367,9 @@ export function classifyPartnerCatalogError(error: {
   message?: string;
 }): PartnerCatalogErrorKind {
   if (error.code === "23505") return "code-conflict";
-  if (error.code === "PT409") {
+  if (error.code === "PT409" || error.code === "40001") {
     return error.message?.includes("PARTNER_CODE_CONFLICT") ? "code-conflict" : "conflict";
   }
-  if (error.code === "40001") return "conflict";
   if (error.code === "42501") return "denied";
   if (error.code === "P0002") return "not-found";
   if (error.code === "23514") return "invalid";
