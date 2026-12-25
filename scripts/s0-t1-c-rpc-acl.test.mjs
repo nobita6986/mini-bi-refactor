@@ -315,6 +315,8 @@ import {
   WORKER_BANK_QR_RPC_SIGNATURES,
   ADMIN_DELETE_EPISODE_MIGRATION_NAME,
   ADMIN_DELETE_EPISODE_RPC_SIGNATURES,
+  SALARY_ADVANCE_ADMIN_BOD_EDIT_MIGRATION_NAME,
+  SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1515,6 +1517,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(ADMIN_DELETE_EPISODE_MIGRATION_NAME)
           ? ADMIN_DELETE_EPISODE_RPC_SIGNATURES
           : []),
+        ...(names.includes(SALARY_ADVANCE_ADMIN_BOD_EDIT_MIGRATION_NAME)
+          ? SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1797,6 +1802,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(ADMIN_DELETE_EPISODE_MIGRATION_NAME)
             ? ADMIN_DELETE_EPISODE_RPC_SIGNATURES
+            : []),
+          ...(names.includes(SALARY_ADVANCE_ADMIN_BOD_EDIT_MIGRATION_NAME)
+            ? SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -7581,6 +7589,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of ADMIN_DELETE_EPISODE_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 388 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(SALARY_ADVANCE_ADMIN_BOD_EDIT_MIGRATION_NAME)) {
+                for (const sig of SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 391 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(
