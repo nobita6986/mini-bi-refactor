@@ -507,7 +507,7 @@ export function DirectEntryMultiEntryForm({
                     <summary>Thông tin thêm: tài khoản ngân hàng, ghi chú và ngày/nơi cấp, địa chỉ</summary>
                     <div className={`${styles.drawerFields} ${styles.formOptionalGrid}`}>
                       <Field label="STK">
-                        <input inputMode="numeric" autoComplete="off" value={cells.account_number ?? ""}
+                        <input inputMode="text" autoComplete="off" value={cells.account_number ?? ""}
                           onChange={handleChange(rowId, "account_number")} />
                       </Field>
                       <Field label="Tên chủ tài khoản">

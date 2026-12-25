@@ -18,6 +18,8 @@ import {
   computeReserveEvidenceFingerprint,
   computeReviewEvidenceFingerprint,
   computeTransitionRequestFingerprint,
+  formatIsoUtcToHcmDate,
+  isSalaryAdvanceExecutedState,
   parseCreateSalaryAdvanceRequestBody,
   parseEvidenceVersionParam,
   parseExportSalaryAdvanceRequestsQuery,
@@ -1507,13 +1509,21 @@ export async function handleGetExportSalaryAdvanceRequests(
   const allRows: SalaryAdvanceRequestSummary[] = [];
   const seenRequestIds = new Set<string>();
   const seenCursors = new Set<string>();
+  const targetQueue: SalaryAdvanceQueue = query.value.queue ?? "ACCOUNTANT";
+  const maxScannedPages = Math.max(200, Math.ceil(maxExportRows / pageSize) * 4);
+  let scannedPages = 0;
   let cursor: string | null = null;
 
   while (true) {
+    scannedPages += 1;
+    if (scannedPages > maxScannedPages) {
+      return salAdvError("SALARY_ADVANCE_EXPORT_LIMIT_EXCEEDED");
+    }
+
     const result = await dependencies.repository.listRequests({
       auth_subject: actor.auth_subject,
       app_user_id: actor.app_user_id,
-      queue: "ACCOUNTANT",
+      queue: targetQueue,
       project_id: query.value.project_id,
       request_state: query.value.request_state,
       evidence_review_state: query.value.evidence_review_state,
@@ -1525,10 +1535,33 @@ export async function handleGetExportSalaryAdvanceRequests(
 
     const page = result.data;
     for (const row of page.requests) {
-      if (!seenRequestIds.has(row.request_id)) {
-        seenRequestIds.add(row.request_id);
-        allRows.push(row);
+      if (seenRequestIds.has(row.request_id)) continue;
+      seenRequestIds.add(row.request_id);
+
+      if (
+        query.value.executed_only &&
+        !isSalaryAdvanceExecutedState(row.request_state)
+      ) {
+        continue;
       }
+      if (
+        query.value.payment_method !== null &&
+        row.payment_method !== query.value.payment_method
+      ) {
+        continue;
+      }
+      if (query.value.from_date !== null || query.value.to_date !== null) {
+        const rowHcmDate = formatIsoUtcToHcmDate(row.created_at);
+        if (!rowHcmDate) continue;
+        if (query.value.from_date !== null && rowHcmDate < query.value.from_date) {
+          continue;
+        }
+        if (query.value.to_date !== null && rowHcmDate > query.value.to_date) {
+          continue;
+        }
+      }
+
+      allRows.push(row);
     }
 
     if (allRows.length > maxExportRows) {

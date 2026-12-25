@@ -4855,8 +4855,8 @@ export function ProposeDrawer({
                       <div className="flex flex-col gap-1.5">
                         <label htmlFor="bank-account" className="text-sm font-medium">Số tài khoản</label>
                         <input id="bank-account" className={inputClass} value={accountNumber}
-                          inputMode="numeric"
-                          placeholder="Nhập số tài khoản"
+                          inputMode="text"
+                          placeholder="Nhập số tài khoản (chữ không dấu và số)"
                           onChange={(event) => setAccountNumber(event.target.value)} />
                       </div>
                       <div className="flex flex-col gap-1.5">

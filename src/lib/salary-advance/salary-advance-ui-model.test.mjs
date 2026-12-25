@@ -1703,6 +1703,21 @@ test("buildSalaryAdvanceExportUrl maps active accountant filters (project, reque
     }),
     "/api/salary-advance/requests/export?project_id=PRJ_NORTH&request_state=APPROVED&evidence_review_state=PENDING_REVIEW&search=NV001"
   );
+
+  assert.equal(
+    buildSalaryAdvanceExportUrl({
+      queue: "SUPERVISORY",
+      projectFilter: "PRJ_NORTH",
+      requestStateFilter: "ALL",
+      evidenceStateFilter: "ALL",
+      paymentMethodFilter: "BANK_TRANSFER",
+      fromDate: "2026-12-01",
+      toDate: "2026-12-25",
+      executedOnly: true,
+      appliedSearch: "NV001",
+    }),
+    "/api/salary-advance/requests/export?queue=SUPERVISORY&project_id=PRJ_NORTH&payment_method=BANK_TRANSFER&from_date=2026-12-01&to_date=2026-12-25&executed_only=1&search=NV001"
+  );
 });
 
 test("filterSelectableProjectWorkers hides OFF workers while retaining UNCONFIRMED and fixable-ineligible workers with their ineligibility reasons", () => {

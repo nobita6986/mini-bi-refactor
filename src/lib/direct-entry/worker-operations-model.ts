@@ -1993,10 +1993,11 @@ export function buildDirectEditPaymentPatch(input: {
     };
   }
 
-  if (trimmedAccount !== "" && !/^\d{1,64}$/.test(trimmedAccount)) {
+  if (trimmedAccount !== "" && !/^[A-Za-z0-9]{1,64}$/.test(trimmedAccount)) {
     return {
       kind: "invalid",
-      message: "Số tài khoản ngân hàng chỉ gồm chữ số (tối đa 64 ký tự).",
+      message:
+        "Số tài khoản ngân hàng chỉ gồm chữ cái không dấu và chữ số (tối đa 64 ký tự, không chứa dấu cách).",
     };
   }
 

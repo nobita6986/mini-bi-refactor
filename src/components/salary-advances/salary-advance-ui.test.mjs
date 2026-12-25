@@ -376,9 +376,15 @@ test("SalaryAdvanceWorkspace places PM and Accountant queue tabs/badges in compa
   assert.equal(workspaceSource.includes('dataTestId="salary-advance-business-notice-banner"'), false);
   assert.equal(workspaceSource.includes("currentTabConfig.description"), false);
 
-  // 3. Accountant Excel export uses active filter state and buildSalaryAdvanceExportUrl
+  // 3. Multi-role Excel export opens filter dialog and uses buildSalaryAdvanceExportUrl
   assert.match(workspaceSource, /buildSalaryAdvanceExportUrl/);
   assert.match(workspaceSource, /handleExportExcel/);
+  assert.match(workspaceSource, /dataTestId="salary-advance-export-dialog"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-executed-only"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-payment-method"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-from-date"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-export-to-date"/);
+  assert.match(workspaceSource, /context\?\.is_supervisory_viewer/);
   assert.match(uiModelSource, /\/api\/salary-advance\/requests\/export/);
 
   // 4. Worker picker filters out OFF workers while preserving remaining workers with explicit ineligibility reasons

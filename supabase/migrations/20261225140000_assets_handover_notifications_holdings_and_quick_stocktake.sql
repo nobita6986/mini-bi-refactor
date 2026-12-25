@@ -2901,3 +2901,54 @@ update public.approval_workflow_versions v
  where t.template_id = v.template_id
    and t.code = 'PROCUREMENT_EXPENSE'
    and v.status = 'PUBLISHED';
+
+-- =============================================================================
+-- 9. Worker Payment Bank Account Number — Allow Alphanumeric Virtual/Alias Accounts
+--    (e.g. BVBank/ZaloPay `99ZP26286M80196086`, MoMo, Bank Nickname Accounts)
+--    Patches `public.direct_entry_privileged_edit` in-place while preserving
+--    proowner, proacl, prosecdef, and proconfig.
+-- =============================================================================
+do $patch_privileged_edit_alphanumeric_bank_account$
+declare
+  v_signature regprocedure :=
+    'public.direct_entry_privileged_edit(uuid,uuid,uuid,integer,jsonb,text,text)'::regprocedure;
+  v_before_owner oid;
+  v_before_acl aclitem[];
+  v_before_secdef boolean;
+  v_before_config text[];
+  v_source text;
+  v_definition text;
+  v_next text;
+  v_old text := $old$v_payment_account_number !~ '^[0-9]{1,64}$'$old$;
+  v_new text := $new$v_payment_account_number !~ '^[A-Za-z0-9]{1,64}$'$new$;
+begin
+  select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+    into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+    from pg_catalog.pg_proc p
+   where p.oid = v_signature;
+
+  v_next := replace(v_source, E'\r\n', E'\n');
+
+  if position(v_new in v_next) = 0 then
+    if position(v_old in v_next) = 0 then
+      raise exception 'alphanumeric bank account patch drift in direct_entry_privileged_edit'
+        using errcode = '55000';
+    end if;
+    v_next := replace(v_next, v_old, v_new);
+    execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+  end if;
+
+  if not exists (
+    select 1
+      from pg_catalog.pg_proc p
+     where p.oid = v_signature
+       and p.proowner = v_before_owner
+       and p.proacl is not distinct from v_before_acl
+       and p.prosecdef is not distinct from v_before_secdef
+       and p.proconfig is not distinct from v_before_config
+  ) then
+    raise exception 'alphanumeric bank account patch changed security metadata on direct_entry_privileged_edit'
+      using errcode = '55000';
+  end if;
+end;
+$patch_privileged_edit_alphanumeric_bank_account$;

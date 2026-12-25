@@ -1894,12 +1894,20 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
 }
 
 export function buildSalaryAdvanceExportUrl(params: {
+  queue?: SalaryAdvanceQueue | null;
   projectFilter: string;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
+  paymentMethodFilter?: "ALL" | SalaryAdvancePaymentMethod;
+  fromDate?: string | null;
+  toDate?: string | null;
+  executedOnly?: boolean;
   appliedSearch: string;
 }): string {
   const queryParams = new URLSearchParams();
+  if (params.queue) {
+    queryParams.set("queue", params.queue);
+  }
   if (params.projectFilter !== "ALL") {
     queryParams.set("project_id", params.projectFilter);
   }
@@ -1908,6 +1916,21 @@ export function buildSalaryAdvanceExportUrl(params: {
   }
   if (params.evidenceStateFilter !== "ALL") {
     queryParams.set("evidence_review_state", params.evidenceStateFilter);
+  }
+  if (
+    params.paymentMethodFilter &&
+    params.paymentMethodFilter !== "ALL"
+  ) {
+    queryParams.set("payment_method", params.paymentMethodFilter);
+  }
+  if (typeof params.fromDate === "string" && params.fromDate.trim().length > 0) {
+    queryParams.set("from_date", params.fromDate.trim());
+  }
+  if (typeof params.toDate === "string" && params.toDate.trim().length > 0) {
+    queryParams.set("to_date", params.toDate.trim());
+  }
+  if (params.executedOnly) {
+    queryParams.set("executed_only", "1");
   }
   if (params.appliedSearch.trim().length > 0) {
     queryParams.set("search", params.appliedSearch.trim());

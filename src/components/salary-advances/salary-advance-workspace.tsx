@@ -216,6 +216,22 @@ export function SalaryAdvanceWorkspace() {
   >({});
   const [exportingExcel, setExportingExcel] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportDialogError, setExportDialogError] = useState<string | null>(null);
+  const [exportProjectFilter, setExportProjectFilter] = useState<string>("ALL");
+  const [exportRequestStateFilter, setExportRequestStateFilter] = useState<
+    "ALL" | SalaryAdvanceRequestState
+  >("ALL");
+  const [exportEvidenceStateFilter, setExportEvidenceStateFilter] = useState<
+    "ALL" | SalaryAdvanceEvidenceReviewState
+  >("ALL");
+  const [exportPaymentMethodFilter, setExportPaymentMethodFilter] = useState<
+    "ALL" | SalaryAdvancePaymentMethod
+  >("ALL");
+  const [exportFromDate, setExportFromDate] = useState<string>("");
+  const [exportToDate, setExportToDate] = useState<string>("");
+  const [exportExecutedOnly, setExportExecutedOnly] = useState<boolean>(true);
+  const [exportSearch, setExportSearch] = useState<string>("");
 
   // Queue filter state
   const [projectFilter, setProjectFilter] = useState<string>("ALL");
@@ -1264,17 +1280,77 @@ export function SalaryAdvanceWorkspace() {
     setCreateDialogOpen(true);
   };
 
+  const handleOpenExportDialog = () => {
+    setExportError(null);
+    setExportDialogError(null);
+    setExportProjectFilter(projectFilter);
+    setExportRequestStateFilter(requestStateFilter);
+    setExportEvidenceStateFilter(evidenceStateFilter);
+    setExportPaymentMethodFilter("ALL");
+    setExportFromDate("");
+    setExportToDate("");
+    const defaultExecutedOnly =
+      requestStateFilter === "ALL" ||
+      requestStateFilter === "APPROVED" ||
+      requestStateFilter === "HANDLED_EXTERNALLY";
+    setExportExecutedOnly(defaultExecutedOnly);
+    setExportSearch(appliedSearch);
+    setExportDialogOpen(true);
+  };
+
+  const applyExportDatePreset = (preset: "THIS_MONTH" | "LAST_30_DAYS" | "ALL") => {
+    setExportDialogError(null);
+    if (preset === "ALL") {
+      setExportFromDate("");
+      setExportToDate("");
+      return;
+    }
+    const todayIso =
+      context?.authorization_date &&
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(context.authorization_date)
+        ? context.authorization_date
+        : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (preset === "THIS_MONTH") {
+      setExportFromDate(`${todayIso.slice(0, 7)}-01`);
+      setExportToDate(todayIso);
+      return;
+    }
+    const baseMs = Date.parse(`${todayIso}T00:00:00Z`);
+    const fromIso = new Date(baseMs - 29 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    setExportFromDate(fromIso);
+    setExportToDate(todayIso);
+  };
+
   const handleExportExcel = async () => {
     if (exportingExcel) return;
     setExportError(null);
+    setExportDialogError(null);
+
+    const trimmedFrom = exportFromDate.trim();
+    const trimmedTo = exportToDate.trim();
+    if (trimmedFrom && trimmedTo && trimmedFrom > trimmedTo) {
+      setExportDialogError(
+        "Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng kiểm tra lại khoảng ngày."
+      );
+      return;
+    }
+
     setExportingExcel(true);
 
     try {
+      const targetQueue = currentTabConfig?.queue ?? "ACCOUNTANT";
       const exportUrl = buildSalaryAdvanceExportUrl({
-        projectFilter,
-        requestStateFilter,
-        evidenceStateFilter,
-        appliedSearch,
+        queue: targetQueue,
+        projectFilter: exportProjectFilter,
+        requestStateFilter: exportRequestStateFilter,
+        evidenceStateFilter: exportEvidenceStateFilter,
+        paymentMethodFilter: exportPaymentMethodFilter,
+        fromDate: trimmedFrom || null,
+        toDate: trimmedTo || null,
+        executedOnly: exportExecutedOnly,
+        appliedSearch: exportSearch,
       });
 
       const response = await fetch(exportUrl, {
@@ -1289,6 +1365,7 @@ export function SalaryAdvanceWorkspace() {
         const code = json?.code ?? "SALARY_ADVANCE_UNAVAILABLE";
         const msg = salaryAdvanceErrorMessage(code);
         setExportError(msg);
+        setExportDialogError(msg);
         notify.error({
           title: "Không thể xuất tệp Excel",
           description: msg,
@@ -1313,14 +1390,17 @@ export function SalaryAdvanceWorkspace() {
       document.body.removeChild(anchor);
       URL.revokeObjectURL(objectUrl);
 
+      setExportDialogOpen(false);
       notify.success({
-        title: "Đã xuất tệp Excel đối soát",
-        description:
-          "Tệp Excel theo bộ lọc hiện tại của Kế toán đã được tải xuống.",
+        title: "Đã xuất tệp Excel ứng lương",
+        description: exportExecutedOnly
+          ? "Tệp Excel các khoản ứng lương đã thực hiện theo điều kiện lọc đã được tải xuống."
+          : "Tệp Excel danh sách ứng lương theo điều kiện lọc đã được tải xuống.",
       });
     } catch {
       const msg = salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE");
       setExportError(msg);
+      setExportDialogError(msg);
       notify.error({
         title: "Không thể xuất tệp Excel",
         description: msg,
@@ -2028,7 +2108,9 @@ export function SalaryAdvanceWorkspace() {
                 ))}
               </div>
             ) : null}
-            {context?.is_project_manager || context?.is_project_accountant ? (
+            {context?.is_project_manager ||
+            context?.is_project_accountant ||
+            context?.is_supervisory_viewer ? (
               <div
                 className="flex flex-wrap items-center gap-2"
                 data-testid="salary-advance-header-cta-actions"
@@ -2043,18 +2125,16 @@ export function SalaryAdvanceWorkspace() {
                     + Tạo yêu cầu ứng lương
                   </Button>
                 ) : null}
-                {context?.is_project_accountant ? (
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    loading={exportingExcel}
-                    disabled={exportingExcel}
-                    onClick={() => void handleExportExcel()}
-                    data-testid="salary-advance-export-excel-btn"
-                  >
-                    {exportingExcel ? "Đang xuất Excel..." : "Xuất Excel"}
-                  </Button>
-                ) : null}
+                <Button
+                  variant="secondary"
+                  size="md"
+                  loading={exportingExcel}
+                  disabled={exportingExcel}
+                  onClick={handleOpenExportDialog}
+                  data-testid="salary-advance-export-excel-btn"
+                >
+                  {exportingExcel ? "Đang xuất Excel..." : "Xuất Excel"}
+                </Button>
               </div>
             ) : null}
           </div>
@@ -4759,6 +4839,285 @@ export function SalaryAdvanceWorkspace() {
               data-testid="salary-advance-close-worker-history-btn"
             >
               Đóng
+            </Button>
+          </div>
+        </div>
+      </FormDialog>
+
+      {/* Export Excel Filter Dialog */}
+      <FormDialog
+        open={exportDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !exportingExcel) {
+            setExportDialogOpen(false);
+          }
+        }}
+        closeDisabled={exportingExcel}
+        title="Xuất Excel danh sách ứng lương"
+        description={`Phạm vi đang chọn: ${currentTabConfig?.label ?? "Ứng lương"}. Chọn điều kiện lọc để tải tệp đối soát (.xlsx).`}
+        dataTestId="salary-advance-export-dialog"
+      >
+        <div className="flex flex-col gap-3.5">
+          {exportDialogError ? (
+            <StatusBanner tone="error">{exportDialogError}</StatusBanner>
+          ) : null}
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-sm">
+            <input
+              type="checkbox"
+              checked={exportExecutedOnly}
+              disabled={exportingExcel}
+              data-testid="salary-advance-export-executed-only"
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setExportExecutedOnly(checked);
+                if (
+                  checked &&
+                  exportRequestStateFilter !== "ALL" &&
+                  exportRequestStateFilter !== "APPROVED" &&
+                  exportRequestStateFilter !== "HANDLED_EXTERNALLY"
+                ) {
+                  setExportRequestStateFilter("ALL");
+                }
+              }}
+              className="mt-0.5 h-4 w-4 accent-[var(--color-primary)]"
+            />
+            <div className="flex flex-col">
+              <span className="font-semibold text-[var(--color-text-primary)]">
+                Chỉ xuất các ứng lương đã thực hiện
+              </span>
+              <span className="text-xs text-[var(--color-text-secondary)]">
+                Chỉ gồm các phiếu Đã duyệt chi trả và Đã xử lý ngoài hệ thống (loại bỏ phiếu chờ duyệt, bị từ chối hoặc đã rút).
+              </span>
+            </div>
+          </label>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-project"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Dự án
+              </label>
+              <select
+                id="salary-advance-export-project"
+                data-testid="salary-advance-export-project"
+                value={exportProjectFilter}
+                disabled={exportingExcel}
+                onChange={(event) => setExportProjectFilter(event.target.value)}
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                <option value="ALL">Tất cả dự án</option>
+                {availableProjectsForCurrentTab.map((project) => (
+                  <option key={project.project_id} value={project.project_id}>
+                    {project.display_name}
+                    {!project.active ? " (Ngưng HĐ)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-payment-method"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Phương thức nhận tiền
+              </label>
+              <select
+                id="salary-advance-export-payment-method"
+                data-testid="salary-advance-export-payment-method"
+                value={exportPaymentMethodFilter}
+                disabled={exportingExcel}
+                onChange={(event) =>
+                  setExportPaymentMethodFilter(
+                    event.target.value as "ALL" | SalaryAdvancePaymentMethod
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                <option value="ALL">Tất cả phương thức</option>
+                <option value="CASH">Nhận tiền mặt</option>
+                <option value="BANK_TRANSFER">Chuyển khoản ngân hàng</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-state"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái yêu cầu
+              </label>
+              <select
+                id="salary-advance-export-state"
+                data-testid="salary-advance-export-state"
+                value={exportRequestStateFilter}
+                disabled={exportingExcel}
+                onChange={(event) =>
+                  setExportRequestStateFilter(
+                    event.target.value as "ALL" | SalaryAdvanceRequestState
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {exportExecutedOnly ? (
+                  <>
+                    <option value="ALL">Tất cả đã thực hiện (Đã duyệt &amp; Xử lý ngoài)</option>
+                    <option value="APPROVED">Chỉ phiếu Đã duyệt</option>
+                    <option value="HANDLED_EXTERNALLY">Chỉ phiếu Đã xử lý ngoài</option>
+                  </>
+                ) : (
+                  REQUEST_STATE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="salary-advance-export-evidence"
+                className="text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái đối chiếu ảnh / bill
+              </label>
+              <select
+                id="salary-advance-export-evidence"
+                data-testid="salary-advance-export-evidence"
+                value={exportEvidenceStateFilter}
+                disabled={exportingExcel}
+                onChange={(event) =>
+                  setExportEvidenceStateFilter(
+                    event.target.value as
+                      | "ALL"
+                      | SalaryAdvanceEvidenceReviewState
+                  )
+                }
+                className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {EVIDENCE_STATE_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+                Khoảng ngày tạo phiếu (tùy chọn)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={exportingExcel}
+                  onClick={() => applyExportDatePreset("THIS_MONTH")}
+                >
+                  Tháng này
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={exportingExcel}
+                  onClick={() => applyExportDatePreset("LAST_30_DAYS")}
+                >
+                  30 ngày gần nhất
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={exportingExcel}
+                  onClick={() => applyExportDatePreset("ALL")}
+                >
+                  Tất cả
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-export-from-date"
+                  className="text-xs text-[var(--color-text-secondary)]"
+                >
+                  Từ ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-export-from-date"
+                  data-testid="salary-advance-export-from-date"
+                  value={exportFromDate}
+                  onChange={(iso) => setExportFromDate(iso)}
+                  disabled={exportingExcel}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-export-to-date"
+                  className="text-xs text-[var(--color-text-secondary)]"
+                >
+                  Đến ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-export-to-date"
+                  data-testid="salary-advance-export-to-date"
+                  value={exportToDate}
+                  onChange={(iso) => setExportToDate(iso)}
+                  disabled={exportingExcel}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="salary-advance-export-search"
+              className="text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              Tìm theo NLĐ (tùy chọn)
+            </label>
+            <input
+              id="salary-advance-export-search"
+              data-testid="salary-advance-export-search"
+              type="search"
+              value={exportSearch}
+              disabled={exportingExcel}
+              onChange={(event) => setExportSearch(event.target.value)}
+              placeholder="Mã NV hoặc họ tên NLĐ..."
+              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={exportingExcel}
+              onClick={() => setExportDialogOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={exportingExcel}
+              disabled={exportingExcel}
+              onClick={() => void handleExportExcel()}
+              data-testid="salary-advance-export-submit-btn"
+            >
+              {exportingExcel ? "Đang tạo tệp Excel..." : "Tải tệp Excel (.xlsx)"}
             </Button>
           </div>
         </div>

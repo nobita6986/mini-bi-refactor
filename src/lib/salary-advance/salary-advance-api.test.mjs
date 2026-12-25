@@ -1894,3 +1894,119 @@ test("SEC-20: salary-advance export neutralizes formula triggers and sends Refer
   assert.equal(row.getCell(17).value, "'-Decider");
   assert.equal(row.getCell(19).value, "'=HYPERLINK(\"https://evil.example\")");
 });
+
+test("handleGetExportSalaryAdvanceRequests supports SUPERVISORY/PM queue, executed_only, payment_method, HCM date range, and alphanumeric STK", async () => {
+  const listCalls = [];
+  const makeRow = (id, overrides = {}) => ({
+    request_id: id,
+    project_id: "PRJ_NORTH",
+    project_display_name: "Dự án Miền Bắc",
+    worker_entry_id: "33333333-3333-4333-8333-333333333331",
+    worker_employee_code: "NV101",
+    worker_display_name: "Trương Thị Trà My",
+    worker_first_work_date: "2026-08-25",
+    worker_recruiter_display_name: "HRPartner",
+    worker_recruiter_code: null,
+    worker_provider_type: "hrp",
+    requested_amount_vnd: "1500000",
+    initial_content: "Ứng lương tháng 12",
+    payment_method: "BANK_TRANSFER",
+    payment_destination_snapshot: {
+      bank_id: "BVB",
+      institution_name: "VietCapitalBank",
+      account_number: "99ZP26286M80196086",
+      account_number_masked: "••••••••••••••6086",
+      account_holder_name: "TRUONG THI TRA MY",
+      normalized_holder_name: "TRUONG THI TRA MY",
+      payment_version: 2,
+      captured_at: "2026-12-20T03:00:00Z",
+    },
+    request_state: "APPROVED",
+    evidence_review_state: "REVIEWED",
+    version: 3,
+    created_by_user_id: PM_USER_ID,
+    created_by_display_name: "QLDA Bắc",
+    current_project_accountant: {
+      user_id: ACCT_USER_ID,
+      display_name: "Kế toán Bắc",
+    },
+    decided_by_display_name: "Kế toán Bắc",
+    decided_at: "2026-12-20T04:00:00Z",
+    decision_note: "Đã chuyển khoản",
+    handled_externally_at: null,
+    withdrawn_at: null,
+    last_activity_at: "2026-12-20T04:00:00Z",
+    created_at: "2026-12-20T03:00:00Z",
+    updated_at: "2026-12-20T04:00:00Z",
+    ...overrides,
+  });
+
+  const repository = createSalaryAdvanceRepository((rpcName, args) => {
+    if (rpcName === "salary_advance_list_requests") {
+      listCalls.push(args);
+      return {
+        data: {
+          queue: args.p_queue,
+          requests: [
+            makeRow("11111111-1111-4111-8111-111111111101", {
+              request_state: "APPROVED",
+              payment_method: "BANK_TRANSFER",
+              created_at: "2026-12-20T03:00:00Z",
+            }),
+            makeRow("11111111-1111-4111-8111-111111111102", {
+              worker_employee_code: "NV102",
+              request_state: "OPEN",
+              payment_method: "BANK_TRANSFER",
+              created_at: "2026-12-20T03:00:00Z",
+            }),
+            makeRow("11111111-1111-4111-8111-111111111103", {
+              worker_employee_code: "NV103",
+              request_state: "APPROVED",
+              payment_method: "CASH",
+              payment_destination_snapshot: null,
+              created_at: "2026-12-20T03:00:00Z",
+            }),
+            makeRow("11111111-1111-4111-8111-111111111104", {
+              worker_employee_code: "NV104",
+              request_state: "HANDLED_EXTERNALLY",
+              payment_method: "BANK_TRANSFER",
+              created_at: "2026-11-30T16:59:59Z", // 2026-11-30 23:59:59 HCM -> before from_date
+            }),
+            makeRow("11111111-1111-4111-8111-111111111105", {
+              worker_employee_code: "NV105",
+              request_state: "HANDLED_EXTERNALLY",
+              payment_method: "BANK_TRANSFER",
+              created_at: "2026-11-30T17:00:00Z", // 2026-12-01 00:00:00 HCM -> matches from_date!
+            }),
+          ],
+          next_cursor: null,
+          has_more: false,
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { message: "UNEXPECTED_RPC" } };
+  });
+
+  const res = await handleGetExportSalaryAdvanceRequests(
+    new Request(
+      `${ORIGIN}/api/salary-advance/requests/export?queue=SUPERVISORY&payment_method=BANK_TRANSFER&from_date=2026-12-01&to_date=2026-12-25&executed_only=1`,
+    ),
+    "true",
+    {
+      resolveSession: makeActorSession(ACCT_USER_ID),
+      repository,
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(listCalls.length, 1);
+  assert.equal(listCalls[0].p_queue, "SUPERVISORY");
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+  const sheet = wb.getWorksheet("Đối soát ứng lương");
+  assert.equal(sheet.rowCount, 3); // header + NV101 + NV105
+  assert.equal(sheet.getRow(2).getCell(4).value, "NV101");
+  assert.equal(sheet.getRow(2).getCell(9).value, "99ZP26286M80196086");
+  assert.equal(sheet.getRow(3).getCell(4).value, "NV105");
+});

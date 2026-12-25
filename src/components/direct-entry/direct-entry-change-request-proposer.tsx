@@ -787,7 +787,7 @@ export function DirectEntryChangeRequestProposer({
                   <>
                     <div className={styles.field}>
                       <label htmlFor="payment-account">Số tài khoản</label>
-                      <input id="payment-account" aria-label="Số tài khoản" inputMode="numeric"
+                      <input id="payment-account" aria-label="Số tài khoản" inputMode="text"
                         value={paymentDraft.account_number ?? ""}
                         onChange={(event) => setPaymentDraft({ ...paymentDraft,
                           account_number: event.target.value })} />

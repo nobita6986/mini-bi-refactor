@@ -98,7 +98,7 @@ function projectPrivilegedEditPaymentPatch(
   if (rawAccountNumber !== null) {
     if (typeof rawAccountNumber !== "string") return null;
     const trimmed = rawAccountNumber.trim();
-    if (!/^\d{1,64}$/.test(trimmed)) return null;
+    if (!/^[A-Za-z0-9]{1,64}$/.test(trimmed)) return null;
     accountNumber = trimmed;
   }
 

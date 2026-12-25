@@ -360,12 +360,44 @@ test("query and parameter parsers validate inputs strictly", () => {
   assert.deepEqual(exportQuery, {
     ok: true,
     value: {
+      queue: null,
       project_id: "PRJ_01",
       request_state: "APPROVED",
       evidence_review_state: "PENDING_REVIEW",
+      payment_method: null,
+      from_date: null,
+      to_date: null,
+      executed_only: false,
       search: "NV001",
     },
   });
+  const extendedExportQuery = parseExportSalaryAdvanceRequestsQuery(
+    new URL(
+      `https://bi.local/api/salary-advance/requests/export?queue=supervisory&project_id=ALL&payment_method=bank_transfer&from_date=2026-12-01&to_date=2026-12-25&executed_only=1`,
+    ),
+  );
+  assert.deepEqual(extendedExportQuery, {
+    ok: true,
+    value: {
+      queue: "SUPERVISORY",
+      project_id: null,
+      request_state: null,
+      evidence_review_state: null,
+      payment_method: "BANK_TRANSFER",
+      from_date: "2026-12-01",
+      to_date: "2026-12-25",
+      executed_only: true,
+      search: null,
+    },
+  });
+  assert.equal(
+    parseExportSalaryAdvanceRequestsQuery(
+      new URL(
+        "https://bi.local/api/salary-advance/requests/export?from_date=2026-12-26&to_date=2026-12-25",
+      ),
+    ).ok,
+    false,
+  );
   assert.equal(
     parseExportSalaryAdvanceRequestsQuery(
       new URL("https://bi.local/api/salary-advance/requests/export?cursor=abc"),
