@@ -2,6 +2,8 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Printer } from "lucide-react";
 
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -42,6 +44,7 @@ import {
   SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
+  buildSalaryAdvancePrintVoucherUrl,
   buildSalaryAdvanceWorkerBankQrPreviewUrl,
   SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS,
   canAccessSalaryAdvanceContext,
@@ -3397,6 +3400,19 @@ export function SalaryAdvanceWorkspace() {
                         trạng thái hiện tại.
                       </span>
                     ) : null}
+
+                    <Link
+                      href={buildSalaryAdvancePrintVoucherUrl(
+                        activeDetail.request.request_id
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="salary-advance-action-print-voucher"
+                      className="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
+                    >
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                      In phiếu ứng lương
+                    </Link>
                   </div>
                 </Card>
               </div>

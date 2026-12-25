@@ -8,6 +8,7 @@ import {
   buildEvidencePhotoPreviewUrl,
   buildSalaryAdvanceExportUrl,
   buildSalaryAdvanceHistoryEvidencePreviewUrl,
+  buildSalaryAdvancePrintVoucherUrl,
   buildSalaryAdvanceWorkerBankQrPreviewUrl,
   buildSalaryAdvanceWorkerHistoryUrl,
   buildWorkerPortraitPreviewUrl,
@@ -27,8 +28,11 @@ import {
   formatFileSizeBytes,
   formatSalaryAdvanceBorrowedIdBadge,
   formatSalaryAdvanceBorrowedIdReminder,
+  formatSalaryAdvanceVoucherCode,
   formatTabBadgeDisplayText,
+  formatVietnamDateLineVi,
   formatVndAmount,
+  formatVndAmountInWordsVi,
   formatWorkDateVi,
   formatWorkerRecruiterLabel,
   getEvidenceKindLabel,
@@ -50,6 +54,7 @@ import {
   resolveActiveRequestDetail,
   resolveAvailableRequestActions,
   resolveSalaryAdvanceActorDisplayName,
+  resolveSalaryAdvanceVoucherAccountantName,
   resolveScopedMutationFailureOutcome,
   resolveVisibleSalaryAdvanceTabs,
   salaryAdvanceErrorMessage,
@@ -2404,4 +2409,83 @@ test("buildSalaryAdvanceHistoryEvidencePreviewUrl builds private preview URLs fo
     "/api/salary-advance/requests/11111111-1111-4111-8111-111111111111/bank-qr?doc=22222222-2222-4222-8222-222222222222"
   );
   assert.equal(buildSalaryAdvanceWorkerBankQrPreviewUrl(""), null);
+});
+
+test("Printable salary advance voucher helpers format Vietnamese amount in words, voucher code, date line, URL, and accountant name", () => {
+  assert.equal(formatVndAmountInWordsVi(0), "Không đồng.");
+  assert.equal(formatVndAmountInWordsVi(null), "Không đồng.");
+  assert.equal(formatVndAmountInWordsVi("500000"), "Năm trăm nghìn đồng chẵn.");
+  assert.equal(formatVndAmountInWordsVi("1000000"), "Một triệu đồng chẵn.");
+  assert.equal(
+    formatVndAmountInWordsVi("1005000"),
+    "Một triệu không trăm lẻ năm nghìn đồng chẵn."
+  );
+  assert.equal(
+    formatVndAmountInWordsVi("1215000"),
+    "Một triệu hai trăm mười lăm nghìn đồng chẵn."
+  );
+  assert.equal(
+    formatVndAmountInWordsVi("1221000"),
+    "Một triệu hai trăm hai mươi mốt nghìn đồng chẵn."
+  );
+  assert.equal(
+    formatVndAmountInWordsVi("2500000"),
+    "Hai triệu năm trăm nghìn đồng chẵn."
+  );
+  assert.equal(
+    formatVndAmountInWordsVi("1000000000"),
+    "Một tỷ đồng chẵn."
+  );
+  assert.equal(
+    formatVndAmountInWordsVi("1000005000"),
+    "Một tỷ không trăm lẻ năm nghìn đồng chẵn."
+  );
+
+  assert.equal(
+    formatSalaryAdvanceVoucherCode("11111111-2222-4333-8444-555555555555"),
+    "UL-11111111"
+  );
+  assert.equal(
+    buildSalaryAdvancePrintVoucherUrl("11111111-2222-4333-8444-555555555555"),
+    "/salary-advances/11111111-2222-4333-8444-555555555555/print"
+  );
+  assert.equal(
+    formatVietnamDateLineVi("2026-12-25T10:15:00Z"),
+    "Ngày 25 tháng 12 năm 2026"
+  );
+  assert.equal(
+    formatVietnamDateLineVi(null),
+    "Ngày …… tháng …… năm …………"
+  );
+
+  assert.equal(
+    resolveSalaryAdvanceVoucherAccountantName({
+      disbursed_by_display_name: "Trần Kế Toán Chi",
+      decided_by_display_name: "Lê Kế Toán Duyệt",
+      current_project_accountant: {
+        app_user_id: "55555555-5555-4555-8555-555555555555",
+        display_name: "Nguyễn Kế Toán Dự Án",
+      },
+    }),
+    "Trần Kế Toán Chi"
+  );
+  assert.equal(
+    resolveSalaryAdvanceVoucherAccountantName({
+      disbursed_by_display_name: null,
+      decided_by_display_name: null,
+      current_project_accountant: {
+        app_user_id: "55555555-5555-4555-8555-555555555555",
+        display_name: "Nguyễn Kế Toán Dự Án",
+      },
+    }),
+    "Nguyễn Kế Toán Dự Án"
+  );
+  assert.equal(
+    resolveSalaryAdvanceVoucherAccountantName({
+      disbursed_by_display_name: null,
+      decided_by_display_name: null,
+      current_project_accountant: null,
+    }),
+    null
+  );
 });

@@ -571,3 +571,51 @@ test("SalaryAdvanceWorkspace renders anti-fraud multi-advance photo comparison s
   assert.match(workspaceSource, /data-testid="salary-advance-worker-bank-qr-section"/);
   assert.match(workspaceSource, /data-testid="salary-advance-upload-bank-qr-btn"/);
 });
+
+test("Printable salary advance voucher page and component enforce auth gate, semantic @media print CSS, and 3-role signature blocks (Accountant, PM, Worker)", () => {
+  const printPageSource = readFileSync(
+    new URL("../../app/salary-advances/[requestId]/print/page.tsx", import.meta.url),
+    "utf8"
+  );
+  const voucherViewSource = readFileSync(
+    new URL("./salary-advance-voucher-view.tsx", import.meta.url),
+    "utf8"
+  );
+  const voucherCssSource = readFileSync(
+    new URL("./salary-advance-voucher.module.css", import.meta.url),
+    "utf8"
+  );
+
+  // Server-side page gate matches /salary-advances
+  assert.match(printPageSource, /resolveActorForRequest/);
+  assert.match(printPageSource, /resolveSalaryAdvanceAccessForRequest/);
+  assert.match(printPageSource, /decideSalaryAdvancePageAccess/);
+  assert.match(printPageSource, /SalaryAdvanceVoucherView/);
+
+  // Workspace exposes Print Voucher action link
+  assert.match(workspaceSource, /buildSalaryAdvancePrintVoucherUrl/);
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-action-print-voucher"/
+  );
+  assert.match(workspaceSource, /In phiếu ứng lương/);
+
+  // Semantic printable voucher with branding, amount-in-words, cash acknowledgement, and 3 signature blocks
+  assert.match(voucherViewSource, /useOrgBranding/);
+  assert.match(voucherViewSource, /window\.print\(\)/);
+  assert.match(voucherViewSource, /formatVndAmountInWordsVi/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-print-voucher-btn"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-printable-voucher"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-cash-ack"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-sig-accountant"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-sig-pm"/);
+  assert.match(voucherViewSource, /data-testid="salary-advance-voucher-sig-worker"/);
+  assert.match(voucherViewSource, /Kế toán dự án/);
+  assert.match(voucherViewSource, /Quản lý dự án \(QLDA\)/);
+  assert.match(voucherViewSource, /Người lao động/);
+
+  // Print CSS hides controls and locks 3-column signature grid on A4
+  assert.match(voucherCssSource, /@page/);
+  assert.match(voucherCssSource, /@media print/);
+  assert.match(voucherCssSource, /grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+});

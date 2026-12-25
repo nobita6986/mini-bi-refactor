@@ -3166,3 +3166,191 @@ export function salaryAdvanceErrorMessage(
       return "Hệ thống tạm thời chưa xử lý được yêu cầu. Vui lòng thử lại.";
   }
 }
+
+const VI_DIGITS = [
+  "không",
+  "một",
+  "hai",
+  "ba",
+  "bốn",
+  "năm",
+  "sáu",
+  "bảy",
+  "tám",
+  "chín",
+] as const;
+
+function readThreeDigitGroupVi(
+  value: number,
+  isHighestGroup: boolean
+): string {
+  const hundreds = Math.floor(value / 100);
+  const tens = Math.floor((value % 100) / 10);
+  const units = value % 10;
+  const parts: string[] = [];
+
+  if (!isHighestGroup || hundreds > 0) {
+    parts.push(`${VI_DIGITS[hundreds]} trăm`);
+  }
+
+  if (tens === 0) {
+    if (units > 0) {
+      if (!isHighestGroup || hundreds > 0) {
+        parts.push("lẻ", VI_DIGITS[units]);
+      } else {
+        parts.push(VI_DIGITS[units]);
+      }
+    }
+  } else if (tens === 1) {
+    parts.push("mười");
+    if (units === 5) {
+      parts.push("lăm");
+    } else if (units > 0) {
+      parts.push(VI_DIGITS[units]);
+    }
+  } else {
+    parts.push(`${VI_DIGITS[tens]} mươi`);
+    if (units === 1) {
+      parts.push("mốt");
+    } else if (units === 5) {
+      parts.push("lăm");
+    } else if (units > 0) {
+      parts.push(VI_DIGITS[units]);
+    }
+  }
+
+  return parts.join(" ");
+}
+
+/**
+ * Convert a non-negative integer VND amount to formal Vietnamese accounting words
+ * (e.g. `2000000` -> `"Hai triệu đồng chẵn."`).
+ */
+export function formatVndAmountInWordsVi(
+  rawAmount: string | number | bigint | null | undefined
+): string {
+  if (rawAmount === null || rawAmount === undefined) {
+    return "Không đồng.";
+  }
+
+  let amount: bigint;
+  try {
+    if (typeof rawAmount === "bigint") {
+      amount = rawAmount;
+    } else if (typeof rawAmount === "number") {
+      if (!Number.isFinite(rawAmount)) {
+        return "Không đồng.";
+      }
+      amount = BigInt(Math.trunc(rawAmount));
+    } else {
+      const cleaned = rawAmount.trim().replace(/[.,\s_]/g, "");
+      if (!/^-?\d+$/.test(cleaned)) {
+        return "Không đồng.";
+      }
+      amount = BigInt(cleaned);
+    }
+  } catch {
+    return "Không đồng.";
+  }
+
+  const isNegative = amount < BigInt(0);
+  const absAmount = isNegative ? -amount : amount;
+  if (absAmount === BigInt(0)) {
+    return "Không đồng.";
+  }
+
+  const groups: number[] = [];
+  let cursor = absAmount;
+  const thousand = BigInt(1000);
+  while (cursor > BigInt(0)) {
+    groups.push(Number(cursor % thousand));
+    cursor = cursor / thousand;
+  }
+
+  const scaleNames = ["", "nghìn", "triệu", "tỷ"] as const;
+  const chunks: string[] = [];
+  const highestIndex = groups.length - 1;
+
+  for (let i = highestIndex; i >= 0; i -= 1) {
+    const groupValue = groups[i] ?? 0;
+    const isBillionBoundary = i > 0 && i % 3 === 0;
+
+    if (groupValue === 0) {
+      if (isBillionBoundary && chunks.length > 0) {
+        chunks.push("tỷ");
+      }
+      continue;
+    }
+
+    const groupWords = readThreeDigitGroupVi(groupValue, i === highestIndex);
+    const scaleIndex = i % 3;
+    const scale = isBillionBoundary ? "tỷ" : scaleNames[scaleIndex];
+    chunks.push(scale ? `${groupWords} ${scale}` : groupWords);
+  }
+
+  const joined = `${isNegative ? "âm " : ""}${chunks.join(" ").trim()}`;
+  if (!joined) {
+    return "Không đồng.";
+  }
+  const capitalized = joined.charAt(0).toUpperCase() + joined.slice(1);
+  return `${capitalized} đồng chẵn.`;
+}
+
+export function formatSalaryAdvanceVoucherCode(requestId: string): string {
+  const compact = requestId.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (!compact) {
+    return "UL-UNKNOWN";
+  }
+  return `UL-${compact.slice(0, 8)}`;
+}
+
+export function buildSalaryAdvancePrintVoucherUrl(requestId: string): string {
+  return `/salary-advances/${encodeURIComponent(requestId)}/print`;
+}
+
+export function formatVietnamDateLineVi(
+  iso: string | null | undefined
+): string {
+  if (!iso) {
+    return "Ngày …… tháng …… năm …………";
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "Ngày …… tháng …… năm …………";
+  }
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === "day")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const year = parts.find((part) => part.type === "year")?.value;
+  if (!day || !month || !year) {
+    return "Ngày …… tháng …… năm …………";
+  }
+  return `Ngày ${day} tháng ${month} năm ${year}`;
+}
+
+export function resolveSalaryAdvanceVoucherAccountantName(
+  request: Pick<
+    SalaryAdvanceRequestSummary,
+    | "disbursed_by_display_name"
+    | "decided_by_display_name"
+    | "current_project_accountant"
+  >
+): string | null {
+  const candidates = [
+    request.disbursed_by_display_name,
+    request.decided_by_display_name,
+    request.current_project_accountant?.display_name,
+  ];
+  for (const raw of candidates) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed) {
+      return resolveSalaryAdvanceActorDisplayName(trimmed);
+    }
+  }
+  return null;
+}
