@@ -358,110 +358,123 @@ export function HomeWorkspace({
         referenceNowMs={referenceNowMs}
       />
 
-      {summary.approval_counts ? (
+      <div
+        className={styles.personalTilesGrid}
+        data-testid="home-personal-tiles-grid"
+      >
+        {summary.approval_counts ? (
+          <section
+            aria-label="Trung tâm Phê duyệt"
+            data-testid="home-approval-counts-banner"
+            className={styles.approvalStrip}
+          >
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span className={styles.approvalIconBox}>
+                <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-sm font-semibold leading-tight text-[var(--navy)]">
+                  Trung tâm Phê duyệt
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge
+                    tone={
+                      summary.approval_counts.action_required_total > 0
+                        ? "warning"
+                        : "neutral"
+                    }
+                    dot={summary.approval_counts.action_required_total > 0}
+                    dataTestId="home-approval-action-required-badge"
+                  >
+                    {summary.approval_counts.action_required_total.toLocaleString("vi-VN")} cần tôi duyệt
+                  </StatusBadge>
+                  {summary.approval_counts.my_submitted_open > 0 ? (
+                    <StatusBadge tone="info" dataTestId="home-approval-submitted-badge">
+                      {summary.approval_counts.my_submitted_open.toLocaleString("vi-VN")} phiếu đã gửi
+                    </StatusBadge>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <Link
+                href="/approvals"
+                data-testid="home-approval-cta-link"
+                className={buttonClasses({
+                  variant:
+                    summary.approval_counts.action_required_total > 0
+                      ? "primary"
+                      : "outline",
+                  size: "sm",
+                })}
+              >
+                <span>Mở Phê duyệt</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+        ) : null}
+
         <section
-          aria-label="Trung tâm Phê duyệt"
-          data-testid="home-approval-counts-banner"
+          aria-label="Tài sản cá nhân của tôi"
+          data-testid="home-my-assets-banner"
           className={styles.approvalStrip}
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div className="flex min-w-0 items-start gap-2.5">
             <span className={styles.approvalIconBox}>
-              <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+              <Boxes className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div className="min-w-0 flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-[var(--navy)]">
-                Trung tâm Phê duyệt
-              </span>
-              <StatusBadge
-                tone={
-                  summary.approval_counts.action_required_total > 0
-                    ? "warning"
-                    : "neutral"
-                }
-                dot={summary.approval_counts.action_required_total > 0}
-                dataTestId="home-approval-action-required-badge"
-              >
-                {summary.approval_counts.action_required_total.toLocaleString("vi-VN")} cần tôi duyệt
-              </StatusBadge>
-              {summary.approval_counts.my_submitted_open > 0 ? (
-                <StatusBadge tone="info" dataTestId="home-approval-submitted-badge">
-                  {summary.approval_counts.my_submitted_open.toLocaleString("vi-VN")} phiếu đã gửi
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-sm font-semibold leading-tight text-[var(--navy)]">
+                Tài sản cá nhân của tôi
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge
+                  tone={
+                    (summary.my_assets_summary?.active_count ?? 0) > 0
+                      ? "info"
+                      : "neutral"
+                  }
+                  dataTestId="home-my-assets-active-badge"
+                >
+                  {(summary.my_assets_summary?.active_count ?? 0).toLocaleString("vi-VN")} đang giữ
                 </StatusBadge>
-              ) : null}
+                {(summary.my_assets_summary?.unacknowledged_count ?? 0) > 0 ? (
+                  <StatusBadge
+                    tone="warning"
+                    dot
+                    dataTestId="home-my-assets-unack-badge"
+                  >
+                    {(summary.my_assets_summary?.unacknowledged_count ?? 0).toLocaleString("vi-VN")} chờ xác nhận bàn giao
+                  </StatusBadge>
+                ) : null}
+              </div>
             </div>
           </div>
-          <Link
-            href="/approvals"
-            data-testid="home-approval-cta-link"
-            className={buttonClasses({
-              variant:
-                summary.approval_counts.action_required_total > 0
-                  ? "primary"
-                  : "outline",
-              size: "sm",
-            })}
-          >
-            <span>Mở Phê duyệt</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </section>
-      ) : null}
-
-      <section
-        aria-label="Tài sản cá nhân của tôi"
-        data-testid="home-my-assets-banner"
-        className={styles.approvalStrip}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <span className={styles.approvalIconBox}>
-            <Boxes className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0 flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-[var(--navy)]">
-              Tài sản cá nhân của tôi
-            </span>
-            <StatusBadge
-              tone={
-                (summary.my_assets_summary?.active_count ?? 0) > 0
-                  ? "info"
-                  : "neutral"
-              }
-              dataTestId="home-my-assets-active-badge"
+          <div className="flex justify-end">
+            <Link
+              href="/assets?tab=my-holdings"
+              data-testid="home-my-assets-cta-link"
+              className={buttonClasses({
+                variant:
+                  (summary.my_assets_summary?.unacknowledged_count ?? 0) > 0
+                    ? "primary"
+                    : "outline",
+                size: "sm",
+              })}
             >
-              {(summary.my_assets_summary?.active_count ?? 0).toLocaleString("vi-VN")} đang giữ
-            </StatusBadge>
-            {(summary.my_assets_summary?.unacknowledged_count ?? 0) > 0 ? (
-              <StatusBadge
-                tone="warning"
-                dot
-                dataTestId="home-my-assets-unack-badge"
-              >
-                {(summary.my_assets_summary?.unacknowledged_count ?? 0).toLocaleString("vi-VN")} chờ xác nhận bàn giao
-              </StatusBadge>
-            ) : null}
+              <span>
+                {(summary.my_assets_summary?.unacknowledged_count ?? 0) > 0
+                  ? "Xác nhận bàn giao"
+                  : "Quản lý tài sản"}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
           </div>
-        </div>
-        <Link
-          href="/assets?tab=my-holdings"
-          data-testid="home-my-assets-cta-link"
-          className={buttonClasses({
-            variant:
-              (summary.my_assets_summary?.unacknowledged_count ?? 0) > 0
-                ? "primary"
-                : "outline",
-            size: "sm",
-          })}
-        >
-          <span>
-            {(summary.my_assets_summary?.unacknowledged_count ?? 0) > 0
-              ? "Xác nhận bàn giao"
-              : "Quản lý tài sản"}
-          </span>
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </Link>
-      </section>
+        </section>
 
-      <ProfileBannerCard banner={summary.profile_banner} />
+        <ProfileBannerCard banner={summary.profile_banner} />
+      </div>
 
       {rankedCards.length === 0 ? (
         <section className={styles.homeCard} data-bi-panel="card" data-testid="home-empty-state">

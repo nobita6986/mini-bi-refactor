@@ -416,6 +416,7 @@ export function SmartQuickLaunch({
           <span>Truy cập nhanh</span>
         </span>
 
+        <div className={styles.quickLaunchCustomize}>
         <Popover.Root open={customizeOpen} onOpenChange={setCustomizeOpen}>
           <Popover.Trigger asChild>
             <Button
@@ -493,6 +494,7 @@ export function SmartQuickLaunch({
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
+        </div>
       </div>
 
       <div className={styles.quickLaunchTrack}>

@@ -254,7 +254,7 @@ export function ProfileBannerCard({
             ) : null}
           </div>
 
-          <p className="text-xs leading-relaxed text-muted">
+          <p className="line-clamp-2 text-xs leading-snug text-muted">
             {isReadOnly ? (
               <>
                 {isUnlinked
@@ -277,7 +277,7 @@ export function ProfileBannerCard({
         </div>
       </div>
 
-      <div className="shrink-0">
+      <div className="flex justify-end shrink-0">
         <Link
           href={banner.href || "/profile"}
           data-home-touch="true"
