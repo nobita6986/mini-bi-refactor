@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Banknote,
   CalendarDays,
@@ -149,6 +149,7 @@ export function WorkerSalaryAdvancesWorkspace({
   const [reloadToken, setReloadToken] = useState(0);
   const [lightboxTarget, setLightboxTarget] =
     useState<ImageLightboxTarget | null>(null);
+  const skipInitialRef = useRef(Boolean(initialState));
 
   const reload = useCallback(() => {
     setState({ kind: "loading" });
@@ -156,12 +157,8 @@ export function WorkerSalaryAdvancesWorkspace({
   }, []);
 
   useEffect(() => {
-    if (
-      initialState &&
-      reloadToken === 0 &&
-      page === 1 &&
-      selectedMonth === "ALL"
-    ) {
+    if (skipInitialRef.current) {
+      skipInitialRef.current = false;
       return;
     }
     let active = true;
@@ -177,7 +174,7 @@ export function WorkerSalaryAdvancesWorkspace({
     return () => {
       active = false;
     };
-  }, [fetchSalaryAdvances, initialState, page, reloadToken, selectedMonth]);
+  }, [fetchSalaryAdvances, page, reloadToken, selectedMonth]);
 
   const handleSelectMonth = (month: string) => {
     if (month === selectedMonth) return;

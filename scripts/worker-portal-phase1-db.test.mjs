@@ -2107,4 +2107,326 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     assert.equal(portalAfterCorr.total, 1);
     assert.equal(portalAfterCorr.episodes[0].entry_id, epLinked.entryId);
   });
+
+  it("7. Worker Portal salary advances RPCs enforce IDOR isolation, WITHDRAWN/retake filtering, evidence_kind preservation, month filter, and summary sums", async () => {
+    // Helper to format YYYY-MM and YYYY-MM-DD in Asia/Ho_Chi_Minh
+    const vnParts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const vnYear = Number(vnParts.find((p) => p.type === "year").value);
+    const vnMonth = Number(vnParts.find((p) => p.type === "month").value);
+    const curMonth = `${String(vnYear).padStart(4, "0")}-${String(vnMonth).padStart(2, "0")}`;
+    const prevDate = new Date(Date.UTC(vnYear, vnMonth - 2, 15, 3, 0, 0));
+    const prevMonth = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, "0")}`;
+    const curIsoMid = `${curMonth}-10T03:00:00Z`;
+    const curIsoLate = `${curMonth}-12T04:00:00Z`;
+    const prevIso = `${prevMonth}-15T05:00:00Z`;
+
+    // Provision Worker A & Worker B cleanly
+    const epA = await seedEntry({
+      projectId: PRJ_A,
+      cccd: "007095000701",
+      displayName: "NLĐ Ứng Lương A",
+      firstWorkDate: "2026-10-01",
+    });
+    const epB = await seedEntry({
+      projectId: PRJ_A,
+      cccd: "007095000702",
+      displayName: "NLĐ Ứng Lương B",
+      firstWorkDate: "2026-10-02",
+    });
+
+    async function provisionWorkerForEntry(entryId, slug) {
+      const begin = await serviceRpc(
+        "worker_account_provision_begin",
+        [OWNER.auth, OWNER.app, entryId, 1, `Provision ${slug}`, nextKey(`sa_pb_${slug}`)],
+        ["uuid", "uuid", "uuid", "integer", "text", "text"],
+      );
+      const authSubj = nextUuid();
+      await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+        authSubj,
+        begin.auth_email,
+      ]);
+      const fin = await serviceRpc(
+        "worker_account_provision_finalize",
+        [
+          OWNER.auth,
+          OWNER.app,
+          entryId,
+          begin.intent_id,
+          begin.intent_token,
+          authSubj,
+          nextKey(`sa_pf_${slug}`),
+        ],
+        ["uuid", "uuid", "uuid", "uuid", "uuid", "uuid", "text"],
+      );
+      return { auth: authSubj, app: fin.app_user_id, waId: fin.worker_account_id };
+    }
+
+    const workerA = await provisionWorkerForEntry(epA.entryId, "wa");
+    const workerB = await provisionWorkerForEntry(epB.entryId, "wb");
+
+    const reqA1 = nextUuid(); // Current month, APPROVED + DISBURSED (CASH request, but evidence_kind overridden to BANK_TRANSFER_RECEIPT!)
+    const reqA2 = nextUuid(); // Previous month, APPROVED + NOT disbursed
+    const reqA3 = nextUuid(); // Current month, OPEN (pending)
+    const reqA4 = nextUuid(); // Current month, WITHDRAWN (must be excluded everywhere)
+    const reqB1 = nextUuid(); // Worker B current month, APPROVED + DISBURSED (must never leak to Worker A)
+
+    const evA1v1Key = `salary-advance/requests/${reqA1}/evidence/${nextUuid()}`;
+    const evA1v2Key = `salary-advance/requests/${reqA1}/evidence/${nextUuid()}`;
+    const evB1v1Key = `salary-advance/requests/${reqB1}/evidence/${nextUuid()}`;
+    const dummySha = sha256("dummy-evidence-bytes");
+    const evA1v1Id = nextUuid();
+    const evA1v2Id = nextUuid();
+    const evB1v1Id = nextUuid();
+
+    await setup.query("begin");
+    try {
+      await setup.query("select pg_catalog.set_config('salary_advance.write_marker', 'on', true)");
+
+      // reqA1: CASH request, APPROVED + disbursed, active evidence v2 with BANK_TRANSFER_RECEIPT kind (simulates post-upload payment_method switch!)
+      await setup.query(
+        `insert into public.salary_advance_requests (
+           request_id, project_id, worker_entry_id, requested_amount_vnd,
+           initial_content, payment_method, request_state, evidence_review_state,
+           version, created_by_user_id, decided_by_user_id, decided_at, decision_note,
+           disbursed_by_user_id, disbursed_at, disbursed_note,
+           current_evidence_version, current_evidence_event_id,
+           current_evidence_storage_key, current_evidence_mime_type,
+           current_evidence_size_bytes, current_evidence_checksum_sha256,
+           current_evidence_uploaded_by_user_id, current_evidence_uploaded_at,
+           last_actor_user_id, created_at, updated_at
+         ) values (
+           $1::uuid, $2, $3::uuid, 1500000,
+           'SECRET_INTERNAL_INITIAL_A1', 'CASH', 'APPROVED', 'PENDING_REVIEW',
+           3, $4::uuid, $4::uuid, $5::timestamptz, 'SECRET_DECISION_A1',
+           $4::uuid, $6::timestamptz, 'SECRET_DISBURSED_A1',
+           2, $7::uuid,
+           $8, 'image/jpeg',
+           245120, $9,
+           $4::uuid, $6::timestamptz,
+           $4::uuid, $5::timestamptz, $6::timestamptz
+         )`,
+        [reqA1, PRJ_A, epA.entryId, OWNER.app, curIsoMid, curIsoLate, evA1v2Id, evA1v2Key, dummySha],
+      );
+
+      // Events for reqA1: v1 uploaded (pre-retake) -> retake requested -> v2 uploaded (BANK_TRANSFER_RECEIPT!)
+      await setup.query(
+        `insert into public.salary_advance_events (
+           event_id, request_id, event_seq, event_type, actor_user_id, actor_role,
+           from_request_state, to_request_state,
+           from_evidence_review_state, to_evidence_review_state,
+           evidence_kind, evidence_version, evidence_storage_key,
+           evidence_mime_type, evidence_size_bytes, evidence_checksum_sha256,
+           created_at
+         ) values
+         (
+           $1::uuid, $2::uuid, 1, 'EVIDENCE_UPLOADED', $3::uuid, 'PROJECT_MANAGER',
+           'APPROVED', 'APPROVED', 'NOT_UPLOADED', 'PENDING_REVIEW',
+           'CASH_HANDOVER_PHOTO', 1, $4, 'image/jpeg', 120000, $5, $6::timestamptz
+         ),
+         (
+           gen_random_uuid(), $2::uuid, 2, 'EVIDENCE_RETAKE_REQUESTED', $3::uuid, 'PROJECT_ACCOUNTANT',
+           'APPROVED', 'APPROVED', 'PENDING_REVIEW', 'RETAKE_REQUIRED',
+           'CASH_HANDOVER_PHOTO', 1, null, null, null, null, $7::timestamptz
+         ),
+         (
+           $8::uuid, $2::uuid, 3, 'EVIDENCE_UPLOADED', $3::uuid, 'PROJECT_ACCOUNTANT',
+           'APPROVED', 'APPROVED', 'RETAKE_REQUIRED', 'PENDING_REVIEW',
+           'BANK_TRANSFER_RECEIPT', 2, $9, 'image/png', 245120, $5, $10::timestamptz
+         )`,
+        [evA1v1Id, reqA1, OWNER.app, evA1v1Key, dummySha, curIsoMid, curIsoMid, evA1v2Id, evA1v2Key, curIsoLate],
+      );
+
+      // reqA2: Previous month, APPROVED (not disbursed)
+      await setup.query(
+        `insert into public.salary_advance_requests (
+           request_id, project_id, worker_entry_id, requested_amount_vnd,
+           initial_content, payment_method, request_state, evidence_review_state,
+           version, created_by_user_id, decided_by_user_id, decided_at, decision_note,
+           last_actor_user_id, created_at, updated_at
+         ) values (
+           $1::uuid, $2, $3::uuid, 1000000,
+           'SECRET_INTERNAL_A2', 'CASH', 'APPROVED', 'NOT_UPLOADED',
+           2, $4::uuid, $4::uuid, $5::timestamptz, 'SECRET_DECISION_A2',
+           $4::uuid, $5::timestamptz, $5::timestamptz
+         )`,
+        [reqA2, PRJ_A, epA.entryId, OWNER.app, prevIso],
+      );
+
+      // reqA3: Current month, OPEN (pending)
+      await setup.query(
+        `insert into public.salary_advance_requests (
+           request_id, project_id, worker_entry_id, requested_amount_vnd,
+           initial_content, payment_method, request_state, evidence_review_state,
+           version, created_by_user_id, last_actor_user_id, created_at, updated_at
+         ) values (
+           $1::uuid, $2, $3::uuid, 500000,
+           'SECRET_INTERNAL_A3', 'CASH', 'OPEN', 'NOT_UPLOADED',
+           1, $4::uuid, $4::uuid, $5::timestamptz, $5::timestamptz
+         )`,
+        [reqA3, PRJ_A, epA.entryId, OWNER.app, curIsoMid],
+      );
+
+      // reqA4: WITHDRAWN (must be excluded from list, summary, and preview!)
+      await setup.query(
+        `insert into public.salary_advance_requests (
+           request_id, project_id, worker_entry_id, requested_amount_vnd,
+           initial_content, payment_method, request_state, evidence_review_state,
+           version, created_by_user_id, withdrawn_by_user_id, withdrawn_at,
+           last_actor_user_id, created_at, updated_at
+         ) values (
+           $1::uuid, $2, $3::uuid, 9999000,
+           'SECRET_INTERNAL_A4', 'CASH', 'WITHDRAWN', 'NOT_UPLOADED',
+           2, $4::uuid, $4::uuid, $5::timestamptz,
+           $4::uuid, $5::timestamptz, $5::timestamptz
+         )`,
+        [reqA4, PRJ_A, epA.entryId, OWNER.app, curIsoMid],
+      );
+
+      // reqB1: Worker B request with evidence v1
+      await setup.query(
+        `insert into public.salary_advance_requests (
+           request_id, project_id, worker_entry_id, requested_amount_vnd,
+           initial_content, payment_method, request_state, evidence_review_state,
+           version, created_by_user_id, decided_by_user_id, decided_at,
+           disbursed_by_user_id, disbursed_at,
+           current_evidence_version, current_evidence_event_id,
+           current_evidence_storage_key, current_evidence_mime_type,
+           current_evidence_size_bytes, current_evidence_checksum_sha256,
+           current_evidence_uploaded_by_user_id, current_evidence_uploaded_at,
+           last_actor_user_id, created_at, updated_at
+         ) values (
+           $1::uuid, $2, $3::uuid, 2000000,
+           'SECRET_INTERNAL_B1', 'CASH', 'APPROVED', 'PENDING_REVIEW',
+           3, $4::uuid, $4::uuid, $5::timestamptz,
+           $4::uuid, $5::timestamptz,
+           1, $6::uuid,
+           $7, 'image/jpeg',
+           111000, $8,
+           $4::uuid, $5::timestamptz,
+           $4::uuid, $5::timestamptz, $5::timestamptz
+         )`,
+        [reqB1, PRJ_A, epB.entryId, OWNER.app, curIsoLate, evB1v1Id, evB1v1Key, dummySha],
+      );
+
+      await setup.query(
+        `insert into public.salary_advance_events (
+           event_id, request_id, event_seq, event_type, actor_user_id, actor_role,
+           from_request_state, to_request_state,
+           from_evidence_review_state, to_evidence_review_state,
+           evidence_kind, evidence_version, evidence_storage_key,
+           evidence_mime_type, evidence_size_bytes, evidence_checksum_sha256,
+           created_at
+         ) values (
+           $1::uuid, $2::uuid, 1, 'EVIDENCE_UPLOADED', $3::uuid, 'PROJECT_MANAGER',
+           'APPROVED', 'APPROVED', 'NOT_UPLOADED', 'PENDING_REVIEW',
+           'CASH_HANDOVER_PHOTO', 1, $4, 'image/jpeg', 111000, $5, $6::timestamptz
+         )`,
+        [evB1v1Id, reqB1, OWNER.app, evB1v1Key, dummySha, curIsoLate],
+      );
+
+      await setup.query("commit");
+    } catch (err) {
+      await setup.query("rollback").catch(() => {});
+      throw err;
+    }
+
+    // 1. Worker A full list: excludes WITHDRAWN & Worker B, preserves ev.evidence_kind, hides pre-retake v1
+    const listAll = await serviceRpc(
+      "worker_portal_list_salary_advances",
+      [workerA.auth, workerA.app, null, 1, 25],
+      ["uuid", "uuid", "text", "integer", "integer"],
+    );
+    const listJson = JSON.stringify(listAll);
+    assert.equal(listAll.worker_account_id, workerA.waId);
+    assert.equal(listAll.total, 3);
+    assert.equal(listAll.items.length, 3);
+    assert.deepEqual(listAll.available_months, [curMonth, prevMonth]);
+    assert.deepEqual(listAll.summary, {
+      total_count: 3,
+      approved_count: 2,
+      approved_amount_vnd: "2500000",
+      disbursed_count: 1,
+      disbursed_amount_vnd: "1500000",
+      pending_count: 1,
+      this_month_amount_vnd: "1500000",
+    });
+    assert.deepEqual(
+      listAll.items.map((r) => r.request_id),
+      [reqA1, reqA3, reqA2],
+    );
+    assert.equal(listJson.includes("SECRET_INTERNAL"), false);
+    assert.equal(listJson.includes("SECRET_DECISION"), false);
+    assert.equal(listJson.includes("SECRET_DISBURSED"), false);
+    assert.equal(listJson.includes(reqA4), false, "WITHDRAWN request must be excluded");
+    assert.equal(listJson.includes(reqB1), false, "Worker B request must never leak to Worker A");
+
+    const itemA1 = listAll.items.find((r) => r.request_id === reqA1);
+    assert.equal(itemA1.payment_method, "CASH");
+    assert.equal(itemA1.is_disbursed, true);
+    assert.equal(itemA1.evidence_photos.length, 1, "Pre-retake v1 must be hidden");
+    assert.equal(itemA1.evidence_photos[0].version, 2);
+    assert.equal(
+      itemA1.evidence_photos[0].evidence_kind,
+      "BANK_TRANSFER_RECEIPT",
+      "ev.evidence_kind must be preserved even when payment_method differs",
+    );
+
+    // 2. Month filter scopes items & total while preserving summary across all non-withdrawn requests
+    const listPrev = await serviceRpc(
+      "worker_portal_list_salary_advances",
+      [workerA.auth, workerA.app, prevMonth, 1, 25],
+      ["uuid", "uuid", "text", "integer", "integer"],
+    );
+    assert.equal(listPrev.month, prevMonth);
+    assert.equal(listPrev.total, 1);
+    assert.deepEqual(listPrev.items.map((r) => r.request_id), [reqA2]);
+    assert.equal(listPrev.summary.total_count, 3);
+    assert.deepEqual(listPrev.available_months, [curMonth, prevMonth]);
+
+    // 3. Preview RPC: post-retake v2 succeeds preserving BANK_TRANSFER_RECEIPT
+    const previewOk = await serviceRpc(
+      "worker_portal_get_salary_advance_evidence_preview_context",
+      [workerA.auth, workerA.app, reqA1, 2],
+      ["uuid", "uuid", "uuid", "integer"],
+    );
+    assert.equal(previewOk.storage_key, evA1v2Key);
+    assert.equal(previewOk.evidence_version, 2);
+    assert.equal(previewOk.evidence_kind, "BANK_TRANSFER_RECEIPT");
+    assert.equal(previewOk.mime_type, "image/png");
+
+    // 4. Preview RPC: pre-retake v1 returns P0002 WORKER_NOT_FOUND
+    const previewRetaken = await tryServiceRpc(
+      "worker_portal_get_salary_advance_evidence_preview_context",
+      [workerA.auth, workerA.app, reqA1, 1],
+      ["uuid", "uuid", "uuid", "integer"],
+    );
+    assert.equal(previewRetaken.ok, false);
+    assert.equal(previewRetaken.code, "P0002");
+    assert.equal(previewRetaken.message, "WORKER_NOT_FOUND");
+
+    // 5. Preview RPC: Worker A attempting Worker B's request -> P0002 WORKER_NOT_FOUND (zero IDOR oracle)
+    const previewIdor = await tryServiceRpc(
+      "worker_portal_get_salary_advance_evidence_preview_context",
+      [workerA.auth, workerA.app, reqB1, 1],
+      ["uuid", "uuid", "uuid", "integer"],
+    );
+    assert.equal(previewIdor.ok, false);
+    assert.equal(previewIdor.code, "P0002");
+    assert.equal(previewIdor.message, "WORKER_NOT_FOUND");
+
+    // 6. Preview RPC: WITHDRAWN request -> P0002 WORKER_NOT_FOUND
+    const previewWithdrawn = await tryServiceRpc(
+      "worker_portal_get_salary_advance_evidence_preview_context",
+      [workerA.auth, workerA.app, reqA4, 1],
+      ["uuid", "uuid", "uuid", "integer"],
+    );
+    assert.equal(previewWithdrawn.ok, false);
+    assert.equal(previewWithdrawn.code, "P0002");
+    assert.equal(previewWithdrawn.message, "WORKER_NOT_FOUND");
+  });
 });

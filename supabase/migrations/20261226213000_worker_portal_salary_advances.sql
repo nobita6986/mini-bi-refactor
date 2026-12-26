@@ -21,7 +21,9 @@
 --        non-owned request/version (zero IDOR oracle).
 --      - Returns R2 metadata `{ storage_key, mime_type, size_bytes,
 --        checksum_sha256, evidence_version, evidence_kind }`.
---   3. Both RPCs are `SECURITY DEFINER`, `set search_path = pg_catalog, public`,
+--   3. Both RPCs preserve `salary_advance_events.evidence_kind` when present
+--      and fall back to `payment_method` only when null.
+--   4. Both RPCs are `SECURITY DEFINER`, `set search_path = pg_catalog, public`,
 --      and granted EXECUTE strictly to `service_role`.
 -- =============================================================================
 
@@ -116,165 +118,130 @@ begin
       sc.*,
       pg_catalog.left(sc.effective_date, 7) as effective_month
     from scoped sc
-  )
-  select
-    pg_catalog.jsonb_build_object(
-      'total_count', count(*)::integer,
-      'approved_count', count(*) filter (where wm.request_state = 'APPROVED')::integer,
-      'approved_amount_vnd', coalesce(
-        sum(wm.requested_amount_vnd) filter (where wm.request_state = 'APPROVED'),
-        0
-      )::bigint::text,
-      'disbursed_count', count(*) filter (where wm.is_disbursed)::integer,
-      'disbursed_amount_vnd', coalesce(
-        sum(wm.requested_amount_vnd) filter (where wm.is_disbursed),
-        0
-      )::bigint::text,
-      'pending_count', count(*) filter (
-        where wm.request_state in ('OPEN', 'NEEDS_INFO')
-      )::integer,
-      'this_month_amount_vnd', coalesce(
-        sum(wm.requested_amount_vnd) filter (
-          where wm.request_state in ('APPROVED', 'HANDLED_EXTERNALLY')
-            and wm.effective_month = v_current_month_vn
-        ),
-        0
-      )::bigint::text
-    ),
-    coalesce(
-      (
-        select pg_catalog.jsonb_agg(m.effective_month order by m.effective_month desc)
-          from (
-            select distinct wm2.effective_month
-              from with_month wm2
-          ) m
-      ),
-      '[]'::jsonb
-    ),
-    count(*) filter (where v_month is null or wm.effective_month = v_month)::integer
-    into v_summary, v_available_months, v_total
-    from with_month wm;
-
-  with scoped as (
+  ),
+  summary_cte as (
     select
-      r.request_id,
-      r.worker_entry_id,
-      e.employee_code,
-      r.project_id,
-      coalesce(pr.display_name, r.project_id) as project_name,
-      r.requested_amount_vnd,
-      coalesce(r.payment_method, 'CASH') as payment_method,
-      r.request_state,
-      r.evidence_review_state,
-      (
-        r.disbursed_at is not null
-        or (r.request_state = 'APPROVED' and r.evidence_review_state = 'REVIEWED')
-      ) as is_disbursed,
-      r.disbursed_at,
-      r.decided_at,
-      r.created_at,
-      pg_catalog.to_char(
-        coalesce(r.disbursed_at, r.evidence_reviewed_at, r.decided_at, r.created_at)
-          at time zone 'Asia/Ho_Chi_Minh',
-        'YYYY-MM-DD'
-      ) as effective_date
-    from public.salary_advance_requests r
-    join public.direct_entries e
-      on e.entry_id = r.worker_entry_id
-     and e.deleted_at is null
-     and e.voided_at is null
-    join public.direct_entry_submissions s
-      on s.submission_id = e.submission_id
-     and s.state = 'SUBMITTED'
-    join public.direct_entry_projects pr
-      on pr.project_id = r.project_id
-    where r.request_state <> 'WITHDRAWN'
-      and (v_wa.worker_id is null or e.worker_id = v_wa.worker_id)
-      and exists (
-        select 1
-          from public.worker_account_entry_links l
-         where l.worker_account_id = v_wa.worker_account_id
-           and l.entry_id = r.worker_entry_id
-           and l.link_state = 'VERIFIED'
-      )
+      pg_catalog.jsonb_build_object(
+        'total_count', count(*)::integer,
+        'approved_count', count(*) filter (where wm.request_state = 'APPROVED')::integer,
+        'approved_amount_vnd', coalesce(
+          sum(wm.requested_amount_vnd) filter (where wm.request_state = 'APPROVED'),
+          0
+        )::bigint::text,
+        'disbursed_count', count(*) filter (where wm.is_disbursed)::integer,
+        'disbursed_amount_vnd', coalesce(
+          sum(wm.requested_amount_vnd) filter (where wm.is_disbursed),
+          0
+        )::bigint::text,
+        'pending_count', count(*) filter (
+          where wm.request_state in ('OPEN', 'NEEDS_INFO')
+        )::integer,
+        'this_month_amount_vnd', coalesce(
+          sum(wm.requested_amount_vnd) filter (
+            where wm.request_state in ('APPROVED', 'HANDLED_EXTERNALLY')
+              and wm.effective_month = v_current_month_vn
+          ),
+          0
+        )::bigint::text
+      ) as summary,
+      coalesce(
+        (
+          select pg_catalog.jsonb_agg(m.effective_month order by m.effective_month desc)
+            from (
+              select distinct wm2.effective_month
+                from with_month wm2
+            ) m
+        ),
+        '[]'::jsonb
+      ) as available_months,
+      count(*) filter (where v_month is null or wm.effective_month = v_month)::integer as total
+    from with_month wm
   ),
   paged as (
-    select sc.*
-      from scoped sc
-     where v_month is null or pg_catalog.left(sc.effective_date, 7) = v_month
-     order by sc.effective_date desc, sc.created_at desc, sc.request_id asc
+    select wm.*
+      from with_month wm
+     where v_month is null or wm.effective_month = v_month
+     order by wm.effective_date desc, wm.created_at desc, wm.request_id asc
      limit v_page_size
      offset (v_page - 1) * v_page_size
-  )
-  select coalesce(
-    pg_catalog.jsonb_agg(
-      pg_catalog.jsonb_build_object(
-        'request_id', p.request_id,
-        'voucher_code', 'UL-' || pg_catalog.upper(
-          pg_catalog.left(pg_catalog.replace(p.request_id::text, '-', ''), 8)
-        ),
-        'worker_entry_id', p.worker_entry_id,
-        'employee_code', p.employee_code,
-        'project_id', p.project_id,
-        'project_name', p.project_name,
-        'requested_amount_vnd', p.requested_amount_vnd::bigint::text,
-        'payment_method', p.payment_method,
-        'request_state', p.request_state,
-        'evidence_review_state', p.evidence_review_state,
-        'is_disbursed', p.is_disbursed,
-        'disbursed_at', case
-          when p.disbursed_at is not null
-            then pg_catalog.to_char(p.disbursed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-          else null
-        end,
-        'decided_at', case
-          when p.decided_at is not null
-            then pg_catalog.to_char(p.decided_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-          else null
-        end,
-        'created_at', pg_catalog.to_char(p.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-        'effective_date', p.effective_date,
-        'evidence_photos', coalesce(
-          (
-            select pg_catalog.jsonb_agg(
-              pg_catalog.jsonb_build_object(
-                'version', ev.evidence_version,
-                'evidence_kind', case
-                  when p.payment_method = 'BANK_TRANSFER' then 'BANK_TRANSFER_RECEIPT'
-                  else 'CASH_HANDOVER_PHOTO'
-                end,
-                'mime_type', ev.evidence_mime_type,
-                'size_bytes', ev.evidence_size_bytes,
-                'uploaded_at', pg_catalog.to_char(ev.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-                'preview_url', '/api/worker/salary-advances/' || p.request_id::text || '/evidence/' || ev.evidence_version::text || '/preview'
-              )
-              order by ev.evidence_version asc
-            )
-            from public.salary_advance_events ev
-            where ev.request_id = p.request_id
-              and ev.event_type = 'EVIDENCE_UPLOADED'
-              and ev.evidence_storage_key is not null
-              and ev.evidence_version is not null
-              and ev.evidence_mime_type in ('image/jpeg', 'image/png')
-              and ev.event_seq > coalesce(
-                (
-                  select max(ret.event_seq)
-                    from public.salary_advance_events ret
-                   where ret.request_id = p.request_id
-                     and ret.event_type = 'EVIDENCE_RETAKE_REQUESTED'
-                ),
-                0
-              )
+  ),
+  items_cte as (
+    select coalesce(
+      pg_catalog.jsonb_agg(
+        pg_catalog.jsonb_build_object(
+          'request_id', p.request_id,
+          'voucher_code', 'UL-' || pg_catalog.upper(
+            pg_catalog.left(pg_catalog.replace(p.request_id::text, '-', ''), 8)
           ),
-          '[]'::jsonb
+          'worker_entry_id', p.worker_entry_id,
+          'employee_code', p.employee_code,
+          'project_id', p.project_id,
+          'project_name', p.project_name,
+          'requested_amount_vnd', p.requested_amount_vnd::bigint::text,
+          'payment_method', p.payment_method,
+          'request_state', p.request_state,
+          'evidence_review_state', p.evidence_review_state,
+          'is_disbursed', p.is_disbursed,
+          'disbursed_at', case
+            when p.disbursed_at is not null
+              then pg_catalog.to_char(p.disbursed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+            else null
+          end,
+          'decided_at', case
+            when p.decided_at is not null
+              then pg_catalog.to_char(p.decided_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+            else null
+          end,
+          'created_at', pg_catalog.to_char(p.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'effective_date', p.effective_date,
+          'evidence_photos', coalesce(
+            (
+              select pg_catalog.jsonb_agg(
+                pg_catalog.jsonb_build_object(
+                  'version', ev.evidence_version,
+                  'evidence_kind', coalesce(
+                    ev.evidence_kind,
+                    case
+                      when p.payment_method = 'BANK_TRANSFER' then 'BANK_TRANSFER_RECEIPT'
+                      else 'CASH_HANDOVER_PHOTO'
+                    end
+                  ),
+                  'mime_type', ev.evidence_mime_type,
+                  'size_bytes', ev.evidence_size_bytes,
+                  'uploaded_at', pg_catalog.to_char(ev.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                  'preview_url', '/api/worker/salary-advances/' || p.request_id::text || '/evidence/' || ev.evidence_version::text || '/preview'
+                )
+                order by ev.evidence_version asc
+              )
+              from public.salary_advance_events ev
+              where ev.request_id = p.request_id
+                and ev.event_type = 'EVIDENCE_UPLOADED'
+                and ev.evidence_storage_key is not null
+                and ev.evidence_version is not null
+                and ev.evidence_mime_type in ('image/jpeg', 'image/png')
+                and ev.event_seq > coalesce(
+                  (
+                    select max(ret.event_seq)
+                      from public.salary_advance_events ret
+                     where ret.request_id = p.request_id
+                       and ret.event_type = 'EVIDENCE_RETAKE_REQUESTED'
+                  ),
+                  0
+                )
+            ),
+            '[]'::jsonb
+          )
         )
-      )
-      order by p.effective_date desc, p.created_at desc, p.request_id asc
-    ),
-    '[]'::jsonb
+        order by p.effective_date desc, p.created_at desc, p.request_id asc
+      ),
+      '[]'::jsonb
+    ) as items
+    from paged p
   )
-    into v_items
-    from paged p;
+  select s.summary, s.available_months, s.total, i.items
+    into v_summary, v_available_months, v_total, v_items
+    from summary_cte s
+    cross join items_cte i;
 
   return pg_catalog.jsonb_build_object(
     'worker_account_id', v_wa.worker_account_id,
@@ -359,7 +326,8 @@ begin
     ev.evidence_mime_type,
     ev.evidence_size_bytes,
     ev.evidence_checksum_sha256,
-    ev.evidence_version
+    ev.evidence_version,
+    ev.evidence_kind
     into v_ev
     from public.salary_advance_events ev
    where ev.request_id = v_req.request_id
@@ -380,10 +348,13 @@ begin
     'size_bytes', v_ev.evidence_size_bytes,
     'checksum_sha256', v_ev.evidence_checksum_sha256,
     'evidence_version', v_ev.evidence_version,
-    'evidence_kind', case
-      when v_req.payment_method = 'BANK_TRANSFER' then 'BANK_TRANSFER_RECEIPT'
-      else 'CASH_HANDOVER_PHOTO'
-    end
+    'evidence_kind', coalesce(
+      v_ev.evidence_kind,
+      case
+        when v_req.payment_method = 'BANK_TRANSFER' then 'BANK_TRANSFER_RECEIPT'
+        else 'CASH_HANDOVER_PHOTO'
+      end
+    )
   );
 end;
 $function$;

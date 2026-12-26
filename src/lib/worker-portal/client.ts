@@ -1309,6 +1309,7 @@ export function projectWorkerPortalSalaryAdvancesResponse(
       const expectedPrefix = `/api/worker/salary-advances/${request_id}/evidence/${version}/preview`;
       if (
         version === null ||
+        version > 1_000_000 ||
         !evidence_kind ||
         !mime_type ||
         size_bytes === null ||
