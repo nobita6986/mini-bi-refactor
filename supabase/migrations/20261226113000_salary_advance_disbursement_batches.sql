@@ -865,7 +865,7 @@ begin
       using errcode = '42501';
   end if;
 
-  v_search := pg_catalog.nullif(pg_catalog.btrim(coalesce(p_search, '')), '');
+  v_search := nullif(pg_catalog.btrim(coalesce(p_search, '')), '');
   if v_search is not null and (pg_catalog.char_length(v_search) > 120 or v_search ~ '[\x00-\x1F\x7F]') then
     raise exception 'SALARY_ADVANCE_QUERY_INVALID'
       using errcode = '22023';

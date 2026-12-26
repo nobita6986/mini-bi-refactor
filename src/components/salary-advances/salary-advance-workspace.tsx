@@ -2885,220 +2885,221 @@ export function SalaryAdvanceWorkspace() {
         </div>
       ) : null}
 
-      {/* Filter Toolbar */}
-      <FilterToolbar
-        dataTestId="salary-advance-filter-toolbar"
-        actions={
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="md:h-9 md:min-h-9 px-3 text-sm whitespace-nowrap shrink-0"
-              onClick={() => {
-                setAppliedSearch(searchInput);
-              }}
-              data-testid="salary-advance-apply-search-btn"
-            >
-              Tìm kiếm
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="md:h-9 md:min-h-9 px-3 text-sm whitespace-nowrap shrink-0"
-              onClick={() => {
-                void loadRequests({ includeBadge: true });
-                if (selectedRequestId) {
-                  void loadRequestDetail(selectedRequestId);
+      {/* Filter Toolbar — balanced 2-row full-width layout */}
+      <FilterToolbar dataTestId="salary-advance-filter-toolbar">
+        <div className="space-y-2.5">
+          {/* Row 1: 4 evenly balanced select/combobox filters across full width */}
+          <div
+            data-testid="salary-advance-filter-grid"
+            className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:items-end"
+          >
+            <CatalogFilterCombobox
+              id="salary-advance-project-filter"
+              dataTestId="salary-advance-project-filter"
+              label="Dự án"
+              allLabel="Tất cả dự án"
+              placeholder="Gõ tên dự án để tìm..."
+              options={projectFilterOptions}
+              value={projectFilter === "ALL" ? "" : projectFilter}
+              onChange={(next) => setProjectFilter(next || "ALL")}
+              allowClear
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <CatalogFilterCombobox
+              id="salary-advance-creator-filter"
+              dataTestId="salary-advance-creator-filter"
+              label="Người tạo phiếu ứng"
+              allLabel="Tất cả người tạo"
+              placeholder="Gõ tên người tạo..."
+              options={creatorFilterOptions}
+              value={createdByFilter === "ALL" ? "" : createdByFilter}
+              onChange={(next) => setCreatedByFilter(next || "ALL")}
+              allowClear
+              searchOptionId={false}
+              containerClassName="relative flex min-w-0 flex-col gap-1"
+              labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+              inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+
+            <div className="flex flex-col gap-1 min-w-0">
+              <label
+                htmlFor="salary-advance-state-filter"
+                className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái yêu cầu
+              </label>
+              <select
+                id="salary-advance-state-filter"
+                data-testid="salary-advance-state-filter"
+                value={requestStateFilter}
+                onChange={(event) =>
+                  setRequestStateFilter(
+                    event.target.value as "ALL" | SalaryAdvanceRequestState
+                  )
                 }
-              }}
-              data-testid="salary-advance-refresh-btn"
-            >
-              Làm mới
-            </Button>
-          </div>
-        }
-      >
-        <div
-          data-testid="salary-advance-filter-grid"
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,1.2fr)] lg:items-end"
-        >
-          <CatalogFilterCombobox
-            id="salary-advance-project-filter"
-            dataTestId="salary-advance-project-filter"
-            label="Dự án"
-            allLabel="Tất cả dự án"
-            placeholder="Gõ tên dự án để tìm..."
-            options={projectFilterOptions}
-            value={projectFilter === "ALL" ? "" : projectFilter}
-            onChange={(next) => setProjectFilter(next || "ALL")}
-            allowClear
-            containerClassName="relative flex min-w-0 flex-col gap-1"
-            labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-          />
+                className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {REQUEST_STATE_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <CatalogFilterCombobox
-            id="salary-advance-creator-filter"
-            dataTestId="salary-advance-creator-filter"
-            label="Người tạo phiếu ứng"
-            allLabel="Tất cả người tạo"
-            placeholder="Gõ tên người tạo..."
-            options={creatorFilterOptions}
-            value={createdByFilter === "ALL" ? "" : createdByFilter}
-            onChange={(next) => setCreatedByFilter(next || "ALL")}
-            allowClear
-            searchOptionId={false}
-            containerClassName="relative flex min-w-0 flex-col gap-1"
-            labelClassName="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            inputClassName="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-          />
-
-          <div className="flex flex-col gap-1 min-w-0">
-            <label
-              htmlFor="salary-advance-state-filter"
-              className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Trạng thái yêu cầu
-            </label>
-            <select
-              id="salary-advance-state-filter"
-              data-testid="salary-advance-state-filter"
-              value={requestStateFilter}
-              onChange={(event) =>
-                setRequestStateFilter(
-                  event.target.value as "ALL" | SalaryAdvanceRequestState
-                )
-              }
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-            >
-              {REQUEST_STATE_FILTER_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1 min-w-0">
-            <label
-              htmlFor="salary-advance-evidence-filter"
-              className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Trạng thái đối chiếu ảnh
-            </label>
-            <select
-              id="salary-advance-evidence-filter"
-              data-testid="salary-advance-evidence-filter"
-              value={evidenceStateFilter}
-              onChange={(event) =>
-                setEvidenceStateFilter(
-                  event.target.value as "ALL" | SalaryAdvanceEvidenceReviewState
-                )
-              }
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-            >
-              {EVIDENCE_STATE_FILTER_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1 min-w-0">
-            <label
-              htmlFor="salary-advance-search-input"
-              className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Tìm NLĐ
-            </label>
-            <input
-              id="salary-advance-search-input"
-              data-testid="salary-advance-search-input"
-              type="search"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  setAppliedSearch(searchInput);
+            <div className="flex flex-col gap-1 min-w-0">
+              <label
+                htmlFor="salary-advance-evidence-filter"
+                className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Trạng thái đối chiếu ảnh
+              </label>
+              <select
+                id="salary-advance-evidence-filter"
+                data-testid="salary-advance-evidence-filter"
+                value={evidenceStateFilter}
+                onChange={(event) =>
+                  setEvidenceStateFilter(
+                    event.target.value as "ALL" | SalaryAdvanceEvidenceReviewState
+                  )
                 }
-              }}
-              placeholder="Tên (có/không dấu), mã NLD, mã đợt, SĐT..."
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
-            />
+                className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+              >
+                {EVIDENCE_STATE_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-        </div>
 
-        <div
-          data-testid="salary-advance-date-filter-row"
-          className="mt-2.5 pt-2.5 border-t border-[var(--color-border)]/70 flex flex-wrap items-end gap-2.5"
-        >
-          <div className="flex flex-col gap-1 w-full sm:w-44">
-            <label
-              htmlFor="salary-advance-from-date-filter"
-              className="text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Từ ngày (ngày tạo)
-            </label>
-            <VnDateField
-              id="salary-advance-from-date-filter"
-              data-testid="salary-advance-from-date-filter"
-              value={fromDateFilter}
-              onChange={(iso) => setFromDateFilter(iso)}
-              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-            />
-          </div>
-          <div className="flex flex-col gap-1 w-full sm:w-44">
-            <label
-              htmlFor="salary-advance-to-date-filter"
-              className="text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              Đến ngày (ngày tạo)
-            </label>
-            <VnDateField
-              id="salary-advance-to-date-filter"
-              data-testid="salary-advance-to-date-filter"
-              value={toDateFilter}
-              onChange={(iso) => setToDateFilter(iso)}
-              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => applyQueueDatePreset("TODAY")}
-              data-testid="salary-advance-date-preset-today"
-            >
-              Hôm nay
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => applyQueueDatePreset("LAST_7_DAYS")}
-              data-testid="salary-advance-date-preset-7d"
-            >
-              7 ngày gần nhất
-            </Button>
-            {fromDateFilter || toDateFilter ? (
+          {/* Row 2: Date range + quick pills + expanding search input + aligned actions */}
+          <div
+            data-testid="salary-advance-date-filter-row"
+            className="pt-2.5 border-t border-[var(--color-border)]/70 flex flex-col gap-2.5 lg:flex-row lg:items-end"
+          >
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end shrink-0">
+              <div className="flex flex-col gap-1 sm:w-36">
+                <label
+                  htmlFor="salary-advance-from-date-filter"
+                  className="text-xs font-medium text-[var(--color-text-secondary)]"
+                >
+                  Từ ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-from-date-filter"
+                  data-testid="salary-advance-from-date-filter"
+                  value={fromDateFilter}
+                  onChange={(iso) => setFromDateFilter(iso)}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+              <div className="flex flex-col gap-1 sm:w-36">
+                <label
+                  htmlFor="salary-advance-to-date-filter"
+                  className="text-xs font-medium text-[var(--color-text-secondary)]"
+                >
+                  Đến ngày
+                </label>
+                <VnDateField
+                  id="salary-advance-to-date-filter"
+                  data-testid="salary-advance-to-date-filter"
+                  value={toDateFilter}
+                  onChange={(iso) => setToDateFilter(iso)}
+                  className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+              <div className="col-span-2 flex flex-wrap items-center gap-1.5 sm:h-9">
+                <button
+                  type="button"
+                  onClick={() => applyQueueDatePreset("TODAY")}
+                  data-testid="salary-advance-date-preset-today"
+                  className="h-8 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-xs font-medium text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/40 hover:text-[var(--color-primary)] transition-colors whitespace-nowrap"
+                >
+                  Hôm nay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyQueueDatePreset("LAST_7_DAYS")}
+                  data-testid="salary-advance-date-preset-7d"
+                  className="h-8 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-xs font-medium text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/40 hover:text-[var(--color-primary)] transition-colors whitespace-nowrap"
+                >
+                  7 ngày
+                </button>
+                {fromDateFilter || toDateFilter ? (
+                  <button
+                    type="button"
+                    onClick={() => applyQueueDatePreset("CLEAR")}
+                    data-testid="salary-advance-date-preset-clear"
+                    className="h-8 rounded-lg px-2 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap"
+                  >
+                    Xóa ngày
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1 flex-1 min-w-0">
+              <label
+                htmlFor="salary-advance-search-input"
+                className="truncate text-xs font-medium text-[var(--color-text-secondary)]"
+              >
+                Tìm NLĐ
+              </label>
+              <input
+                id="salary-advance-search-input"
+                data-testid="salary-advance-search-input"
+                type="search"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    setAppliedSearch(searchInput);
+                  }
+                }}
+                placeholder="Tên (có/không dấu), mã NLD, mã đợt, SĐT..."
+                className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 shrink-0">
               <Button
-                type="button"
+                variant="secondary"
+                size="sm"
+                className="md:h-9 md:min-h-9 px-3.5 text-sm whitespace-nowrap shrink-0"
+                onClick={() => {
+                  setAppliedSearch(searchInput);
+                }}
+                data-testid="salary-advance-apply-search-btn"
+              >
+                Tìm kiếm
+              </Button>
+              <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => applyQueueDatePreset("CLEAR")}
-                data-testid="salary-advance-date-preset-clear"
+                className="md:h-9 md:min-h-9 px-3 text-sm whitespace-nowrap shrink-0"
+                onClick={() => {
+                  void loadRequests({ includeBadge: true });
+                  if (selectedRequestId) {
+                    void loadRequestDetail(selectedRequestId);
+                  }
+                }}
+                data-testid="salary-advance-refresh-btn"
               >
-                Xóa lọc ngày
+                Làm mới
               </Button>
-            ) : null}
+            </div>
           </div>
+
           {fromDateFilter && toDateFilter && fromDateFilter > toDateFilter ? (
-            <span className="text-xs text-red-600">
+            <p className="text-xs text-red-600">
               «Từ ngày» không được lớn hơn «Đến ngày».
-            </span>
+            </p>
           ) : null}
         </div>
       </FilterToolbar>

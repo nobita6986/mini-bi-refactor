@@ -182,8 +182,8 @@ test("SalaryAdvanceWorkspace renders a compact single-row desktop filter bar wit
   assert.match(workspaceSource, /data-testid="salary-advance-filter-grid"/);
   assert.match(
     workspaceSource,
-    /grid\s+grid-cols-1\s+gap-2\.5\s+sm:grid-cols-2\s+lg:grid-cols-\[minmax\(0,1\.25fr\)_minmax\(0,1fr\)_minmax\(0,0\.85fr\)_minmax\(0,0\.85fr\)_minmax\(0,1\.2fr\)\]\s+lg:items-end/,
-    "Filter grid must wrap cleanly on mobile/tablet and place all 5 controls on one row on desktop"
+    /grid\s+grid-cols-1\s+gap-2\.5\s+sm:grid-cols-2\s+lg:grid-cols-4\s+lg:items-end/,
+    "Filter grid row 1 must wrap cleanly on mobile/tablet and place all 4 select/combobox controls evenly on desktop"
   );
 
   // Action buttons are compact and non-wrapping on the same desktop row
