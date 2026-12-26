@@ -724,3 +724,45 @@ test("Disbursing Accountant API route and Project Assignments governance card en
   assert.match(governanceView, /data-testid="disbursing-accountant-assign-btn"/);
   assert.match(workspaceSource, /is_disbursing_accountant/);
 });
+
+test("SalaryAdvanceWorkspace supports date filters, multi-select Gom chi & Gom bill, batch editing, and printable batch voucher", () => {
+  const modalsSource = readFileSync(
+    new URL("./salary-advance-disbursement-batch-modals.tsx", import.meta.url),
+    "utf8"
+  );
+  const printViewSource = readFileSync(
+    new URL("./salary-advance-disbursement-batch-print-view.tsx", import.meta.url),
+    "utf8"
+  );
+  const printPageSource = readFileSync(
+    new URL("../../app/salary-advances/disbursement-batches/[batchId]/print/page.tsx", import.meta.url),
+    "utf8"
+  );
+
+  // Date filter controls on main workspace
+  assert.match(workspaceSource, /data-testid="salary-advance-from-date-filter"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-to-date-filter"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-date-preset-today"/);
+
+  // Batch multi-select bar + detail batch card + header CTA
+  assert.match(workspaceSource, /data-testid="salary-advance-open-batches-manager-btn"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-batch-selection-bar"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-open-create-batch-btn"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-detail-batch-card"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-detail-view-batch-bill-btn"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-detail-print-batch-link"/);
+
+  // Batch modals support create, edit mistaken selections, replace bill, cancel batch, and print
+  assert.match(modalsSource, /dataTestId="salary-advance-create-batch-modal"/);
+  assert.match(modalsSource, /dataTestId="salary-advance-batches-manager-modal"/);
+  assert.match(modalsSource, /data-testid="salary-advance-save-batch-edit-btn"/);
+  assert.match(modalsSource, /method:\s*"PATCH"/);
+  assert.match(modalsSource, /method:\s*"DELETE"/);
+  assert.match(modalsSource, /In bill gộp/);
+
+  // Dedicated printable batch voucher page
+  assert.match(printPageSource, /SalaryAdvanceDisbursementBatchPrintView/);
+  assert.match(printViewSource, /data-testid="salary-advance-printable-disbursement-batch"/);
+  assert.match(printViewSource, /PHIẾU CHI GỘP/);
+  assert.match(printViewSource, /In kèm ảnh bill chuyển tiền/);
+});

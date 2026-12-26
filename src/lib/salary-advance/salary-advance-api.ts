@@ -1,18 +1,22 @@
 import "server-only";
 
+import { createHash, randomUUID } from "node:crypto";
 import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
 import {
+  buildSalaryAdvanceBatchBillStorageKey,
   buildSalaryAdvanceEvidenceStorageKey,
   inspectSalaryAdvanceEvidenceContent,
   type SalaryAdvanceEvidenceStorage,
 } from "./r2-salary-advance-evidence-storage.ts";
 import {
   MAX_SALARY_ADVANCE_EXPORT_ROWS,
+  SALARY_ADVANCE_EVIDENCE_MAX_BYTES,
   SALARY_ADVANCE_EXPORT_PAGE_SIZE,
   computeAdminEditRequestFingerprint,
+  computeCreateDisbursementBatchFingerprint,
   computeCreateRequestFingerprint,
   computeFinalizeEvidenceFingerprint,
   computePostMessageFingerprint,
@@ -22,10 +26,12 @@ import {
   formatIsoUtcToHcmDate,
   isSalaryAdvanceExecutedState,
   parseAdminEditSalaryAdvanceRequestBody,
+  parseCreateDisbursementBatchBody,
   parseCreateSalaryAdvanceRequestBody,
   parseEvidenceVersionParam,
   parseExportSalaryAdvanceRequestsQuery,
   parseFinalizeSalaryAdvanceEvidenceBody,
+  parseListDisbursementBatchesQuery,
   parseListProjectWorkersQuery,
   parseListSalaryAdvanceRequestsQuery,
   parseListWorkerHistoryQuery,
@@ -36,10 +42,12 @@ import {
   parseReserveSalaryAdvanceEvidenceBody,
   parseReviewSalaryAdvanceEvidenceBody,
   parseTransitionSalaryAdvanceRequestBody,
+  parseUpdateDisbursementBatchBody,
   parseUuidParam,
   parseWorkerPortraitQuery,
   salaryAdvanceHttpStatusForError,
   type SalaryAdvanceErrorCode,
+  type SalaryAdvanceEvidenceMimeType,
   type SalaryAdvanceEvidenceReserveResponse,
   type SalaryAdvanceEvidenceReviewState,
   type SalaryAdvanceQueue,
@@ -285,6 +293,7 @@ function tabIdForQueue(
 
 function resolveBadgeScanSlicesForQueue(
   queue: Extract<SalaryAdvanceQueue, "PM" | "ACCOUNTANT" | "SUPERVISORY">,
+  options?: { isDisbursingOnly?: boolean },
 ): ReadonlyArray<BadgeScanSlice> {
   if (queue === "PM") {
     return [
@@ -293,6 +302,9 @@ function resolveBadgeScanSlicesForQueue(
     ];
   }
   if (queue === "ACCOUNTANT") {
+    if (options?.isDisbursingOnly) {
+      return [{ request_state: "APPROVED", evidence_review_state: null }];
+    }
     return [
       { request_state: "OPEN", evidence_review_state: null },
       { request_state: null, evidence_review_state: "PENDING_REVIEW" },
@@ -310,6 +322,7 @@ export async function computeServerQueueBadgeCount(params: {
   auth_subject: string;
   app_user_id: string;
   queue: Extract<SalaryAdvanceQueue, "PM" | "ACCOUNTANT" | "SUPERVISORY">;
+  isDisbursingOnly?: boolean;
   initialUnfilteredFirstPage?: SalaryAdvanceRequestListResponse | null;
   pageSize?: number;
   maxPagesPerSlice?: number;
@@ -342,7 +355,9 @@ export async function computeServerQueueBadgeCount(params: {
     };
   }
 
-  const slices = resolveBadgeScanSlicesForQueue(params.queue);
+  const slices = resolveBadgeScanSlicesForQueue(params.queue, {
+    isDisbursingOnly: params.isDisbursingOnly,
+  });
   const sliceResults = await Promise.all(
     slices.map(async (slice) => {
       const rows: SalaryAdvanceRequestSummary[] = [];
@@ -483,6 +498,10 @@ export async function handleGetSalaryAdvanceContext(
           auth_subject: actor.auth_subject,
           app_user_id: actor.app_user_id,
           queue: "ACCOUNTANT",
+          isDisbursingOnly: Boolean(
+            result.data.is_disbursing_accountant &&
+              !result.data.is_project_accountant,
+          ),
         })
       : Promise.resolve(null),
     result.data.is_supervisory_viewer
@@ -667,7 +686,12 @@ export async function handleGetSalaryAdvanceRequests(
   if (!actor.ok) return actor.response;
 
   let responseData: SalaryAdvanceRequestListResponse;
-  if (query.value.created_by_user_id === null) {
+  const hasSecondaryFilters =
+    query.value.created_by_user_id !== null ||
+    query.value.from_date !== null ||
+    query.value.to_date !== null;
+
+  if (!hasSecondaryFilters) {
     const result = await dependencies.repository.listRequests({
       auth_subject: actor.auth_subject,
       app_user_id: actor.app_user_id,
@@ -682,7 +706,11 @@ export async function handleGetSalaryAdvanceRequests(
     if (!result.ok) return salAdvError(result.code);
     responseData = result.data;
   } else {
-    const targetCreatorId = query.value.created_by_user_id.toLowerCase();
+    const targetCreatorId = query.value.created_by_user_id
+      ? query.value.created_by_user_id.toLowerCase()
+      : null;
+    const fromDate = query.value.from_date;
+    const toDate = query.value.to_date;
     const collected: SalaryAdvanceRequestSummary[] = [];
     const seenIds = new Set<string>();
     const seenCursors = new Set<string>();
@@ -709,8 +737,17 @@ export async function handleGetSalaryAdvanceRequests(
       for (const row of result.data.requests) {
         if (seenIds.has(row.request_id)) continue;
         seenIds.add(row.request_id);
-        if ((row.created_by_user_id ?? "").toLowerCase() !== targetCreatorId) {
+        if (
+          targetCreatorId !== null &&
+          (row.created_by_user_id ?? "").toLowerCase() !== targetCreatorId
+        ) {
           continue;
+        }
+        if (fromDate !== null || toDate !== null) {
+          const rowHcmDate = formatIsoUtcToHcmDate(row.created_at);
+          if (!rowHcmDate) continue;
+          if (fromDate !== null && rowHcmDate < fromDate) continue;
+          if (toDate !== null && rowHcmDate > toDate) continue;
         }
         if (collected.length < query.value.page_size) {
           collected.push(row);
@@ -767,6 +804,8 @@ export async function handleGetSalaryAdvanceRequests(
     query.value.created_by_user_id === null &&
     query.value.request_state === null &&
     query.value.evidence_review_state === null &&
+    query.value.from_date === null &&
+    query.value.to_date === null &&
     query.value.search === null &&
     query.value.cursor === null;
 
@@ -2047,4 +2086,583 @@ export async function handleGetSalaryAdvanceProjectWorkerHistory(
   if (!result.ok) return salAdvError(result.code);
 
   return salAdvOk(result.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 16. Disbursement Batches (Gom chi & Gom bill)
+// -----------------------------------------------------------------------------
+async function readAndInspectBatchBillFile(file: File): Promise<
+  | {
+      ok: true;
+      bytes: Uint8Array;
+      mime_type: SalaryAdvanceEvidenceMimeType;
+      size_bytes: number;
+      checksum_sha256: string;
+    }
+  | { ok: false; code: SalaryAdvanceErrorCode }
+> {
+  const rawType = (file.type || "").trim().toLowerCase();
+  const normalizedMime =
+    rawType === "image/jpg" ? "image/jpeg" : rawType;
+  if (normalizedMime !== "image/jpeg" && normalizedMime !== "image/png") {
+    return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_MIME_INVALID" };
+  }
+  if (
+    !Number.isSafeInteger(file.size) ||
+    file.size < 1 ||
+    file.size > SALARY_ADVANCE_EVIDENCE_MAX_BYTES
+  ) {
+    return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_SIZE_INVALID" };
+  }
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (
+    bytes.byteLength < 1 ||
+    bytes.byteLength > SALARY_ADVANCE_EVIDENCE_MAX_BYTES
+  ) {
+    return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_SIZE_INVALID" };
+  }
+  const checksumSha256 = createHash("sha256").update(bytes).digest("hex");
+  const inspection = inspectSalaryAdvanceEvidenceContent({
+    mime_type: normalizedMime,
+    expected_size_bytes: bytes.byteLength,
+    expected_checksum_sha256: checksumSha256,
+    bytes,
+  });
+  if (!inspection.ok) {
+    return { ok: false, code: inspection.code };
+  }
+  return {
+    ok: true,
+    bytes,
+    mime_type: normalizedMime,
+    size_bytes: bytes.byteLength,
+    checksum_sha256: checksumSha256,
+  };
+}
+
+export async function handleGetSalaryAdvanceDisbursementBatches(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url) return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+
+  const query = parseListDisbursementBatchesQuery(url);
+  if (!query.ok) return salAdvError(query.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (typeof dependencies.repository.listDisbursementBatches !== "function") {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const result = await dependencies.repository.listDisbursementBatches({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    search: query.value.search,
+    limit: query.value.limit,
+  });
+  if (!result.ok) return salAdvError(result.code);
+
+  return salAdvOk(result.data, 200);
+}
+
+export async function handlePostCreateSalaryAdvanceDisbursementBatch(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return salAdvError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (typeof dependencies.repository.createDisbursementBatch !== "function") {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  let rawPayload: unknown;
+  let billFile: File | null = null;
+
+  if (contentType.includes("multipart/form-data")) {
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return salAdvError("SALARY_ADVANCE_REQUEST_INVALID");
+    }
+    const rawIdsField = formData.get("request_ids");
+    let parsedRequestIds: unknown = null;
+    if (typeof rawIdsField === "string") {
+      try {
+        parsedRequestIds = JSON.parse(rawIdsField);
+      } catch {
+        return salAdvError("SALARY_ADVANCE_REQUEST_INVALID");
+      }
+    }
+    const rawRecipient = formData.get("recipient_display_name");
+    const rawNote = formData.get("note");
+    const rawIdem = formData.get("idempotency_key");
+    const rawBill = formData.get("bill");
+    if (rawBill instanceof File && rawBill.size > 0) {
+      billFile = rawBill;
+    }
+
+    rawPayload = {
+      request_ids: parsedRequestIds,
+      ...(typeof rawRecipient === "string" && rawRecipient.trim() !== ""
+        ? { recipient_display_name: rawRecipient }
+        : {}),
+      ...(typeof rawNote === "string" && rawNote.trim() !== ""
+        ? { note: rawNote }
+        : {}),
+      ...(typeof rawIdem === "string" && rawIdem.trim() !== ""
+        ? { idempotency_key: rawIdem }
+        : {}),
+    };
+  } else {
+    const boundedBody = await readBoundedJsonBody(
+      request,
+      MAX_SALARY_ADVANCE_MUTATION_JSON_BYTES * 2,
+    );
+    if (!boundedBody.ok) return salAdvError(boundedBody.code);
+    rawPayload = boundedBody.value;
+  }
+
+  const parsed = parseCreateDisbursementBatchBody(
+    rawPayload,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsed.ok) return salAdvError(parsed.code);
+
+  let batchId: string | null = null;
+  let billStorageKey: string | null = null;
+  let billMimeType: SalaryAdvanceEvidenceMimeType | null = null;
+  let billSizeBytes: number | null = null;
+  let billChecksumSha256: string | null = null;
+
+  if (billFile) {
+    if (
+      !dependencies.storage ||
+      !dependencies.storage.available() ||
+      typeof dependencies.storage.putBatchBillFinal !== "function"
+    ) {
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+
+    // Fail-closed access pre-check before touching private R2 storage
+    const access = await dependencies.repository.getActorAccess({
+      auth_subject: actor.auth_subject,
+      app_user_id: actor.app_user_id,
+    });
+    if (!access.ok) return salAdvError(access.code);
+    if (
+      !access.data.is_disbursing_accountant &&
+      !access.data.is_project_accountant
+    ) {
+      return salAdvError("SALARY_ADVANCE_ACCESS_DENIED");
+    }
+
+    const inspected = await readAndInspectBatchBillFile(billFile);
+    if (!inspected.ok) return salAdvError(inspected.code);
+
+    batchId = randomUUID();
+    const uploadId = randomUUID();
+    billStorageKey = buildSalaryAdvanceBatchBillStorageKey(batchId, uploadId);
+    billMimeType = inspected.mime_type;
+    billSizeBytes = inspected.size_bytes;
+    billChecksumSha256 = inspected.checksum_sha256;
+
+    try {
+      await dependencies.storage.putBatchBillFinal({
+        storage_key: billStorageKey,
+        mime_type: inspected.mime_type,
+        bytes: inspected.bytes,
+      });
+    } catch {
+      console.error("[salary-advance] batch bill upload to R2 failed");
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+  }
+
+  const fingerprint = computeCreateDisbursementBatchFingerprint({
+    request_ids: parsed.value.request_ids,
+    recipient_display_name: parsed.value.recipient_display_name,
+    note: parsed.value.note,
+    bill_checksum_sha256: billChecksumSha256,
+  });
+
+  const created = await dependencies.repository.createDisbursementBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    batch_id: batchId,
+    request_ids: parsed.value.request_ids,
+    recipient_display_name: parsed.value.recipient_display_name,
+    note: parsed.value.note,
+    bill_storage_key: billStorageKey,
+    bill_mime_type: billMimeType,
+    bill_size_bytes: billSizeBytes,
+    bill_checksum_sha256: billChecksumSha256,
+    idempotency_key: parsed.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!created.ok) return salAdvError(created.code);
+
+  return salAdvOk(created.data, created.data.replayed ? 200 : 201);
+}
+
+export async function handleGetSalaryAdvanceDisbursementBatchDetail(
+  request: Request,
+  batchId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const parsedBatchId = parseUuidParam(
+    batchId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedBatchId.ok) return salAdvError(parsedBatchId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (typeof dependencies.repository.getDisbursementBatch !== "function") {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const result = await dependencies.repository.getDisbursementBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    batch_id: parsedBatchId.id,
+  });
+  if (!result.ok) return salAdvError(result.code);
+
+  return salAdvOk(result.data, 200);
+}
+
+export async function handlePatchUpdateSalaryAdvanceDisbursementBatch(
+  request: Request,
+  batchId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return salAdvError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const parsedBatchId = parseUuidParam(
+    batchId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedBatchId.ok) return salAdvError(parsedBatchId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (typeof dependencies.repository.updateDisbursementBatch !== "function") {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_SALARY_ADVANCE_MUTATION_JSON_BYTES * 2,
+  );
+  if (!boundedBody.ok) return salAdvError(boundedBody.code);
+
+  const parsed = parseUpdateDisbursementBatchBody(boundedBody.value);
+  if (!parsed.ok) return salAdvError(parsed.code);
+
+  const updated = await dependencies.repository.updateDisbursementBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    batch_id: parsedBatchId.id,
+    request_ids: parsed.value.request_ids,
+    recipient_display_name: parsed.value.recipient_display_name,
+    note: parsed.value.note,
+  });
+  if (!updated.ok) return salAdvError(updated.code);
+
+  return salAdvOk(updated.data, 200);
+}
+
+export async function handleDeleteSalaryAdvanceDisbursementBatch(
+  request: Request,
+  batchId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return salAdvError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const parsedBatchId = parseUuidParam(
+    batchId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedBatchId.ok) return salAdvError(parsedBatchId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (typeof dependencies.repository.deleteDisbursementBatch !== "function") {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const deleted = await dependencies.repository.deleteDisbursementBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    batch_id: parsedBatchId.id,
+  });
+  if (!deleted.ok) return salAdvError(deleted.code);
+
+  return salAdvOk(deleted.data, 200);
+}
+
+export async function handleGetSalaryAdvanceDisbursementBatchBill(
+  request: Request,
+  batchId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+  for (const key of url.searchParams.keys()) {
+    if (key !== "v") {
+      return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+    }
+  }
+
+  const parsedBatchId = parseUuidParam(
+    batchId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedBatchId.ok) return salAdvError(parsedBatchId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (
+    !dependencies.storage ||
+    !dependencies.storage.available() ||
+    typeof dependencies.storage.readBatchBillFinalBounded !== "function"
+  ) {
+    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  }
+
+  if (
+    typeof dependencies.repository.getDisbursementBatchBillContext !==
+    "function"
+  ) {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const billCtx = await dependencies.repository.getDisbursementBatchBillContext(
+    {
+      auth_subject: actor.auth_subject,
+      app_user_id: actor.app_user_id,
+      batch_id: parsedBatchId.id,
+    },
+  );
+  if (!billCtx.ok) return salAdvError(billCtx.code);
+
+  const billMeta = billCtx.data;
+
+  try {
+    const finalRead = await dependencies.storage.readBatchBillFinalBounded(
+      billMeta.storage_key,
+    );
+    if (finalRead.kind !== "found") {
+      console.error("[salary-advance] batch bill object missing or oversized");
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+
+    const inspection = inspectSalaryAdvanceEvidenceContent({
+      mime_type: billMeta.mime_type,
+      expected_size_bytes: billMeta.size_bytes,
+      expected_checksum_sha256: billMeta.checksum_sha256,
+      bytes: finalRead.bytes,
+    });
+    if (!inspection.ok) {
+      console.error("[salary-advance] batch bill integrity check failed");
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+
+    return inlineBinaryImageResponse(finalRead.bytes, billMeta.mime_type);
+  } catch {
+    console.error("[salary-advance] batch bill preview failed");
+    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  }
+}
+
+export async function handlePostAttachSalaryAdvanceDisbursementBatchBill(
+  request: Request,
+  batchId: string,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return salAdvError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const parsedBatchId = parseUuidParam(
+    batchId,
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!parsedBatchId.ok) return salAdvError(parsedBatchId.code);
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (
+    !dependencies.storage ||
+    !dependencies.storage.available() ||
+    typeof dependencies.storage.putBatchBillFinal !== "function"
+  ) {
+    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  }
+
+  if (
+    typeof dependencies.repository.attachDisbursementBatchBill !== "function" ||
+    typeof dependencies.repository.getDisbursementBatch !== "function"
+  ) {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  // Verify actor can manage this specific batch before writing to R2
+  const existing = await dependencies.repository.getDisbursementBatch({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    batch_id: parsedBatchId.id,
+  });
+  if (!existing.ok) return salAdvError(existing.code);
+  if (!existing.data.batch.can_manage) {
+    return salAdvError("SALARY_ADVANCE_ACCESS_DENIED");
+  }
+
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return salAdvError("SALARY_ADVANCE_REQUEST_INVALID");
+  }
+
+  const rawBill = formData.get("bill");
+  if (!(rawBill instanceof File) || rawBill.size < 1) {
+    return salAdvError("SALARY_ADVANCE_EVIDENCE_UPLOAD_MISSING");
+  }
+
+  const inspected = await readAndInspectBatchBillFile(rawBill);
+  if (!inspected.ok) return salAdvError(inspected.code);
+
+  const uploadId = randomUUID();
+  const billStorageKey = buildSalaryAdvanceBatchBillStorageKey(
+    parsedBatchId.id,
+    uploadId,
+  );
+
+  try {
+    await dependencies.storage.putBatchBillFinal({
+      storage_key: billStorageKey,
+      mime_type: inspected.mime_type,
+      bytes: inspected.bytes,
+    });
+  } catch {
+    console.error("[salary-advance] batch bill upload to R2 failed");
+    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  }
+
+  const attached = await dependencies.repository.attachDisbursementBatchBill({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    batch_id: parsedBatchId.id,
+    bill_storage_key: billStorageKey,
+    bill_mime_type: inspected.mime_type,
+    bill_size_bytes: inspected.size_bytes,
+    bill_checksum_sha256: inspected.checksum_sha256,
+  });
+  if (!attached.ok) return salAdvError(attached.code);
+
+  return salAdvOk(attached.data, 200);
 }

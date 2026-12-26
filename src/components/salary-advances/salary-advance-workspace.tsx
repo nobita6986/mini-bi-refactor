@@ -10,8 +10,10 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Layers,
   Pencil,
   Printer,
+  Receipt,
 } from "lucide-react";
 
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -31,6 +33,12 @@ import {
   ImageLightboxDialog,
   type ImageLightboxTarget,
 } from "@/components/ui/image-lightbox-dialog";
+import {
+  CreateDisbursementBatchModal,
+  DisbursementBatchesManagerModal,
+  buildDisbursementBatchBillUrl,
+  buildDisbursementBatchPrintUrl,
+} from "./salary-advance-disbursement-batch-modals";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -272,8 +280,20 @@ export function SalaryAdvanceWorkspace() {
   const [evidenceStateFilter, setEvidenceStateFilter] = useState<
     "ALL" | SalaryAdvanceEvidenceReviewState
   >("ALL");
+  const [fromDateFilter, setFromDateFilter] = useState<string>("");
+  const [toDateFilter, setToDateFilter] = useState<string>("");
   const [searchInput, setSearchInput] = useState<string>("");
   const [appliedSearch, setAppliedSearch] = useState<string>("");
+
+  // Disbursement batch (Gom chi & Gom bill) state
+  const [selectedBatchRequestIds, setSelectedBatchRequestIds] = useState<
+    string[]
+  >([]);
+  const [createBatchModalOpen, setCreateBatchModalOpen] = useState(false);
+  const [batchesManagerOpen, setBatchesManagerOpen] = useState(false);
+  const [batchesManagerFocusId, setBatchesManagerFocusId] = useState<
+    string | null
+  >(null);
 
   // Request list state
   const [requestsLoading, setRequestsLoading] = useState(false);
@@ -681,6 +701,8 @@ export function SalaryAdvanceWorkspace() {
           createdByFilter,
           requestStateFilter,
           evidenceStateFilter,
+          fromDate: fromDateFilter,
+          toDate: toDateFilter,
           appliedSearch,
           cursor: options?.cursor ?? null,
           append: isAppend,
@@ -713,6 +735,8 @@ export function SalaryAdvanceWorkspace() {
           createdByFilter === "ALL" &&
           requestStateFilter === "ALL" &&
           evidenceStateFilter === "ALL" &&
+          fromDateFilter.trim().length === 0 &&
+          toDateFilter.trim().length === 0 &&
           appliedSearch.trim().length === 0;
         setTabBadgeCounts((counts) =>
           updateTabBadgeCountsForTab(counts, currentTabId, combined, {
@@ -767,6 +791,8 @@ export function SalaryAdvanceWorkspace() {
       createdByFilter,
       requestStateFilter,
       evidenceStateFilter,
+      fromDateFilter,
+      toDateFilter,
       appliedSearch,
       selectRequest,
     ]
@@ -1071,6 +1097,9 @@ export function SalaryAdvanceWorkspace() {
     setCreatedByFilter("ALL");
     setRequestStateFilter("ALL");
     setEvidenceStateFilter("ALL");
+    setFromDateFilter("");
+    setToDateFilter("");
+    setSelectedBatchRequestIds([]);
     setSearchInput("");
     setAppliedSearch("");
     setConflictBannerMessage(null);
@@ -1609,8 +1638,8 @@ export function SalaryAdvanceWorkspace() {
     setExportRequestStateFilter(requestStateFilter);
     setExportEvidenceStateFilter(evidenceStateFilter);
     setExportPaymentMethodFilter("ALL");
-    setExportFromDate("");
-    setExportToDate("");
+    setExportFromDate(fromDateFilter);
+    setExportToDate(toDateFilter);
     const defaultExecutedOnly =
       requestStateFilter === "ALL" ||
       requestStateFilter === "APPROVED" ||
@@ -1627,8 +1656,8 @@ export function SalaryAdvanceWorkspace() {
     setExportRequestStateFilter(requestStateFilter);
     setExportEvidenceStateFilter(evidenceStateFilter);
     setExportPaymentMethodFilter("ALL");
-    setExportFromDate("");
-    setExportToDate("");
+    setExportFromDate(fromDateFilter);
+    setExportToDate(toDateFilter);
     const defaultExecutedOnly =
       requestStateFilter === "ALL" ||
       requestStateFilter === "APPROVED" ||
@@ -1637,6 +1666,32 @@ export function SalaryAdvanceWorkspace() {
     setExportSearch(appliedSearch);
     setBatchPrintIncludeCover(true);
     setBatchPrintDialogOpen(true);
+  };
+
+  const applyQueueDatePreset = (preset: "TODAY" | "LAST_7_DAYS" | "CLEAR") => {
+    if (preset === "CLEAR") {
+      setFromDateFilter("");
+      setToDateFilter("");
+      return;
+    }
+    const todayHcm =
+      context?.authorization_date &&
+      /^\d{4}-\d{2}-\d{2}$/.test(context.authorization_date)
+        ? context.authorization_date
+        : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (preset === "TODAY") {
+      setFromDateFilter(todayHcm);
+      setToDateFilter(todayHcm);
+      return;
+    }
+    const baseMs = Date.parse(`${todayHcm}T00:00:00Z`);
+    if (Number.isFinite(baseMs)) {
+      const fromIso = new Date(baseMs - 6 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+      setFromDateFilter(fromIso);
+      setToDateFilter(todayHcm);
+    }
   };
 
   const handleLaunchBatchPrint = () => {
@@ -2783,6 +2838,18 @@ export function SalaryAdvanceWorkspace() {
                 <Button
                   variant="secondary"
                   size="md"
+                  onClick={() => {
+                    setBatchesManagerFocusId(null);
+                    setBatchesManagerOpen(true);
+                  }}
+                  data-testid="salary-advance-open-batches-manager-btn"
+                >
+                  <Layers className="h-4 w-4" aria-hidden="true" />
+                  Đợt chi gộp
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
                   onClick={handleOpenBatchPrintDialog}
                   data-testid="salary-advance-open-batch-print-btn"
                 >
@@ -2962,6 +3029,78 @@ export function SalaryAdvanceWorkspace() {
             />
           </div>
         </div>
+
+        <div
+          data-testid="salary-advance-date-filter-row"
+          className="mt-2.5 pt-2.5 border-t border-[var(--color-border)]/70 flex flex-wrap items-end gap-2.5"
+        >
+          <div className="flex flex-col gap-1 w-full sm:w-44">
+            <label
+              htmlFor="salary-advance-from-date-filter"
+              className="text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              Từ ngày (ngày tạo)
+            </label>
+            <VnDateField
+              id="salary-advance-from-date-filter"
+              data-testid="salary-advance-from-date-filter"
+              value={fromDateFilter}
+              onChange={(iso) => setFromDateFilter(iso)}
+              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+          <div className="flex flex-col gap-1 w-full sm:w-44">
+            <label
+              htmlFor="salary-advance-to-date-filter"
+              className="text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              Đến ngày (ngày tạo)
+            </label>
+            <VnDateField
+              id="salary-advance-to-date-filter"
+              data-testid="salary-advance-to-date-filter"
+              value={toDateFilter}
+              onChange={(iso) => setToDateFilter(iso)}
+              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => applyQueueDatePreset("TODAY")}
+              data-testid="salary-advance-date-preset-today"
+            >
+              Hôm nay
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => applyQueueDatePreset("LAST_7_DAYS")}
+              data-testid="salary-advance-date-preset-7d"
+            >
+              7 ngày gần nhất
+            </Button>
+            {fromDateFilter || toDateFilter ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => applyQueueDatePreset("CLEAR")}
+                data-testid="salary-advance-date-preset-clear"
+              >
+                Xóa lọc ngày
+              </Button>
+            ) : null}
+          </div>
+          {fromDateFilter && toDateFilter && fromDateFilter > toDateFilter ? (
+            <span className="text-xs text-red-600">
+              «Từ ngày» không được lớn hơn «Đến ngày».
+            </span>
+          ) : null}
+        </div>
       </FilterToolbar>
 
       {/* Main Split Workspace: Request Queue List (zero horizontal scroll, numbered pager) + Decision Detail Panel */}
@@ -3070,6 +3209,146 @@ export function SalaryAdvanceWorkspace() {
               </div>
             ) : (
               <>
+                {/* Disbursement Batch Multi-Select Bar (for Disbursing & Project Accountants) */}
+                {(() => {
+                  const canBatchDisburse = Boolean(
+                    context?.is_disbursing_accountant ||
+                      context?.is_project_accountant
+                  );
+                  if (!canBatchDisburse) return null;
+
+                  const eligibleInLoaded = requests.filter(
+                    (r) => r.can_add_to_disbursement_batch === true
+                  );
+                  const eligibleOnPage = listView.pageItems.filter(
+                    (r) => r.can_add_to_disbursement_batch === true
+                  );
+                  const selectedEligible = eligibleInLoaded.filter((r) =>
+                    selectedBatchRequestIds.includes(r.request_id)
+                  );
+                  if (eligibleOnPage.length === 0 && selectedEligible.length === 0) {
+                    return null;
+                  }
+
+                  let selectedTotal = BigInt(0);
+                  const selectedCreatorIds = new Set<string>();
+                  for (const req of selectedEligible) {
+                    if (/^\d+$/.test(req.requested_amount_vnd)) {
+                      selectedTotal += BigInt(req.requested_amount_vnd);
+                    }
+                    if (req.created_by_user_id) {
+                      selectedCreatorIds.add(req.created_by_user_id);
+                    }
+                  }
+                  const singleCreatorId =
+                    selectedCreatorIds.size === 1
+                      ? Array.from(selectedCreatorIds)[0]
+                      : null;
+                  const sameQldaExtraIds = singleCreatorId
+                    ? eligibleInLoaded
+                        .filter(
+                          (r) =>
+                            r.created_by_user_id === singleCreatorId &&
+                            !selectedBatchRequestIds.includes(r.request_id)
+                        )
+                        .map((r) => r.request_id)
+                    : [];
+                  const allPageEligibleSelected =
+                    eligibleOnPage.length > 0 &&
+                    eligibleOnPage.every((r) =>
+                      selectedBatchRequestIds.includes(r.request_id)
+                    );
+
+                  return (
+                    <div
+                      data-testid="salary-advance-batch-selection-bar"
+                      className={`px-3.5 py-2.5 border-b border-[var(--color-border)] text-xs space-y-2 ${
+                        selectedEligible.length > 0
+                          ? "bg-[var(--color-primary)]/10"
+                          : "bg-[var(--color-surface-subtle)]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-[var(--color-text-primary)]">
+                          <input
+                            type="checkbox"
+                            checked={allPageEligibleSelected}
+                            onChange={() => {
+                              if (allPageEligibleSelected) {
+                                const pageSet = new Set(
+                                  eligibleOnPage.map((r) => r.request_id)
+                                );
+                                setSelectedBatchRequestIds((prev) =>
+                                  prev.filter((id) => !pageSet.has(id))
+                                );
+                              } else {
+                                setSelectedBatchRequestIds((prev) => {
+                                  const next = new Set(prev);
+                                  for (const r of eligibleOnPage) {
+                                    next.add(r.request_id);
+                                  }
+                                  return Array.from(next);
+                                });
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-[var(--color-border)] accent-[var(--color-primary)]"
+                            data-testid="salary-advance-select-all-page-batch-chk"
+                          />
+                          <span>
+                            {selectedEligible.length > 0
+                              ? `Đã chọn ${selectedEligible.length} đơn · Tổng `
+                              : `Chọn gom bill (${eligibleOnPage.length} đơn trang này)`}
+                            {selectedEligible.length > 0 ? (
+                              <strong className="font-mono text-[var(--color-primary)]">
+                                {formatVndAmount(selectedTotal.toString())}
+                              </strong>
+                            ) : null}
+                          </span>
+                        </label>
+
+                        {selectedEligible.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {sameQldaExtraIds.length > 0 ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() =>
+                                  setSelectedBatchRequestIds((prev) =>
+                                    Array.from(
+                                      new Set([...prev, ...sameQldaExtraIds])
+                                    )
+                                  )
+                                }
+                              >
+                                + Thêm cùng QLDA ({sameQldaExtraIds.length})
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setCreateBatchModalOpen(true)}
+                              data-testid="salary-advance-open-create-batch-btn"
+                            >
+                              <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+                              Gom chi &amp; Up bill ({selectedEligible.length})
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setSelectedBatchRequestIds([])}
+                            >
+                              Bỏ chọn
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <DataTableContainer
                   className="rounded-none border-0 shadow-none"
                   scrollClassName="overflow-x-hidden xl:max-h-[calc(100vh-19.5rem)] xl:min-h-[460px] xl:overflow-y-auto"
@@ -3087,6 +3366,14 @@ export function SalaryAdvanceWorkspace() {
                       {listView.pageItems.map((item) => {
                         const isSelected =
                           item.request_id === selectedRequestId;
+                        const canCheckForBatch = Boolean(
+                          (context?.is_disbursing_accountant ||
+                            context?.is_project_accountant) &&
+                            item.can_add_to_disbursement_batch
+                        );
+                        const isCheckedForBatch =
+                          canCheckForBatch &&
+                          selectedBatchRequestIds.includes(item.request_id);
                         const reqMeta = getRequestStateMeta(item.request_state);
                         const evMeta = getEvidenceReviewStateMeta(
                           item.evidence_review_state
@@ -3112,7 +3399,9 @@ export function SalaryAdvanceWorkspace() {
                             className={`cursor-pointer transition-colors ${
                               isSelected
                                 ? "bg-[var(--selected-bg)]"
-                                : "hover:bg-[var(--color-surface-subtle)]"
+                                : isCheckedForBatch
+                                  ? "bg-[var(--color-primary)]/5"
+                                  : "hover:bg-[var(--color-surface-subtle)]"
                             }`}
                           >
                             <td
@@ -3122,11 +3411,32 @@ export function SalaryAdvanceWorkspace() {
                                   : "border-l-transparent"
                               }`}
                             >
-                              {/* Line 1: Worker name + prominent Amount */}
+                              {/* Line 1: Optional batch checkbox + Worker name + prominent Amount */}
                               <div className="flex items-baseline justify-between gap-2 min-w-0">
-                                <span className="truncate font-semibold text-[var(--color-text-primary)]">
-                                  {item.worker_display_name}
-                                </span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {canCheckForBatch ? (
+                                    <input
+                                      type="checkbox"
+                                      checked={isCheckedForBatch}
+                                      aria-label={`Chọn đơn ${item.worker_display_name} vào đợt chi gộp`}
+                                      data-testid={`salary-advance-batch-chk-${item.request_id}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={() => {
+                                        setSelectedBatchRequestIds((prev) =>
+                                          prev.includes(item.request_id)
+                                            ? prev.filter(
+                                                (id) => id !== item.request_id
+                                              )
+                                            : [...prev, item.request_id]
+                                        );
+                                      }}
+                                      className="h-4 w-4 shrink-0 rounded border-[var(--color-border)] accent-[var(--color-primary)]"
+                                    />
+                                  ) : null}
+                                  <span className="truncate font-semibold text-[var(--color-text-primary)]">
+                                    {item.worker_display_name}
+                                  </span>
+                                </div>
                                 <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-[var(--color-primary)]">
                                   {formatVndAmount(item.requested_amount_vnd)}
                                 </span>
@@ -3152,6 +3462,13 @@ export function SalaryAdvanceWorkspace() {
                                   {item.disbursed_at ? (
                                     <StatusBadge tone="success">
                                       Đã chi tiền
+                                    </StatusBadge>
+                                  ) : null}
+                                  {item.disbursement_batch ? (
+                                    <StatusBadge tone="info">
+                                      {item.disbursement_batch.has_bill
+                                        ? `Bill gộp: ${item.disbursement_batch.batch_code}`
+                                        : `Chi gộp: ${item.disbursement_batch.batch_code}`}
                                     </StatusBadge>
                                   ) : null}
                                   {item.request_state === "APPROVED" ? (
@@ -3809,7 +4126,10 @@ export function SalaryAdvanceWorkspace() {
                   ) : null}
 
                   {activeDetail.request.disbursed_at ? (
-                    <div data-testid="salary-advance-detail-disbursed-banner">
+                    <div
+                      className="space-y-2"
+                      data-testid="salary-advance-detail-disbursed-banner"
+                    >
                       <StatusBanner
                         tone="success"
                         title={`Đã xác nhận chi tiền${
@@ -3822,8 +4142,98 @@ export function SalaryAdvanceWorkspace() {
                       >
                         {activeDetail.request.disbursed_note
                           ? activeDetail.request.disbursed_note
-                          : "Kế toán dự án đã xác nhận hoàn tất chi tiền ứng lương cho người lao động."}
+                          : "Kế toán đã xác nhận hoàn tất chi tiền ứng lương."}
                       </StatusBanner>
+
+                      {activeDetail.request.disbursement_batch ? (
+                        <div
+                          data-testid="salary-advance-detail-batch-card"
+                          className="rounded-xl border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/5 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-[var(--color-primary)]">
+                                Đợt chi gộp{" "}
+                                {activeDetail.request.disbursement_batch.batch_code}
+                              </span>
+                              <StatusBadge tone="info">
+                                {
+                                  activeDetail.request.disbursement_batch
+                                    .request_count
+                                }{" "}
+                                đơn · Tổng{" "}
+                                {formatVndAmount(
+                                  activeDetail.request.disbursement_batch
+                                    .total_amount_vnd
+                                )}
+                              </StatusBadge>
+                            </div>
+                            <p className="text-[var(--color-text-secondary)]">
+                              Chi 1 cục cho:{" "}
+                              <strong className="text-[var(--color-text-primary)]">
+                                {
+                                  activeDetail.request.disbursement_batch
+                                    .recipient_display_name
+                                }
+                              </strong>
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {activeDetail.request.disbursement_batch.has_bill ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                  const b =
+                                    activeDetail.request.disbursement_batch!;
+                                  setLightboxImage({
+                                    src: buildDisbursementBatchBillUrl(
+                                      b.batch_id
+                                    ),
+                                    alt: `Bill chuyển tiền gộp ${b.batch_code}`,
+                                    title: `Bill chuyển tiền gộp ${b.batch_code}`,
+                                    subtitle: `Chi cho ${b.recipient_display_name} · ${formatVndAmount(b.total_amount_vnd)} (${b.request_count} đơn)`,
+                                  });
+                                }}
+                                data-testid="salary-advance-detail-view-batch-bill-btn"
+                              >
+                                <Receipt className="h-3.5 w-3.5" />
+                                Xem bill gộp
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setBatchesManagerFocusId(
+                                  activeDetail.request.disbursement_batch!
+                                    .batch_id
+                                );
+                                setBatchesManagerOpen(true);
+                              }}
+                              data-testid="salary-advance-detail-manage-batch-btn"
+                            >
+                              <Layers className="h-3.5 w-3.5" />
+                              Xem / Sửa đợt
+                            </Button>
+                            <a
+                              href={buildDisbursementBatchPrintUrl(
+                                activeDetail.request.disbursement_batch.batch_id
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)]"
+                              data-testid="salary-advance-detail-print-batch-link"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              In bill gộp
+                            </a>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -7265,6 +7675,54 @@ export function SalaryAdvanceWorkspace() {
           </div>
         </form>
       </FormDialog>
+
+      <CreateDisbursementBatchModal
+        open={createBatchModalOpen}
+        onClose={() => setCreateBatchModalOpen(false)}
+        selectedRequests={requests.filter(
+          (r) =>
+            selectedBatchRequestIds.includes(r.request_id) &&
+            r.can_add_to_disbursement_batch === true
+        )}
+        onRemoveRequest={(reqId) =>
+          setSelectedBatchRequestIds((prev) =>
+            prev.filter((id) => id !== reqId)
+          )
+        }
+        onSuccess={(createdBatch) => {
+          setSelectedBatchRequestIds([]);
+          notify.success({
+            title: `Đã tạo đợt chi gộp ${createdBatch.batch_code}`,
+            description: `${createdBatch.request_count} đơn · Tổng ${formatVndAmount(createdBatch.total_amount_vnd)} · Chi cho ${createdBatch.recipient_display_name}`,
+          });
+          void loadRequests({ includeBadge: true });
+          if (selectedRequestId) {
+            void loadRequestDetail(selectedRequestId);
+          }
+        }}
+        onZoomImage={(src, alt, subtitle) =>
+          setLightboxImage({ src, alt, title: alt, subtitle })
+        }
+      />
+
+      <DisbursementBatchesManagerModal
+        open={batchesManagerOpen}
+        onClose={() => setBatchesManagerOpen(false)}
+        focusBatchId={batchesManagerFocusId}
+        onSelectRequest={(reqId) => {
+          selectRequest(reqId);
+        }}
+        onBatchMutated={() => {
+          setSelectedBatchRequestIds([]);
+          void loadRequests({ includeBadge: true });
+          if (selectedRequestId) {
+            void loadRequestDetail(selectedRequestId);
+          }
+        }}
+        onZoomImage={(src, alt, subtitle) =>
+          setLightboxImage({ src, alt, title: alt, subtitle })
+        }
+      />
 
       <ImageLightboxDialog
         target={lightboxImage}
