@@ -5572,7 +5572,7 @@ export function CrmManagementWorkspace({
                             }
                           />
                           <span>
-                            Tự giao NLĐ {branding.short_name} / CTV nghỉ việc cho Người tuyển gốc
+                            Tự giao NLĐ {branding.shortName} / CTV nghỉ việc cho Người tuyển gốc
                           </span>
                         </span>
                         <span className="pl-7 text-[11px] font-normal text-muted">
