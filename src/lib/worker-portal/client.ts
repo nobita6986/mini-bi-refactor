@@ -17,6 +17,15 @@ import type {
   WorkerPortalEpisodeList,
   WorkerPortalEpisodeSummary,
   WorkerPortalProfile,
+  WorkerPortalSalaryAdvanceEvidenceKind,
+  WorkerPortalSalaryAdvanceEvidenceMimeType,
+  WorkerPortalSalaryAdvanceEvidencePhoto,
+  WorkerPortalSalaryAdvanceEvidenceReviewState,
+  WorkerPortalSalaryAdvanceItem,
+  WorkerPortalSalaryAdvanceList,
+  WorkerPortalSalaryAdvancePaymentMethod,
+  WorkerPortalSalaryAdvanceRequestState,
+  WorkerPortalSalaryAdvanceSummary,
   WorkerProfileAccountStatusDto,
 } from "./contract.ts";
 import {
@@ -35,6 +44,15 @@ export type {
   WorkerPortalEpisodeList,
   WorkerPortalEpisodeSummary,
   WorkerPortalProfile,
+  WorkerPortalSalaryAdvanceEvidenceKind,
+  WorkerPortalSalaryAdvanceEvidenceMimeType,
+  WorkerPortalSalaryAdvanceEvidencePhoto,
+  WorkerPortalSalaryAdvanceEvidenceReviewState,
+  WorkerPortalSalaryAdvanceItem,
+  WorkerPortalSalaryAdvanceList,
+  WorkerPortalSalaryAdvancePaymentMethod,
+  WorkerPortalSalaryAdvanceRequestState,
+  WorkerPortalSalaryAdvanceSummary,
   WorkerProfileAccountStatusDto,
 };
 
@@ -1148,6 +1166,223 @@ export async function fetchWorkerPortalEpisodeDetail(
     `/api/worker/episodes/${encodeURIComponent(entryId)}`,
     { method: "GET", credentials: "same-origin", cache: "no-store" },
     projectWorkerPortalEpisodeDetailResponse,
+    fetchFn,
+  );
+}
+
+const SALARY_ADVANCE_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const SALARY_ADVANCE_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+function readNonNegDecimalString(value: unknown): string | null {
+  return typeof value === "string" && /^\d+$/.test(value) ? value : null;
+}
+
+export function projectWorkerPortalSalaryAdvancesResponse(
+  raw: unknown,
+): WorkerPortalSalaryAdvanceList | null {
+  if (!isRecord(raw)) return null;
+  const worker_account_id = readString(raw.worker_account_id);
+  const page = readPosInt(raw.page);
+  const page_size = readPosInt(raw.page_size);
+  const total = readNonNegInt(raw.total);
+  const month =
+    raw.month === null
+      ? null
+      : typeof raw.month === "string" && SALARY_ADVANCE_MONTH_RE.test(raw.month)
+        ? raw.month
+        : undefined;
+  if (
+    !worker_account_id ||
+    page === null ||
+    page_size === null ||
+    total === null ||
+    month === undefined ||
+    !Array.isArray(raw.available_months) ||
+    !isRecord(raw.summary) ||
+    !Array.isArray(raw.items)
+  ) {
+    return null;
+  }
+
+  const available_months: string[] = [];
+  for (const m of raw.available_months) {
+    if (typeof m !== "string" || !SALARY_ADVANCE_MONTH_RE.test(m)) return null;
+    available_months.push(m);
+  }
+
+  const s = raw.summary;
+  const total_count = readNonNegInt(s.total_count);
+  const approved_count = readNonNegInt(s.approved_count);
+  const approved_amount_vnd = readNonNegDecimalString(s.approved_amount_vnd);
+  const disbursed_count = readNonNegInt(s.disbursed_count);
+  const disbursed_amount_vnd = readNonNegDecimalString(s.disbursed_amount_vnd);
+  const pending_count = readNonNegInt(s.pending_count);
+  const this_month_amount_vnd = readNonNegDecimalString(s.this_month_amount_vnd);
+  if (
+    total_count === null ||
+    approved_count === null ||
+    approved_amount_vnd === null ||
+    disbursed_count === null ||
+    disbursed_amount_vnd === null ||
+    pending_count === null ||
+    this_month_amount_vnd === null
+  ) {
+    return null;
+  }
+
+  const items: WorkerPortalSalaryAdvanceItem[] = [];
+  for (const entry of raw.items) {
+    if (!isRecord(entry)) return null;
+    const request_id = readString(entry.request_id);
+    const voucher_code = readString(entry.voucher_code);
+    const worker_entry_id = readString(entry.worker_entry_id);
+    const employee_code = readString(entry.employee_code);
+    const project_id = readString(entry.project_id);
+    const project_name = readString(entry.project_name);
+    const requested_amount_vnd = readNonNegDecimalString(entry.requested_amount_vnd);
+    const payment_method =
+      entry.payment_method === "CASH" || entry.payment_method === "BANK_TRANSFER"
+        ? entry.payment_method
+        : null;
+    const request_state =
+      entry.request_state === "OPEN" ||
+      entry.request_state === "NEEDS_INFO" ||
+      entry.request_state === "APPROVED" ||
+      entry.request_state === "REJECTED" ||
+      entry.request_state === "HANDLED_EXTERNALLY"
+        ? entry.request_state
+        : null;
+    const evidence_review_state =
+      entry.evidence_review_state === "NOT_UPLOADED" ||
+      entry.evidence_review_state === "PENDING_REVIEW" ||
+      entry.evidence_review_state === "REVIEWED" ||
+      entry.evidence_review_state === "RETAKE_REQUIRED"
+        ? entry.evidence_review_state
+        : null;
+    const is_disbursed =
+      typeof entry.is_disbursed === "boolean" ? entry.is_disbursed : null;
+    const disbursed_at = readNullableString(entry.disbursed_at);
+    const decided_at = readNullableString(entry.decided_at);
+    const created_at = readString(entry.created_at);
+    const effective_date =
+      typeof entry.effective_date === "string" &&
+      SALARY_ADVANCE_DATE_RE.test(entry.effective_date)
+        ? entry.effective_date
+        : null;
+    if (
+      !request_id ||
+      !voucher_code ||
+      !worker_entry_id ||
+      !employee_code ||
+      !project_id ||
+      !project_name ||
+      !requested_amount_vnd ||
+      !payment_method ||
+      !request_state ||
+      !evidence_review_state ||
+      is_disbursed === null ||
+      disbursed_at === undefined ||
+      decided_at === undefined ||
+      !created_at ||
+      !effective_date ||
+      !Array.isArray(entry.evidence_photos)
+    ) {
+      return null;
+    }
+
+    const evidence_photos: WorkerPortalSalaryAdvanceEvidencePhoto[] = [];
+    for (const p of entry.evidence_photos) {
+      if (!isRecord(p)) return null;
+      const version = readPosInt(p.version);
+      const evidence_kind =
+        p.evidence_kind === "CASH_HANDOVER_PHOTO" ||
+        p.evidence_kind === "BANK_TRANSFER_RECEIPT"
+          ? p.evidence_kind
+          : null;
+      const mime_type =
+        p.mime_type === "image/jpeg" || p.mime_type === "image/png"
+          ? p.mime_type
+          : null;
+      const size_bytes = readPosInt(p.size_bytes);
+      const uploaded_at = readString(p.uploaded_at);
+      const preview_url = readString(p.preview_url);
+      const expectedPrefix = `/api/worker/salary-advances/${request_id}/evidence/${version}/preview`;
+      if (
+        version === null ||
+        !evidence_kind ||
+        !mime_type ||
+        size_bytes === null ||
+        !uploaded_at ||
+        preview_url !== expectedPrefix
+      ) {
+        return null;
+      }
+      evidence_photos.push({
+        version,
+        evidence_kind,
+        mime_type,
+        size_bytes,
+        uploaded_at,
+        preview_url,
+      });
+    }
+
+    items.push({
+      request_id,
+      voucher_code: sanitizeWorkerSensitiveText(voucher_code),
+      worker_entry_id,
+      employee_code: sanitizeWorkerSensitiveText(employee_code),
+      project_id: sanitizeWorkerSensitiveText(project_id),
+      project_name: sanitizeWorkerSensitiveText(project_name),
+      requested_amount_vnd,
+      payment_method,
+      request_state,
+      evidence_review_state,
+      is_disbursed,
+      disbursed_at,
+      decided_at,
+      created_at,
+      effective_date,
+      evidence_photos,
+    });
+  }
+
+  return {
+    worker_account_id,
+    page,
+    page_size,
+    total,
+    month,
+    available_months,
+    summary: {
+      total_count,
+      approved_count,
+      approved_amount_vnd,
+      disbursed_count,
+      disbursed_amount_vnd,
+      pending_count,
+      this_month_amount_vnd,
+    },
+    items,
+  };
+}
+
+export async function fetchWorkerPortalSalaryAdvances(
+  params?: { month?: string | null; page?: number; pageSize?: number },
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerPortalSalaryAdvanceList>> {
+  const page = params?.page ?? 1;
+  const pageSize = params?.pageSize ?? 25;
+  const search = new URLSearchParams();
+  search.set("page", String(page));
+  search.set("page_size", String(pageSize));
+  if (params?.month && params.month !== "ALL") {
+    search.set("month", params.month);
+  }
+  return performWorkerRequest(
+    `/api/worker/salary-advances?${search.toString()}`,
+    { method: "GET", credentials: "same-origin", cache: "no-store" },
+    projectWorkerPortalSalaryAdvancesResponse,
     fetchFn,
   );
 }

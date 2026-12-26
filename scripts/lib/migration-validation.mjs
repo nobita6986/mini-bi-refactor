@@ -1466,6 +1466,12 @@ export const SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES = Object.freeze(
   "public.salary_advance_get_disbursement_batch_bill_context(uuid, uuid, uuid)",
   "public.salary_advance_delete_disbursement_batch(uuid, uuid, uuid)",
 ]);
+export const WORKER_PORTAL_SALARY_ADVANCES_MIGRATION_NAME =
+  "20261226213000_worker_portal_salary_advances.sql";
+export const WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES = Object.freeze([
+  "public.worker_portal_list_salary_advances(uuid, uuid, text, integer, integer)",
+  "public.worker_portal_get_salary_advance_evidence_preview_context(uuid, uuid, uuid, integer)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2131,6 +2137,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     salaryAdvanceDisbursementBatchesApplied: has(
       SALARY_ADVANCE_DISBURSEMENT_BATCHES_MIGRATION_NAME,
     ),
+    workerPortalSalaryAdvancesApplied: has(
+      WORKER_PORTAL_SALARY_ADVANCES_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2273,6 +2282,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     salaryAdvanceAdminBodEditApplied = false,
     salaryAdvanceDisbursingAccountantsApplied = false,
     salaryAdvanceDisbursementBatchesApplied = false,
+    workerPortalSalaryAdvancesApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2561,6 +2571,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(salaryAdvanceDisbursementBatchesApplied
       ? SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES
+      : []),
+    ...(workerPortalSalaryAdvancesApplied
+      ? WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

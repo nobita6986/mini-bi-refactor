@@ -5,6 +5,10 @@ import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core
 import type { DirectEntryActor } from "../auth/direct-entry-v2.ts";
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 import {
+  inspectSalaryAdvanceEvidenceContent,
+  type SalaryAdvanceEvidenceStorage,
+} from "../salary-advance/r2-salary-advance-evidence-storage.ts";
+import {
   WORKER_DISALLOWED_AUTHORITY_HEADERS,
   WORKER_MAX_BODY_BYTES,
   containsForbiddenWorkerPayloadKey,
@@ -15,6 +19,8 @@ import {
   parseProvisionWorkerProfileBody,
   parseReconcileWorkerLinkBody,
   parseWorkerEpisodesQuery,
+  parseWorkerPortalEvidenceVersionParam,
+  parseWorkerPortalSalaryAdvancesQuery,
   workerPortalHttpStatusForError,
   type WorkerErrorDetails,
   type WorkerParseResult,
@@ -894,4 +900,129 @@ export async function handleWorkerPortalGetEpisodeDetail(
     return workerFail(outcome.code, undefined, outcome.details);
   }
   return workerOk({ episode: { ...outcome.data, team_name: null } });
+}
+
+/* ---------- 10. Worker Portal: Salary Advance History & Evidence ---------- */
+
+export async function handleWorkerPortalListSalaryAdvances(
+  request: Request,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+  const query = parseWorkerPortalSalaryAdvancesQuery(url);
+  if (!query.ok) return workerFail(query.code, query.status);
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  const outcome = await deps.repository.listPortalSalaryAdvances({
+    auth_subject: worker.worker.auth_subject,
+    app_user_id: worker.worker.app_user_id,
+    month: query.value.month,
+    page: query.value.page,
+    page_size: query.value.page_size,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+
+  return workerOk({
+    worker_account_id: outcome.data.worker_account_id,
+    page: outcome.data.page,
+    page_size: outcome.data.page_size,
+    total: outcome.data.total,
+    month: outcome.data.month,
+    available_months: outcome.data.available_months,
+    summary: outcome.data.summary,
+    items: outcome.data.items,
+  });
+}
+
+export async function handleWorkerPortalPreviewSalaryAdvanceEvidence(
+  request: Request,
+  requestId: string,
+  versionParam: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository"> & {
+    storage?: SalaryAdvanceEvidenceStorage;
+  },
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const url = parseRequestUrl(request);
+  if (!url || url.searchParams.size > 0) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  if (!isUuid(requestId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const parsedVersion = parseWorkerPortalEvidenceVersionParam(versionParam);
+  if (!parsedVersion.ok) {
+    return workerFail(parsedVersion.code, parsedVersion.status);
+  }
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  if (!deps.storage || !deps.storage.available()) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const contextResult =
+    await deps.repository.getPortalSalaryAdvanceEvidencePreviewContext({
+      auth_subject: worker.worker.auth_subject,
+      app_user_id: worker.worker.app_user_id,
+      request_id: requestId,
+      evidence_version: parsedVersion.value,
+    });
+  if (!contextResult.ok) {
+    return workerFail(contextResult.code, undefined, contextResult.details);
+  }
+
+  const previewMeta = contextResult.data;
+
+  try {
+    const finalRead = await deps.storage.readFinalBounded(
+      previewMeta.storage_key,
+    );
+    if (finalRead.kind !== "found") {
+      console.error("[worker-portal] salary advance evidence object missing or oversized");
+      return workerFail("WORKER_UNAVAILABLE", 503);
+    }
+
+    const inspection = inspectSalaryAdvanceEvidenceContent({
+      mime_type: previewMeta.mime_type,
+      expected_size_bytes: previewMeta.size_bytes,
+      expected_checksum_sha256: previewMeta.checksum_sha256,
+      bytes: finalRead.bytes,
+    });
+    if (!inspection.ok) {
+      console.error("[worker-portal] salary advance evidence integrity check failed");
+      return workerFail("WORKER_UNAVAILABLE", 503);
+    }
+
+    return new Response(Buffer.from(finalRead.bytes), {
+      status: 200,
+      headers: {
+        ...WORKER_SECURITY_HEADERS,
+        "Content-Type": previewMeta.mime_type,
+        "Content-Length": String(finalRead.bytes.byteLength),
+        "Content-Disposition": "inline",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  } catch {
+    console.error("[worker-portal] salary advance evidence preview failed");
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
 }

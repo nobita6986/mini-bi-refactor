@@ -1,14 +1,10 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { Banknote } from "lucide-react";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { Alert } from "@/components/ui/alert";
-import { StatusBadge } from "@/components/ui/badge";
-import { Card, CardHeader } from "@/components/ui/card";
-import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
+import { WorkerSalaryAdvancesWorkspace } from "@/components/worker-portal/worker-salary-advances-workspace";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isPublicJobHost } from "@/lib/portal/host";
 import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
@@ -52,36 +48,6 @@ export default async function WorkerSalaryAdvancesPage() {
     case "WORKER_FORBIDDEN":
       return <AccessDenied {...resolvePortalAccessDeniedProps({ publicPortalHost, actor })} />;
     case "ALLOW":
-      return (
-        <WorkerPortalShell
-          title="Lịch sử ứng lương"
-          description="Theo dõi các đợt tạm ứng lương và trạng thái đối trừ theo kỳ."
-          badge={<StatusBadge tone="info" dot>Chờ triển khai</StatusBadge>}
-          activeTab="salary-advances"
-          attendanceEnabled={attendanceEnabled}
-        >
-          <Alert tone="info" title="Tính năng đang chờ triển khai">
-            <p>
-              Lịch sử tạm ứng lương và đối trừ qua các kỳ làm việc đang được
-              hoàn thiện và sẽ hiển thị tại đây khi mở chính thức.
-            </p>
-          </Alert>
-          <Card>
-            <CardHeader
-              title="Danh sách tạm ứng lương"
-              description="Khu vực giữ chỗ dành riêng cho lịch sử tạm ứng lương của người lao động."
-              action={
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <Banknote className="h-4 w-4" aria-hidden />
-                </span>
-              }
-            />
-            <p className="text-sm text-muted">
-              Hiện chưa có dữ liệu tạm ứng lương phát hành trên cổng Người lao động. Vui lòng
-              quay lại sau khi tính năng được kích hoạt.
-            </p>
-          </Card>
-        </WorkerPortalShell>
-      );
+      return <WorkerSalaryAdvancesWorkspace attendanceEnabled={attendanceEnabled} />;
   }
 }
