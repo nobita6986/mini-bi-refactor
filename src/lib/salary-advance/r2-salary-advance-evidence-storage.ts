@@ -46,6 +46,13 @@ const WORKER_BANK_QR_STORAGE_KEY_REGEX = new RegExp(
   "i",
 );
 
+const SALARY_ADVANCE_BATCH_BILL_STORAGE_KEY_REGEX = new RegExp(
+  "^salary-advance/disbursement-batches/" +
+    "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/bill/" +
+    "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+  "i",
+);
+
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const PNG_IEND_TRAILER = [0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82] as const;
 const EMBEDDED_MARKUP_NEEDLES = [
@@ -90,6 +97,36 @@ export function isOpaqueWorkerBankQrStorageKey(
   return (
     typeof value === "string" && WORKER_BANK_QR_STORAGE_KEY_REGEX.test(value)
   );
+}
+
+export function buildSalaryAdvanceBatchBillStorageKey(
+  batchId: string,
+  uploadId: string,
+): string {
+  const key = `salary-advance/disbursement-batches/${batchId.trim().toLowerCase()}/bill/${uploadId.trim().toLowerCase()}`;
+  if (!isOpaqueSalaryAdvanceBatchBillStorageKey(key)) {
+    throw new Error("salary advance batch bill storage key invalid");
+  }
+  return key;
+}
+
+export function isOpaqueSalaryAdvanceBatchBillStorageKey(
+  value: unknown,
+): value is string {
+  return (
+    typeof value === "string" &&
+    SALARY_ADVANCE_BATCH_BILL_STORAGE_KEY_REGEX.test(value)
+  );
+}
+
+export function salaryAdvanceBatchBillFinalObjectKey(
+  environment: DocumentEnvironment,
+  storageKey: string,
+): string {
+  if (!isOpaqueSalaryAdvanceBatchBillStorageKey(storageKey)) {
+    throw new Error("salary advance batch bill storage key invalid");
+  }
+  return `${environment}/final/${storageKey}`;
 }
 
 export function salaryAdvanceStagingObjectKey(
@@ -229,6 +266,14 @@ export type SalaryAdvanceEvidenceStorage = {
   readWorkerBankQrFinalBounded?(
     storageKey: string,
   ): Promise<BoundedObjectReadResult>;
+  putBatchBillFinal?(input: {
+    storage_key: string;
+    mime_type: SalaryAdvanceEvidenceMimeType;
+    bytes: Uint8Array;
+  }): Promise<void>;
+  readBatchBillFinalBounded?(
+    storageKey: string,
+  ): Promise<BoundedObjectReadResult>;
 };
 
 export const unavailableSalaryAdvanceEvidenceStorage: SalaryAdvanceEvidenceStorage =
@@ -253,6 +298,12 @@ export const unavailableSalaryAdvanceEvidenceStorage: SalaryAdvanceEvidenceStora
       throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
     },
     async readWorkerBankQrFinalBounded() {
+      throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    },
+    async putBatchBillFinal() {
+      throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    },
+    async readBatchBillFinalBounded() {
       throw new Error("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
     },
   };
@@ -494,6 +545,36 @@ export function createR2SalaryAdvanceEvidenceStorage(
         getClient(),
         config.bucket,
         finalObjectKey(config.environment, storageKey),
+      );
+    },
+
+    async putBatchBillFinal(input) {
+      if (
+        input.bytes.byteLength < 1 ||
+        input.bytes.byteLength > SALARY_ADVANCE_EVIDENCE_MAX_BYTES
+      ) {
+        throw new Error("SALARY_ADVANCE_EVIDENCE_SIZE_INVALID");
+      }
+      const finalKey = salaryAdvanceBatchBillFinalObjectKey(
+        config.environment,
+        input.storage_key,
+      );
+      await getClient().send(
+        new PutObjectCommand({
+          Bucket: config.bucket,
+          Key: finalKey,
+          Body: input.bytes,
+          ContentType: input.mime_type,
+          ContentLength: input.bytes.byteLength,
+        }),
+      );
+    },
+
+    async readBatchBillFinalBounded(storageKey) {
+      return readKeyBounded(
+        getClient(),
+        config.bucket,
+        salaryAdvanceBatchBillFinalObjectKey(config.environment, storageKey),
       );
     },
   };

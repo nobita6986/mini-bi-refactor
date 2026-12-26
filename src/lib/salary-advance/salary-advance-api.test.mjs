@@ -10,15 +10,22 @@ import { buildSalaryAdvanceEvidenceStorageKey } from "./r2-salary-advance-eviden
 import {
   MAX_SALARY_ADVANCE_MUTATION_JSON_BYTES,
   computeServerQueueBadgeCount,
+  handleDeleteSalaryAdvanceDisbursementBatch,
   handleGetExportSalaryAdvanceRequests,
   handleGetPreviewSalaryAdvanceEvidence,
   handleGetSalaryAdvanceContext,
+  handleGetSalaryAdvanceDisbursementBatchBill,
+  handleGetSalaryAdvanceDisbursementBatchDetail,
+  handleGetSalaryAdvanceDisbursementBatches,
   handleGetSalaryAdvanceProjectWorkerHistory,
   handleGetSalaryAdvanceProjectWorkers,
   handleGetSalaryAdvanceRequestDetail,
   handleGetSalaryAdvanceRequests,
   handleGetSalaryAdvanceWorkerHistory,
   handleGetSalaryAdvanceWorkerPortrait,
+  handlePatchUpdateSalaryAdvanceDisbursementBatch,
+  handlePostAttachSalaryAdvanceDisbursementBatchBill,
+  handlePostCreateSalaryAdvanceDisbursementBatch,
   handlePostCreateSalaryAdvanceRequest,
   handlePostFinalizeSalaryAdvanceEvidence,
   handlePostReserveSalaryAdvanceEvidence,
@@ -2009,4 +2016,354 @@ test("handleGetExportSalaryAdvanceRequests supports SUPERVISORY/PM queue, execut
   assert.equal(sheet.getRow(2).getCell(4).value, "NV101");
   assert.equal(sheet.getRow(2).getCell(9).value, "99ZP26286M80196086");
   assert.equal(sheet.getRow(3).getCell(4).value, "NV105");
+});
+
+test("GET /api/salary-advance/requests filters by from_date and to_date in Asia/Ho_Chi_Minh timezone", async () => {
+  const makeDateRow = (requestId, code, createdAt) => ({
+    request_id: requestId,
+    project_id: "PRJ_NORTH",
+    project_display_name: "Dự án Bắc",
+    worker_entry_id: WORKER_ID,
+    worker_employee_code: code,
+    worker_display_name: `NLĐ ${code}`,
+    worker_portrait: null,
+    requested_amount_vnd: "1000000",
+    payment_method: "CASH",
+    initial_content: "Ứng lương",
+    request_state: "APPROVED",
+    evidence_review_state: "NOT_UPLOADED",
+    version: 2,
+    created_by_user_id: PM_USER_ID,
+    created_by_display_name: "QLDA Bắc",
+    decided_by_user_id: ACCT_USER_ID,
+    decided_by_display_name: "Kế toán Bắc",
+    decided_at: createdAt,
+    decision_note: null,
+    handled_externally_by_user_id: null,
+    handled_externally_by_display_name: null,
+    handled_externally_at: null,
+    handled_externally_note: null,
+    withdrawn_by_user_id: null,
+    withdrawn_by_display_name: null,
+    withdrawn_at: null,
+    withdrawn_note: null,
+    current_evidence: null,
+    current_project_accountant: null,
+    allowed_actions: {
+      can_post_message: true,
+      can_provide_info: false,
+      can_withdraw: false,
+      can_upload_evidence: false,
+      can_request_info: false,
+      can_approve: false,
+      can_reject: false,
+      can_mark_handled_externally: false,
+      can_review_evidence: false,
+    },
+    last_activity_at: createdAt,
+    created_at: createdAt,
+    updated_at: createdAt,
+  });
+
+  const repository = createSalaryAdvanceRepository(async (fn) => {
+    if (fn === "salary_advance_list_requests") {
+      return {
+        data: {
+          requests: [
+            makeDateRow(
+              "11111111-1111-4111-8111-111111111201",
+              "D01",
+              "2026-12-25T16:59:59Z", // 2026-12-25 23:59:59 HCM -> excluded
+            ),
+            makeDateRow(
+              "11111111-1111-4111-8111-111111111202",
+              "D02",
+              "2026-12-25T17:00:00Z", // 2026-12-26 00:00:00 HCM -> included
+            ),
+            makeDateRow(
+              "11111111-1111-4111-8111-111111111203",
+              "D03",
+              "2026-12-26T17:00:00Z", // 2026-12-27 00:00:00 HCM -> excluded
+            ),
+          ],
+          has_more: false,
+          next_cursor: null,
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { message: "UNEXPECTED_RPC" } };
+  });
+
+  const res = await handleGetSalaryAdvanceRequests(
+    new Request(
+      `${ORIGIN}/api/salary-advance/requests?queue=ACCOUNTANT&from_date=2026-12-26&to_date=2026-12-26`,
+    ),
+    "true",
+    { resolveSession: makeActorSession(ACCT_USER_ID), repository },
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.data.requests.length, 1);
+  assert.equal(body.data.requests[0].worker_employee_code, "D02");
+});
+
+test("Disbursement Batches API lifecycle: create with JPEG bill, list, get, update items, attach bill, stream bill, delete", async () => {
+  const batchId = "80000000-0000-4000-8000-000000000001";
+  const reqId2 = "30000000-0000-4000-8000-000000000002";
+  const jpegBytes = makeValidJpegBytes("shared-bank-transfer-bill");
+  const uploadedBills = new Map();
+
+  let lastStoredBillKey = null;
+  let lastStoredBillSha = null;
+  let lastStoredBillSize = null;
+
+  const makeBatchPayload = (overrides = {}) => ({
+    batch_id: batchId,
+    batch_code: "CHI-20261226-0001",
+    recipient_user_id: PM_USER_ID,
+    recipient_display_name: "Hoàng Văn Khánh",
+    total_amount_vnd: "1500000",
+    request_count: 2,
+    note: "VCB FT999",
+    has_bill: Boolean(lastStoredBillKey),
+    bill_mime_type: lastStoredBillKey ? "image/jpeg" : null,
+    bill_size_bytes: lastStoredBillSize,
+    bill_uploaded_at: lastStoredBillKey ? "2026-12-26T04:30:00Z" : null,
+    bill_uploaded_by_user_id: lastStoredBillKey ? ACCT_USER_ID : null,
+    bill_uploaded_by_display_name: lastStoredBillKey
+      ? "Nguyễn Thị Thúy Quỳnh"
+      : null,
+    disbursed_by_user_id: ACCT_USER_ID,
+    disbursed_by_display_name: "Nguyễn Thị Thúy Quỳnh",
+    disbursed_at: "2026-12-26T04:30:00Z",
+    created_at: "2026-12-26T04:30:00Z",
+    updated_at: "2026-12-26T04:30:00Z",
+    can_manage: true,
+    items: [],
+    ...overrides,
+  });
+
+  const storage = {
+    available: () => true,
+    async putBatchBillFinal({ storage_key, bytes }) {
+      uploadedBills.set(storage_key, new Uint8Array(bytes));
+    },
+    async readBatchBillFinalBounded(storageKey) {
+      const found = uploadedBills.get(storageKey);
+      if (!found) return { kind: "missing" };
+      return { kind: "found", bytes: found };
+    },
+  };
+
+  const repository = createSalaryAdvanceRepository(async (fn, args) => {
+    if (fn === "salary_advance_get_actor_access") {
+      return {
+        data: {
+          can_access: true,
+          is_project_manager: false,
+          is_project_accountant: false,
+          is_disbursing_accountant: true,
+          is_supervisory_viewer: false,
+        },
+        error: null,
+      };
+    }
+    if (fn === "salary_advance_create_disbursement_batch") {
+      lastStoredBillKey = args.p_bill_storage_key;
+      lastStoredBillSha = args.p_bill_checksum_sha256;
+      lastStoredBillSize = args.p_bill_size_bytes;
+      return {
+        data: {
+          batch: makeBatchPayload({ batch_id: args.p_batch_id ?? batchId }),
+          replayed: false,
+        },
+        error: null,
+      };
+    }
+    if (fn === "salary_advance_list_disbursement_batches") {
+      return { data: { batches: [makeBatchPayload()] }, error: null };
+    }
+    if (fn === "salary_advance_get_disbursement_batch") {
+      return { data: { batch: makeBatchPayload() }, error: null };
+    }
+    if (fn === "salary_advance_update_disbursement_batch") {
+      return {
+        data: {
+          batch: makeBatchPayload({
+            request_count: args.p_request_ids.length,
+            total_amount_vnd: "1000000",
+            recipient_display_name: args.p_recipient_display_name ?? "QLDA",
+          }),
+        },
+        error: null,
+      };
+    }
+    if (fn === "salary_advance_attach_disbursement_batch_bill") {
+      lastStoredBillKey = args.p_bill_storage_key;
+      lastStoredBillSha = args.p_bill_checksum_sha256;
+      lastStoredBillSize = args.p_bill_size_bytes;
+      return { data: { batch: makeBatchPayload() }, error: null };
+    }
+    if (fn === "salary_advance_get_disbursement_batch_bill_context") {
+      return {
+        data: {
+          batch_id: batchId,
+          storage_key: lastStoredBillKey,
+          mime_type: "image/jpeg",
+          size_bytes: lastStoredBillSize,
+          checksum_sha256: lastStoredBillSha,
+        },
+        error: null,
+      };
+    }
+    if (fn === "salary_advance_delete_disbursement_batch") {
+      return {
+        data: {
+          deleted_batch_id: batchId,
+          deleted_batch_code: "CHI-20261226-0001",
+          unlinked_request_count: 1,
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { message: `UNEXPECTED_RPC:${fn}` } };
+  });
+
+  const deps = {
+    resolveSession: makeActorSession(ACCT_USER_ID),
+    repository,
+    storage,
+  };
+
+  // 1. Create batch with multipart bill upload
+  const fd = new FormData();
+  fd.set("request_ids", JSON.stringify([REQ_ID, reqId2]));
+  fd.set("recipient_display_name", "Hoàng Văn Khánh");
+  fd.set("note", "VCB FT999");
+  fd.set("idempotency_key", IDEM_1);
+  fd.set("bill", new File([jpegBytes], "bill.jpg", { type: "image/jpeg" }));
+
+  const createRes = await handlePostCreateSalaryAdvanceDisbursementBatch(
+    new Request(`${ORIGIN}/api/salary-advance/disbursement-batches`, {
+      method: "POST",
+      headers: {
+        host: HOST,
+        origin: ORIGIN,
+        "sec-fetch-site": "same-origin",
+        "idempotency-key": IDEM_1,
+      },
+      body: fd,
+    }),
+    "true",
+    deps,
+  );
+  assert.equal(createRes.status, 201);
+  const createJson = await createRes.json();
+  assert.equal(createJson.data.batch.has_bill, true);
+  assert.equal(uploadedBills.size, 1);
+
+  // 2. List & detail
+  const listRes = await handleGetSalaryAdvanceDisbursementBatches(
+    new Request(`${ORIGIN}/api/salary-advance/disbursement-batches?search=CHI`),
+    "true",
+    deps,
+  );
+  assert.equal(listRes.status, 200);
+  assert.equal((await listRes.json()).data.batches.length, 1);
+
+  const detailRes = await handleGetSalaryAdvanceDisbursementBatchDetail(
+    new Request(`${ORIGIN}/api/salary-advance/disbursement-batches/${batchId}`),
+    batchId,
+    "true",
+    deps,
+  );
+  assert.equal(detailRes.status, 200);
+
+  // 3. Stream bill with cache-bust ?v= param
+  const billRes = await handleGetSalaryAdvanceDisbursementBatchBill(
+    new Request(
+      `${ORIGIN}/api/salary-advance/disbursement-batches/${batchId}/bill?v=12345`,
+    ),
+    batchId,
+    "true",
+    deps,
+  );
+  assert.equal(billRes.status, 200);
+  assert.equal(billRes.headers.get("content-type"), "image/jpeg");
+  assert.equal(billRes.headers.get("cache-control"), "private, no-store");
+
+  // Unknown query param on bill preview is rejected
+  const badBillQuery = await handleGetSalaryAdvanceDisbursementBatchBill(
+    new Request(
+      `${ORIGIN}/api/salary-advance/disbursement-batches/${batchId}/bill?foo=bar`,
+    ),
+    batchId,
+    "true",
+    deps,
+  );
+  assert.equal(badBillQuery.status, 400);
+
+  // 4. Patch batch items (fix mistaken request selection)
+  const patchRes = await handlePatchUpdateSalaryAdvanceDisbursementBatch(
+    new Request(`${ORIGIN}/api/salary-advance/disbursement-batches/${batchId}`, {
+      method: "PATCH",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        request_ids: [REQ_ID],
+        recipient_display_name: "Hoàng Văn Khánh",
+        note: "Đã bỏ 1 đơn chọn nhầm",
+      }),
+    }),
+    batchId,
+    "true",
+    deps,
+  );
+  assert.equal(patchRes.status, 200);
+  assert.equal((await patchRes.json()).data.batch.request_count, 1);
+
+  // 5. Replace bill image on existing batch
+  const replaceFd = new FormData();
+  replaceFd.set(
+    "bill",
+    new File([makeValidJpegBytes("replacement-bill")], "bill2.jpg", {
+      type: "image/jpeg",
+    }),
+  );
+  const attachRes = await handlePostAttachSalaryAdvanceDisbursementBatchBill(
+    new Request(
+      `${ORIGIN}/api/salary-advance/disbursement-batches/${batchId}/bill`,
+      {
+        method: "POST",
+        headers: {
+          host: HOST,
+          origin: ORIGIN,
+          "sec-fetch-site": "same-origin",
+        },
+        body: replaceFd,
+      },
+    ),
+    batchId,
+    "true",
+    deps,
+  );
+  assert.equal(attachRes.status, 200);
+  assert.equal(uploadedBills.size, 2);
+
+  // 6. Delete batch
+  const delRes = await handleDeleteSalaryAdvanceDisbursementBatch(
+    new Request(`${ORIGIN}/api/salary-advance/disbursement-batches/${batchId}`, {
+      method: "DELETE",
+      headers: {
+        host: HOST,
+        origin: ORIGIN,
+        "sec-fetch-site": "same-origin",
+      },
+    }),
+    batchId,
+    "true",
+    deps,
+  );
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).data.unlinked_request_count, 1);
 });

@@ -1455,6 +1455,17 @@ export const SALARY_ADVANCE_DISBURSING_ACCOUNTANTS_RPC_SIGNATURES = Object.freez
   "public.salary_advance_list_disbursing_accountants(uuid, uuid)",
   "public.salary_advance_manage_disbursing_accountant(uuid, uuid, text, uuid, text)",
 ]);
+export const SALARY_ADVANCE_DISBURSEMENT_BATCHES_MIGRATION_NAME =
+  "20261226113000_salary_advance_disbursement_batches.sql";
+export const SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES = Object.freeze([
+  "public.salary_advance_create_disbursement_batch(uuid, uuid, uuid, uuid[], text, text, text, text, integer, text, text, text)",
+  "public.salary_advance_list_disbursement_batches(uuid, uuid, text, integer)",
+  "public.salary_advance_get_disbursement_batch(uuid, uuid, uuid)",
+  "public.salary_advance_update_disbursement_batch(uuid, uuid, uuid, uuid[], text, text)",
+  "public.salary_advance_attach_disbursement_batch_bill(uuid, uuid, uuid, text, text, integer, text)",
+  "public.salary_advance_get_disbursement_batch_bill_context(uuid, uuid, uuid)",
+  "public.salary_advance_delete_disbursement_batch(uuid, uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2117,6 +2128,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     salaryAdvanceDisbursingAccountantsApplied: has(
       SALARY_ADVANCE_DISBURSING_ACCOUNTANTS_MIGRATION_NAME,
     ),
+    salaryAdvanceDisbursementBatchesApplied: has(
+      SALARY_ADVANCE_DISBURSEMENT_BATCHES_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2258,6 +2272,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     adminDeleteEpisodeApplied = false,
     salaryAdvanceAdminBodEditApplied = false,
     salaryAdvanceDisbursingAccountantsApplied = false,
+    salaryAdvanceDisbursementBatchesApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2543,6 +2558,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(salaryAdvanceDisbursingAccountantsApplied
       ? SALARY_ADVANCE_DISBURSING_ACCOUNTANTS_RPC_SIGNATURES
+      : []),
+    ...(salaryAdvanceDisbursementBatchesApplied
+      ? SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

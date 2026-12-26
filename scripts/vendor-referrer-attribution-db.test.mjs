@@ -117,6 +117,7 @@ import {
   ADMIN_DELETE_EPISODE_RPC_SIGNATURES,
   SALARY_ADVANCE_ADMIN_BOD_EDIT_RPC_SIGNATURES,
   SALARY_ADVANCE_DISBURSING_ACCOUNTANTS_RPC_SIGNATURES,
+  SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1888,6 +1889,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.salaryAdvanceDisbursingAccountantsApplied
         ? SALARY_ADVANCE_DISBURSING_ACCOUNTANTS_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.salaryAdvanceDisbursementBatchesApplied
+        ? SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

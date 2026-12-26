@@ -3,11 +3,14 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
+  buildSalaryAdvanceBatchBillStorageKey,
   buildSalaryAdvanceEvidenceStorageKey,
   createR2SalaryAdvanceEvidenceStorage,
   inspectSalaryAdvanceEvidenceContent,
+  isOpaqueSalaryAdvanceBatchBillStorageKey,
   isOpaqueSalaryAdvanceEvidenceStorageKey,
   isOpaqueWorkerPortraitStorageKey,
+  salaryAdvanceBatchBillFinalObjectKey,
   salaryAdvanceFinalObjectKey,
   salaryAdvanceStagingObjectKey,
 } from "./r2-salary-advance-evidence-storage.ts";
@@ -15,6 +18,7 @@ import {
   MAX_PG_BIGINT,
   SALARY_ADVANCE_EVIDENCE_MAX_BYTES,
   computeAdminEditRequestFingerprint,
+  computeCreateDisbursementBatchFingerprint,
   computeCreateRequestFingerprint,
   computeFinalizeEvidenceFingerprint,
   computePostMessageFingerprint,
@@ -24,11 +28,13 @@ import {
   isSelfOwnedBankAccountNameMatch,
   normalizeSalaryAdvancePersonName,
   parseAdminEditSalaryAdvanceRequestBody,
+  parseCreateDisbursementBatchBody,
   parseCreateSalaryAdvanceRequestBody,
   parseEvidenceVersionParam,
   parseExportSalaryAdvanceRequestsQuery,
   parseFinalizeSalaryAdvanceEvidenceBody,
   parseIdempotencyKeyHeader,
+  parseListDisbursementBatchesQuery,
   parseListProjectWorkersQuery,
   parseListSalaryAdvanceRequestsQuery,
   parseListWorkerHistoryQuery,
@@ -40,6 +46,7 @@ import {
   parseReserveSalaryAdvanceEvidenceBody,
   parseReviewSalaryAdvanceEvidenceBody,
   parseTransitionSalaryAdvanceRequestBody,
+  parseUpdateDisbursementBatchBody,
   parseUuidParam,
   parseWorkerPortraitQuery,
   salaryAdvanceHttpStatusForError,
@@ -837,4 +844,113 @@ test("parseManageDisbursingAccountantBody validates ASSIGN and REVOKE actions st
     }),
     { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" },
   );
+});
+
+test("parseListSalaryAdvanceRequestsQuery validates from_date and to_date range", () => {
+  const valid = parseListSalaryAdvanceRequestsQuery(
+    new URL(
+      "https://bi.local/api/salary-advance/requests?queue=ACCOUNTANT&from_date=2026-12-01&to_date=2026-12-26",
+    ),
+  );
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.value.from_date, "2026-12-01");
+    assert.equal(valid.value.to_date, "2026-12-26");
+  }
+
+  const inverted = parseListSalaryAdvanceRequestsQuery(
+    new URL(
+      "https://bi.local/api/salary-advance/requests?from_date=2026-12-26&to_date=2026-12-01",
+    ),
+  );
+  assert.deepEqual(inverted, {
+    ok: false,
+    code: "SALARY_ADVANCE_QUERY_INVALID",
+  });
+
+  const malformed = parseListSalaryAdvanceRequestsQuery(
+    new URL(
+      "https://bi.local/api/salary-advance/requests?from_date=2026-02-30",
+    ),
+  );
+  assert.deepEqual(malformed, {
+    ok: false,
+    code: "SALARY_ADVANCE_QUERY_INVALID",
+  });
+});
+
+test("Disbursement batch contract parsers and opaque R2 batch bill key validation", () => {
+  const billKey = buildSalaryAdvanceBatchBillStorageKey(REQ_ID, UPLOAD_ID);
+  assert.equal(isOpaqueSalaryAdvanceBatchBillStorageKey(billKey), true);
+  assert.equal(
+    salaryAdvanceBatchBillFinalObjectKey("production", billKey),
+    `production/final/salary-advance/disbursement-batches/${REQ_ID}/bill/${UPLOAD_ID}`,
+  );
+  assert.equal(
+    isOpaqueSalaryAdvanceBatchBillStorageKey("salary-advance/disbursement-batches/../evil"),
+    false,
+  );
+
+  const listQuery = parseListDisbursementBatchesQuery(
+    new URL("https://bi.local/api/salary-advance/disbursement-batches?search=CHI-2026&limit=25"),
+  );
+  assert.deepEqual(listQuery, {
+    ok: true,
+    value: { search: "CHI-2026", limit: 25 },
+  });
+
+  const created = parseCreateDisbursementBatchBody(
+    {
+      request_ids: [WORKER_ID, REQ_ID],
+      recipient_display_name: "Nguyễn Văn A (QLDA)",
+      note: "VCB FT123456",
+    },
+    IDEM_KEY,
+  );
+  assert.equal(created.ok, true);
+  if (created.ok) {
+    assert.deepEqual(created.value.request_ids, [REQ_ID, WORKER_ID]);
+    assert.equal(created.value.recipient_display_name, "Nguyễn Văn A (QLDA)");
+    assert.equal(created.value.note, "VCB FT123456");
+  }
+
+  // Rejects duplicate request IDs
+  const dup = parseCreateDisbursementBatchBody(
+    { request_ids: [REQ_ID, REQ_ID] },
+    IDEM_KEY,
+  );
+  assert.deepEqual(dup, { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" });
+
+  // Update parser requires >= 1 valid UUID
+  const updated = parseUpdateDisbursementBatchBody({
+    request_ids: [REQ_ID],
+    recipient_display_name: "QLDA Mới",
+    note: null,
+  });
+  assert.deepEqual(updated, {
+    ok: true,
+    value: {
+      request_ids: [REQ_ID],
+      recipient_display_name: "QLDA Mới",
+      note: null,
+    },
+  });
+  assert.deepEqual(
+    parseUpdateDisbursementBatchBody({ request_ids: [] }),
+    { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" },
+  );
+
+  const fpA = computeCreateDisbursementBatchFingerprint({
+    request_ids: [WORKER_ID, REQ_ID],
+    recipient_display_name: "QLDA",
+    note: null,
+    bill_checksum_sha256: SHA_A,
+  });
+  const fpB = computeCreateDisbursementBatchFingerprint({
+    request_ids: [REQ_ID, WORKER_ID],
+    recipient_display_name: "QLDA",
+    note: null,
+    bill_checksum_sha256: SHA_A,
+  });
+  assert.equal(fpA, fpB);
 });

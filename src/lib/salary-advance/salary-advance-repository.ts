@@ -2,6 +2,7 @@ import "server-only";
 
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
+  isOpaqueSalaryAdvanceBatchBillStorageKey,
   isOpaqueSalaryAdvanceEvidenceStorageKey,
   isOpaqueWorkerBankQrStorageKey,
   isOpaqueWorkerPortraitStorageKey,
@@ -9,6 +10,10 @@ import {
 import {
   isPlainObject,
   type SalaryAdvanceActorContext,
+  type SalaryAdvanceDisbursementBatchCreateResponse,
+  type SalaryAdvanceDisbursementBatchDeleteResponse,
+  type SalaryAdvanceDisbursementBatchDetailResponse,
+  type SalaryAdvanceDisbursementBatchListResponse,
   type SalaryAdvanceDisbursingAccountantsResponse,
   type SalaryAdvanceErrorCode,
   type SalaryAdvanceEvidenceMimeType,
@@ -94,6 +99,14 @@ export type SalaryAdvanceWorkerPortraitContextRecord = {
   worker_entry_id: string;
   document_id: string;
   version: number;
+  storage_key: string;
+  mime_type: SalaryAdvanceEvidenceMimeType;
+  size_bytes: number;
+  checksum_sha256: string;
+};
+
+export type SalaryAdvanceDisbursementBatchBillContextRecord = {
+  batch_id: string;
   storage_key: string;
   mime_type: SalaryAdvanceEvidenceMimeType;
   size_bytes: number;
@@ -265,6 +278,67 @@ export type SalaryAdvanceRepository = {
       note: string | null;
     },
   ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursingAccountantsResponse>>;
+
+  listDisbursementBatches?(
+    input: SalaryAdvanceActorRef & {
+      search: string | null;
+      limit: number;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchListResponse>>;
+
+  getDisbursementBatch?(
+    input: SalaryAdvanceActorRef & {
+      batch_id: string;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchDetailResponse>>;
+
+  createDisbursementBatch?(
+    input: SalaryAdvanceActorRef & {
+      batch_id: string | null;
+      request_ids: string[];
+      recipient_display_name: string | null;
+      note: string | null;
+      bill_storage_key: string | null;
+      bill_mime_type: SalaryAdvanceEvidenceMimeType | null;
+      bill_size_bytes: number | null;
+      bill_checksum_sha256: string | null;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchCreateResponse>>;
+
+  updateDisbursementBatch?(
+    input: SalaryAdvanceActorRef & {
+      batch_id: string;
+      request_ids: string[];
+      recipient_display_name: string | null;
+      note: string | null;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchDetailResponse>>;
+
+  attachDisbursementBatchBill?(
+    input: SalaryAdvanceActorRef & {
+      batch_id: string;
+      bill_storage_key: string;
+      bill_mime_type: SalaryAdvanceEvidenceMimeType;
+      bill_size_bytes: number;
+      bill_checksum_sha256: string;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchDetailResponse>>;
+
+  getDisbursementBatchBillContext?(
+    input: SalaryAdvanceActorRef & {
+      batch_id: string;
+    },
+  ): Promise<
+    SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchBillContextRecord>
+  >;
+
+  deleteDisbursementBatch?(
+    input: SalaryAdvanceActorRef & {
+      batch_id: string;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursementBatchDeleteResponse>>;
 
   listWorkerHistory(
     input: SalaryAdvanceActorRef & {
@@ -1064,6 +1138,164 @@ export function createSalaryAdvanceRepository(
             return null;
           }
           return raw as unknown as SalaryAdvanceDisbursingAccountantsResponse;
+        },
+      );
+    },
+
+    listDisbursementBatches(input) {
+      return invoke(
+        "salary_advance_list_disbursement_batches",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_search: input.search,
+          p_limit: input.limit,
+        },
+        (raw) => {
+          if (!isPlainObject(raw) || !Array.isArray(raw.batches)) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursementBatchListResponse;
+        },
+      );
+    },
+
+    getDisbursementBatch(input) {
+      return invoke(
+        "salary_advance_get_disbursement_batch",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+        },
+        (raw) => {
+          if (!isPlainObject(raw) || !isPlainObject(raw.batch)) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursementBatchDetailResponse;
+        },
+      );
+    },
+
+    createDisbursementBatch(input) {
+      return invoke(
+        "salary_advance_create_disbursement_batch",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_request_ids: input.request_ids,
+          p_recipient_display_name: input.recipient_display_name,
+          p_note: input.note,
+          p_bill_storage_key: input.bill_storage_key,
+          p_bill_mime_type: input.bill_mime_type,
+          p_bill_size_bytes: input.bill_size_bytes,
+          p_bill_checksum_sha256: input.bill_checksum_sha256,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            !isPlainObject(raw.batch) ||
+            typeof raw.replayed !== "boolean"
+          ) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursementBatchCreateResponse;
+        },
+      );
+    },
+
+    updateDisbursementBatch(input) {
+      return invoke(
+        "salary_advance_update_disbursement_batch",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_request_ids: input.request_ids,
+          p_recipient_display_name: input.recipient_display_name,
+          p_note: input.note,
+        },
+        (raw) => {
+          if (!isPlainObject(raw) || !isPlainObject(raw.batch)) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursementBatchDetailResponse;
+        },
+      );
+    },
+
+    attachDisbursementBatchBill(input) {
+      return invoke(
+        "salary_advance_attach_disbursement_batch_bill",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_bill_storage_key: input.bill_storage_key,
+          p_bill_mime_type: input.bill_mime_type,
+          p_bill_size_bytes: input.bill_size_bytes,
+          p_bill_checksum_sha256: input.bill_checksum_sha256,
+        },
+        (raw) => {
+          if (!isPlainObject(raw) || !isPlainObject(raw.batch)) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursementBatchDetailResponse;
+        },
+      );
+    },
+
+    getDisbursementBatchBillContext(input) {
+      return invoke(
+        "salary_advance_get_disbursement_batch_bill_context",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            typeof raw.batch_id !== "string" ||
+            !isOpaqueSalaryAdvanceBatchBillStorageKey(raw.storage_key) ||
+            (raw.mime_type !== "image/jpeg" && raw.mime_type !== "image/png") ||
+            typeof raw.size_bytes !== "number" ||
+            typeof raw.checksum_sha256 !== "string"
+          ) {
+            return null;
+          }
+          return {
+            batch_id: raw.batch_id,
+            storage_key: raw.storage_key,
+            mime_type: raw.mime_type,
+            size_bytes: raw.size_bytes,
+            checksum_sha256: raw.checksum_sha256,
+          };
+        },
+      );
+    },
+
+    deleteDisbursementBatch(input) {
+      return invoke(
+        "salary_advance_delete_disbursement_batch",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            typeof raw.deleted_batch_id !== "string" ||
+            typeof raw.deleted_batch_code !== "string" ||
+            typeof raw.unlinked_request_count !== "number"
+          ) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursementBatchDeleteResponse;
         },
       );
     },

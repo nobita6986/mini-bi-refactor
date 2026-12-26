@@ -1136,7 +1136,10 @@ export function resolveAvailableRequestActions(
 export function evaluateRequestAttentionForTab(
   request: Pick<
     SalaryAdvanceRequestSummary,
-    "request_state" | "evidence_review_state" | "allowed_actions"
+    | "request_state"
+    | "evidence_review_state"
+    | "allowed_actions"
+    | "can_confirm_disbursed"
   >,
   tabId: SalaryAdvanceWorkspaceTabId
 ): SalaryAdvanceAttentionIndicator {
@@ -1199,6 +1202,16 @@ export function evaluateRequestAttentionForTab(
         tone: "warning",
       };
     }
+    if (
+      request.request_state === "APPROVED" &&
+      request.can_confirm_disbursed === true
+    ) {
+      return {
+        needsAttention: true,
+        label: "Chờ Kế toán chi tiền",
+        tone: "warning",
+      };
+    }
     return { needsAttention: false, label: null, tone: "neutral" };
   }
 
@@ -1241,7 +1254,10 @@ export function countActionableRequestsForTab(
   requests: ReadonlyArray<
     Pick<
       SalaryAdvanceRequestSummary,
-      "request_state" | "evidence_review_state" | "allowed_actions"
+      | "request_state"
+      | "evidence_review_state"
+      | "allowed_actions"
+      | "can_confirm_disbursed"
     >
   >,
   tabId: SalaryAdvanceWorkspaceTabId
@@ -1847,6 +1863,8 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
   createdByFilter?: string;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
+  fromDate?: string;
+  toDate?: string;
   appliedSearch: string;
   cursor?: string | null;
   append?: boolean;
@@ -1871,6 +1889,12 @@ export async function fetchSalaryAdvanceRequestListPage(params: {
   }
   if (params.evidenceStateFilter !== "ALL") {
     queryParams.set("evidence_review_state", params.evidenceStateFilter);
+  }
+  if (params.fromDate && params.fromDate.trim().length > 0) {
+    queryParams.set("from_date", params.fromDate.trim());
+  }
+  if (params.toDate && params.toDate.trim().length > 0) {
+    queryParams.set("to_date", params.toDate.trim());
   }
   if (params.appliedSearch.trim().length > 0) {
     queryParams.set("search", params.appliedSearch.trim());

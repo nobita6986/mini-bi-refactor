@@ -470,6 +470,8 @@ export type SalaryAdvanceRequestSummary = {
   withdrawn_note: string | null;
   can_confirm_disbursed?: boolean;
   can_admin_edit?: boolean;
+  can_add_to_disbursement_batch?: boolean;
+  disbursement_batch?: SalaryAdvanceDisbursementBatchBadge | null;
   disbursed_by_user_id?: string | null;
   disbursed_by_display_name?: string | null;
   disbursed_at?: string | null;
@@ -785,6 +787,30 @@ export function parseListProjectWorkersQuery(
     }
   }
 
+  const rawFromDate = url.searchParams.get("from_date");
+  let fromDate: string | null = null;
+  if (rawFromDate !== null && rawFromDate.trim().length > 0) {
+    const trimmed = rawFromDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    fromDate = trimmed;
+  }
+
+  const rawToDate = url.searchParams.get("to_date");
+  let toDate: string | null = null;
+  if (rawToDate !== null && rawToDate.trim().length > 0) {
+    const trimmed = rawToDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    toDate = trimmed;
+  }
+
+  if (fromDate !== null && toDate !== null && fromDate > toDate) {
+    return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+  }
+
   const rawSearch = url.searchParams.get("search");
   const searchRes = validateTextField(
     rawSearch,
@@ -843,6 +869,8 @@ export function parseListSalaryAdvanceRequestsQuery(
         created_by_user_id: string | null;
         request_state: SalaryAdvanceRequestState | null;
         evidence_review_state: SalaryAdvanceEvidenceReviewState | null;
+        from_date: string | null;
+        to_date: string | null;
         search: string | null;
         cursor: string | null;
         page_size: number;
@@ -856,6 +884,8 @@ export function parseListSalaryAdvanceRequestsQuery(
     "created_by_user_id",
     "request_state",
     "evidence_review_state",
+    "from_date",
+    "to_date",
     "search",
     "cursor",
     "page_size",
@@ -938,6 +968,30 @@ export function parseListSalaryAdvanceRequestsQuery(
     }
   }
 
+  const rawFromDate = url.searchParams.get("from_date");
+  let fromDate: string | null = null;
+  if (rawFromDate !== null && rawFromDate.trim().length > 0) {
+    const trimmed = rawFromDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    fromDate = trimmed;
+  }
+
+  const rawToDate = url.searchParams.get("to_date");
+  let toDate: string | null = null;
+  if (rawToDate !== null && rawToDate.trim().length > 0) {
+    const trimmed = rawToDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    toDate = trimmed;
+  }
+
+  if (fromDate !== null && toDate !== null && fromDate > toDate) {
+    return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+  }
+
   const rawSearch = url.searchParams.get("search");
   const searchRes = validateTextField(
     rawSearch,
@@ -996,6 +1050,8 @@ export function parseListSalaryAdvanceRequestsQuery(
       created_by_user_id: createdByUserId,
       request_state: requestState,
       evidence_review_state: evidenceReviewState,
+      from_date: fromDate,
+      to_date: toDate,
       search: searchRes.value,
       cursor,
       page_size: pageSize,
@@ -2269,6 +2325,306 @@ export function parseManageDisbursingAccountantBody(
       note: note.value,
     },
   };
+}
+
+export type SalaryAdvanceDisbursementBatchBadge = {
+  batch_id: string;
+  batch_code: string;
+  recipient_user_id: string | null;
+  recipient_display_name: string;
+  total_amount_vnd: string;
+  request_count: number;
+  has_bill: boolean;
+  note: string | null;
+  disbursed_by_user_id: string;
+  disbursed_by_display_name: string;
+  disbursed_at: string;
+};
+
+export type SalaryAdvanceDisbursementBatchItem = {
+  request_id: string;
+  project_id: string;
+  project_display_name: string;
+  worker_entry_id: string;
+  worker_employee_code: string;
+  worker_display_name: string;
+  payment_method: SalaryAdvancePaymentMethod;
+  initial_content: string;
+  created_by_user_id: string;
+  created_by_display_name: string;
+  amount_vnd: string;
+  request_state: SalaryAdvanceRequestState;
+  evidence_review_state: SalaryAdvanceEvidenceReviewState;
+  disbursed_at: string | null;
+  created_at: string;
+};
+
+export type SalaryAdvanceDisbursementBatch = {
+  batch_id: string;
+  batch_code: string;
+  recipient_user_id: string | null;
+  recipient_display_name: string;
+  total_amount_vnd: string;
+  request_count: number;
+  note: string | null;
+  has_bill: boolean;
+  bill_mime_type: SalaryAdvanceEvidenceMimeType | null;
+  bill_size_bytes: number | null;
+  bill_uploaded_at: string | null;
+  bill_uploaded_by_user_id: string | null;
+  bill_uploaded_by_display_name: string | null;
+  disbursed_by_user_id: string;
+  disbursed_by_display_name: string;
+  disbursed_at: string;
+  created_at: string;
+  updated_at: string;
+  can_manage: boolean;
+  items: SalaryAdvanceDisbursementBatchItem[];
+};
+
+export type SalaryAdvanceDisbursementBatchListResponse = {
+  batches: SalaryAdvanceDisbursementBatch[];
+};
+
+export type SalaryAdvanceDisbursementBatchDetailResponse = {
+  batch: SalaryAdvanceDisbursementBatch;
+};
+
+export type SalaryAdvanceDisbursementBatchCreateResponse = {
+  batch: SalaryAdvanceDisbursementBatch;
+  replayed: boolean;
+};
+
+export type SalaryAdvanceDisbursementBatchDeleteResponse = {
+  deleted_batch_id: string;
+  deleted_batch_code: string;
+  unlinked_request_count: number;
+};
+
+export const SALARY_ADVANCE_DISBURSEMENT_BATCH_MAX_REQUESTS = 100;
+
+export function parseListDisbursementBatchesQuery(url: URL):
+  | { ok: true; value: { search: string | null; limit: number } }
+  | { ok: false; code: SalaryAdvanceErrorCode } {
+  const allowed = new Set(["search", "limit"]);
+  for (const key of url.searchParams.keys()) {
+    if (!allowed.has(key)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+  }
+  const rawFromDate = url.searchParams.get("from_date");
+  let fromDate: string | null = null;
+  if (rawFromDate !== null && rawFromDate.trim().length > 0) {
+    const trimmed = rawFromDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    fromDate = trimmed;
+  }
+
+  const rawToDate = url.searchParams.get("to_date");
+  let toDate: string | null = null;
+  if (rawToDate !== null && rawToDate.trim().length > 0) {
+    const trimmed = rawToDate.trim();
+    if (!isValidIsoCalendarDate(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    toDate = trimmed;
+  }
+
+  if (fromDate !== null && toDate !== null && fromDate > toDate) {
+    return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+  }
+
+  const rawSearch = url.searchParams.get("search");
+  let search: string | null = null;
+  if (rawSearch !== null && rawSearch.trim() !== "") {
+    const trimmed = rawSearch.trim();
+    if (trimmed.length > 120 || /[\x00-\x1F\x7F]/.test(trimmed)) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    search = trimmed;
+  }
+
+  const rawLimit = url.searchParams.get("limit");
+  let limit = 50;
+  if (rawLimit !== null && rawLimit.trim() !== "") {
+    if (!/^\d+$/.test(rawLimit.trim())) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    const parsed = Number(rawLimit.trim());
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 100) {
+      return { ok: false, code: "SALARY_ADVANCE_QUERY_INVALID" };
+    }
+    limit = parsed;
+  }
+
+  return { ok: true, value: { search, limit } };
+}
+
+function parseDisbursementBatchRequestIds(raw: unknown):
+  | { ok: true; ids: string[] }
+  | { ok: false; code: SalaryAdvanceErrorCode } {
+  if (
+    !Array.isArray(raw) ||
+    raw.length < 1 ||
+    raw.length > SALARY_ADVANCE_DISBURSEMENT_BATCH_MAX_REQUESTS
+  ) {
+    return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of raw) {
+    const parsed = parseUuidParam(
+      typeof item === "string" ? item : "",
+      "SALARY_ADVANCE_REQUEST_INVALID",
+    );
+    if (!parsed.ok) return parsed;
+    if (seen.has(parsed.id)) {
+      return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+    }
+    seen.add(parsed.id);
+    normalized.push(parsed.id);
+  }
+  normalized.sort();
+  return { ok: true, ids: normalized };
+}
+
+export function parseCreateDisbursementBatchBody(
+  body: unknown,
+  headerIdempotencyKey: string | null,
+):
+  | {
+      ok: true;
+      value: {
+        request_ids: string[];
+        recipient_display_name: string | null;
+        note: string | null;
+        idempotency_key: string;
+      };
+    }
+  | { ok: false; code: SalaryAdvanceErrorCode } {
+  if (!isPlainObject(body)) {
+    return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+  }
+  const allowedKeys = new Set([
+    "request_ids",
+    "recipient_display_name",
+    "note",
+    "idempotency_key",
+  ]);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+    }
+  }
+
+  const parsedIds = parseDisbursementBatchRequestIds(body.request_ids);
+  if (!parsedIds.ok) return parsedIds;
+
+  const recipientName = validateTextField(
+    body.recipient_display_name,
+    1,
+    200,
+    true,
+    "SALARY_ADVANCE_NOTE_INVALID",
+  );
+  if (!recipientName.ok) return recipientName;
+
+  const note = validateTextField(
+    body.note,
+    1,
+    1000,
+    true,
+    "SALARY_ADVANCE_NOTE_INVALID",
+  );
+  if (!note.ok) return note;
+
+  const idem = parseIdempotencyKeyHeader(
+    headerIdempotencyKey,
+    body.idempotency_key,
+  );
+  if (!idem.ok) return idem;
+
+  return {
+    ok: true,
+    value: {
+      request_ids: parsedIds.ids,
+      recipient_display_name: recipientName.value,
+      note: note.value,
+      idempotency_key: idem.key,
+    },
+  };
+}
+
+export function parseUpdateDisbursementBatchBody(body: unknown):
+  | {
+      ok: true;
+      value: {
+        request_ids: string[];
+        recipient_display_name: string | null;
+        note: string | null;
+      };
+    }
+  | { ok: false; code: SalaryAdvanceErrorCode } {
+  if (!isPlainObject(body)) {
+    return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+  }
+  const allowedKeys = new Set([
+    "request_ids",
+    "recipient_display_name",
+    "note",
+  ]);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+    }
+  }
+
+  const parsedIds = parseDisbursementBatchRequestIds(body.request_ids);
+  if (!parsedIds.ok) return parsedIds;
+
+  const recipientName = validateTextField(
+    body.recipient_display_name,
+    1,
+    200,
+    true,
+    "SALARY_ADVANCE_NOTE_INVALID",
+  );
+  if (!recipientName.ok) return recipientName;
+
+  const note = validateTextField(
+    body.note,
+    1,
+    1000,
+    true,
+    "SALARY_ADVANCE_NOTE_INVALID",
+  );
+  if (!note.ok) return note;
+
+  return {
+    ok: true,
+    value: {
+      request_ids: parsedIds.ids,
+      recipient_display_name: recipientName.value,
+      note: note.value,
+    },
+  };
+}
+
+export function computeCreateDisbursementBatchFingerprint(input: {
+  request_ids: string[];
+  recipient_display_name: string | null;
+  note: string | null;
+  bill_checksum_sha256: string | null;
+}): string {
+  return sha256Json({
+    op: "CREATE_DISBURSEMENT_BATCH",
+    request_ids: [...input.request_ids].sort(),
+    recipient_display_name: input.recipient_display_name,
+    note: input.note,
+    bill_checksum_sha256: input.bill_checksum_sha256,
+  });
 }
 
 export function computeReviewEvidenceFingerprint(input: {

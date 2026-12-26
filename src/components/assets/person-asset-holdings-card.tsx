@@ -46,6 +46,7 @@ export type PersonAssetHoldingsCardProps = {
   hideOpenAssetsLink?: boolean;
   reloadToken?: number;
   onHoldingsLoaded?: (activeHoldings: AssetHoldingItem[]) => void;
+  onMutated?: () => void;
   initialTestState?: PersonAssetHoldingsInitialTestState;
 };
 
@@ -56,6 +57,7 @@ export function PersonAssetHoldingsCard({
   hideOpenAssetsLink = false,
   reloadToken = 0,
   onHoldingsLoaded,
+  onMutated,
   initialTestState,
 }: PersonAssetHoldingsCardProps) {
   const notify = useNotify();
@@ -502,7 +504,10 @@ export function PersonAssetHoldingsCard({
       <AssetReturnDialog
         target={returnTarget}
         onClose={() => setReturnTarget(null)}
-        onCompleted={() => setInternalTick((t) => t + 1)}
+        onCompleted={() => {
+          setInternalTick((t) => t + 1);
+          onMutated?.();
+        }}
       />
     </div>
   );
