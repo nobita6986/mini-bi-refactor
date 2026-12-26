@@ -1031,7 +1031,7 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     );
   });
 
-  it("3. Auto-flows expired X1 (HRP), X2 (Web), AND X3 (Vendor) with phone + offboarding overflow to Telesale; never phone-less", async () => {
+  it("3. Auto-flows expired X1 (HRP) & X2 (Web) to Telesale; isolates ALL VENDOR offboarding (overflow, 0-PM, expired X3, proactive manual batch ASSIGN) to Kho Vendor", async () => {
     await updatePolicyV3(actors.admin, {
       auto_assign_offboarding_to_recruiter: true,
       auto_assign_web_lead_to_pm: true,
@@ -1042,7 +1042,7 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     });
 
     // 3A. Offboarding overflow:
-    //  - 1st Vendor OFF on PROJ_TLS_1PM (cap=1) -> assigned to PM (PRIORITY_OFFBOARDING_VENDOR_PM)
+    //  - 1st Vendor OFF on PROJ_TLS_1PM (cap=1, opt-in enabled) -> assigned to PM (PRIORITY_OFFBOARDING_VENDOR_PM)
     const vnd1 = await triggerOffboarding({
       projectId: "PROJ_TLS_1PM",
       displayName: "Vendor Cap 1",
@@ -1053,29 +1053,59 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.equal(vnd1.cycle.assigned_app_user_id, actors.pmSingle.app);
     assert.equal(vnd1.cycle.assignment_origin, "PRIORITY_OFFBOARDING_VENDOR_PM");
 
-    //  - 2nd Vendor OFF on PROJ_TLS_1PM same day (PM hits daily_cap=1) -> auto-flows to Telesale!
+    //  - 2nd Vendor OFF on PROJ_TLS_1PM same day (PM hits daily_cap=1) -> MUST stay QUEUED in Kho Vendor (NEVER Telesale)!
     const vnd2 = await triggerOffboarding({
       projectId: "PROJ_TLS_1PM",
-      displayName: "Vendor Overflow Telesale",
+      displayName: "Vendor Overflow Kho Vendor",
       phone: "0983000302",
       cccd: "001095003522",
     });
-    assert.equal(vnd2.cycle.queue_state, "ASSIGNED", "Vendor overflow past daily_cap with phone must flow to Telesale");
-    assert.equal(vnd2.cycle.assignment_origin, "WEIGHTED_AUTO_DISPATCH");
-    assert.ok(
-      vnd2.cycle.assigned_app_user_id === actors.plainStaffA.app ||
-        vnd2.cycle.assigned_app_user_id === actors.plainStaffB.app,
-    );
+    assert.equal(vnd2.cycle.queue_state, "QUEUED", "Vendor overflow past daily_cap must stay QUEUED in Kho Vendor");
+    assert.equal(vnd2.cycle.assigned_app_user_id, null);
 
-    //  - Vendor OFF on 0-PM project WITH phone -> auto-flows to Telesale!
+    //  - Vendor OFF on 0-PM project WITH phone -> MUST stay QUEUED in Kho Vendor (NEVER Telesale)!
     const vnd0Pm = await triggerOffboarding({
       projectId: "PROJ_TLS_0PM",
-      displayName: "Vendor 0PM Telesale",
+      displayName: "Vendor 0PM Kho Vendor",
       phone: "0983000303",
       cccd: "001095003523",
     });
-    assert.equal(vnd0Pm.cycle.queue_state, "ASSIGNED");
-    assert.equal(vnd0Pm.cycle.assignment_origin, "WEIGHTED_AUTO_DISPATCH");
+    assert.equal(vnd0Pm.cycle.queue_state, "QUEUED");
+    assert.equal(vnd0Pm.cycle.assigned_app_user_id, null);
+
+    //  - AUTO_DISPATCH_WEIGHTED must NEVER touch VENDOR cycles even with pool_bucket='ALL'
+    const autoDispRes = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 20, "Check vendor isolation", nextIdem("auto_iso_vnd"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(autoDispRes.dispatched_count, 0, "AUTO_DISPATCH_WEIGHTED must never dispatch VENDOR cycles");
+
+    //  - Filter-aware proactive manual batch ASSIGN on VENDOR_OFFBOARDING assigns matching Kho Vendor cycles to chosen agent!
+    const vndBatchRes = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        null, actors.plainStaffA.app, 1, "Cấp phát chủ động Kho Vendor", nextIdem("vnd_batch_asg"),
+        "VENDOR_OFFBOARDING", null, "VENDOR", "PROJ_TLS_0PM", null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(vndBatchRes.affected_count, 1);
+    assert.deepEqual(vndBatchRes.affected_cycle_ids, [vnd0Pm.cycle.care_cycle_id]);
+    const { rows: [vnd0PmAfter] } = await db.query(
+      "select queue_state, assigned_app_user_id::text, assignment_origin from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [vnd0Pm.cycle.care_cycle_id],
+    );
+    assert.equal(vnd0PmAfter.queue_state, "ASSIGNED");
+    assert.equal(vnd0PmAfter.assigned_app_user_id, actors.plainStaffA.app);
+    assert.equal(vnd0PmAfter.assignment_origin, "MANUAL_ASSIGN");
 
     //  - Vendor OFF on 0-PM project WITHOUT phone -> MUST stay QUEUED!
     const vndNoPhone = await triggerOffboarding({
@@ -1157,7 +1187,6 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     for (const [label, cid, prevOwner] of [
       ["X1 HRP", hrpExp.cycle.care_cycle_id, actors.hrpRec.app],
       ["X2 Web", webExp.care_cycle_id, actors.pmSingle.app],
-      ["X3 Vendor", vnd1.cycle.care_cycle_id, actors.pmSingle.app],
     ]) {
       const r = byId[cid];
       assert.equal(r.queue_state, "ASSIGNED", `${label} with phone must auto-flow to Telesale after expiry`);
@@ -1170,11 +1199,15 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       );
     }
 
+    // Expired X3 Vendor MUST return to Kho Vendor (QUEUED), NEVER auto-flow to Telesale!
+    assert.equal(byId[vnd1.cycle.care_cycle_id].queue_state, "QUEUED", "Expired X3 Vendor must return to Kho Vendor");
+    assert.equal(byId[vnd1.cycle.care_cycle_id].assigned_app_user_id, null);
+
     // Phone-less expired cycle MUST remain QUEUED!
     assert.equal(byId[hrpNoPhone.cycle.care_cycle_id].queue_state, "QUEUED");
     assert.equal(byId[hrpNoPhone.cycle.care_cycle_id].assigned_app_user_id, null);
 
-    // 3C. Also verify manual RECLAIM_EXPIRED branch in crm_assign_or_claim_cycles_v3 flows X3 Vendor to Telesale
+    // 3C. Also verify manual RECLAIM_EXPIRED branch in crm_assign_or_claim_cycles_v3 returns X3 Vendor to Kho Vendor (QUEUED)
     await db.query(
       `update public.crm_care_cycles
           set queue_state = 'ASSIGNED',
@@ -1199,12 +1232,9 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       "select queue_state, assigned_app_user_id::text, assignment_origin from public.crm_care_cycles where care_cycle_id = $1::uuid",
       [vnd1.cycle.care_cycle_id],
     );
-    assert.equal(vnd1AfterMan.queue_state, "ASSIGNED");
-    assert.equal(vnd1AfterMan.assignment_origin, "WEIGHTED_AUTO_DISPATCH");
-    assert.ok(
-      vnd1AfterMan.assigned_app_user_id === actors.plainStaffA.app ||
-        vnd1AfterMan.assigned_app_user_id === actors.plainStaffB.app,
-    );
+    assert.equal(vnd1AfterMan.queue_state, "QUEUED", "Manual reclaim X3 Vendor must stay QUEUED in Kho Vendor");
+    assert.equal(vnd1AfterMan.assigned_app_user_id, null);
+    assert.equal(vnd1AfterMan.assignment_origin, null);
 
     // Clean up Scenario 3 cycles so Scenario 4 starts with an exact empty Common Pool
     await db.query(

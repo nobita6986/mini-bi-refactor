@@ -700,6 +700,7 @@ export const crmCareCycleDetailSchema = z.object({
     assignment_origin: z.enum(CRM_ASSIGNMENT_ORIGINS).nullable(),
     priority_reclaim_due_at: z.string().nullable(),
     previous_assigned_app_user_id: z.string().nullable(),
+    previous_assigned_display_name: z.string().nullable().optional(),
     last_reclaim_reason: z.string().nullable(),
     reclaimed_to_pool_count: z.number().int(),
     first_attempt_at: z.string().nullable(),
@@ -887,6 +888,7 @@ export const crmTodayWorkspaceSchema = z.object({
       assignment_origin: z.enum(CRM_ASSIGNMENT_ORIGINS).nullable(),
       priority_reclaim_due_at: z.string().nullable(),
       previous_assigned_app_user_id: z.string().nullable(),
+      previous_assigned_display_name: z.string().nullable().optional(),
       last_reclaim_reason: z.string().nullable(),
       reclaimed_to_pool_count: z.number().int(),
       last_outcome_code: z.string().nullable(),
@@ -1002,6 +1004,7 @@ export type CrmCareCycleItem = {
   assignment_origin: CrmAssignmentOrigin | null;
   priority_reclaim_due_at: string | null;
   previous_assigned_app_user_id: string | null;
+  previous_assigned_display_name?: string | null;
   last_reclaim_reason: string | null;
   reclaimed_to_pool_count: number;
   first_attempt_at: string | null;
@@ -2304,7 +2307,24 @@ export const assignOrClaimCyclesBodySchema = z
       if (val.claim_count !== null && val.claim_count > 20) {
         ctx.addIssue({ code: "custom", message: "claim_count max 20 on CLAIM" });
       }
-    } else if (val.action === "ASSIGN" || val.action === "REASSIGN") {
+    } else if (val.action === "ASSIGN") {
+      const hasIds = idsLen >= 1 && idsLen <= 100;
+      const hasBatchCount =
+        idsLen === 0 &&
+        val.claim_count !== null &&
+        val.claim_count >= 1 &&
+        val.claim_count <= 100;
+      if (!val.target_app_user_id || (!hasIds && !hasBatchCount)) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "target_app_user_id and either care_cycle_ids (1..100) or claim_count (1..100) required",
+        });
+      }
+      if (hasIds && val.claim_count !== null && val.claim_count > 20) {
+        ctx.addIssue({ code: "custom", message: "Invalid claim_count" });
+      }
+    } else if (val.action === "REASSIGN") {
       if (!val.target_app_user_id || idsLen < 1 || idsLen > 100) {
         ctx.addIssue({
           code: "custom",
@@ -2349,10 +2369,13 @@ export function parseAssignOrClaimCyclesBody(
   const isBatchDispatchAction =
     parsed.data.action === "AUTO_DISPATCH_WEIGHTED" ||
     parsed.data.action === "ASSIGN_TO_LAST_PROJECT_PM";
-  const claimCount = isBatchDispatchAction
+  const isBatchManualAssign =
+    parsed.data.action === "ASSIGN" &&
+    (parsed.data.care_cycle_ids?.length ?? 0) === 0;
+  const claimCount = isBatchDispatchAction || isBatchManualAssign
     ? (parsed.data.claim_count ?? 20)
     : (parsed.data.claim_count ?? 1);
-  const onlyWithPhone = isBatchDispatchAction
+  const onlyWithPhone = isBatchDispatchAction || isBatchManualAssign
     ? (parsed.data.only_with_phone ?? true)
     : parsed.data.only_with_phone;
   return {

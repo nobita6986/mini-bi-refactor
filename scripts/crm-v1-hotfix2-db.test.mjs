@@ -2970,12 +2970,14 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(fvRow.offboarding_origin_kind, "VENDOR");
     assert.equal(fvRow.offboarding_partner_name, "NCC Backfill Alpha");
 
+    // Default excluded_leave_reason_keywords is now empty [] (Migration #396):
+    // future OFF workers are no longer auto-excluded by leave-reason keywords and route to original recruiter X1 priority.
     const [feRow] = await fetchBfCycleByWorker(futExcluded.workerId);
-    assert.equal(feRow.queue_state, "CLOSED");
-    assert.equal(feRow.stage, "CLOSED_NO_CONVERT");
-    assert.equal(feRow.archived_to_stop_care, true);
-    assert.equal(feRow.stop_care_reason_code, "DISCIPLINARY_OR_INELIGIBLE");
-    assert.equal(feRow.do_not_contact, true);
+    assert.equal(feRow.queue_state, "ASSIGNED");
+    assert.equal(feRow.assigned_app_user_id, bfRecApp);
+    assert.equal(feRow.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.equal(feRow.archived_to_stop_care, false);
+    assert.equal(feRow.do_not_contact, false);
 
     // =========================================================================
     // PILLAR 2: Agent MINE-Only Across Leads + Inbox (NVTD RECRUITER_OPERATIONS & MKT CRM_AGENT)
@@ -3404,7 +3406,8 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(afterRej.stop_care_proposed_at, null);
     assert.equal(afterRej.archived_to_stop_care, false);
 
-    // Manager MOVE_TO_STOP_CARE on BOTH ASSIGNED & QUEUED -> archived_to_stop_care=true, CLOSED, do_not_contact=true
+    // Manager MOVE_TO_STOP_CARE with temporary reason (NO_LONGER_INTERESTED) on BOTH ASSIGNED & QUEUED
+    // -> archived_to_stop_care=true, CLOSED, do_not_contact=false (preserves phone re-care eligibility!)
     const moved = await rpcOn(
       db,
       "crm_manage_stop_care_v1",
@@ -3430,7 +3433,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       assert.equal(scItem.archived_to_stop_care, true);
       assert.equal(scItem.queue_state, "CLOSED");
       assert.equal(scItem.stage, "CLOSED_NO_CONVERT");
-      assert.equal(scItem.do_not_contact, true);
+      assert.equal(scItem.do_not_contact, false);
       assert.equal(scItem.stop_care_reason_code, "NO_LONGER_INTERESTED");
     }
 
@@ -3442,6 +3445,33 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       CASTS.manageStopCare,
     );
     assert.equal(restoredOk.processed_count, 1);
+
+    // DISCIPLINARY_OR_INELIGIBLE MUST still mark do_not_contact=true, and RESTORE_TO_POOL clears it back to false
+    const movedDisciplinary = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "MOVE_TO_STOP_CARE", [cStopQueued.care_cycle_id], "DISCIPLINARY_OR_INELIGIBLE", "Vi phạm kỷ luật không tuyển lại", nextIdem("sc_move_disc")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(movedDisciplinary.processed_count, 1);
+    const { rows: [discRow] } = await db.query(
+      `select ct.do_not_contact, c.stop_care_reason_code
+         from public.crm_care_cycles c join public.crm_contacts ct on ct.contact_id = c.contact_id
+        where c.care_cycle_id = $1::uuid`,
+      [cStopQueued.care_cycle_id],
+    );
+    assert.deepEqual(discRow, {
+      do_not_contact: true,
+      stop_care_reason_code: "DISCIPLINARY_OR_INELIGIBLE",
+    });
+
+    const restoredFromDisc = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "RESTORE_TO_POOL", [cStopQueued.care_cycle_id], null, "Khôi phục lại sau kiểm tra", nextIdem("sc_rest_disc")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(restoredFromDisc.processed_count, 1);
     const { rows: [restoredRow] } = await db.query(
       `select c.queue_state, c.stage, c.archived_to_stop_care, c.stop_care_reason_code, ct.do_not_contact
          from public.crm_care_cycles c join public.crm_contacts ct on ct.contact_id = c.contact_id
@@ -3650,15 +3680,28 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       );
     }
 
-    // Filtered AUTO_DISPATCH_WEIGHTED #1: VENDOR + PROJ_P4_UNIF + min_off_days=20 + only_with_phone=true + search='NCC Thống Nhất V4'
-    // -> dispatches EXACTLY [cVendPhone] (proves VENDOR dispatch works & phone-less cVendNoPhone is skipped!)
-    const dispVendor = await rpcOn(
+    // Migration #394: AUTO_DISPATCH_WEIGHTED must NEVER dispatch VENDOR offboarding cycles (Kho Vendor isolation)
+    const blockedAutoVendor = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v3",
       [
         actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
-        null, null, 20, "Chia đều Vendor có SĐT", nextIdem("unif_disp_v"),
+        null, null, 20, "Check Vendor blocked from weighted dispatch", nextIdem("unif_disp_v_blk"),
         "ALL", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, true, "NCC Thống Nhất V4",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(blockedAutoVendor.dispatched_count, 0);
+
+    // Filtered proactive manual batch ASSIGN #1 on Kho Vendor: VENDOR_OFFBOARDING + PROJ_P4_UNIF + min_off_days=20 + only_with_phone=true + search='NCC Thống Nhất V4'
+    // -> assigns EXACTLY [cVendPhone] to mktAgent (proves Kho Vendor proactive batch assign works & phone-less cVendNoPhone is skipped!)
+    const dispVendor = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        null, mktAgent.app, 20, "Cấp phát chủ động Vendor có SĐT", nextIdem("unif_disp_v"),
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, true, "NCC Thống Nhất V4",
       ],
       CASTS.assignClaimV3,
     );
@@ -3679,21 +3722,21 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       [
         actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
         null, null, 20, "Chia đều Offboarding PROJ_P4_UNIF có SĐT", nextIdem("unif_disp_h"),
-        "ALL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 20, true, null,
+        "GENERAL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 20, true, null,
       ],
       CASTS.assignClaimV3,
     );
     assert.equal(dispHrp.dispatched_count, 1);
     assert.deepEqual(dispHrp.affected_cycle_ids, [cHrpOld]);
 
-    // Filtered AUTO_DISPATCH_WEIGHTED #3: VENDOR + PROJ_P4_UNIF + only_with_phone=false -> dispatches EXACTLY [cVendNoPhone]
+    // Filtered proactive manual batch ASSIGN #3 on Kho Vendor: VENDOR_OFFBOARDING + PROJ_P4_UNIF + only_with_phone=false -> assigns EXACTLY [cVendNoPhone]
     const dispNoPhone = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v3",
       [
-        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
-        null, null, 20, "Chia đều Vendor kể cả không SĐT", nextIdem("unif_disp_np"),
-        "ALL", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, false, "NCC Thống Nhất V4",
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        null, nvtdAgent.app, 20, "Cấp phát chủ động Vendor kể cả không SĐT", nextIdem("unif_disp_np"),
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, false, "NCC Thống Nhất V4",
       ],
       CASTS.assignClaimV3,
     );

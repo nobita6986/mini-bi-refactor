@@ -221,6 +221,7 @@ export type CrmInboxThreadPayload = {
     assignment_origin?: string | null;
     priority_reclaim_due_at?: string | null;
     previous_assigned_app_user_id?: string | null;
+    previous_assigned_display_name?: string | null;
     last_reclaim_reason?: string | null;
     reclaimed_to_pool_count?: number | null;
     target_project_id: string | null;
@@ -386,6 +387,7 @@ export type CrmCyclePriorityReclaimFields = {
   assignment_origin?: string | null;
   priority_reclaim_due_at?: string | null;
   previous_assigned_app_user_id?: string | null;
+  previous_assigned_display_name?: string | null;
   last_reclaim_reason?: string | null;
   reclaimed_to_pool_count?: number | null;
 };
@@ -455,13 +457,16 @@ export function formatReclaimReasonLabel(
   const trimmed = reason?.trim();
   if (!trimmed) return null;
   if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER") {
-    return "Hết hạn ưu tiên Người tuyển gốc (tự động thu hồi về Kho chung)";
+    return "Hết hạn ưu tiên Người tuyển gốc (tự động chuyển về Kho chung)";
   }
   if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") {
     return "Hết hạn ưu tiên QLDA dự án (tự động thu hồi về Kho chung)";
   }
   if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_VENDOR_PM") {
     return "Hết hạn ưu tiên QLDA dự án gần nhất (NLĐ Vendor nghỉ · tự động thu hồi về Kho chung)";
+  }
+  if (trimmed === "RECLAIMED_TO_VENDOR_POOL") {
+    return "Thu hồi NLĐ Vendor chưa chăm sóc về Kho Vendor (cấp phát thủ công)";
   }
   if (trimmed.startsWith("PRIORITY_WINDOW_EXPIRED")) {
     return "Hết hạn cửa sổ ưu tiên (tự động thu hồi về Kho chung)";
@@ -478,8 +483,9 @@ export function CrmReclaimContextBanner({
   cycle: CrmCyclePriorityReclaimFields | null | undefined;
 }) {
   const reasonText = formatReclaimReasonLabel(cycle?.last_reclaim_reason);
+  const previousOwner = cycle?.previous_assigned_display_name?.trim() || null;
   const count = cycle?.reclaimed_to_pool_count ?? 0;
-  if (!reasonText && count <= 0) return null;
+  if (!reasonText && !previousOwner && count <= 0) return null;
 
   return (
     <div
@@ -493,6 +499,12 @@ export function CrmReclaimContextBanner({
           Hồ sơ từng trả / thu hồi về Kho chung
           {count > 0 ? ` (${count} lần)` : ""}
         </p>
+        {previousOwner ? (
+          <p className="break-words opacity-95">
+            Người phụ trách trước đó:{" "}
+            <strong className="font-semibold">{previousOwner}</strong>
+          </p>
+        ) : null}
         {reasonText ? (
           <p className="break-words opacity-95">Lý do gần nhất: {reasonText}</p>
         ) : null}

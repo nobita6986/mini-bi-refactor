@@ -658,7 +658,9 @@ export function SalaryAdvanceWorkspace() {
       }
     } catch {
       setContextErrorCode("SALARY_ADVANCE_UNAVAILABLE");
-      setContextError(salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE"));
+      setContextError(
+        salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
+      );
       setContext(null);
     } finally {
       setContextLoading(false);
@@ -878,7 +880,9 @@ export function SalaryAdvanceWorkspace() {
         if (!req.isCurrent() || selectedRequestIdRef.current !== requestId) {
           return;
         }
-        setDetailError(salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE"));
+        setDetailError(
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
+        );
       } finally {
         if (req.isCurrent() && selectedRequestIdRef.current === requestId) {
           setDetailLoading(false);
@@ -995,7 +999,7 @@ export function SalaryAdvanceWorkspace() {
           return;
         }
         setWorkersError(
-          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
         );
       } finally {
         if (req.isCurrent()) {
@@ -1832,7 +1836,7 @@ export function SalaryAdvanceWorkspace() {
           : "Tệp Excel danh sách ứng lương theo điều kiện lọc đã được tải xuống.",
       });
     } catch {
-      const msg = salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE");
+      const msg = salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR");
       setExportError(msg);
       setExportDialogError(msg);
       notify.error({
@@ -1908,7 +1912,9 @@ export function SalaryAdvanceWorkspace() {
       applyMutationDetailResponse(json.data, { forceSelect: true });
       await loadRequests({ includeBadge: true });
     } catch {
-      setCreateError(salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE"));
+      setCreateError(
+        salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
+      );
     } finally {
       setCreateSubmitting(false);
     }
@@ -1997,7 +2003,7 @@ export function SalaryAdvanceWorkspace() {
     } catch {
       if (selectedRequestIdRef.current === targetRequest.request_id) {
         setMessageError(
-          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
         );
       }
     } finally {
@@ -2208,7 +2214,7 @@ export function SalaryAdvanceWorkspace() {
     } catch {
       if (selectedRequestIdRef.current === targetRequest.request_id) {
         setTransitionError(
-          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
         );
       }
     } finally {
@@ -2367,7 +2373,7 @@ export function SalaryAdvanceWorkspace() {
     } catch {
       if (selectedRequestIdRef.current === targetRequest.request_id) {
         setAdminEditError(
-          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
         );
       }
     } finally {
@@ -2497,7 +2503,7 @@ export function SalaryAdvanceWorkspace() {
     } catch {
       if (selectedRequestIdRef.current === targetRequest.request_id) {
         setEvidenceUploadError(
-          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
         );
       }
     } finally {
@@ -2696,7 +2702,7 @@ export function SalaryAdvanceWorkspace() {
     } catch {
       if (selectedRequestIdRef.current === targetRequest.request_id) {
         setEvidenceReviewError(
-          salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE")
+          salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR")
         );
       }
     } finally {

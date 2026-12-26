@@ -70,6 +70,7 @@ import {
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import { CrmDisputeDialog } from "./crm-dispute-dialog";
+import { formatReclaimReasonLabel } from "./crm-inbox-workspace";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
 import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
@@ -141,7 +142,7 @@ export function parseLeadsPoolBucketParam(
 ): CrmPoolBucket {
   const upper = raw?.toUpperCase();
   if (!canManageCrm) return "ALL";
-  if (upper === "GENERAL") return "GENERAL";
+  if (upper === "GENERAL" || upper === "VENDOR_OFFBOARDING") return upper;
   return "ALL";
 }
 
@@ -204,7 +205,14 @@ export function buildLeadsListQueryString(
   } else if (filters.queue_state === "QUEUED") {
     params.set("pool_view", "COMMON_POOL");
     params.set("queue_state", "QUEUED");
-    params.set("pool_bucket", "ALL");
+    params.set(
+      "pool_bucket",
+      filters.pool_bucket === "VENDOR_OFFBOARDING"
+        ? "VENDOR_OFFBOARDING"
+        : filters.pool_bucket === "GENERAL"
+          ? "GENERAL"
+          : "ALL",
+    );
   } else {
     if (filters.queue_state) {
       params.set("queue_state", filters.queue_state);
@@ -1297,33 +1305,65 @@ export function CrmLeadsWorkspace({
 
             {canManageCrm
               ? (() => {
-                  const isCommonPoolActive = filters.queue_state === "QUEUED";
+                  const isCommonPoolActive =
+                    filters.queue_state === "QUEUED" &&
+                    filters.pool_bucket !== "VENDOR_OFFBOARDING";
+                  const isVendorPoolActive =
+                    filters.queue_state === "QUEUED" &&
+                    filters.pool_bucket === "VENDOR_OFFBOARDING";
                   const commonPoolCount =
-                    poolCounts?.common_pool_queued ??
                     poolCounts?.general_queued ??
+                    poolCounts?.common_pool_queued ??
                     queuedCount;
+                  const vendorPoolCount =
+                    poolCounts?.vendor_offboarding_queued ?? null;
                   return (
-                    <button
-                      type="button"
-                      data-testid="crm-chip-common-pool"
-                      data-active={isCommonPoolActive}
-                      onClick={() => {
-                        setFilters((prev) => ({
-                          ...prev,
-                          queue_state: isCommonPoolActive ? "" : "QUEUED",
-                          pool_bucket: "ALL",
-                        }));
-                        setPage(1);
-                      }}
-                      className={styles.filterChip}
-                    >
-                      <span>Kho Lead chung</span>
-                      {commonPoolCount !== null ? (
-                        <span className={cn("opacity-85 font-semibold", styles.tabular)}>
-                          ({commonPoolCount})
-                        </span>
-                      ) : null}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        data-testid="crm-chip-common-pool"
+                        data-active={isCommonPoolActive}
+                        onClick={() => {
+                          setFilters((prev) => ({
+                            ...prev,
+                            queue_state: isCommonPoolActive ? "" : "QUEUED",
+                            pool_bucket: isCommonPoolActive ? "ALL" : "GENERAL",
+                          }));
+                          setPage(1);
+                        }}
+                        className={styles.filterChip}
+                      >
+                        <span>Kho Lead chung</span>
+                        {commonPoolCount !== null ? (
+                          <span className={cn("opacity-85 font-semibold", styles.tabular)}>
+                            ({commonPoolCount})
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="crm-chip-vendor-pool"
+                        data-active={isVendorPoolActive}
+                        onClick={() => {
+                          setFilters((prev) => ({
+                            ...prev,
+                            queue_state: isVendorPoolActive ? "" : "QUEUED",
+                            pool_bucket: isVendorPoolActive
+                              ? "ALL"
+                              : "VENDOR_OFFBOARDING",
+                          }));
+                          setPage(1);
+                        }}
+                        className={styles.filterChip}
+                      >
+                        <span>Kho Vendor</span>
+                        {vendorPoolCount !== null ? (
+                          <span className={cn("opacity-85 font-semibold", styles.tabular)}>
+                            ({vendorPoolCount})
+                          </span>
+                        ) : null}
+                      </button>
+                    </>
                   );
                 })()
               : null}
@@ -1878,6 +1918,20 @@ export function CrmLeadsWorkspace({
                               </div>
                             ) : null}
 
+                            {item.last_reclaim_reason ||
+                            item.reclaimed_to_pool_count > 0 ? (
+                              <p
+                                data-testid="crm-leads-kanban-reclaim-context"
+                                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-snug text-amber-900 dark:text-amber-200"
+                              >
+                                {item.previous_assigned_display_name
+                                  ? `Chuyển từ ${item.previous_assigned_display_name}: `
+                                  : "Thu hồi về Kho chung: "}
+                                {formatReclaimReasonLabel(item.last_reclaim_reason) ??
+                                  `Đã thu hồi ${item.reclaimed_to_pool_count} lần`}
+                              </p>
+                            ) : null}
+
                             <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                               <span
                                 className={cn(
@@ -2273,6 +2327,19 @@ export function CrmLeadsWorkspace({
                                 item.target_industrial_park_name ??
                                 "Chưa chọn dự án"}
                             </p>
+                            {item.last_reclaim_reason ||
+                            item.reclaimed_to_pool_count > 0 ? (
+                              <p
+                                data-testid="crm-leads-reclaim-context"
+                                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:text-amber-200"
+                              >
+                                {item.previous_assigned_display_name
+                                  ? `Chuyển từ ${item.previous_assigned_display_name}: `
+                                  : "Thu hồi về Kho chung: "}
+                                {formatReclaimReasonLabel(item.last_reclaim_reason) ??
+                                  `Đã thu hồi ${item.reclaimed_to_pool_count} lần`}
+                              </p>
+                            ) : null}
                           </div>
                         </td>
 

@@ -913,7 +913,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     const initial = await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.crmAdmin.auth, actors.crmAdmin.app], CASTS.getPolicy);
     assert.equal(initial.policy.version, 1);
     assert.equal(initial.policy.auto_assign_offboarding_to_recruiter, true);
-    assert.equal(initial.policy.recruiter_offboarding_priority_days, 7);
+    assert.equal(initial.policy.recruiter_offboarding_priority_days, 3);
     assert.equal(initial.policy.auto_assign_web_lead_to_pm, true);
     assert.equal(initial.policy.web_lead_pm_priority_days, 3);
     assert.equal(initial.policy.auto_weighted_dispatch_enabled, false);
@@ -980,14 +980,14 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     const { rows: [rev] } = await db.query(
       "select before_snapshot, after_snapshot from public.crm_policy_revisions where version = 2",
     );
-    assert.equal(rev.before_snapshot.recruiter_offboarding_priority_days, 7);
+    assert.equal(rev.before_snapshot.recruiter_offboarding_priority_days, 3);
     assert.equal(rev.before_snapshot.web_lead_pm_priority_days, 3);
     assert.equal(rev.before_snapshot.auto_weighted_dispatch_enabled, false);
     assert.equal(rev.after_snapshot.recruiter_offboarding_priority_days, 10);
     assert.equal(rev.after_snapshot.web_lead_pm_priority_days, 5);
     assert.equal(rev.after_snapshot.auto_weighted_dispatch_enabled, true);
 
-    // Restore clean defaults (X1=7, X2=3, auto_weighted_dispatch_enabled=false)
+    // Set explicit X1=7, X2=3, auto_weighted_dispatch_enabled=false for downstream Phase 4 scenario assertions
     const restored = await updatePolicy(actors.crmAdmin, {
       expected_version: 2,
       recruiter_offboarding_priority_days: 7,
@@ -1168,7 +1168,8 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
     assert.equal(dncOpen.n, 0, "DNC contact OFF must fail open as no-op");
 
-    // 2.5 Excluded leave-reason keywords (`sa thải`, `kỷ luật`) -> auto-routed to Kho Ngừng chăm sóc (CLOSED, archived_to_stop_care=true, do_not_contact=true, 0 open cycles)
+    // 2.5 Default excluded_leave_reason_keywords is now empty [] (Migration #396):
+    // offboarding workers with "sa thải"/"kỷ luật" text are NOT auto-excluded under default policy and route to original recruiter X1 priority.
     for (const [idx, reason] of [[5, "Bị SA THẢI do vi phạm nội quy"], [6, "Vi phạm Kỷ Luật lao động"]]) {
       const phone = `097100000${idx}`;
       const cccd = `07920004000${idx}`;
@@ -1187,20 +1188,20 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         ],
       });
       const { rows: kwCycles } = await db.query(
-        `select c.queue_state, c.stage, c.archived_to_stop_care, c.stop_care_reason_code,
-                ct.do_not_contact
+        `select c.queue_state, c.stage, c.archived_to_stop_care, c.assignment_origin,
+                c.assigned_app_user_id::text, ct.do_not_contact
            from public.crm_lead_sources ls
            join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
            join public.crm_contacts ct on ct.contact_id = c.contact_id
           where ls.offboarding_entry_id = $1::uuid`,
         [eKw.entryId],
       );
-      assert.equal(kwCycles.length, 1, `excluded leave reason "${reason}" must land in Kho Ngừng chăm sóc`);
-      assert.equal(kwCycles[0].queue_state, "CLOSED");
-      assert.equal(kwCycles[0].stage, "CLOSED_NO_CONVERT");
-      assert.equal(kwCycles[0].archived_to_stop_care, true);
-      assert.equal(kwCycles[0].stop_care_reason_code, "DISCIPLINARY_OR_INELIGIBLE");
-      assert.equal(kwCycles[0].do_not_contact, true);
+      assert.equal(kwCycles.length, 1, `default policy must create active X1 cycle for "${reason}"`);
+      assert.equal(kwCycles[0].queue_state, "ASSIGNED");
+      assert.equal(kwCycles[0].assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+      assert.equal(kwCycles[0].assigned_app_user_id, actors.hrpRecruiter.app);
+      assert.equal(kwCycles[0].archived_to_stop_care, false);
+      assert.equal(kwCycles[0].do_not_contact, false);
     }
 
     // 2.6 Worker still ON another project -> fail-open no-op
