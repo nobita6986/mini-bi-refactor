@@ -893,7 +893,7 @@ begin
       using errcode = '55000';
   end if;
 
-  v_sig := 'public.salary_advance_list_worker_history(uuid,uuid,uuid,text,text,date,date,text,integer)'::regprocedure;
+  v_sig := 'public.salary_advance_list_worker_history(uuid,uuid,uuid,text,text,text,text,text,integer)'::regprocedure;
   select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
     into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
     from pg_catalog.pg_proc p
