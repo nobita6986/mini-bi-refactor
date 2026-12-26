@@ -2794,3 +2794,11 @@ test("buildSalaryAdvanceBatchPrintUrl and filterSalaryAdvanceBatchPrintRows buil
   assert.equal(allDec.truncated, true);
   assert.equal(MAX_SALARY_ADVANCE_BATCH_PRINT_ROWS, 100);
 });
+
+test("salaryAdvanceErrorMessage distinguishes network disconnects from server unavailable errors", () => {
+  const netMsg = salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR");
+  const srvMsg = salaryAdvanceErrorMessage("SALARY_ADVANCE_UNAVAILABLE");
+  assert.match(netMsg, /Không kết nối được tới máy chủ/);
+  assert.match(srvMsg, /Hệ thống tạm thời chưa xử lý được yêu cầu/);
+  assert.notEqual(netMsg, srvMsg);
+});

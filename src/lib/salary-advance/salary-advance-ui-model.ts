@@ -3199,6 +3199,8 @@ export function salaryAdvanceErrorMessage(
     case "SALARY_ADVANCE_PAYLOAD_INVALID":
     case "INVALID_JSON":
       return "Dữ liệu gửi lên không hợp lệ. Vui lòng kiểm tra lại các trường thông tin.";
+    case "SALARY_ADVANCE_NETWORK_ERROR":
+      return "Không kết nối được tới máy chủ (mạng đang chập chờn hoặc gián đoạn). Vui lòng kiểm tra kết nối và bấm thử lại.";
     case "SALARY_ADVANCE_UNAVAILABLE":
     default:
       return "Hệ thống tạm thời chưa xử lý được yêu cầu. Vui lòng thử lại.";
