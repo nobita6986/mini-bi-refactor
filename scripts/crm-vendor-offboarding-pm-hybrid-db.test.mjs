@@ -817,8 +817,9 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
     assert.equal(resDisabled.cycle.assigned_app_user_id, null);
     assert.equal(resDisabled.cycle.assignment_origin, null);
 
-    // Excluded leave reason still routes directly to Kho Ngừng chăm sóc (not assigned to PM)
+    // Excluded leave reason still routes directly to Kho Ngừng chăm sóc when keywords are explicitly configured
     await updatePolicyV2(actors.admin, {
+      excluded_leave_reason_keywords: ["sa thải", "kỷ luật"],
       auto_assign_vendor_offboarding_to_pm: true,
       vendor_offboarding_pm_priority_days: 7,
       vendor_offboarding_pm_daily_cap: 15,

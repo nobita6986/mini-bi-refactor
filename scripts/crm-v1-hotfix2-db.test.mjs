@@ -2970,12 +2970,14 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(fvRow.offboarding_origin_kind, "VENDOR");
     assert.equal(fvRow.offboarding_partner_name, "NCC Backfill Alpha");
 
+    // Default excluded_leave_reason_keywords is now empty [] (Migration #396):
+    // future OFF workers are no longer auto-excluded by leave-reason keywords and route to original recruiter X1 priority.
     const [feRow] = await fetchBfCycleByWorker(futExcluded.workerId);
-    assert.equal(feRow.queue_state, "CLOSED");
-    assert.equal(feRow.stage, "CLOSED_NO_CONVERT");
-    assert.equal(feRow.archived_to_stop_care, true);
-    assert.equal(feRow.stop_care_reason_code, "DISCIPLINARY_OR_INELIGIBLE");
-    assert.equal(feRow.do_not_contact, true);
+    assert.equal(feRow.queue_state, "ASSIGNED");
+    assert.equal(feRow.assigned_app_user_id, bfRecApp);
+    assert.equal(feRow.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.equal(feRow.archived_to_stop_care, false);
+    assert.equal(feRow.do_not_contact, false);
 
     // =========================================================================
     // PILLAR 2: Agent MINE-Only Across Leads + Inbox (NVTD RECRUITER_OPERATIONS & MKT CRM_AGENT)

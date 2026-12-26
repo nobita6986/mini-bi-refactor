@@ -582,22 +582,25 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     );
 
     assert.match(adminHtml, /data-testid="crm-policy-auto-offboarding"/);
-    assert.match(adminHtml, /Tự giao NLĐ nghỉ việc cho Người tuyển gốc/);
+    assert.match(adminHtml, /Tự giao NLĐ HRP \/ CTV nghỉ việc cho Người tuyển gốc/);
     assert.match(adminHtml, /data-testid="crm-policy-x1-days"/);
     assert.match(adminHtml, /data-testid="crm-policy-auto-web-pm"/);
-    assert.match(adminHtml, /Tự giao đơn Web cho QLDA dự án/);
+    assert.match(adminHtml, /Tự giao đơn ứng tuyển Web cho QLDA dự án/);
     assert.match(adminHtml, /data-testid="crm-policy-x2-days"/);
-    assert.match(adminHtml, /data-testid="crm-policy-auto-vendor-pm"/);
-    assert.match(adminHtml, /Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất/);
-    assert.match(adminHtml, /data-testid="crm-policy-x3-days"/);
-    assert.match(adminHtml, /data-testid="crm-policy-x3-daily-cap"/);
     assert.match(adminHtml, /data-testid="crm-policy-auto-ads-telesale"/);
-    assert.match(adminHtml, /Tự động giao Lead Ads \(Zalo OA \/ Fanpage\) cho đội Telesale/);
+    assert.match(adminHtml, /Tự động giao Lead Quảng cáo \(Zalo OA \/ Fanpage\) cho đội Telesale/);
     assert.match(adminHtml, /data-testid="crm-policy-auto-weighted"/);
     assert.match(
       adminHtml,
-      /Tự động đẩy Lead rơi về Kho chung \(quá hạn X1\/X2\/X3, thiếu NVTD\/QLDA\) sang đội Telesale theo Trọng số/,
+      /Tự động chia tiếp Lead rơi về Kho chung cho đội Telesale theo Trọng số/,
     );
+    assert.match(adminHtml, /data-testid="crm-policy-vendor-pool-note"/);
+    assert.match(adminHtml, /data-testid="crm-policy-advanced-section"/);
+    // Retired controls: default excluded leave-reason keywords & obsolete Vendor PM auto-assign (X3)
+    assert.doesNotMatch(adminHtml, /Từ khóa loại trừ lý do nghỉ việc mặc định/);
+    assert.doesNotMatch(adminHtml, /data-testid="crm-policy-auto-vendor-pm"/);
+    assert.doesNotMatch(adminHtml, /data-testid="crm-policy-x3-days"/);
+    assert.doesNotMatch(adminHtml, /data-testid="crm-policy-x3-daily-cap"/);
 
     const x1Admin = adminHtml.match(/<input[^>]*data-testid="crm-policy-x1-days"[^>]*>/);
     assert.ok(x1Admin);
@@ -608,16 +611,6 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.ok(x2Admin);
     assert.doesNotMatch(x2Admin[0], /\bdisabled\b/);
     assert.match(x2Admin[0], /value="3"/);
-
-    const x3Admin = adminHtml.match(/<input[^>]*data-testid="crm-policy-x3-days"[^>]*>/);
-    assert.ok(x3Admin);
-    assert.doesNotMatch(x3Admin[0], /\bdisabled\b/);
-    assert.match(x3Admin[0], /value="7"/);
-
-    const x3CapAdmin = adminHtml.match(/<input[^>]*data-testid="crm-policy-x3-daily-cap"[^>]*>/);
-    assert.ok(x3CapAdmin);
-    assert.doesNotMatch(x3CapAdmin[0], /\bdisabled\b/);
-    assert.match(x3CapAdmin[0], /value="15"/);
 
     // Non-admin manager sees disabled inputs
     const managerHtml = renderWithNotify(
@@ -641,20 +634,18 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     const x1Manager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x1-days"[^>]*>/);
     assert.ok(x1Manager);
     assert.match(x1Manager[0], /\bdisabled\b/);
-    const x3Manager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x3-days"[^>]*>/);
-    assert.ok(x3Manager);
-    assert.match(x3Manager[0], /\bdisabled\b/);
-    const x3CapManager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x3-daily-cap"[^>]*>/);
-    assert.ok(x3CapManager);
-    assert.match(x3CapManager[0], /\bdisabled\b/);
+    const x2Manager = managerHtml.match(/<input[^>]*data-testid="crm-policy-x2-days"[^>]*>/);
+    assert.ok(x2Manager);
+    assert.match(x2Manager[0], /\bdisabled\b/);
 
-    // Verify PATCH payload includes all 8 priority/dispatch fields (X1, X2, X3, daily cap, weighted)
+    // Verify PATCH payload includes all backend policy fields & forces excluded keywords [] + vendor PM auto false
     const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSrc, /excluded_leave_reason_keywords:\s*\[\]/);
     assert.match(mgmtSrc, /auto_assign_offboarding_to_recruiter:/);
     assert.match(mgmtSrc, /recruiter_offboarding_priority_days:/);
     assert.match(mgmtSrc, /auto_assign_web_lead_to_pm:/);
     assert.match(mgmtSrc, /web_lead_pm_priority_days:/);
-    assert.match(mgmtSrc, /auto_assign_vendor_offboarding_to_pm:/);
+    assert.match(mgmtSrc, /auto_assign_vendor_offboarding_to_pm:\s*false/);
     assert.match(mgmtSrc, /vendor_offboarding_pm_priority_days:/);
     assert.match(mgmtSrc, /vendor_offboarding_pm_daily_cap:/);
     assert.match(mgmtSrc, /auto_weighted_dispatch_enabled:/);
@@ -2967,7 +2958,7 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.doesNotMatch(settingsHtml, /pol-off-days/);
     assert.match(
       settingsHtml,
-      /Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc \(ngày, 0\.\.365\)/,
+      /Thời gian chờ mở lại đợt chăm sóc mới sau khi đóng \(ngày, 0\.\.365\)/,
     );
     assert.doesNotMatch(settingsHtml, /Cooldown/i);
   });

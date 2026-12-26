@@ -18,7 +18,6 @@ import {
   Sparkles,
   Tag as TagIcon,
   UserCheck,
-  X,
   XCircle,
 } from "lucide-react";
 
@@ -2359,7 +2358,6 @@ export function CrmManagementWorkspace({
       reason: "",
     };
   });
-  const [newPolicyKeyword, setNewPolicyKeyword] = useState("");
   const [policyBusy, setPolicyBusy] = useState(false);
 
   // Channel Accounts (Full Admin / CRM_ADMIN only)
@@ -2641,67 +2639,22 @@ export function CrmManagementWorkspace({
     await Promise.all([loadSettingsData(), refreshCatalogs()]);
   };
 
-  const handleAddPolicyKeyword = () => {
-    const trimmed = newPolicyKeyword.trim();
-    if (!trimmed) return;
-    setPolicyForm((prev) => {
-      if (
-        prev.excluded_leave_reason_keywords.some(
-          (kw) => kw.toLocaleLowerCase("vi") === trimmed.toLocaleLowerCase("vi"),
-        )
-      ) {
-        return prev;
-      }
-      return {
-        ...prev,
-        excluded_leave_reason_keywords: [
-          ...prev.excluded_leave_reason_keywords,
-          trimmed,
-        ],
-      };
-    });
-    setNewPolicyKeyword("");
-  };
-
-  const handleRemovePolicyKeyword = (kw: string) => {
-    setPolicyForm((prev) => ({
-      ...prev,
-      excluded_leave_reason_keywords: prev.excluded_leave_reason_keywords.filter(
-        (item) => item !== kw,
-      ),
-    }));
-  };
-
   const handleSavePolicy = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!policySettings || !canAdminPolicy) return;
     const x1Days = Number(policyForm.recruiter_offboarding_priority_days);
     const x2Days = Number(policyForm.web_lead_pm_priority_days);
-    const x3Days = Number(policyForm.vendor_offboarding_pm_priority_days);
-    const x3DailyCap = Number(policyForm.vendor_offboarding_pm_daily_cap);
+    const x3Days = Number(policyForm.vendor_offboarding_pm_priority_days) || 7;
+    const x3DailyCap = Number(policyForm.vendor_offboarding_pm_daily_cap) || 15;
     if (!Number.isInteger(x1Days) || x1Days < 1 || x1Days > 90) {
       notify.warning({
-        title: "Số ngày ưu tiên Người tuyển gốc (X1) phải là số nguyên từ 1 đến 90.",
+        title: "Số ngày ưu tiên Người tuyển gốc phải là số nguyên từ 1 đến 90.",
       });
       return;
     }
     if (!Number.isInteger(x2Days) || x2Days < 1 || x2Days > 90) {
       notify.warning({
-        title: "Số ngày ưu tiên QLDA dự án (X2) phải là số nguyên từ 1 đến 90.",
-      });
-      return;
-    }
-    if (!Number.isInteger(x3Days) || x3Days < 1 || x3Days > 90) {
-      notify.warning({
-        title:
-          "Số ngày ưu tiên QLDA dự án gần nhất cho NLĐ Vendor nghỉ (X3) phải là số nguyên từ 1 đến 90.",
-      });
-      return;
-    }
-    if (!Number.isInteger(x3DailyCap) || x3DailyCap < 1 || x3DailyCap > 200) {
-      notify.warning({
-        title:
-          "Trần tự động giao NLĐ Vendor nghỉ mỗi QLDA/ngày phải là số nguyên từ 1 đến 200.",
+        title: "Số ngày ưu tiên QLDA dự án (đơn Web) phải là số nguyên từ 1 đến 90.",
       });
       return;
     }
@@ -2723,7 +2676,7 @@ export function CrmManagementWorkspace({
         recare_cooldown_after_closed_cycle_days: Number(
           policyForm.recare_cooldown_after_closed_cycle_days,
         ),
-        excluded_leave_reason_keywords: policyForm.excluded_leave_reason_keywords,
+        excluded_leave_reason_keywords: [],
         allow_agent_self_claim_queue: false,
         auto_assign_offboarding_to_recruiter:
           policyForm.auto_assign_offboarding_to_recruiter,
@@ -2731,8 +2684,7 @@ export function CrmManagementWorkspace({
         auto_assign_web_lead_to_pm: policyForm.auto_assign_web_lead_to_pm,
         web_lead_pm_priority_days: x2Days,
         auto_weighted_dispatch_enabled: policyForm.auto_weighted_dispatch_enabled,
-        auto_assign_vendor_offboarding_to_pm:
-          policyForm.auto_assign_vendor_offboarding_to_pm,
+        auto_assign_vendor_offboarding_to_pm: false,
         vendor_offboarding_pm_priority_days: x3Days,
         vendor_offboarding_pm_daily_cap: x3DailyCap,
         auto_assign_ads_lead_to_telesale:
@@ -5574,7 +5526,7 @@ export function CrmManagementWorkspace({
             <Card>
               <CardHeader
                 title="Chính sách Bảo hộ & Phân phối Lead"
-                description="Điều chỉnh thời gian bảo hộ Lead, tự động thu hồi đầu việc và từ khóa loại trừ mặc định."
+                description="Thiết lập quy tắc chia Lead tự động theo nguồn, thời gian bảo hộ nhân viên và thu hồi chống ôm Lead."
               />
 
               {!canAdminPolicy ? (
@@ -5593,192 +5545,41 @@ export function CrmManagementWorkspace({
                 <div className="h-40 animate-pulse rounded-xl bg-surface-muted" />
               ) : (
                 <form onSubmit={(e) => void handleSavePolicy(e)} className="space-y-4">
-                  <div className={styles.policyFieldGrid}>
-                    <div className={styles.fieldGroup}>
-                      <label htmlFor="pol-protect" className={styles.fieldLabel}>
-                        Bảo hộ Lead mặc định (ngày, 1..365)
-                      </label>
-                      <input
-                        id="pol-protect"
-                        type="number"
-                        min={1}
-                        max={365}
-                        disabled={!canAdminPolicy}
-                        className={`${styles.inputControl} ${styles.tabNums}`}
-                        value={policyForm.lead_protection_window_days}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            lead_protection_window_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className={styles.fieldGroup}>
-                      <label htmlFor="pol-grace" className={styles.fieldLabel}>
-                        Gia hạn bảo hộ theo lịch hẹn (ngày, 0..90)
-                      </label>
-                      <input
-                        id="pol-grace"
-                        type="number"
-                        min={0}
-                        max={90}
-                        disabled={!canAdminPolicy}
-                        className={`${styles.inputControl} ${styles.tabNums}`}
-                        value={policyForm.appointment_protection_grace_days}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            appointment_protection_grace_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className={styles.fieldGroup}>
-                      <label htmlFor="pol-handoff" className={styles.fieldLabel}>
-                        Thời hạn khớp SĐT lịch hẹn phỏng vấn (ngày, 1..60)
-                      </label>
-                      <input
-                        id="pol-handoff"
-                        type="number"
-                        min={1}
-                        max={60}
-                        disabled={!canAdminPolicy}
-                        className={`${styles.inputControl} ${styles.tabNums}`}
-                        value={policyForm.handoff_auto_match_days}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            handoff_auto_match_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className={styles.fieldGroup}>
-                      <label htmlFor="pol-reclaim" className={styles.fieldLabel}>
-                        Thu hồi nếu chưa gọi lần đầu (giờ, 1..720)
-                      </label>
-                      <input
-                        id="pol-reclaim"
-                        type="number"
-                        min={1}
-                        max={720}
-                        disabled={!canAdminPolicy}
-                        className={`${styles.inputControl} ${styles.tabNums}`}
-                        value={policyForm.unworked_reclaim_hours}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            unworked_reclaim_hours: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className={`${styles.fieldGroup} sm:col-span-2`}>
-                      <label htmlFor="pol-recare" className={styles.fieldLabel}>
-                        Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc (ngày, 0..365)
-                      </label>
-                      <input
-                        id="pol-recare"
-                        type="number"
-                        min={0}
-                        max={365}
-                        disabled={!canAdminPolicy}
-                        className={`${styles.inputControl} ${styles.tabNums}`}
-                        value={policyForm.recare_cooldown_after_closed_cycle_days}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            recare_cooldown_after_closed_cycle_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  {/* Excluded Keywords */}
-                  <div className="space-y-2">
-                    <span className={styles.fieldLabel}>
-                      Từ khóa loại trừ lý do nghỉ việc mặc định (tối đa 50)
-                    </span>
-                    <div className={styles.chipRow}>
-                      {policyForm.excluded_leave_reason_keywords.map((kw) => (
-                        <span
-                          key={kw}
-                          className={`${styles.keywordChip} ${styles.keywordChipExcluded}`}
-                        >
-                          <span>{kw}</span>
-                          {canAdminPolicy ? (
-                            <button
-                              type="button"
-                              aria-label={`Bỏ từ khóa ${kw}`}
-                              onClick={() => handleRemovePolicyKeyword(kw)}
-                              className="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-black/10"
-                            >
-                              <X className="h-3 w-3" aria-hidden="true" />
-                            </button>
-                          ) : null}
-                        </span>
-                      ))}
-                    </div>
-                    {canAdminPolicy ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          aria-label="Thêm từ khóa loại trừ mặc định"
-                          placeholder="Nhập từ khóa loại trừ..."
-                          className={`${styles.inputControl} !max-w-xs`}
-                          value={newPolicyKeyword}
-                          onChange={(e) => setNewPolicyKeyword(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddPolicyKeyword();
-                            }
-                          }}
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleAddPolicyKeyword}
-                        >
-                          Thêm từ khóa
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {/* Priority Assignment & Telesale Policy */}
+                  {/* Khối 1: Quy tắc chia Lead tự động */}
                   <div
                     className={styles.policyPrioritySection}
                     data-testid="crm-policy-priority-section"
                   >
                     <span className="text-xs font-bold uppercase tracking-wide text-[var(--navy)]">
-                      Ưu tiên giao Lead &amp; Kênh Telesale
+                      1. Quy tắc chia Lead tự động
                     </span>
 
                     <div className={styles.policyPriorityRow}>
-                      <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
-                        <input
-                          id="pol-auto-offboarding"
-                          type="checkbox"
-                          disabled={!canAdminPolicy}
-                          data-testid="crm-policy-auto-offboarding"
-                          className={styles.checkboxTouch}
-                          checked={policyForm.auto_assign_offboarding_to_recruiter}
-                          onChange={(e) =>
-                            setPolicyForm((prev) => ({
-                              ...prev,
-                              auto_assign_offboarding_to_recruiter: e.target.checked,
-                            }))
-                          }
-                        />
-                        Tự giao NLĐ nghỉ việc cho Người tuyển gốc
+                      <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            id="pol-auto-offboarding"
+                            type="checkbox"
+                            disabled={!canAdminPolicy}
+                            data-testid="crm-policy-auto-offboarding"
+                            className={styles.checkboxTouch}
+                            checked={policyForm.auto_assign_offboarding_to_recruiter}
+                            onChange={(e) =>
+                              setPolicyForm((prev) => ({
+                                ...prev,
+                                auto_assign_offboarding_to_recruiter: e.target.checked,
+                              }))
+                            }
+                          />
+                          <span>Tự giao NLĐ HRP / CTV nghỉ việc cho Người tuyển gốc</span>
+                        </span>
+                        <span className="pl-7 text-[11px] font-normal text-muted">
+                          Mặc định 3 ngày (ngày 0–3 ưu tiên Người tuyển gốc; sang ngày thứ 4 tự chuyển về Kho chung kèm tên người phụ trách trước đó).
+                        </span>
                       </label>
                       <div className={styles.fieldGroup}>
                         <label htmlFor="pol-x1-days" className={styles.fieldLabel}>
-                          Số ngày ưu tiên X1 (1–90 ngày · mặc định 3 ngày, sang ngày thứ 4 chuyển về Kho chung)
+                          Số ngày ưu tiên (1–90 ngày)
                         </label>
                         <input
                           id="pol-x1-days"
@@ -5800,26 +5601,31 @@ export function CrmManagementWorkspace({
                     </div>
 
                     <div className={styles.policyPriorityRow}>
-                      <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
-                        <input
-                          id="pol-auto-web-pm"
-                          type="checkbox"
-                          disabled={!canAdminPolicy}
-                          data-testid="crm-policy-auto-web-pm"
-                          className={styles.checkboxTouch}
-                          checked={policyForm.auto_assign_web_lead_to_pm}
-                          onChange={(e) =>
-                            setPolicyForm((prev) => ({
-                              ...prev,
-                              auto_assign_web_lead_to_pm: e.target.checked,
-                            }))
-                          }
-                        />
-                        Tự giao đơn Web cho QLDA dự án
+                      <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            id="pol-auto-web-pm"
+                            type="checkbox"
+                            disabled={!canAdminPolicy}
+                            data-testid="crm-policy-auto-web-pm"
+                            className={styles.checkboxTouch}
+                            checked={policyForm.auto_assign_web_lead_to_pm}
+                            onChange={(e) =>
+                              setPolicyForm((prev) => ({
+                                ...prev,
+                                auto_assign_web_lead_to_pm: e.target.checked,
+                              }))
+                            }
+                          />
+                          <span>Tự giao đơn ứng tuyển Web cho QLDA dự án</span>
+                        </span>
+                        <span className="pl-7 text-[11px] font-normal text-muted">
+                          Ứng viên nộp đơn trên cổng việc làm của dự án nào thì ưu tiên cho QLDA dự án đó; quá hạn sẽ chuyển về Kho chung.
+                        </span>
                       </label>
                       <div className={styles.fieldGroup}>
                         <label htmlFor="pol-x2-days" className={styles.fieldLabel}>
-                          Số ngày ưu tiên X2 (1–90 ngày)
+                          Số ngày ưu tiên (1–90 ngày)
                         </label>
                         <input
                           id="pol-x2-days"
@@ -5840,111 +5646,196 @@ export function CrmManagementWorkspace({
                       </div>
                     </div>
 
-                    <div className={styles.policyPriorityRowTriple}>
-                      <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer sm:col-span-2">
-                        <span className="flex items-center gap-2.5">
-                          <input
-                            id="pol-auto-vendor-pm"
-                            type="checkbox"
-                            disabled={!canAdminPolicy}
-                            data-testid="crm-policy-auto-vendor-pm"
-                            className={styles.checkboxTouch}
-                            checked={policyForm.auto_assign_vendor_offboarding_to_pm}
-                            onChange={(e) =>
-                              setPolicyForm((prev) => ({
-                                ...prev,
-                                auto_assign_vendor_offboarding_to_pm: e.target.checked,
-                              }))
-                            }
-                          />
-                          <span>
-                            Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất (mặc định TẮT)
-                          </span>
-                        </span>
-                        <span className="pl-7 text-[11px] font-normal text-muted">
-                          Mặc định tắt để gom toàn bộ NLĐ Vendor nghỉ việc vào Kho Vendor riêng cho Quản lý cấp phát chủ động (không tự động chia cho QLDA hay đội Telesale).
-                        </span>
-                      </label>
-                      <div className={styles.fieldGroup}>
-                        <label htmlFor="pol-x3-days" className={styles.fieldLabel}>
-                          Số ngày ưu tiên X3 (1–90 ngày)
-                        </label>
+                    <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                      <span className="flex items-center gap-2.5">
                         <input
-                          id="pol-x3-days"
-                          type="number"
-                          min={1}
-                          max={90}
+                          id="pol-auto-ads-telesale"
+                          type="checkbox"
                           disabled={!canAdminPolicy}
-                          data-testid="crm-policy-x3-days"
-                          className={`${styles.inputControl} ${styles.tabNums}`}
-                          value={policyForm.vendor_offboarding_pm_priority_days}
+                          data-testid="crm-policy-auto-ads-telesale"
+                          className={styles.checkboxTouch}
+                          checked={policyForm.auto_assign_ads_lead_to_telesale}
                           onChange={(e) =>
                             setPolicyForm((prev) => ({
                               ...prev,
-                              vendor_offboarding_pm_priority_days: e.target.value,
+                              auto_assign_ads_lead_to_telesale: e.target.checked,
                             }))
                           }
                         />
+                        <span>Tự động giao Lead Quảng cáo (Zalo OA / Fanpage) cho đội Telesale</span>
+                      </span>
+                      <span className="pl-7 text-[11px] font-normal text-muted">
+                        Khách nhắn tin từ quảng cáo được chia ngay cho nhân sự bật cờ Telesale theo trọng số.
+                      </span>
+                    </label>
+
+                    <label className="flex min-h-11 flex-col justify-center gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          id="pol-auto-weighted"
+                          type="checkbox"
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-auto-weighted"
+                          className={styles.checkboxTouch}
+                          checked={policyForm.auto_weighted_dispatch_enabled}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              auto_weighted_dispatch_enabled: e.target.checked,
+                            }))
+                          }
+                        />
+                        <span>Tự động chia tiếp Lead rơi về Kho chung cho đội Telesale theo Trọng số</span>
+                      </span>
+                      <span className="pl-7 text-[11px] font-normal text-muted">
+                        Mặc định tắt để Lead hết hạn nằm yên trong Kho chung cho Quản lý chủ động lọc và giao.
+                      </span>
+                    </label>
+
+                    <p
+                      data-testid="crm-policy-vendor-pool-note"
+                      className="rounded-xl border border-border/70 bg-surface-muted/60 px-3 py-2 text-xs text-muted"
+                    >
+                      <strong className="font-semibold text-foreground">Kho Vendor:</strong>{" "}
+                      NLĐ do Vendor tuyển khi nghỉ việc luôn tự động về tab <strong>Kho Vendor</strong> để Quản lý cấp phát thủ công (không tự động chia cho QLDA hay đội Telesale).
+                    </p>
+                  </div>
+
+                  {/* Khối 2: Bảo hộ nguồn & Chống ôm Lead */}
+                  <div className="space-y-3 rounded-2xl border border-border/80 bg-surface-muted/30 p-3.5">
+                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--navy)]">
+                      2. Bảo hộ nguồn &amp; Chống ôm Lead
+                    </span>
+                    <div className={styles.policyFieldGrid}>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-protect" className={styles.fieldLabel}>
+                          Bảo hộ Lead cho nhân viên đang chăm sóc (ngày, 1..365)
+                        </label>
+                        <input
+                          id="pol-protect"
+                          type="number"
+                          min={1}
+                          max={365}
+                          disabled={!canAdminPolicy}
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.lead_protection_window_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              lead_protection_window_days: e.target.value,
+                            }))
+                          }
+                        />
+                        <span className="text-[11px] text-muted">
+                          Giữ quyền chăm sóc của NV trong thời gian này, không để người khác tranh hoặc gọi trùng.
+                        </span>
                       </div>
                       <div className={styles.fieldGroup}>
-                        <label htmlFor="pol-x3-daily-cap" className={styles.fieldLabel}>
-                          Trần tự động / QLDA / ngày (1–200)
+                        <label htmlFor="pol-reclaim" className={styles.fieldLabel}>
+                          Thu hồi về Kho chung nếu chưa tương tác lần đầu (giờ, 1..720)
                         </label>
                         <input
-                          id="pol-x3-daily-cap"
+                          id="pol-reclaim"
                           type="number"
                           min={1}
-                          max={200}
+                          max={720}
                           disabled={!canAdminPolicy}
-                          data-testid="crm-policy-x3-daily-cap"
                           className={`${styles.inputControl} ${styles.tabNums}`}
-                          value={policyForm.vendor_offboarding_pm_daily_cap}
+                          value={policyForm.unworked_reclaim_hours}
                           onChange={(e) =>
                             setPolicyForm((prev) => ({
                               ...prev,
-                              vendor_offboarding_pm_daily_cap: e.target.value,
+                              unworked_reclaim_hours: e.target.value,
                             }))
                           }
                         />
+                        <span className="text-[11px] text-muted">
+                          NV nhận Lead nhưng quá số giờ này chưa gọi/nhắn lần nào sẽ đủ điều kiện thu hồi về Kho chung.
+                        </span>
                       </div>
                     </div>
-
-                    <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
-                      <input
-                        id="pol-auto-ads-telesale"
-                        type="checkbox"
-                        disabled={!canAdminPolicy}
-                        data-testid="crm-policy-auto-ads-telesale"
-                        className={styles.checkboxTouch}
-                        checked={policyForm.auto_assign_ads_lead_to_telesale}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            auto_assign_ads_lead_to_telesale: e.target.checked,
-                          }))
-                        }
-                      />
-                      Tự động giao Lead Ads (Zalo OA / Fanpage) cho đội Telesale
-                    </label>
-
-                    <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
-                      <input
-                        id="pol-auto-weighted"
-                        type="checkbox"
-                        disabled={!canAdminPolicy}
-                        data-testid="crm-policy-auto-weighted"
-                        className={styles.checkboxTouch}
-                        checked={policyForm.auto_weighted_dispatch_enabled}
-                        onChange={(e) =>
-                          setPolicyForm((prev) => ({
-                            ...prev,
-                            auto_weighted_dispatch_enabled: e.target.checked,
-                          }))
-                        }
-                      />
-                      Tự động đẩy Lead rơi về Kho chung (quá hạn X1/X2/X3, thiếu NVTD/QLDA) sang đội Telesale theo Trọng số
-                    </label>
                   </div>
+
+                  {/* Cài đặt nâng cao (đóng gọn mặc định) */}
+                  <details
+                    data-testid="crm-policy-advanced-section"
+                    className="rounded-2xl border border-border/80 bg-surface px-3.5 py-2.5"
+                  >
+                    <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--navy)]">
+                      Cài đặt nâng cao (ít thay đổi)
+                    </summary>
+                    <div className={`${styles.policyFieldGrid} mt-3 pt-2 border-t border-border/60`}>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-grace" className={styles.fieldLabel}>
+                          Gia hạn bảo hộ khi đã có lịch hẹn (ngày, 0..90)
+                        </label>
+                        <input
+                          id="pol-grace"
+                          type="number"
+                          min={0}
+                          max={90}
+                          disabled={!canAdminPolicy}
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.appointment_protection_grace_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              appointment_protection_grace_days: e.target.value,
+                            }))
+                          }
+                        />
+                        <span className="text-[11px] text-muted">
+                          Nới thêm ngày bảo hộ tính từ ngày hẹn phỏng vấn/gọi lại để tránh bị thu hồi giữa chừng.
+                        </span>
+                      </div>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-handoff" className={styles.fieldLabel}>
+                          Thời hạn tự khớp SĐT khi bàn giao đi làm (ngày, 1..60)
+                        </label>
+                        <input
+                          id="pol-handoff"
+                          type="number"
+                          min={1}
+                          max={60}
+                          disabled={!canAdminPolicy}
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.handoff_auto_match_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              handoff_auto_match_days: e.target.value,
+                            }))
+                          }
+                        />
+                        <span className="text-[11px] text-muted">
+                          Khi QLDA nhập NLĐ có đúng SĐT đã hẹn trong số ngày này, hệ thống tự động ghi công cho NV CRM.
+                        </span>
+                      </div>
+                      <div className={`${styles.fieldGroup} sm:col-span-2`}>
+                        <label htmlFor="pol-recare" className={styles.fieldLabel}>
+                          Thời gian chờ mở lại đợt chăm sóc mới sau khi đóng (ngày, 0..365)
+                        </label>
+                        <input
+                          id="pol-recare"
+                          type="number"
+                          min={0}
+                          max={365}
+                          disabled={!canAdminPolicy}
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.recare_cooldown_after_closed_cycle_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              recare_cooldown_after_closed_cycle_days: e.target.value,
+                            }))
+                          }
+                        />
+                        <span className="text-[11px] text-muted">
+                          Sau khi 1 đợt chăm sóc kết thúc chưa đi làm, chờ đủ số ngày này mới mở đợt mới để tránh gọi làm phiền liên tục.
+                        </span>
+                      </div>
+                    </div>
+                  </details>
 
                   <div className={styles.fieldGroup}>
                     <label htmlFor="pol-reason" className={styles.fieldLabel}>
