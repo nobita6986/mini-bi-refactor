@@ -403,8 +403,10 @@ declare
   v_source text;
   v_definition text;
   v_next text;
-  v_old text := $old$    'can_admin_edit', coalesce((v_access->>'can_admin_edit')::boolean, false),$old$;
-  v_new text := $new$    'can_admin_edit', coalesce((v_access->>'can_admin_edit')::boolean, false),
+  v_old text := $old$    'updated_at', pg_catalog.to_char(p_req.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+  );$old$;
+  v_new text := $new$    'updated_at', pg_catalog.to_char(p_req.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+  ) || pg_catalog.jsonb_build_object(
     'can_add_to_disbursement_batch', (
       (
         coalesce((v_access->>'is_assigned_project_accountant')::boolean, false)
@@ -437,7 +439,8 @@ declare
         on b.batch_id = bi.batch_id
      where bi.request_id = p_req.request_id
      limit 1
-    ),$new$;
+    )
+  );$new$;
 begin
   select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
     into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
