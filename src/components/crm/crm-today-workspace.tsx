@@ -133,8 +133,11 @@ export function CrmTodayWorkspace({
   );
 
   const canManage = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
+  const vendorPoolCount = today?.counts.vendor_queued_available ?? 0;
   const commonPoolCount =
-    today?.counts.common_pool_queued ?? today?.counts.queued_available ?? 0;
+    today?.counts.common_pool_queued !== undefined
+      ? Math.max(0, today.counts.common_pool_queued - vendorPoolCount)
+      : Math.max(0, (today?.counts.queued_available ?? 0) - vendorPoolCount);
 
   return (
     <PageShell>
@@ -256,23 +259,42 @@ export function CrmTodayWorkspace({
               </button>
 
               {canManage ? (
-                <Link
-                  href="/crm/management?tab=queue"
-                  data-testid="crm-today-common-pool-card"
-                  className={styles.kpiCard}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={styles.kpiLabel}>Kho Lead chung</span>
-                    <Inbox className="h-4 w-4 text-muted shrink-0" />
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className={styles.kpiValue}>{commonPoolCount}</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
-                      <span>Điều phối</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </span>
-                  </div>
-                </Link>
+                <>
+                  <Link
+                    href="/crm/management?tab=queue"
+                    data-testid="crm-today-common-pool-card"
+                    className={styles.kpiCard}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={styles.kpiLabel}>Kho Lead chung</span>
+                      <Inbox className="h-4 w-4 text-muted shrink-0" />
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className={styles.kpiValue}>{commonPoolCount}</span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                        <span>Điều phối</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </Link>
+                  <Link
+                    href="/crm/management?tab=queue&pool_view=VENDOR_POOL"
+                    data-testid="crm-today-vendor-pool-card"
+                    className={styles.kpiCard}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={styles.kpiLabel}>Kho Vendor</span>
+                      <Inbox className="h-4 w-4 text-amber-600 shrink-0" />
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className={styles.kpiValue}>{vendorPoolCount}</span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                        <span>Cấp phát chủ động</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </Link>
+                </>
               ) : null}
             </section>
 

@@ -5,6 +5,7 @@ import { AccessDenied } from "@/components/auth/access-denied";
 import {
   CrmManagementWorkspace,
   type CrmManagementTab,
+  type ManagementPoolView,
 } from "@/components/crm/crm-management-workspace";
 import { resolveCrmAccessForRequest } from "@/lib/navigation/resolve-nav-actor";
 
@@ -29,6 +30,30 @@ function parseManagementTab(raw: string | string[] | undefined): CrmManagementTa
   return ALLOWED_MANAGEMENT_TABS.has(trimmed as CrmManagementTab)
     ? (trimmed as CrmManagementTab)
     : null;
+}
+
+function parseManagementPoolView(
+  rawPoolView: string | string[] | undefined,
+  rawPoolBucket: string | string[] | undefined,
+): ManagementPoolView {
+  const pv = (Array.isArray(rawPoolView) ? rawPoolView[0] : rawPoolView)
+    ?.trim()
+    .toUpperCase();
+  if (
+    pv === "COMMON_POOL" ||
+    pv === "VENDOR_POOL" ||
+    pv === "ASSIGNED" ||
+    pv === "STOP_CARE"
+  ) {
+    return pv;
+  }
+  const pb = (Array.isArray(rawPoolBucket) ? rawPoolBucket[0] : rawPoolBucket)
+    ?.trim()
+    .toUpperCase();
+  if (pb === "VENDOR_OFFBOARDING") {
+    return "VENDOR_POOL";
+  }
+  return "COMMON_POOL";
 }
 
 export default async function CrmManagementPage({
@@ -77,11 +102,17 @@ export default async function CrmManagementPage({
         : requestedTab;
   }
 
+  const initialPoolView = parseManagementPoolView(
+    resolvedSearchParams?.pool_view,
+    resolvedSearchParams?.pool_bucket,
+  );
+
   return (
     <Suspense fallback={null}>
       <CrmManagementWorkspace
         access={access}
         initialTab={initialTab}
+        initialPoolView={initialPoolView}
         focusWeights={focusWeights}
       />
     </Suspense>

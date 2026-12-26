@@ -151,7 +151,11 @@ export type CrmManagementTab =
   | "settings"
   | "weights";
 
-export type ManagementPoolView = "COMMON_POOL" | "ASSIGNED" | "STOP_CARE";
+export type ManagementPoolView =
+  | "COMMON_POOL"
+  | "VENDOR_POOL"
+  | "ASSIGNED"
+  | "STOP_CARE";
 
 export type CommonPoolFilterState = {
   source_channel: CrmSourceChannel | "";
@@ -198,6 +202,14 @@ export function hasActiveQueueFilters(
       !filters.only_with_phone
     );
   }
+  if (poolView === "VENDOR_POOL") {
+    return (
+      filters.project_id !== "" ||
+      filters.industrial_park_id !== "" ||
+      filters.min_off_days.trim() !== "" ||
+      !filters.only_with_phone
+    );
+  }
   if (poolView === "ASSIGNED") {
     return filters.assignee_id !== "" || filters.only_stop_care_proposed;
   }
@@ -235,7 +247,7 @@ function buildCommonPoolBatchDispatchBody(
     care_cycle_ids:
       options.selectedCycleIds.length > 0 ? [...options.selectedCycleIds] : null,
     claim_count: options.claimCount,
-    pool_bucket: "ALL",
+    pool_bucket: "GENERAL",
     source_channel: options.filters.source_channel || null,
     offboarding_origin_kind: disableOffboarding
       ? null
@@ -245,6 +257,36 @@ function buildCommonPoolBatchDispatchBody(
     min_off_days: typeof minOffParsed === "number" ? minOffParsed : null,
     only_with_phone: options.filters.only_with_phone,
     search: options.filters.search.trim() || null,
+    idempotency_key: options.idempotencyKey,
+  };
+}
+
+export function buildVendorPoolBatchAssignBody(options: {
+  targetAppUserId: string;
+  claimCount: number;
+  selectedCycleIds: readonly string[];
+  projectId: string;
+  industrialParkId: string;
+  minOffDays: string;
+  onlyWithPhone: boolean;
+  search: string;
+  idempotencyKey: string;
+}): Record<string, unknown> {
+  const minOffParsed = parseMinOffDaysInput(options.minOffDays);
+  const hasSelected = options.selectedCycleIds.length > 0;
+  return {
+    action: "ASSIGN",
+    care_cycle_ids: hasSelected ? [...options.selectedCycleIds] : null,
+    target_app_user_id: options.targetAppUserId,
+    claim_count: hasSelected ? null : options.claimCount,
+    pool_bucket: "VENDOR_OFFBOARDING",
+    source_channel: null,
+    offboarding_origin_kind: "VENDOR",
+    project_id: options.projectId || null,
+    industrial_park_id: options.industrialParkId || null,
+    min_off_days: typeof minOffParsed === "number" ? minOffParsed : null,
+    only_with_phone: options.onlyWithPhone,
+    search: options.search.trim() || null,
     idempotency_key: options.idempotencyKey,
   };
 }
@@ -287,7 +329,7 @@ export function buildCleanupStandardPoolBody(options: {
     archive_no_phone: options.archiveNoPhone,
     batch_limit: options.batchLimit ?? 500,
     idempotency_key: options.idempotencyKey ?? null,
-    pool_bucket: "ALL",
+    pool_bucket: "GENERAL",
     source_channel: options.filters.source_channel || null,
     offboarding_origin_kind: disableOffboarding
       ? null
@@ -598,10 +640,9 @@ const POOL_ORIGIN_FILTER_OPTIONS: ReadonlyArray<{
   value: CrmOffboardingOriginKind | "";
   label: string;
 }> = [
-  { value: "", label: "Tất cả nguồn đợt cũ" },
+  { value: "", label: "Tất cả nguồn nội bộ" },
   { value: "HRP_DIRECT", label: "trực tiếp" },
   { value: "HRP_CTV", label: "Cộng tác viên (CTV)" },
-  { value: "VENDOR", label: "Nguồn Vendor" },
 ];
 
 const STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
@@ -1008,6 +1049,8 @@ export function CrmManagementWorkspace({
     initialSelectedCycleIds ?? [],
   );
   const [assignTargetUserId, setAssignTargetUserId] = useState("");
+  const [vendorBatchTargetUserId, setVendorBatchTargetUserId] = useState("");
+  const [vendorBatchCount, setVendorBatchCount] = useState("20");
   const [autoDispatchCount, setAutoDispatchCount] = useState("20");
   const [stopCareReasonCode, setStopCareReasonCode] = useState<CrmStopCareReasonCode>(
     CRM_STOP_CARE_REASON_CODES[0],
@@ -1083,6 +1126,11 @@ export function CrmManagementWorkspace({
       setPoolParkId("");
       setPoolMinOffDays("");
       setPoolOnlyWithPhone(true);
+    } else if (poolView === "VENDOR_POOL") {
+      setPoolProjectId("");
+      setPoolParkId("");
+      setPoolMinOffDays("");
+      setPoolOnlyWithPhone(true);
     } else if (poolView === "ASSIGNED") {
       setQueueAssigneeFilter("");
       setOnlyStopCareProposed(false);
@@ -1106,8 +1154,18 @@ export function CrmManagementWorkspace({
     setQueueLoading(true);
     setQueueError(null);
     const params = new URLSearchParams();
-    params.set("pool_view", poolView);
-    params.set("pool_bucket", "ALL");
+    params.set(
+      "pool_view",
+      poolView === "VENDOR_POOL" ? "COMMON_POOL" : poolView,
+    );
+    params.set(
+      "pool_bucket",
+      poolView === "VENDOR_POOL"
+        ? "VENDOR_OFFBOARDING"
+        : poolView === "COMMON_POOL"
+          ? "GENERAL"
+          : "ALL",
+    );
 
     if (poolView === "COMMON_POOL") {
       if (poolSourceChannel) params.set("source_channel", poolSourceChannel);
@@ -1122,6 +1180,14 @@ export function CrmManagementWorkspace({
         if (typeof parsedMinOff === "number") {
           params.set("min_off_days", String(parsedMinOff));
         }
+      }
+      params.set("only_with_phone", poolOnlyWithPhone ? "true" : "false");
+    } else if (poolView === "VENDOR_POOL") {
+      if (poolProjectId) params.set("target_project_id", poolProjectId);
+      if (poolParkId) params.set("target_industrial_park_id", poolParkId);
+      const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+      if (typeof parsedMinOff === "number") {
+        params.set("min_off_days", String(parsedMinOff));
       }
       params.set("only_with_phone", poolOnlyWithPhone ? "true" : "false");
     } else if (poolView === "ASSIGNED") {
@@ -1214,6 +1280,12 @@ export function CrmManagementWorkspace({
       return;
     }
     const action = poolView === "ASSIGNED" ? "REASSIGN" : "ASSIGN";
+    const poolBucket =
+      poolView === "VENDOR_POOL"
+        ? "VENDOR_OFFBOARDING"
+        : poolView === "COMMON_POOL"
+          ? "GENERAL"
+          : "ALL";
     setAssignBusy(true);
     const key = newIdempotencyKey("assign");
     const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
@@ -1223,7 +1295,7 @@ export function CrmManagementWorkspace({
         action,
         care_cycle_ids: selectedCycleIds,
         target_app_user_id: assignTargetUserId,
-        pool_bucket: "ALL",
+        pool_bucket: poolBucket,
         idempotency_key: key,
       },
     });
@@ -1235,7 +1307,7 @@ export function CrmManagementWorkspace({
     notify.success({
       title:
         action === "ASSIGN"
-          ? `Đã giao ${res.data.affected_count} Lead cho Nhân viên phụ trách`
+          ? `Đã giao ${res.data.affected_count} hồ sơ${poolView === "VENDOR_POOL" ? " Kho Vendor" : ""} cho Nhân viên phụ trách`
           : `Đã chuyển người phụ trách ${res.data.affected_count} Lead`,
       description:
         res.data.skipped_cycle_ids.length > 0
@@ -1243,6 +1315,69 @@ export function CrmManagementWorkspace({
           : undefined,
     });
     await loadQueue();
+  };
+
+  const handleVendorBatchAssign = async () => {
+    if (poolView !== "VENDOR_POOL") return;
+    if (!vendorBatchTargetUserId) {
+      notify.warning({
+        title: "Vui lòng chọn Nhân viên nhận hồ sơ Kho Vendor.",
+      });
+      return;
+    }
+    const parsedCount = Number(vendorBatchCount.trim());
+    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 100) {
+      notify.warning({
+        title: "Số lượng cấp phát chủ động phải là số nguyên từ 1 đến 100.",
+      });
+      return;
+    }
+    const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+    if (parsedMinOff === "invalid") {
+      notify.warning({
+        title: "Số ngày nghỉ tối thiểu phải là số nguyên từ 0 đến 365.",
+      });
+      return;
+    }
+    setAssignBusy(true);
+    const key = newIdempotencyKey("vendor_batch_assign");
+    const body = buildVendorPoolBatchAssignBody({
+      targetAppUserId: vendorBatchTargetUserId,
+      claimCount: parsedCount,
+      selectedCycleIds: [],
+      projectId: poolProjectId,
+      industrialParkId: poolParkId,
+      minOffDays: poolMinOffDays,
+      onlyWithPhone: poolOnlyWithPhone,
+      search: queueAppliedSearch,
+      idempotencyKey: key,
+    });
+    const res = await crmJsonRequest<AssignMutationPayload>(
+      "/api/crm/leads/assign",
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body,
+      },
+    );
+    setAssignBusy(false);
+    if (!res.ok) {
+      notify.error({ title: res.message });
+      return;
+    }
+    if (res.data.affected_count > 0) {
+      const targetName =
+        sortedAssignees.find((a) => a.app_user_id === vendorBatchTargetUserId)
+          ?.display_name ?? "Nhân viên đã chọn";
+      notify.success({
+        title: `Đã cấp phát chủ động ${res.data.affected_count} hồ sơ Kho Vendor cho ${targetName}`,
+      });
+      await loadQueue();
+    } else {
+      notify.info({
+        title: "Kho Vendor hiện không có hồ sơ phù hợp bộ lọc để cấp phát.",
+      });
+    }
   };
 
   const handleReclaimExpired = async () => {
@@ -2203,7 +2338,7 @@ export function CrmManagementWorkspace({
       web_lead_pm_priority_days: String(p4?.web_lead_pm_priority_days ?? 3),
       auto_weighted_dispatch_enabled: p4?.auto_weighted_dispatch_enabled ?? false,
       auto_assign_vendor_offboarding_to_pm:
-        p4?.auto_assign_vendor_offboarding_to_pm ?? true,
+        p4?.auto_assign_vendor_offboarding_to_pm ?? false,
       vendor_offboarding_pm_priority_days: String(
         p4?.vendor_offboarding_pm_priority_days ?? 7,
       ),
@@ -2269,7 +2404,7 @@ export function CrmManagementWorkspace({
       web_lead_pm_priority_days: String(p4.web_lead_pm_priority_days ?? 3),
       auto_weighted_dispatch_enabled: p4.auto_weighted_dispatch_enabled ?? false,
       auto_assign_vendor_offboarding_to_pm:
-        p4.auto_assign_vendor_offboarding_to_pm ?? true,
+        p4.auto_assign_vendor_offboarding_to_pm ?? false,
       vendor_offboarding_pm_priority_days: String(
         p4.vendor_offboarding_pm_priority_days ?? 7,
       ),
@@ -2685,16 +2820,19 @@ export function CrmManagementWorkspace({
   );
 
   const commonPoolCount =
-    poolCounts?.common_pool_queued ?? poolCounts?.general_queued ?? null;
+    poolCounts?.general_queued ?? poolCounts?.common_pool_queued ?? null;
+  const vendorPoolCount = poolCounts?.vendor_offboarding_queued ?? null;
   const assignedActiveCount = poolCounts?.assigned_active ?? null;
   const stopCareProposedCount = poolCounts?.stop_care_proposed_count ?? 0;
   const stopCareArchivedCount = poolCounts?.stop_care_archived ?? null;
   const activePoolLabel =
     poolView === "COMMON_POOL"
       ? "Kho Lead chung"
-      : poolView === "ASSIGNED"
-        ? "Đã giao nhân viên"
-        : "Kho Ngừng chăm sóc";
+      : poolView === "VENDOR_POOL"
+        ? "Kho Vendor"
+        : poolView === "ASSIGNED"
+          ? "Đã giao nhân viên"
+          : "Kho Ngừng chăm sóc";
 
   const renderWeightsSection = () => {
     const totalWeightsStaff = weightsData?.items.length ?? 0;
@@ -3157,11 +3295,11 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {canManageCrm && activeTab === "queue" ? (
           <div role="tabpanel" className={styles.workspace}>
-            {/* 3 Interactive Pool Overview KPI Cards (outside Filter Card) */}
+            {/* 4 Interactive Pool Overview KPI Cards (outside Filter Card) */}
             <div
               role="group"
               aria-label="Phân kho điều phối"
-              className="grid grid-cols-1 gap-3 md:grid-cols-3"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
             >
               <button
                 type="button"
@@ -3180,6 +3318,27 @@ export function CrmManagementWorkspace({
                 </span>
                 <span className="text-xs text-muted">
                   Chưa giao · sẵn sàng điều phối
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="crm-pool-view-vendor"
+                aria-pressed={poolView === "VENDOR_POOL"}
+                onClick={() => switchPoolView("VENDOR_POOL")}
+                className={`${styles.poolOverviewCard} rounded-2xl border bg-surface`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-[var(--navy)]">
+                    Kho Vendor
+                  </span>
+                  <StatusBadge tone="warning">Cấp phát chủ động</StatusBadge>
+                </div>
+                <span className={styles.poolOverviewCount}>
+                  {vendorPoolCount !== null ? vendorPoolCount : "—"}
+                </span>
+                <span className="text-xs text-muted">
+                  NLĐ Vendor nghỉ việc · không tự động chia
                 </span>
               </button>
 
@@ -3330,6 +3489,53 @@ export function CrmManagementWorkspace({
                           </Button>
                         </>
                       ) : null}
+                    </div>
+                  ) : null}
+                  {poolView === "VENDOR_POOL" && selectedCycleIds.length === 0 ? (
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                      <CrmStaffFilterCombobox
+                        id="vendor-batch-target-user"
+                        dataTestId="crm-vendor-batch-assign-target"
+                        ariaLabel="Chọn nhân viên nhận hồ sơ Kho Vendor"
+                        placeholder="Chọn nhân viên nhận chủ động..."
+                        includeEmptyOption={false}
+                        allowClear
+                        className="w-full sm:w-60"
+                        triggerClassName="min-h-11 md:min-h-[2.375rem]"
+                        assignees={sortedAssignees}
+                        value={vendorBatchTargetUserId}
+                        onChange={setVendorBatchTargetUserId}
+                      />
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <span>SL</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          step={1}
+                          aria-label="Số lượng hồ sơ Kho Vendor cấp phát chủ động"
+                          data-testid="crm-vendor-assign-count-input"
+                          className={`${styles.inputControl} ${styles.dispatchCountInput} ${styles.tabNums}`}
+                          value={vendorBatchCount}
+                          onChange={(e) => setVendorBatchCount(e.target.value)}
+                        />
+                      </label>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="md"
+                        loading={assignBusy}
+                        disabled={
+                          assignBusy ||
+                          !vendorBatchTargetUserId ||
+                          queuePagination.total_count === 0
+                        }
+                        data-testid="crm-vendor-batch-assign-btn"
+                        onClick={() => void handleVendorBatchAssign()}
+                      >
+                        <UserCheck className="h-4 w-4" aria-hidden="true" />
+                        Giao chủ động
+                      </Button>
                     </div>
                   ) : null}
                   {poolView === "ASSIGNED" ? (
@@ -3547,6 +3753,115 @@ export function CrmManagementWorkspace({
                   </>
                 ) : null}
 
+                {/* VENDOR_POOL Dedicated Filters */}
+                {poolView === "VENDOR_POOL" ? (
+                  <>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="vendor-pool-project" className={styles.fieldLabel}>
+                          Dự án cũ
+                        </label>
+                        <CrmProjectFilterCombobox
+                          id="vendor-pool-project"
+                          dataTestId="crm-vendor-pool-project-filter"
+                          ariaLabel="Lọc Kho Vendor theo dự án cũ"
+                          allLabel="Tất cả dự án"
+                          projects={catalogs?.projects ?? []}
+                          value={poolProjectId}
+                          onChange={(next) => {
+                            setPoolProjectId(next);
+                            setQueuePage(1);
+                          }}
+                        />
+                      </div>
+
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="vendor-pool-kcn" className={styles.fieldLabel}>
+                          Khu công nghiệp
+                        </label>
+                        <select
+                          id="vendor-pool-kcn"
+                          data-testid="crm-vendor-pool-kcn-filter"
+                          className={styles.inputControl}
+                          value={poolParkId}
+                          onChange={(e) => {
+                            setPoolParkId(e.target.value);
+                            setQueuePage(1);
+                          }}
+                        >
+                          <option value="">Tất cả KCN</option>
+                          {(catalogs?.industrial_parks ?? []).map((ip) => (
+                            <option
+                              key={ip.industrial_park_id}
+                              value={ip.industrial_park_id}
+                            >
+                              {ip.display_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="vendor-pool-min-off-days" className={styles.fieldLabel}>
+                          Nghỉ tối thiểu (ngày)
+                        </label>
+                        <input
+                          id="vendor-pool-min-off-days"
+                          type="number"
+                          min={0}
+                          max={365}
+                          step={1}
+                          data-testid="crm-vendor-pool-min-off-days"
+                          placeholder="VD: 14 ngày"
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={poolMinOffDays}
+                          onChange={(e) => {
+                            setPoolMinOffDays(e.target.value);
+                            setQueuePage(1);
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="relative flex-1 min-w-[240px]">
+                        <label htmlFor="q-search-vendor" className="sr-only">
+                          Tìm kiếm Kho Vendor
+                        </label>
+                        <Search
+                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="q-search-vendor"
+                          type="text"
+                          data-testid="crm-vendor-pool-search"
+                          className={`${styles.inputControl} ${styles.inputControlWithIcon} w-full`}
+                          placeholder="Tìm theo tên Vendor, họ tên NLĐ, SĐT, mã NLD-, lý do nghỉ..."
+                          value={queueSearch}
+                          onChange={(e) => setQueueSearch(e.target.value)}
+                        />
+                      </div>
+                      <Button type="submit" variant="primary" size="md">
+                        Tìm
+                      </Button>
+                      <label className="inline-flex min-h-11 md:min-h-9 shrink-0 items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="crm-vendor-pool-only-with-phone"
+                          className={styles.checkboxTouch}
+                          checked={poolOnlyWithPhone}
+                          onChange={(e) => {
+                            setPoolOnlyWithPhone(e.target.checked);
+                            setQueuePage(1);
+                          }}
+                        />
+                        <span>Có số điện thoại</span>
+                      </label>
+                    </div>
+                  </>
+                ) : null}
+
                 {/* ASSIGNED Filters */}
                 {poolView === "ASSIGNED" ? (
                   <div className="flex flex-wrap items-end gap-3">
@@ -3680,9 +3995,11 @@ export function CrmManagementWorkspace({
                 title={
                   poolView === "COMMON_POOL"
                     ? "Kho Lead chung hiện chưa có hồ sơ khớp bộ lọc"
-                    : poolView === "ASSIGNED"
-                      ? "Không có hồ sơ Đã giao nhân viên khớp bộ lọc"
-                      : "Kho Ngừng chăm sóc hiện đang trống"
+                    : poolView === "VENDOR_POOL"
+                      ? "Kho Vendor hiện chưa có hồ sơ NLĐ nghỉ việc khớp bộ lọc"
+                      : poolView === "ASSIGNED"
+                        ? "Không có hồ sơ Đã giao nhân viên khớp bộ lọc"
+                        : "Kho Ngừng chăm sóc hiện đang trống"
                 }
               />
             ) : (
@@ -3961,7 +4278,9 @@ export function CrmManagementWorkspace({
                                     </>
                                   ) : (
                                     <StatusBadge tone="warning">
-                                      Kho Lead chung
+                                      {poolView === "VENDOR_POOL"
+                                        ? "Kho Vendor"
+                                        : "Kho Lead chung"}
                                     </StatusBadge>
                                   )}
                                   {poolView === "ASSIGNED" && item.stop_care_proposed_at ? (
@@ -4032,9 +4351,13 @@ export function CrmManagementWorkspace({
 
             {/* Sub-view Bulk Action Bar (hidden when 0 selected) */}
             {selectedCycleIds.length > 0 ? (
-              poolView === "COMMON_POOL" ? (
+              poolView === "COMMON_POOL" || poolView === "VENDOR_POOL" ? (
                 <section
-                  aria-label="Điều phối Kho Lead chung"
+                  aria-label={
+                    poolView === "VENDOR_POOL"
+                      ? "Cấp phát chủ động Kho Vendor"
+                      : "Điều phối Kho Lead chung"
+                  }
                   data-testid="crm-queue-bulk-bar"
                   className={`${styles.bulkActionBar} lg:items-center`}
                 >
@@ -4088,18 +4411,20 @@ export function CrmManagementWorkspace({
                       >
                         Giao nhân viên
                       </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="md"
-                        data-testid="crm-pool-bulk-assign-last-project-pm-btn"
-                        disabled={assignBusy}
-                        loading={assignBusy}
-                        onClick={() => void handleAssignToLastProjectPm()}
-                      >
-                        <UserCheck className="h-4 w-4" aria-hidden="true" />
-                        Giao về QLDA dự án gần nhất
-                      </Button>
+                      {poolView === "COMMON_POOL" ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="md"
+                          data-testid="crm-pool-bulk-assign-last-project-pm-btn"
+                          disabled={assignBusy}
+                          loading={assignBusy}
+                          onClick={() => void handleAssignToLastProjectPm()}
+                        >
+                          <UserCheck className="h-4 w-4" aria-hidden="true" />
+                          Giao về QLDA dự án gần nhất
+                        </Button>
+                      ) : null}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full border-l border-border pl-3">
@@ -5473,11 +5798,11 @@ export function CrmManagementWorkspace({
                             }
                           />
                           <span>
-                            Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất
+                            Tự giao NLĐ Vendor nghỉ việc cho QLDA dự án gần nhất (mặc định TẮT)
                           </span>
                         </span>
                         <span className="pl-7 text-[11px] font-normal text-muted">
-                          Chỉ tự động giao hồ sơ có SĐT hợp lệ; hồ sơ không SĐT hoặc vượt trần giữ ở Kho Lead.
+                          Mặc định tắt để gom toàn bộ NLĐ Vendor nghỉ việc vào Kho Vendor riêng cho Quản lý cấp phát chủ động (không tự động chia cho QLDA hay đội Telesale).
                         </span>
                       </label>
                       <div className={styles.fieldGroup}>

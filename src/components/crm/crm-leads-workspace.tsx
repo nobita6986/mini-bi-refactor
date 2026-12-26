@@ -141,7 +141,7 @@ export function parseLeadsPoolBucketParam(
 ): CrmPoolBucket {
   const upper = raw?.toUpperCase();
   if (!canManageCrm) return "ALL";
-  if (upper === "GENERAL") return "GENERAL";
+  if (upper === "GENERAL" || upper === "VENDOR_OFFBOARDING") return upper;
   return "ALL";
 }
 
@@ -204,7 +204,14 @@ export function buildLeadsListQueryString(
   } else if (filters.queue_state === "QUEUED") {
     params.set("pool_view", "COMMON_POOL");
     params.set("queue_state", "QUEUED");
-    params.set("pool_bucket", "ALL");
+    params.set(
+      "pool_bucket",
+      filters.pool_bucket === "VENDOR_OFFBOARDING"
+        ? "VENDOR_OFFBOARDING"
+        : filters.pool_bucket === "GENERAL"
+          ? "GENERAL"
+          : "ALL",
+    );
   } else {
     if (filters.queue_state) {
       params.set("queue_state", filters.queue_state);
@@ -1297,33 +1304,65 @@ export function CrmLeadsWorkspace({
 
             {canManageCrm
               ? (() => {
-                  const isCommonPoolActive = filters.queue_state === "QUEUED";
+                  const isCommonPoolActive =
+                    filters.queue_state === "QUEUED" &&
+                    filters.pool_bucket !== "VENDOR_OFFBOARDING";
+                  const isVendorPoolActive =
+                    filters.queue_state === "QUEUED" &&
+                    filters.pool_bucket === "VENDOR_OFFBOARDING";
                   const commonPoolCount =
-                    poolCounts?.common_pool_queued ??
                     poolCounts?.general_queued ??
+                    poolCounts?.common_pool_queued ??
                     queuedCount;
+                  const vendorPoolCount =
+                    poolCounts?.vendor_offboarding_queued ?? null;
                   return (
-                    <button
-                      type="button"
-                      data-testid="crm-chip-common-pool"
-                      data-active={isCommonPoolActive}
-                      onClick={() => {
-                        setFilters((prev) => ({
-                          ...prev,
-                          queue_state: isCommonPoolActive ? "" : "QUEUED",
-                          pool_bucket: "ALL",
-                        }));
-                        setPage(1);
-                      }}
-                      className={styles.filterChip}
-                    >
-                      <span>Kho Lead chung</span>
-                      {commonPoolCount !== null ? (
-                        <span className={cn("opacity-85 font-semibold", styles.tabular)}>
-                          ({commonPoolCount})
-                        </span>
-                      ) : null}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        data-testid="crm-chip-common-pool"
+                        data-active={isCommonPoolActive}
+                        onClick={() => {
+                          setFilters((prev) => ({
+                            ...prev,
+                            queue_state: isCommonPoolActive ? "" : "QUEUED",
+                            pool_bucket: isCommonPoolActive ? "ALL" : "GENERAL",
+                          }));
+                          setPage(1);
+                        }}
+                        className={styles.filterChip}
+                      >
+                        <span>Kho Lead chung</span>
+                        {commonPoolCount !== null ? (
+                          <span className={cn("opacity-85 font-semibold", styles.tabular)}>
+                            ({commonPoolCount})
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="crm-chip-vendor-pool"
+                        data-active={isVendorPoolActive}
+                        onClick={() => {
+                          setFilters((prev) => ({
+                            ...prev,
+                            queue_state: isVendorPoolActive ? "" : "QUEUED",
+                            pool_bucket: isVendorPoolActive
+                              ? "ALL"
+                              : "VENDOR_OFFBOARDING",
+                          }));
+                          setPage(1);
+                        }}
+                        className={styles.filterChip}
+                      >
+                        <span>Kho Vendor</span>
+                        {vendorPoolCount !== null ? (
+                          <span className={cn("opacity-85 font-semibold", styles.tabular)}>
+                            ({vendorPoolCount})
+                          </span>
+                        ) : null}
+                      </button>
+                    </>
                   );
                 })()
               : null}

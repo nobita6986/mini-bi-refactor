@@ -571,9 +571,9 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       { proname: "crm_update_policy_settings_v2", pronargs: 21 },
     ]);
 
-    // Defaults
+    // Defaults (Migration #394: auto_assign_vendor_offboarding_to_pm defaults to FALSE -> dedicated Kho Vendor)
     const init = await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.admin.auth, actors.admin.app], CASTS.getPolicy);
-    assert.equal(init.policy.auto_assign_vendor_offboarding_to_pm, true);
+    assert.equal(init.policy.auto_assign_vendor_offboarding_to_pm, false);
     assert.equal(init.policy.vendor_offboarding_pm_priority_days, 7);
     assert.equal(init.policy.vendor_offboarding_pm_daily_cap, 15);
 
@@ -607,14 +607,14 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       );
     }
 
-    // Valid update: set X3 = 10 days, daily_cap = 25, auto = false
+    // Valid update: set X3 = 10 days, daily_cap = 25, auto = true
     const updated = await updatePolicyV2(actors.admin, {
-      auto_assign_vendor_offboarding_to_pm: false,
+      auto_assign_vendor_offboarding_to_pm: true,
       vendor_offboarding_pm_priority_days: 10,
       vendor_offboarding_pm_daily_cap: 25,
       reason: "Chỉnh thử X3 và trần ngày",
     });
-    assert.equal(updated.policy.auto_assign_vendor_offboarding_to_pm, false);
+    assert.equal(updated.policy.auto_assign_vendor_offboarding_to_pm, true);
     assert.equal(updated.policy.vendor_offboarding_pm_priority_days, 10);
     assert.equal(updated.policy.vendor_offboarding_pm_daily_cap, 25);
 
@@ -637,10 +637,10 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       "select before_snapshot, after_snapshot from public.crm_policy_revisions where version = $1",
       [updated.policy.version],
     );
-    assert.equal(rev.before_snapshot.auto_assign_vendor_offboarding_to_pm, true);
+    assert.equal(rev.before_snapshot.auto_assign_vendor_offboarding_to_pm, false);
     assert.equal(rev.before_snapshot.vendor_offboarding_pm_priority_days, 7);
     assert.equal(rev.before_snapshot.vendor_offboarding_pm_daily_cap, 15);
-    assert.equal(rev.after_snapshot.auto_assign_vendor_offboarding_to_pm, false);
+    assert.equal(rev.after_snapshot.auto_assign_vendor_offboarding_to_pm, true);
     assert.equal(rev.after_snapshot.vendor_offboarding_pm_priority_days, 10);
     assert.equal(rev.after_snapshot.vendor_offboarding_pm_daily_cap, 25);
 
@@ -651,17 +651,17 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       vendor_offboarding_pm_daily_cap: null,
       reason: "Cập nhật khác không chạm X3",
     });
-    assert.equal(preserved.policy.auto_assign_vendor_offboarding_to_pm, false);
+    assert.equal(preserved.policy.auto_assign_vendor_offboarding_to_pm, true);
     assert.equal(preserved.policy.vendor_offboarding_pm_priority_days, 10);
     assert.equal(preserved.policy.vendor_offboarding_pm_daily_cap, 25);
 
-    // Restore clean defaults (auto=true, X3=7, daily_cap=15)
+    // Enable opt-in auto_assign_vendor_offboarding_to_pm=true for Flow A PM-priority tests below
     const restored = await updatePolicyV2(actors.admin, {
       auto_assign_vendor_offboarding_to_pm: true,
       vendor_offboarding_pm_priority_days: 7,
       vendor_offboarding_pm_daily_cap: 15,
       auto_weighted_dispatch_enabled: false,
-      reason: "Khôi phục mặc định trước test luồng",
+      reason: "Bật opt-in tự giao QLDA để test luồng Flow A",
     });
     assert.equal(restored.policy.auto_assign_vendor_offboarding_to_pm, true);
     assert.equal(restored.policy.vendor_offboarding_pm_priority_days, 7);
