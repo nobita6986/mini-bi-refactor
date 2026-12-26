@@ -913,7 +913,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     const initial = await rpcOn(db, "crm_get_policy_and_presets_v1", [actors.crmAdmin.auth, actors.crmAdmin.app], CASTS.getPolicy);
     assert.equal(initial.policy.version, 1);
     assert.equal(initial.policy.auto_assign_offboarding_to_recruiter, true);
-    assert.equal(initial.policy.recruiter_offboarding_priority_days, 7);
+    assert.equal(initial.policy.recruiter_offboarding_priority_days, 3);
     assert.equal(initial.policy.auto_assign_web_lead_to_pm, true);
     assert.equal(initial.policy.web_lead_pm_priority_days, 3);
     assert.equal(initial.policy.auto_weighted_dispatch_enabled, false);
@@ -980,14 +980,14 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     const { rows: [rev] } = await db.query(
       "select before_snapshot, after_snapshot from public.crm_policy_revisions where version = 2",
     );
-    assert.equal(rev.before_snapshot.recruiter_offboarding_priority_days, 7);
+    assert.equal(rev.before_snapshot.recruiter_offboarding_priority_days, 3);
     assert.equal(rev.before_snapshot.web_lead_pm_priority_days, 3);
     assert.equal(rev.before_snapshot.auto_weighted_dispatch_enabled, false);
     assert.equal(rev.after_snapshot.recruiter_offboarding_priority_days, 10);
     assert.equal(rev.after_snapshot.web_lead_pm_priority_days, 5);
     assert.equal(rev.after_snapshot.auto_weighted_dispatch_enabled, true);
 
-    // Restore clean defaults (X1=7, X2=3, auto_weighted_dispatch_enabled=false)
+    // Set explicit X1=7, X2=3, auto_weighted_dispatch_enabled=false for downstream Phase 4 scenario assertions
     const restored = await updatePolicy(actors.crmAdmin, {
       expected_version: 2,
       recruiter_offboarding_priority_days: 7,

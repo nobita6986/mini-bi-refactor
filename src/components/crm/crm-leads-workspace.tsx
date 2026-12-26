@@ -70,6 +70,7 @@ import {
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import { CrmDisputeDialog } from "./crm-dispute-dialog";
+import { formatReclaimReasonLabel } from "./crm-inbox-workspace";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
 import { CrmProjectFilterCombobox } from "./crm-project-filter-combobox";
@@ -1917,6 +1918,20 @@ export function CrmLeadsWorkspace({
                               </div>
                             ) : null}
 
+                            {item.last_reclaim_reason ||
+                            item.reclaimed_to_pool_count > 0 ? (
+                              <p
+                                data-testid="crm-leads-kanban-reclaim-context"
+                                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-snug text-amber-900 dark:text-amber-200"
+                              >
+                                {item.previous_assigned_display_name
+                                  ? `Chuyển từ ${item.previous_assigned_display_name}: `
+                                  : "Thu hồi về Kho chung: "}
+                                {formatReclaimReasonLabel(item.last_reclaim_reason) ??
+                                  `Đã thu hồi ${item.reclaimed_to_pool_count} lần`}
+                              </p>
+                            ) : null}
+
                             <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                               <span
                                 className={cn(
@@ -2312,6 +2327,19 @@ export function CrmLeadsWorkspace({
                                 item.target_industrial_park_name ??
                                 "Chưa chọn dự án"}
                             </p>
+                            {item.last_reclaim_reason ||
+                            item.reclaimed_to_pool_count > 0 ? (
+                              <p
+                                data-testid="crm-leads-reclaim-context"
+                                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:text-amber-200"
+                              >
+                                {item.previous_assigned_display_name
+                                  ? `Chuyển từ ${item.previous_assigned_display_name}: `
+                                  : "Thu hồi về Kho chung: "}
+                                {formatReclaimReasonLabel(item.last_reclaim_reason) ??
+                                  `Đã thu hồi ${item.reclaimed_to_pool_count} lần`}
+                              </p>
+                            ) : null}
                           </div>
                         </td>
 

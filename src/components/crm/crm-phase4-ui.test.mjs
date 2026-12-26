@@ -840,7 +840,11 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
 
     assert.match(
       formatReclaimReasonLabel("PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER") ?? "",
-      /Hết hạn ưu tiên Người tuyển gốc/,
+      /Hết hạn ưu tiên Người tuyển gốc.*ngày thứ 4/,
+    );
+    assert.match(
+      formatReclaimReasonLabel("RECLAIMED_TO_VENDOR_POOL") ?? "",
+      /Thu hồi NLĐ Vendor.*Kho Vendor/,
     );
     assert.match(
       formatReclaimReasonLabel("PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") ?? "",
@@ -881,6 +885,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         assignment_origin: "PRIORITY_OFFBOARDING_RECRUITER",
         priority_reclaim_due_at: "2099-12-15T02:00:00.000Z",
         previous_assigned_app_user_id: AGENT_B_ID,
+        previous_assigned_display_name: "Trần Văn Nam",
         last_reclaim_reason: "Ứng viên muốn chuyển sang KCN Bắc Ninh",
         reclaimed_to_pool_count: 1,
         first_attempt_at: null,
@@ -962,6 +967,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(drawerHtml, /data-testid="crm-priority-badge"/);
     assert.match(drawerHtml, /Ưu tiên Người tuyển gốc · còn/);
     assert.match(drawerHtml, /data-testid="crm-reclaim-reason-banner"/);
+    assert.match(drawerHtml, /Người phụ trách trước đó:.*Trần Văn Nam/);
     assert.match(drawerHtml, /Ứng viên muốn chuyển sang KCN Bắc Ninh/);
     assert.match(drawerHtml, /data-testid="crm-release-to-queue-btn"/);
     assert.match(drawerHtml, /Trả về Kho chung/);
@@ -1764,7 +1770,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       /data-testid="crm-assigned-stop-care-note"/,
     );
 
-    // STOP_CARE bulk bar visible when selected
+    // STOP_CARE bulk bar + phone re-care filter & badges visible when selected
     const stopCareSelectedHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: managerAccess,
@@ -1777,6 +1783,20 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
             queue_state: "CLOSED",
             stage: "CLOSED_NO_CONVERT",
             archived_to_stop_care: true,
+            do_not_contact: false,
+            primary_phone: "0912345678",
+            stop_care_reason_code: "NO_LONGER_INTERESTED",
+          },
+          {
+            ...baseQueueItem,
+            care_cycle_id: id2,
+            full_name: "Trần Vi Phạm",
+            queue_state: "CLOSED",
+            stage: "CLOSED_NO_CONVERT",
+            archived_to_stop_care: true,
+            do_not_contact: true,
+            primary_phone: "0988777666",
+            stop_care_reason_code: "DISCIPLINARY_OR_INELIGIBLE",
           },
         ],
         initialSelectedCycleIds: [id1],
@@ -1785,6 +1805,38 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     );
     assert.match(stopCareSelectedHtml, /data-testid="crm-stop-care-bulk-restore-btn"/);
     assert.match(stopCareSelectedHtml, /data-testid="crm-bulk-clear-selection-btn"/);
+    assert.match(stopCareSelectedHtml, /data-testid="crm-stop-care-only-with-phone"/);
+    assert.match(stopCareSelectedHtml, /Chỉ hiện có SĐT \(Tái chăm sóc\)/);
+    assert.match(stopCareSelectedHtml, /data-testid="crm-stop-care-recare-eligible-badge"/);
+    assert.match(stopCareSelectedHtml, /Có SĐT · Tái chăm sóc được/);
+    assert.match(stopCareSelectedHtml, /data-testid="crm-stop-care-dnc-badge"/);
+    assert.match(stopCareSelectedHtml, /Chặn liên hệ vĩnh viễn/);
+
+    // COMMON_POOL row shows previous_assigned_display_name + Day-4 handover context
+    const commonReclaimedHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "COMMON_POOL",
+        initialQueueItems: [
+          {
+            ...baseQueueItem,
+            care_cycle_id: id1,
+            queue_state: "QUEUED",
+            assigned_app_user_id: null,
+            assigned_display_name: null,
+            previous_assigned_app_user_id: AGENT_B_ID,
+            previous_assigned_display_name: "Nguyễn Tuyển Gốc",
+            last_reclaim_reason: "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER",
+            reclaimed_to_pool_count: 1,
+          },
+        ],
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    assert.match(commonReclaimedHtml, /data-testid="crm-queue-reclaim-context"/);
+    assert.match(commonReclaimedHtml, /Trước đó: Nguyễn Tuyển Gốc/);
+    assert.match(commonReclaimedHtml, /ngày thứ 4/);
 
     // 3. Weights: Department options, 10-row pagination, clamping, isWeightDraftDirty & BoD/Settings SSR
     const twelveWeights = Array.from({ length: 12 }, (_, idx) => ({

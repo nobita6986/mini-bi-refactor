@@ -282,6 +282,7 @@ export type CrmConversationListItem = {
   assignment_origin: CrmAssignmentOrigin | null;
   priority_reclaim_due_at: string | null;
   previous_assigned_app_user_id: string | null;
+  previous_assigned_display_name?: string | null;
   last_reclaim_reason: string | null;
   reclaimed_to_pool_count: number | null;
   target_project_id: string | null;
@@ -381,6 +382,7 @@ export type CrmThreadCycle = {
   assignment_origin: CrmAssignmentOrigin | null;
   priority_reclaim_due_at: string | null;
   previous_assigned_app_user_id: string | null;
+  previous_assigned_display_name?: string | null;
   last_reclaim_reason: string | null;
   reclaimed_to_pool_count: number;
   target_project_id: string | null;

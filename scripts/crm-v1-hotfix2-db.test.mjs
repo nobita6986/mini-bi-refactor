@@ -3404,7 +3404,8 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(afterRej.stop_care_proposed_at, null);
     assert.equal(afterRej.archived_to_stop_care, false);
 
-    // Manager MOVE_TO_STOP_CARE on BOTH ASSIGNED & QUEUED -> archived_to_stop_care=true, CLOSED, do_not_contact=true
+    // Manager MOVE_TO_STOP_CARE with temporary reason (NO_LONGER_INTERESTED) on BOTH ASSIGNED & QUEUED
+    // -> archived_to_stop_care=true, CLOSED, do_not_contact=false (preserves phone re-care eligibility!)
     const moved = await rpcOn(
       db,
       "crm_manage_stop_care_v1",
@@ -3430,7 +3431,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       assert.equal(scItem.archived_to_stop_care, true);
       assert.equal(scItem.queue_state, "CLOSED");
       assert.equal(scItem.stage, "CLOSED_NO_CONVERT");
-      assert.equal(scItem.do_not_contact, true);
+      assert.equal(scItem.do_not_contact, false);
       assert.equal(scItem.stop_care_reason_code, "NO_LONGER_INTERESTED");
     }
 
@@ -3442,6 +3443,33 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       CASTS.manageStopCare,
     );
     assert.equal(restoredOk.processed_count, 1);
+
+    // DISCIPLINARY_OR_INELIGIBLE MUST still mark do_not_contact=true, and RESTORE_TO_POOL clears it back to false
+    const movedDisciplinary = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "MOVE_TO_STOP_CARE", [cStopQueued.care_cycle_id], "DISCIPLINARY_OR_INELIGIBLE", "Vi phạm kỷ luật không tuyển lại", nextIdem("sc_move_disc")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(movedDisciplinary.processed_count, 1);
+    const { rows: [discRow] } = await db.query(
+      `select ct.do_not_contact, c.stop_care_reason_code
+         from public.crm_care_cycles c join public.crm_contacts ct on ct.contact_id = c.contact_id
+        where c.care_cycle_id = $1::uuid`,
+      [cStopQueued.care_cycle_id],
+    );
+    assert.deepEqual(discRow, {
+      do_not_contact: true,
+      stop_care_reason_code: "DISCIPLINARY_OR_INELIGIBLE",
+    });
+
+    const restoredFromDisc = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "RESTORE_TO_POOL", [cStopQueued.care_cycle_id], null, "Khôi phục lại sau kiểm tra", nextIdem("sc_rest_disc")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(restoredFromDisc.processed_count, 1);
     const { rows: [restoredRow] } = await db.query(
       `select c.queue_state, c.stage, c.archived_to_stop_care, c.stop_care_reason_code, ct.do_not_contact
          from public.crm_care_cycles c join public.crm_contacts ct on ct.contact_id = c.contact_id

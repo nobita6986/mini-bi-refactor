@@ -99,6 +99,7 @@ import styles from "./crm-management.module.css";
 import {
   crmInboxErrorMessage,
   formatDurationVi,
+  formatReclaimReasonLabel,
   type CrmChannelAccountItem,
   type CrmChannelKind,
   type CrmChannelRoutingMode,
@@ -185,6 +186,7 @@ export function hasActiveQueueFilters(
     assignee_id: string;
     only_stop_care_proposed: boolean;
     stop_care_reason: CrmStopCareReasonCode | "";
+    stop_care_only_with_phone?: boolean;
     search: string;
     applied_search: string;
   },
@@ -213,7 +215,7 @@ export function hasActiveQueueFilters(
   if (poolView === "ASSIGNED") {
     return filters.assignee_id !== "" || filters.only_stop_care_proposed;
   }
-  return filters.stop_care_reason !== "";
+  return filters.stop_care_reason !== "" || Boolean(filters.stop_care_only_with_phone);
 }
 
 export function parseMinOffDaysInput(raw: string): number | null | "invalid" {
@@ -1030,6 +1032,7 @@ export function CrmManagementWorkspace({
   const [stopCareReasonFilter, setStopCareReasonFilter] = useState<
     CrmStopCareReasonCode | ""
   >("");
+  const [stopCareOnlyWithPhone, setStopCareOnlyWithPhone] = useState(false);
   // Shared search + pagination
   const [queueSearch, setQueueSearch] = useState("");
   const [queueAppliedSearch, setQueueAppliedSearch] = useState("");
@@ -1104,6 +1107,7 @@ export function CrmManagementWorkspace({
     assignee_id: queueAssigneeFilter,
     only_stop_care_proposed: onlyStopCareProposed,
     stop_care_reason: stopCareReasonFilter,
+    stop_care_only_with_phone: stopCareOnlyWithPhone,
     search: queueSearch,
     applied_search: queueAppliedSearch,
   });
@@ -1136,6 +1140,7 @@ export function CrmManagementWorkspace({
       setOnlyStopCareProposed(false);
     } else {
       setStopCareReasonFilter("");
+      setStopCareOnlyWithPhone(false);
     }
     setQueueSearch("");
     setQueueAppliedSearch("");
@@ -1201,6 +1206,9 @@ export function CrmManagementWorkspace({
       if (stopCareReasonFilter) {
         params.set("stop_care_reason_code", stopCareReasonFilter);
       }
+      if (stopCareOnlyWithPhone) {
+        params.set("only_with_phone", "true");
+      }
     }
 
     if (queueAppliedSearch.trim()) {
@@ -1236,6 +1244,7 @@ export function CrmManagementWorkspace({
     queueAppliedSearch,
     queueAssigneeFilter,
     queuePage,
+    stopCareOnlyWithPhone,
     stopCareReasonFilter,
   ]);
 
@@ -2332,7 +2341,7 @@ export function CrmManagementWorkspace({
       auto_assign_offboarding_to_recruiter:
         p4?.auto_assign_offboarding_to_recruiter ?? true,
       recruiter_offboarding_priority_days: String(
-        p4?.recruiter_offboarding_priority_days ?? 7,
+        p4?.recruiter_offboarding_priority_days ?? 3,
       ),
       auto_assign_web_lead_to_pm: p4?.auto_assign_web_lead_to_pm ?? true,
       web_lead_pm_priority_days: String(p4?.web_lead_pm_priority_days ?? 3),
@@ -2398,7 +2407,7 @@ export function CrmManagementWorkspace({
       auto_assign_offboarding_to_recruiter:
         p4.auto_assign_offboarding_to_recruiter ?? true,
       recruiter_offboarding_priority_days: String(
-        p4.recruiter_offboarding_priority_days ?? 7,
+        p4.recruiter_offboarding_priority_days ?? 3,
       ),
       auto_assign_web_lead_to_pm: p4.auto_assign_web_lead_to_pm ?? true,
       web_lead_pm_priority_days: String(p4.web_lead_pm_priority_days ?? 3),
@@ -3959,6 +3968,20 @@ export function CrmManagementWorkspace({
                       </select>
                     </div>
 
+                    <label className="flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm font-medium cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        data-testid="crm-stop-care-only-with-phone"
+                        className={styles.checkboxTouch}
+                        checked={stopCareOnlyWithPhone}
+                        onChange={(e) => {
+                          setStopCareOnlyWithPhone(e.target.checked);
+                          setQueuePage(1);
+                        }}
+                      />
+                      Chỉ hiện có SĐT (Tái chăm sóc)
+                    </label>
+
                     <div className={`${styles.fieldGroup} flex-1 min-w-[240px]`}>
                       <label htmlFor="q-search-stop" className={styles.fieldLabel}>
                         Tìm kiếm nhanh
@@ -4183,19 +4206,43 @@ export function CrmManagementWorkspace({
                                 className={DATA_TABLE_TD_CLASS}
                               >
                                 <div className="flex flex-col gap-1 text-xs">
-                                  {item.stop_care_reason_code ? (
-                                    <div>
-                                      <StatusBadge tone="danger">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {item.stop_care_reason_code ? (
+                                      <StatusBadge
+                                        tone={
+                                          item.stop_care_reason_code ===
+                                          "DISCIPLINARY_OR_INELIGIBLE"
+                                            ? "danger"
+                                            : "warning"
+                                        }
+                                      >
                                         {
                                           CRM_STOP_CARE_REASON_LABELS[
                                             item.stop_care_reason_code
                                           ]
                                         }
                                       </StatusBadge>
-                                    </div>
-                                  ) : (
-                                    <StatusBadge tone="neutral">Chưa rõ lý do</StatusBadge>
-                                  )}
+                                    ) : (
+                                      <StatusBadge tone="neutral">Chưa rõ lý do</StatusBadge>
+                                    )}
+                                    {item.do_not_contact ? (
+                                      <StatusBadge
+                                        tone="danger"
+                                        dataTestId="crm-stop-care-dnc-badge"
+                                      >
+                                        Chặn liên hệ vĩnh viễn
+                                      </StatusBadge>
+                                    ) : item.primary_phone ? (
+                                      <StatusBadge
+                                        tone="success"
+                                        dataTestId="crm-stop-care-recare-eligible-badge"
+                                      >
+                                        Có SĐT · Tái chăm sóc được
+                                      </StatusBadge>
+                                    ) : (
+                                      <StatusBadge tone="neutral">Chưa có SĐT</StatusBadge>
+                                    )}
+                                  </div>
                                   {item.stop_care_note ? (
                                     <span className="text-foreground whitespace-pre-wrap">
                                       {item.stop_care_note}
@@ -4283,6 +4330,19 @@ export function CrmManagementWorkspace({
                                         : "Kho Lead chung"}
                                     </StatusBadge>
                                   )}
+                                  {item.last_reclaim_reason ||
+                                  item.reclaimed_to_pool_count > 0 ? (
+                                    <p
+                                      data-testid="crm-queue-reclaim-context"
+                                      className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:text-amber-200"
+                                    >
+                                      {item.previous_assigned_display_name
+                                        ? `Trước đó: ${item.previous_assigned_display_name} · `
+                                        : ""}
+                                      {formatReclaimReasonLabel(item.last_reclaim_reason) ??
+                                        `Từng thu hồi về Kho chung (${item.reclaimed_to_pool_count} lần)`}
+                                    </p>
+                                  ) : null}
                                   {poolView === "ASSIGNED" && item.stop_care_proposed_at ? (
                                     <div className="space-y-1 pt-0.5">
                                       {item.stop_care_proposed_reason_code ? (
@@ -5718,7 +5778,7 @@ export function CrmManagementWorkspace({
                       </label>
                       <div className={styles.fieldGroup}>
                         <label htmlFor="pol-x1-days" className={styles.fieldLabel}>
-                          Số ngày ưu tiên X1 (1–90 ngày)
+                          Số ngày ưu tiên X1 (1–90 ngày · mặc định 3 ngày, sang ngày thứ 4 chuyển về Kho chung)
                         </label>
                         <input
                           id="pol-x1-days"
@@ -6660,7 +6720,10 @@ export function CrmManagementWorkspace({
               <span>
                 <strong className={styles.tabNums}>{selectedCycleIds.length}</strong>{" "}
                 hồ sơ đã chọn sẽ được đưa vào Kho Ngừng chăm sóc và không còn nằm trong
-                danh sách điều phối hiện tại.
+                danh sách điều phối hiện tại. Hồ sơ có SĐT với lý do tạm thời vẫn được giữ
+                khả năng <strong>tái chăm sóc</strong> sau này; chỉ{" "}
+                <strong>&ldquo;Lý do nghỉ không tuyển lại&rdquo;</strong> mới bật chặn
+                liên hệ vĩnh viễn.
               </span>
             </span>
           </StatusBanner>

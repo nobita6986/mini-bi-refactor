@@ -700,6 +700,7 @@ export const crmCareCycleDetailSchema = z.object({
     assignment_origin: z.enum(CRM_ASSIGNMENT_ORIGINS).nullable(),
     priority_reclaim_due_at: z.string().nullable(),
     previous_assigned_app_user_id: z.string().nullable(),
+    previous_assigned_display_name: z.string().nullable().optional(),
     last_reclaim_reason: z.string().nullable(),
     reclaimed_to_pool_count: z.number().int(),
     first_attempt_at: z.string().nullable(),
@@ -887,6 +888,7 @@ export const crmTodayWorkspaceSchema = z.object({
       assignment_origin: z.enum(CRM_ASSIGNMENT_ORIGINS).nullable(),
       priority_reclaim_due_at: z.string().nullable(),
       previous_assigned_app_user_id: z.string().nullable(),
+      previous_assigned_display_name: z.string().nullable().optional(),
       last_reclaim_reason: z.string().nullable(),
       reclaimed_to_pool_count: z.number().int(),
       last_outcome_code: z.string().nullable(),
@@ -1002,6 +1004,7 @@ export type CrmCareCycleItem = {
   assignment_origin: CrmAssignmentOrigin | null;
   priority_reclaim_due_at: string | null;
   previous_assigned_app_user_id: string | null;
+  previous_assigned_display_name?: string | null;
   last_reclaim_reason: string | null;
   reclaimed_to_pool_count: number;
   first_attempt_at: string | null;
