@@ -831,7 +831,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
 
     assert.match(
       formatReclaimReasonLabel("PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER") ?? "",
-      /Hết hạn ưu tiên Người tuyển gốc.*ngày thứ 4/,
+      /Hết hạn ưu tiên Người tuyển gốc \(tự động chuyển về Kho chung\)/,
     );
     assert.match(
       formatReclaimReasonLabel("RECLAIMED_TO_VENDOR_POOL") ?? "",
@@ -1827,7 +1827,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     );
     assert.match(commonReclaimedHtml, /data-testid="crm-queue-reclaim-context"/);
     assert.match(commonReclaimedHtml, /Trước đó: Nguyễn Tuyển Gốc/);
-    assert.match(commonReclaimedHtml, /ngày thứ 4/);
+    assert.match(commonReclaimedHtml, /Hết hạn ưu tiên Người tuyển gốc \(tự động chuyển về Kho chung\)/);
 
     // 3. Weights: Department options, 10-row pagination, clamping, isWeightDraftDirty & BoD/Settings SSR
     const twelveWeights = Array.from({ length: 12 }, (_, idx) => ({

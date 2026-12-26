@@ -5576,7 +5576,15 @@ export function CrmManagementWorkspace({
                           </span>
                         </span>
                         <span className="pl-7 text-[11px] font-normal text-muted">
-                          Mặc định 3 ngày (ngày 0–3 ưu tiên Người tuyển gốc; sang ngày thứ 4 tự chuyển về Kho chung kèm tên người phụ trách trước đó).
+                          {(() => {
+                            const xDays = Number(
+                              policyForm.recruiter_offboarding_priority_days,
+                            );
+                            if (Number.isInteger(xDays) && xDays >= 1 && xDays <= 90) {
+                              return `Ngày 0–${xDays} ưu tiên Người tuyển gốc; sang ngày thứ ${xDays + 1} tự chuyển về Kho chung kèm tên người phụ trách trước đó.`;
+                            }
+                            return "Trong thời hạn ưu tiên sẽ giao Người tuyển gốc; quá hạn tự chuyển về Kho chung kèm tên người phụ trách trước đó.";
+                          })()}
                         </span>
                       </label>
                       <div className={styles.fieldGroup}>

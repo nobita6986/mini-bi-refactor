@@ -457,7 +457,7 @@ export function formatReclaimReasonLabel(
   const trimmed = reason?.trim();
   if (!trimmed) return null;
   if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER") {
-    return "Hết hạn ưu tiên Người tuyển gốc (tự động chuyển về Kho chung từ ngày thứ 4)";
+    return "Hết hạn ưu tiên Người tuyển gốc (tự động chuyển về Kho chung)";
   }
   if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") {
     return "Hết hạn ưu tiên QLDA dự án (tự động thu hồi về Kho chung)";
