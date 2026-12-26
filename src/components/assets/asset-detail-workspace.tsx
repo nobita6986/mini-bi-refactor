@@ -53,6 +53,10 @@ import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 
 import { AssetQrStickerDialog } from "./asset-qr-sticker-dialog";
 import { AssetUpsertFormDialog } from "./asset-upsert-form-dialog";
+import {
+  PersonAssetHoldingsDialog,
+  type PersonAssetHoldingsDialogTarget,
+} from "./person-asset-holdings-dialog";
 import styles from "./assets.module.css";
 import {
   ASSET_ATTACHMENT_CATEGORIES,
@@ -181,6 +185,10 @@ export function AssetDetailWorkspace({
 
   // Self acknowledge holding on detail page
   const [ackBusyId, setAckBusyId] = useState<string | null>(null);
+
+  // Quick popup showing all assets held by a clicked person
+  const [holderPopupTarget, setHolderPopupTarget] =
+    useState<PersonAssetHoldingsDialogTarget | null>(null);
 
   // Attachments
   const [uploadCategory, setUploadCategory] = useState<AssetAttachmentCategory>("ASSET_PHOTO");
@@ -1418,12 +1426,22 @@ export function AssetDetailWorkspace({
                       <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
                         <div className="space-y-0.5">
                           {canManage && holding.holder_person_id ? (
-                            <Link
-                              href={`/admin/organization/persons/${encodeURIComponent(holding.holder_person_id)}`}
-                              className="font-semibold text-[var(--navy)] hover:text-primary hover:underline"
+                            <button
+                              type="button"
+                              data-testid={`active-holder-quick-view-${holding.holding_id}`}
+                              onClick={() =>
+                                setHolderPopupTarget({
+                                  personId: holding.holder_person_id,
+                                  displayName: holding.holder_display_name || "Nhân sự",
+                                  employeeCode: holding.holder_employee_code,
+                                  phone: holding.holder_phone,
+                                })
+                              }
+                              className="text-left font-semibold text-[var(--navy)] hover:text-primary hover:underline cursor-pointer"
+                              title="Bấm để xem nhanh toàn bộ tài sản nhân sự này đang giữ"
                             >
                               {holding.holder_display_name || "Nhân sự"}
-                            </Link>
+                            </button>
                           ) : (
                             <span className="font-semibold text-[var(--navy)]">
                               {holding.holder_display_name || "Nhân sự"}
@@ -2158,6 +2176,13 @@ export function AssetDetailWorkspace({
           </div>
         </form>
       </FormDialog>
+
+      <PersonAssetHoldingsDialog
+        target={holderPopupTarget}
+        canManage={canManage}
+        onClose={() => setHolderPopupTarget(null)}
+        onMutated={() => setReloadTick((t) => t + 1)}
+      />
     </PageShell>
   );
 }

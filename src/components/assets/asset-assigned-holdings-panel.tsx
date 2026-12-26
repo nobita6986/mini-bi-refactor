@@ -33,6 +33,10 @@ import { cn } from "@/lib/utils";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 
 import { AssetReturnDialog, type AssetReturnTarget } from "./asset-return-dialog";
+import {
+  PersonAssetHoldingsDialog,
+  type PersonAssetHoldingsDialogTarget,
+} from "./person-asset-holdings-dialog";
 import styles from "./assets.module.css";
 import {
   assetClassBadgeMeta,
@@ -92,6 +96,8 @@ export function AssetAssignedHoldingsPanel({
   const [loading, setLoading] = useState(initialTestData !== undefined ? false : true);
   const [error, setError] = useState<string | null>(null);
   const [returnTarget, setReturnTarget] = useState<AssetReturnTarget | null>(null);
+  const [holderPopupTarget, setHolderPopupTarget] =
+    useState<PersonAssetHoldingsDialogTarget | null>(null);
 
   const reqSeqRef = useRef(0);
 
@@ -477,12 +483,22 @@ export function AssetAssignedHoldingsPanel({
                           <div className="flex items-center gap-1.5">
                             <UserCheck className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
                             {canManage && row.holder_person_id ? (
-                              <Link
-                                href={`/admin/organization/persons/${encodeURIComponent(row.holder_person_id)}`}
-                                className="font-semibold text-[var(--navy)] hover:text-primary hover:underline"
+                              <button
+                                type="button"
+                                data-testid={`assigned-holder-quick-view-${row.holding_id}`}
+                                onClick={() =>
+                                  setHolderPopupTarget({
+                                    personId: row.holder_person_id,
+                                    displayName: row.holder_display_name || "Nhân sự",
+                                    employeeCode: row.holder_employee_code,
+                                    phone: row.holder_phone,
+                                  })
+                                }
+                                className="text-left font-semibold text-[var(--navy)] hover:text-primary hover:underline cursor-pointer"
+                                title="Bấm để xem nhanh toàn bộ tài sản nhân sự này đang giữ"
                               >
                                 {row.holder_display_name || "Nhân sự"}
-                              </Link>
+                              </button>
                             ) : (
                               <span className="font-semibold text-[var(--navy)]">
                                 {row.holder_display_name || "Nhân sự"}
@@ -583,6 +599,16 @@ export function AssetAssignedHoldingsPanel({
         warehouses={effectiveWarehouses}
         onClose={() => setReturnTarget(null)}
         onCompleted={() => {
+          setLocalTick((t) => t + 1);
+          onMutated();
+        }}
+      />
+
+      <PersonAssetHoldingsDialog
+        target={holderPopupTarget}
+        canManage={canManage}
+        onClose={() => setHolderPopupTarget(null)}
+        onMutated={() => {
           setLocalTick((t) => t + 1);
           onMutated();
         }}
