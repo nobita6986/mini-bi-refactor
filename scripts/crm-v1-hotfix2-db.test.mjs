@@ -3650,15 +3650,28 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       );
     }
 
-    // Filtered AUTO_DISPATCH_WEIGHTED #1: VENDOR + PROJ_P4_UNIF + min_off_days=20 + only_with_phone=true + search='NCC Thống Nhất V4'
-    // -> dispatches EXACTLY [cVendPhone] (proves VENDOR dispatch works & phone-less cVendNoPhone is skipped!)
-    const dispVendor = await rpcOn(
+    // Migration #394: AUTO_DISPATCH_WEIGHTED must NEVER dispatch VENDOR offboarding cycles (Kho Vendor isolation)
+    const blockedAutoVendor = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v3",
       [
         actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
-        null, null, 20, "Chia đều Vendor có SĐT", nextIdem("unif_disp_v"),
+        null, null, 20, "Check Vendor blocked from weighted dispatch", nextIdem("unif_disp_v_blk"),
         "ALL", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, true, "NCC Thống Nhất V4",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(blockedAutoVendor.dispatched_count, 0);
+
+    // Filtered proactive manual batch ASSIGN #1 on Kho Vendor: VENDOR_OFFBOARDING + PROJ_P4_UNIF + min_off_days=20 + only_with_phone=true + search='NCC Thống Nhất V4'
+    // -> assigns EXACTLY [cVendPhone] to mktAgent (proves Kho Vendor proactive batch assign works & phone-less cVendNoPhone is skipped!)
+    const dispVendor = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        null, mktAgent.app, 20, "Cấp phát chủ động Vendor có SĐT", nextIdem("unif_disp_v"),
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, true, "NCC Thống Nhất V4",
       ],
       CASTS.assignClaimV3,
     );
@@ -3679,21 +3692,21 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       [
         actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
         null, null, 20, "Chia đều Offboarding PROJ_P4_UNIF có SĐT", nextIdem("unif_disp_h"),
-        "ALL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 20, true, null,
+        "GENERAL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 20, true, null,
       ],
       CASTS.assignClaimV3,
     );
     assert.equal(dispHrp.dispatched_count, 1);
     assert.deepEqual(dispHrp.affected_cycle_ids, [cHrpOld]);
 
-    // Filtered AUTO_DISPATCH_WEIGHTED #3: VENDOR + PROJ_P4_UNIF + only_with_phone=false -> dispatches EXACTLY [cVendNoPhone]
+    // Filtered proactive manual batch ASSIGN #3 on Kho Vendor: VENDOR_OFFBOARDING + PROJ_P4_UNIF + only_with_phone=false -> assigns EXACTLY [cVendNoPhone]
     const dispNoPhone = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v3",
       [
-        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
-        null, null, 20, "Chia đều Vendor kể cả không SĐT", nextIdem("unif_disp_np"),
-        "ALL", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, false, "NCC Thống Nhất V4",
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        null, nvtdAgent.app, 20, "Cấp phát chủ động Vendor kể cả không SĐT", nextIdem("unif_disp_np"),
+        "VENDOR_OFFBOARDING", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, false, "NCC Thống Nhất V4",
       ],
       CASTS.assignClaimV3,
     );
