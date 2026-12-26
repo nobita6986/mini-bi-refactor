@@ -4294,6 +4294,32 @@ export function SalaryAdvanceWorkspace() {
                       </Button>
                     ) : null}
 
+                    {activeDetail.request.can_add_to_disbursement_batch &&
+                    (context?.is_disbursing_accountant ||
+                      context?.is_project_accountant) ? (
+                      <Button
+                        variant={
+                          activeDetail.request.disbursed_at
+                            ? "primary"
+                            : "secondary"
+                        }
+                        size="sm"
+                        data-testid="salary-advance-action-batch-up-bill"
+                        onClick={() => {
+                          const reqId = activeDetail.request.request_id;
+                          setSelectedBatchRequestIds((prev) =>
+                            prev.includes(reqId) ? prev : [...prev, reqId]
+                          );
+                          setCreateBatchModalOpen(true);
+                        }}
+                      >
+                        <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+                        {activeDetail.request.disbursed_at
+                          ? "Up bill / Gom vào đợt chi"
+                          : "Gom chi & Up bill"}
+                      </Button>
+                    ) : null}
+
                     {availableActions.canReject ? (
                       <Button
                         variant="danger"
@@ -7679,11 +7705,26 @@ export function SalaryAdvanceWorkspace() {
       <CreateDisbursementBatchModal
         open={createBatchModalOpen}
         onClose={() => setCreateBatchModalOpen(false)}
-        selectedRequests={requests.filter(
-          (r) =>
-            selectedBatchRequestIds.includes(r.request_id) &&
-            r.can_add_to_disbursement_batch === true
-        )}
+        selectedRequests={(() => {
+          const byId = new Map<string, SalaryAdvanceRequestSummary>();
+          for (const r of requests) {
+            if (
+              selectedBatchRequestIds.includes(r.request_id) &&
+              r.can_add_to_disbursement_batch === true
+            ) {
+              byId.set(r.request_id, r);
+            }
+          }
+          if (
+            activeDetail?.request &&
+            selectedBatchRequestIds.includes(activeDetail.request.request_id) &&
+            activeDetail.request.can_add_to_disbursement_batch === true &&
+            !byId.has(activeDetail.request.request_id)
+          ) {
+            byId.set(activeDetail.request.request_id, activeDetail.request);
+          }
+          return Array.from(byId.values());
+        })()}
         onRemoveRequest={(reqId) =>
           setSelectedBatchRequestIds((prev) =>
             prev.filter((id) => id !== reqId)

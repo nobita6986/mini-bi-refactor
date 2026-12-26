@@ -1567,3 +1567,126 @@ grant execute on function
   public.salary_advance_get_disbursement_batch_bill_context(uuid, uuid, uuid),
   public.salary_advance_delete_disbursement_batch(uuid, uuid, uuid)
 to service_role;
+
+-- 13. Allow Disbursing Accountant (`can_act_as_disburser`) to reject (`Từ chối duyệt chi`)
+--     on APPROVED undisbursed requests (with zero uploaded evidence & non-self guard).
+do $patch_sa_disburser_reject_approved$
+declare
+  v_sig regprocedure;
+  v_before_owner oid;
+  v_before_acl aclitem[];
+  v_before_secdef boolean;
+  v_before_config text[];
+  v_source text;
+  v_definition text;
+  v_next text;
+  v_old_acc_reject text := $old$      'can_reject', (
+        v_can_act_as_accountant
+        and (
+          p_req.request_state in ('OPEN', 'NEEDS_INFO')
+          or (
+            p_req.request_state = 'APPROVED'
+            and p_req.disbursed_at is null
+            and p_req.evidence_review_state <> 'REVIEWED'
+            and coalesce(p_req.current_evidence_version, 0) = 0
+          )
+        )
+      ),$old$;
+  v_new_acc_reject text := $new$      'can_reject', (
+        (
+          v_can_act_as_accountant
+          and p_req.request_state in ('OPEN', 'NEEDS_INFO')
+        )
+        or (
+          (v_can_act_as_accountant or v_can_act_as_disburser)
+          and p_req.request_state = 'APPROVED'
+          and p_req.disbursed_at is null
+          and p_req.evidence_review_state <> 'REVIEWED'
+          and coalesce(p_req.current_evidence_version, 0) = 0
+        )
+      ),$new$;
+  v_old_tr_reject text := $old$  elsif v_action in ('REQUEST_INFO', 'APPROVE', 'REJECT', 'MARK_HANDLED_EXTERNALLY') then
+    -- Self-approval guard: assigned accountant cannot act on a request they created.
+    if not v_is_acct or v_req.created_by_user_id = p_app_user_id then
+      raise exception 'SALARY_ADVANCE_ACCESS_DENIED'
+        using errcode = '42501';
+    end if;
+    v_actor_role := 'PROJECT_ACCOUNTANT';$old$;
+  v_new_tr_reject text := $new$  elsif v_action = 'REJECT' then
+    if not (
+         v_is_acct
+         or (
+           coalesce((v_access->>'can_act_as_disburser')::boolean, false)
+           and v_req.request_state = 'APPROVED'
+         )
+       )
+       or v_req.created_by_user_id = p_app_user_id then
+      raise exception 'SALARY_ADVANCE_ACCESS_DENIED'
+        using errcode = '42501';
+    end if;
+    v_actor_role := 'PROJECT_ACCOUNTANT';
+  elsif v_action in ('REQUEST_INFO', 'APPROVE', 'MARK_HANDLED_EXTERNALLY') then
+    -- Self-approval guard: assigned accountant cannot act on a request they created.
+    if not v_is_acct or v_req.created_by_user_id = p_app_user_id then
+      raise exception 'SALARY_ADVANCE_ACCESS_DENIED'
+        using errcode = '42501';
+    end if;
+    v_actor_role := 'PROJECT_ACCOUNTANT';$new$;
+begin
+  -- A. salary_advance__internal_request_access
+  v_sig := 'public.salary_advance__internal_request_access(jsonb,uuid,public.salary_advance_requests)'::regprocedure;
+  select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+    into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+    from pg_catalog.pg_proc p
+   where p.oid = v_sig;
+
+  v_next := replace(v_source, E'\r\n', E'\n');
+  if position(v_old_acc_reject in v_next) > 0 then
+    v_next := replace(v_next, v_old_acc_reject, v_new_acc_reject);
+    execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+  elsif position('(v_can_act_as_accountant or v_can_act_as_disburser)' || E'\n          and p_req.request_state = ''APPROVED''' in v_next) = 0 then
+    raise exception 'disburser reject patch drift in salary_advance__internal_request_access'
+      using errcode = '55000';
+  end if;
+
+  if not exists (
+    select 1 from pg_catalog.pg_proc p
+     where p.oid = v_sig
+       and p.proowner = v_before_owner
+       and p.proacl is not distinct from v_before_acl
+       and p.prosecdef is not distinct from v_before_secdef
+       and p.proconfig is not distinct from v_before_config
+  ) then
+    raise exception 'patch changed security metadata on salary_advance__internal_request_access'
+      using errcode = '55000';
+  end if;
+
+  -- B. salary_advance_transition_request
+  v_sig := 'public.salary_advance_transition_request(uuid,uuid,uuid,text,integer,text,text,text)'::regprocedure;
+  select p.proowner, p.proacl, p.prosecdef, p.proconfig, p.prosrc, pg_catalog.pg_get_functiondef(p.oid)
+    into v_before_owner, v_before_acl, v_before_secdef, v_before_config, v_source, v_definition
+    from pg_catalog.pg_proc p
+   where p.oid = v_sig;
+
+  v_next := replace(v_source, E'\r\n', E'\n');
+  if position(v_old_tr_reject in v_next) > 0 then
+    v_next := replace(v_next, v_old_tr_reject, v_new_tr_reject);
+    execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
+  elsif position('elsif v_action = ''REJECT'' then' in v_next) = 0 then
+    raise exception 'disburser reject patch drift in salary_advance_transition_request'
+      using errcode = '55000';
+  end if;
+
+  if not exists (
+    select 1 from pg_catalog.pg_proc p
+     where p.oid = v_sig
+       and p.proowner = v_before_owner
+       and p.proacl is not distinct from v_before_acl
+       and p.prosecdef is not distinct from v_before_secdef
+       and p.proconfig is not distinct from v_before_config
+  ) then
+    raise exception 'patch changed security metadata on salary_advance_transition_request'
+      using errcode = '55000';
+  end if;
+end;
+$patch_sa_disburser_reject_approved$;
