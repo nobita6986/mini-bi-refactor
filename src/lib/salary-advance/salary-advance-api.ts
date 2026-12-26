@@ -29,6 +29,7 @@ import {
   parseListProjectWorkersQuery,
   parseListSalaryAdvanceRequestsQuery,
   parseListWorkerHistoryQuery,
+  parseManageDisbursingAccountantBody,
   parseNoQueryParams,
   parsePostSalaryAdvanceMessageBody,
   parseProjectIdParam,
@@ -474,7 +475,8 @@ export async function handleGetSalaryAdvanceContext(
           queue: "PM",
         })
       : Promise.resolve(null),
-    result.data.is_project_accountant &&
+    (result.data.is_project_accountant ||
+      result.data.is_disbursing_accountant) &&
     result.data.accountant_projects.length > 0
       ? computeServerQueueBadgeCount({
           repository: dependencies.repository,
@@ -903,6 +905,91 @@ export async function handleGetSalaryAdvanceRequestDetail(
   if (!result.ok) return salAdvError(result.code);
 
   return salAdvOk(result.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 1b. GET / POST /api/salary-advance/disbursing-accountants (Admin / BoD)
+// -----------------------------------------------------------------------------
+export async function handleGetSalaryAdvanceDisbursingAccountants(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  if (!dependencies.repository.listDisbursingAccountants) {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const result = await dependencies.repository.listDisbursingAccountants({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+  });
+  if (!result.ok) return salAdvError(result.code);
+
+  return salAdvOk(result.data, 200);
+}
+
+export async function handlePostSalaryAdvanceDisbursingAccountant(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: SalaryAdvanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return salAdvError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return salAdvError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveSalaryAdvanceActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_SALARY_ADVANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return salAdvError(boundedBody.code);
+
+  const parsed = parseManageDisbursingAccountantBody(boundedBody.value);
+  if (!parsed.ok) return salAdvError(parsed.code);
+
+  if (!dependencies.repository.manageDisbursingAccountant) {
+    return salAdvError("SALARY_ADVANCE_UNAVAILABLE");
+  }
+
+  const saved = await dependencies.repository.manageDisbursingAccountant({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    action: parsed.value.action,
+    target_user_id: parsed.value.target_user_id,
+    note: parsed.value.note,
+  });
+  if (!saved.ok) return salAdvError(saved.code);
+
+  return salAdvOk(saved.data, 200);
 }
 
 // -----------------------------------------------------------------------------

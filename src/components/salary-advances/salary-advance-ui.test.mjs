@@ -704,3 +704,23 @@ test("SalaryAdvanceWorkspace gates Admin/BoD edit dialog strictly on can_admin_e
   assert.match(workspaceSource, /data-testid="salary-advance-admin-edit-reason"/);
   assert.match(workspaceSource, /method:\s*"PATCH"/);
 });
+
+test("Disbursing Accountant API route and Project Assignments governance card enforce server gates and expose global disbursement UI", () => {
+  const disbursingRoute = readFileSync(
+    new URL("../../app/api/salary-advance/disbursing-accountants/route.ts", import.meta.url),
+    "utf8"
+  );
+  const governanceView = readFileSync(
+    new URL("../vendor-finance/vendor-finance-governance-view.tsx", import.meta.url),
+    "utf8"
+  );
+  assert.match(disbursingRoute, /export const runtime = "nodejs"/);
+  assert.match(disbursingRoute, /export const dynamic = "force-dynamic"/);
+  assert.match(disbursingRoute, /DIRECT_ENTRY_API_ENABLED/);
+  assert.match(disbursingRoute, /handleGetSalaryAdvanceDisbursingAccountants/);
+  assert.match(disbursingRoute, /handlePostSalaryAdvanceDisbursingAccountant/);
+  assert.match(governanceView, /data-testid="salary-advance-disbursing-accountants-section"/);
+  assert.match(governanceView, /data-testid="disbursing-accountant-candidate-select"/);
+  assert.match(governanceView, /data-testid="disbursing-accountant-assign-btn"/);
+  assert.match(workspaceSource, /is_disbursing_accountant/);
+});

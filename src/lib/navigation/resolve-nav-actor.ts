@@ -226,6 +226,7 @@ export const resolveSalaryAdvanceAccessForRequest = cache(
           access.data.can_access &&
             (access.data.is_project_manager ||
               access.data.is_project_accountant ||
+              access.data.is_disbursing_accountant ||
               access.data.is_supervisory_viewer)
         );
         return { canAccess };

@@ -569,13 +569,17 @@ export function decideSalaryAdvancePageAccess(params: {
 export function canAccessSalaryAdvanceContext(
   context: Pick<
     SalaryAdvanceActorContext,
-    "is_project_manager" | "is_project_accountant" | "is_supervisory_viewer"
+    | "is_project_manager"
+    | "is_project_accountant"
+    | "is_disbursing_accountant"
+    | "is_supervisory_viewer"
   > | null
 ): boolean {
   if (!context) return false;
   return Boolean(
     context.is_project_manager ||
       context.is_project_accountant ||
+      context.is_disbursing_accountant ||
       context.is_supervisory_viewer
   );
 }
@@ -596,6 +600,7 @@ export function resolveVisibleSalaryAdvanceTabs(
     SalaryAdvanceActorContext,
     | "is_project_manager"
     | "is_project_accountant"
+    | "is_disbursing_accountant"
     | "is_supervisory_viewer"
     | "badge_counts_capped"
   >,
@@ -621,7 +626,7 @@ export function resolveVisibleSalaryAdvanceTabs(
     });
   }
 
-  if (context.is_project_accountant) {
+  if (context.is_project_accountant || context.is_disbursing_accountant) {
     const accountantCount = Math.max(
       0,
       Math.trunc(badgeCounts?.accountant ?? 0)
@@ -629,11 +634,15 @@ export function resolveVisibleSalaryAdvanceTabs(
     const accountantCapped = Boolean(
       badgeCountsCapped?.accountant ?? context.badge_counts_capped?.accountant
     );
+    const isDisbursingOnly = Boolean(
+      context.is_disbursing_accountant && !context.is_project_accountant
+    );
     tabs.push({
       id: "accountant",
-      label: "Cần xử lý",
-      description:
-        "Hàng đợi Kế toán dự án tiếp nhận, trao đổi, phê duyệt/từ chối và đối chiếu ảnh nhận tiền mặt.",
+      label: isDisbursingOnly ? "Chi tiền & Up bill" : "Cần xử lý",
+      description: isDisbursingOnly
+        ? "Hàng đợi Kế toán chi tiền toàn miền — xác nhận đã chi tiền và tải chứng từ chuyển khoản (Bill) cho các phiếu đã được duyệt."
+        : "Hàng đợi Kế toán dự án tiếp nhận, trao đổi, phê duyệt/từ chối và đối chiếu ảnh nhận tiền mặt.",
       queue: "ACCOUNTANT",
       badgeCount: accountantCount,
       badgeCapped: accountantCapped,
