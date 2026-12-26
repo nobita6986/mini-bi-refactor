@@ -236,7 +236,7 @@ export function CreateDisbursementBatchModal({
       closeDisabled={submitting}
       title="Gom chi & Đính kèm bill chuyển tiền chung"
       description="Xác nhận chi gộp 1 cục cho nhiều đơn ứng lương đã duyệt (thường chuyển về QLDA) và lưu chung 1 ảnh bill chuyển tiền."
-      contentClassName="sm:max-w-2xl"
+      contentClassName="sm:w-[min(46rem,calc(100vw-2rem))]"
       dataTestId="salary-advance-create-batch-modal"
     >
       <div className="space-y-4">
@@ -809,7 +809,7 @@ export function DisbursementBatchesManagerModal({
           ? "Gỡ bớt đơn chọn nhầm hoặc tích thêm đơn đã duyệt bị sót; tổng tiền sẽ tự động tính lại."
           : "Theo dõi đối chiếu 1 bill chuyển tiền chung ↔ nhiều đơn ứng lương NLĐ, sửa đơn chọn sai và in phiếu chi gộp."
       }
-      contentClassName="sm:max-w-4xl"
+      contentClassName="sm:w-[min(58rem,calc(100vw-2rem))]"
       dataTestId="salary-advance-batches-manager-modal"
     >
       <input
