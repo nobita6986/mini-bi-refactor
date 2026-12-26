@@ -582,7 +582,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     );
 
     assert.match(adminHtml, /data-testid="crm-policy-auto-offboarding"/);
-    assert.match(adminHtml, /Tự giao NLĐ HRP \/ CTV nghỉ việc cho Người tuyển gốc/);
+    assert.match(adminHtml, /Tự giao NLĐ .* \/ CTV nghỉ việc cho Người tuyển gốc/);
     assert.match(adminHtml, /data-testid="crm-policy-x1-days"/);
     assert.match(adminHtml, /data-testid="crm-policy-auto-web-pm"/);
     assert.match(adminHtml, /Tự giao đơn ứng tuyển Web cho QLDA dự án/);

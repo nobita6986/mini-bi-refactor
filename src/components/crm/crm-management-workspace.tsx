@@ -5571,7 +5571,9 @@ export function CrmManagementWorkspace({
                               }))
                             }
                           />
-                          <span>Tự giao NLĐ HRP / CTV nghỉ việc cho Người tuyển gốc</span>
+                          <span>
+                            Tự giao NLĐ {branding.short_name} / CTV nghỉ việc cho Người tuyển gốc
+                          </span>
                         </span>
                         <span className="pl-7 text-[11px] font-normal text-muted">
                           Mặc định 3 ngày (ngày 0–3 ưu tiên Người tuyển gốc; sang ngày thứ 4 tự chuyển về Kho chung kèm tên người phụ trách trước đó).
