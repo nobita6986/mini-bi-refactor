@@ -308,6 +308,7 @@ export type SalaryAdvanceActorContext = {
   display_name: string;
   is_project_manager: boolean;
   is_project_accountant: boolean;
+  is_disbursing_accountant?: boolean;
   is_supervisory_viewer: boolean;
   is_full_admin: boolean;
   is_bod: boolean;
@@ -2194,6 +2195,80 @@ export function computeAdminEditRequestFingerprint(input: {
     bank_account_number: input.bank_account_number,
     bank_account_holder_name: input.bank_account_holder_name,
   });
+}
+
+export type SalaryAdvanceDisbursingAccountantItem = {
+  assignment_id: string;
+  accountant_user_id: string;
+  display_name: string;
+  employee_code: string | null;
+  is_active_accounting_member: boolean;
+  assigned_by_display_name: string;
+  note: string | null;
+  created_at: string;
+};
+
+export type SalaryAdvanceDisbursingCandidateItem = {
+  app_user_id: string;
+  display_name: string;
+  employee_code: string | null;
+};
+
+export type SalaryAdvanceDisbursingAccountantsResponse = {
+  assignments: SalaryAdvanceDisbursingAccountantItem[];
+  eligible_candidates: SalaryAdvanceDisbursingCandidateItem[];
+  authorization_date: string;
+};
+
+export function parseManageDisbursingAccountantBody(
+  body: unknown,
+):
+  | {
+      ok: true;
+      value: {
+        action: "ASSIGN" | "REVOKE";
+        target_user_id: string;
+        note: string | null;
+      };
+    }
+  | { ok: false; code: SalaryAdvanceErrorCode } {
+  if (!isPlainObject(body)) {
+    return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+  }
+  const allowedKeys = new Set(["action", "target_user_id", "note"]);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" };
+    }
+  }
+  const rawAction =
+    typeof body.action === "string" ? body.action.trim().toUpperCase() : "";
+  if (rawAction !== "ASSIGN" && rawAction !== "REVOKE") {
+    return { ok: false, code: "SALARY_ADVANCE_ACTION_INVALID" };
+  }
+  const target = parseUuidParam(
+    typeof body.target_user_id === "string" ? body.target_user_id : "",
+    "SALARY_ADVANCE_REQUEST_INVALID",
+  );
+  if (!target.ok) return target;
+
+  const note = validateTextField(
+    body.note,
+    1,
+    500,
+    true,
+    "SALARY_ADVANCE_NOTE_INVALID",
+  );
+  if (!note.ok) return note;
+
+  return {
+    ok: true,
+    value: {
+      action: rawAction,
+      target_user_id: target.id,
+      note: note.value,
+    },
+  };
 }
 
 export function computeReviewEvidenceFingerprint(input: {

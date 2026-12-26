@@ -9,6 +9,7 @@ import {
 import {
   isPlainObject,
   type SalaryAdvanceActorContext,
+  type SalaryAdvanceDisbursingAccountantsResponse,
   type SalaryAdvanceErrorCode,
   type SalaryAdvanceEvidenceMimeType,
   type SalaryAdvanceEvidenceReviewDecision,
@@ -42,6 +43,7 @@ export type SalaryAdvanceActorAccess = {
   can_access: boolean;
   is_project_manager: boolean;
   is_project_accountant: boolean;
+  is_disbursing_accountant?: boolean;
   is_supervisory_viewer: boolean;
 };
 
@@ -252,6 +254,18 @@ export type SalaryAdvanceRepository = {
     },
   ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceWorkerPortraitContextRecord>>;
 
+  listDisbursingAccountants?(
+    actor: SalaryAdvanceActorRef,
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursingAccountantsResponse>>;
+
+  manageDisbursingAccountant?(
+    input: SalaryAdvanceActorRef & {
+      action: "ASSIGN" | "REVOKE";
+      target_user_id: string;
+      note: string | null;
+    },
+  ): Promise<SalaryAdvanceRepoResult<SalaryAdvanceDisbursingAccountantsResponse>>;
+
   listWorkerHistory(
     input: SalaryAdvanceActorRef & {
       request_id: string;
@@ -425,6 +439,9 @@ export function createSalaryAdvanceRepository(
             can_access: raw.can_access,
             is_project_manager: raw.is_project_manager,
             is_project_accountant: raw.is_project_accountant,
+            ...(typeof raw.is_disbursing_accountant === "boolean"
+              ? { is_disbursing_accountant: raw.is_disbursing_accountant }
+              : {}),
             is_supervisory_viewer: raw.is_supervisory_viewer,
           };
         },
@@ -1002,6 +1019,51 @@ export function createSalaryAdvanceRepository(
             return null;
           }
           return raw as unknown as SalaryAdvanceWorkerHistoryResponse;
+        },
+      );
+    },
+
+    listDisbursingAccountants(actor) {
+      return invoke(
+        "salary_advance_list_disbursing_accountants",
+        {
+          p_auth_subject: actor.auth_subject,
+          p_app_user_id: actor.app_user_id,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            !Array.isArray(raw.assignments) ||
+            !Array.isArray(raw.eligible_candidates) ||
+            typeof raw.authorization_date !== "string"
+          ) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursingAccountantsResponse;
+        },
+      );
+    },
+
+    manageDisbursingAccountant(input) {
+      return invoke(
+        "salary_advance_manage_disbursing_accountant",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_action: input.action,
+          p_target_user_id: input.target_user_id,
+          p_note: input.note,
+        },
+        (raw) => {
+          if (
+            !isPlainObject(raw) ||
+            !Array.isArray(raw.assignments) ||
+            !Array.isArray(raw.eligible_candidates) ||
+            typeof raw.authorization_date !== "string"
+          ) {
+            return null;
+          }
+          return raw as unknown as SalaryAdvanceDisbursingAccountantsResponse;
         },
       );
     },

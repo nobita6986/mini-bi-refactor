@@ -858,12 +858,15 @@ test("4. WP7A Pending Snapshot Preservation, Same-Day HEAD Replace, Dept Transfe
       sha256("s4-head-a"),
     ]);
 
-    // Calculate yesterday VN so explanation slot SLOT_1 is eligible (MISSING)
+    // Calculate yesterday VN so explanation slot SLOT_1 is eligible (MISSING),
+    // and keep all 3 leave dates inside the current VN calendar year even in late December.
     const { rows: [{ y: yesterdayVn, t1: leaveDay1, t2: leaveDay2, t3: leaveDay3 }] } = await db.query(
-      `select ($1::date - 1)::text as y,
-              ($1::date + 2)::text as t1,
-              ($1::date + 4)::text as t2,
-              ($1::date + 6)::text as t3`,
+      `with base as (select $1::date as d)
+       select (d - 1)::text as y,
+              (case when extract(year from d + 6) = extract(year from d) then d + 2 else make_date(extract(year from d)::int, 12, 10) end)::text as t1,
+              (case when extract(year from d + 6) = extract(year from d) then d + 4 else make_date(extract(year from d)::int, 12, 12) end)::text as t2,
+              (case when extract(year from d + 6) = extract(year from d) then d + 6 else make_date(extract(year from d)::int, 12, 14) end)::text as t3
+         from base`,
       [todayVn],
     );
 

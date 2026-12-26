@@ -32,6 +32,7 @@ import {
   parseListProjectWorkersQuery,
   parseListSalaryAdvanceRequestsQuery,
   parseListWorkerHistoryQuery,
+  parseManageDisbursingAccountantBody,
   parseNoQueryParams,
   parsePositiveAmountVnd,
   parsePostSalaryAdvanceMessageBody,
@@ -798,4 +799,42 @@ test("parseAdminEditSalaryAdvanceRequestBody validates CASH <-> BANK_TRANSFER sw
     ok: false,
     code: "SALARY_ADVANCE_REASON_REQUIRED",
   });
+});
+
+test("parseManageDisbursingAccountantBody validates ASSIGN and REVOKE actions strictly", () => {
+  const assign = parseManageDisbursingAccountantBody({
+    action: "assign",
+    target_user_id: REQ_ID,
+    note: "Kế toán thanh toán toàn dự án",
+  });
+  assert.deepEqual(assign, {
+    ok: true,
+    value: {
+      action: "ASSIGN",
+      target_user_id: REQ_ID,
+      note: "Kế toán thanh toán toàn dự án",
+    },
+  });
+
+  const revoke = parseManageDisbursingAccountantBody({
+    action: "REVOKE",
+    target_user_id: REQ_ID,
+    note: null,
+  });
+  assert.equal(revoke.ok, true);
+
+  assert.deepEqual(
+    parseManageDisbursingAccountantBody({
+      action: "DELETE",
+      target_user_id: REQ_ID,
+    }),
+    { ok: false, code: "SALARY_ADVANCE_ACTION_INVALID" },
+  );
+  assert.deepEqual(
+    parseManageDisbursingAccountantBody({
+      action: "ASSIGN",
+      target_user_id: "not-a-uuid",
+    }),
+    { ok: false, code: "SALARY_ADVANCE_REQUEST_INVALID" },
+  );
 });

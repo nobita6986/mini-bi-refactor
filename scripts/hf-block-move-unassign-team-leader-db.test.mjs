@@ -690,12 +690,16 @@ test("HF [3/4]: Cross-module end-to-end (Work Reports + Leave + Attendance Expla
       "select department_id from public.organization_departments where system_key = 'RECRUITMENT'",
     );
     const { rows: [{ today, today_vn: todayVn, yesterday_vn: yesterdayVn, d1, d2, d3 }] } = await db.query(
-      `select public.direct_entry_authorization_date()::text as today,
-              (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date::text as today_vn,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date - 1)::text as yesterday_vn,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 2)::text as d1,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 4)::text as d2,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 6)::text as d3`,
+      `with base as (
+         select (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date as d
+       )
+       select public.direct_entry_authorization_date()::text as today,
+              d::text as today_vn,
+              (d - 1)::text as yesterday_vn,
+              (case when extract(year from d + 6) = extract(year from d) then d + 2 else make_date(extract(year from d)::int, 12, 10) end)::text as d1,
+              (case when extract(year from d + 6) = extract(year from d) then d + 4 else make_date(extract(year from d)::int, 12, 12) end)::text as d2,
+              (case when extract(year from d + 6) = extract(year from d) then d + 6 else make_date(extract(year from d)::int, 12, 14) end)::text as d3
+         from base`,
     );
 
     const t1 = await seedTeam(db, "HF_XM_T1", "Cross-Module Team 1");

@@ -2764,6 +2764,7 @@ export function SalaryAdvanceWorkspace() {
             ) : null}
             {context?.is_project_manager ||
             context?.is_project_accountant ||
+            context?.is_disbursing_accountant ||
             context?.is_supervisory_viewer ? (
               <div
                 className="flex flex-wrap items-center gap-2"
