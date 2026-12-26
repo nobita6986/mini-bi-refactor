@@ -745,6 +745,24 @@ declare
          )
          and v_req.created_by_user_id is distinct from p_app_user_id
          and coalesce(v_req.payment_method, 'CASH') = 'BANK_TRANSFER'$new$;
+  v_old_pm_only_ev text := $old$  if not coalesce((v_access->>'is_creator_project_manager')::boolean, false) then
+    raise exception 'SALARY_ADVANCE_ACCESS_DENIED'
+      using errcode = '42501';
+  end if;$old$;
+  v_new_pm_only_ev text := $new$  if not (
+       coalesce((v_access->>'is_creator_project_manager')::boolean, false)
+       or (
+         (
+           coalesce((v_access->>'is_assigned_project_accountant')::boolean, false)
+           or coalesce((v_access->>'can_act_as_disburser')::boolean, false)
+         )
+         and v_req.created_by_user_id is distinct from p_app_user_id
+         and coalesce(v_req.payment_method, 'CASH') = 'BANK_TRANSFER'
+       )
+     ) then
+    raise exception 'SALARY_ADVANCE_ACCESS_DENIED'
+      using errcode = '42501';
+  end if;$new$;
   v_old_hist_sup text := $old$  v_is_supervisory := coalesce((v_access->>'is_supervisory_viewer')::boolean, false);$old$;
   v_new_hist_sup text := $new$  v_is_supervisory := coalesce((v_access->>'is_supervisory_viewer')::boolean, false)
     or (coalesce((v_access->>'can_act_as_disburser')::boolean, false) and p_req.request_state = 'APPROVED');$new$;
@@ -822,11 +840,14 @@ begin
 
     v_next := replace(v_source, E'\r\n', E'\n');
     if position('can_act_as_disburser' in v_next) = 0 then
-      if position(v_old_ev in v_next) = 0 then
+      if position(v_old_ev in v_next) > 0 then
+        v_next := replace(v_next, v_old_ev, v_new_ev);
+      elsif position(v_old_pm_only_ev in v_next) > 0 then
+        v_next := replace(v_next, v_old_pm_only_ev, v_new_pm_only_ev);
+      else
         raise exception 'disbursing patch drift in %', v_sig
           using errcode = '55000';
       end if;
-      v_next := replace(v_next, v_old_ev, v_new_ev);
       execute replace(replace(v_definition, E'\r\n', E'\n'), replace(v_source, E'\r\n', E'\n'), v_next);
     end if;
 
