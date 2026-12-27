@@ -89,6 +89,7 @@ test("W06D-R2: one shared report component serves both Team Leader and BoD", () 
 });
 
 test("W06D-R2: 'Theo HRP/Vendor của nhóm' card is removed from the shared report", () => {
+  assert.doesNotMatch(report, /<header\b/);
   assert.doesNotMatch(report, /Theo HRP\/Vendor của nhóm/);
   assert.doesNotMatch(report, /ProviderDonut/);
   assert.doesNotMatch(leader, /Theo HRP\/Vendor của nhóm/);
@@ -111,7 +112,8 @@ test("W06D-R2: picker precedes the report body and the entry-level detail is las
   assert.ok(member >= 0 && member < trend && trend < project && project < employment,
     "member < trend < project < employment");
   assert.match(report, /Danh sách chi tiết từng dòng/);
-  assert.match(report, /aria-label="Danh sách nhóm báo cáo"/);
+  assert.match(report, /listAriaLabel="Danh sách nhóm báo cáo"/);
+  assert.match(chart, /aria-label=\{listAriaLabel\}/);
 });
 
 test("W06D-R2: Team Leader report runs on DB-scoped data with no client authority", () => {
@@ -160,10 +162,12 @@ test("W06D-R2: the team-report route owns auth, runtime, no-store headers and st
 });
 
 test("W06D: bucket selection is accessible and internal identifiers stay off the surface", () => {
-  assert.match(report, /aria-pressed=\{selectedKey === bucket\.key\}/);
-  assert.match(report, /<button/);
-  assert.match(report, /bucket\.display/);
-  assert.match(report, /bucket\.recruitedCount/);
+  const pickerSurface = report + "\n" + chart;
+  assert.match(pickerSurface, /aria-pressed=\{selectedKey === bucket\.key\}/);
+  assert.match(pickerSurface, /<button/);
+  assert.match(pickerSurface, /bucket\.display/);
+  assert.match(pickerSurface, /bucket\.recruitedCount/);
+  assert.doesNotMatch(report, /view\.pickerTitle/);
   assert.doesNotMatch(report, /<[^>]+>\{(?:bucket|selectedBucket)\.key\}<\/|title=\{[^}]*\.key/);
   for (const forbidden of ["team_id", "team_code", "auth_subject", "app_user_id", "entry_id", "submission_id"]) {
     assert.doesNotMatch(report, new RegExp(forbidden));

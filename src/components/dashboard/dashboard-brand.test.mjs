@@ -85,25 +85,20 @@ test("filter bar uses a single nuqs state and does not scroll on preset change",
   assert.ok(src.includes("shallow: false"), "filter changes must refetch server data");
 });
 
-test("dashboard hero keeps its identity/timestamp and renders the existing compact KPIs", () => {
+test("dashboard omits the overview hero banner and renders all 6 compact KPIs in DashboardBody", () => {
   const src = readFileSync(viewPath, "utf8");
-  assert.ok(src.includes("BoD · Báo cáo điều hành"), "must retain the report eyebrow");
-  assert.ok(src.includes("Tổng quan tuyển dụng"), "must retain the page title");
-  assert.ok(src.includes("Báo cáo tạo lúc"), "must retain the generated timestamp");
+  assert.ok(!src.includes('data-bi-panel="overview"'), "must omit the removed overview hero header");
+  assert.ok(!src.includes("BoD · Báo cáo điều hành"), "must omit the removed report eyebrow");
+  assert.ok(!src.includes("<header "), "must not render a hero header banner");
   assert.ok(!src.includes("AiReportPanel") && !src.includes("AiSettingsPanel"));
   assert.equal(src.split('label="Tổng tuyển mới"').length - 1, 1);
   assert.equal(src.split('label="Số ngày có tuyển"').length - 1, 1);
-  const heroStart = src.indexOf("<header ");
-  const heroEnd = src.indexOf("</header>", heroStart);
-  assert.ok(heroStart > 0 && heroEnd > heroStart, "hero header must exist");
-  const hero = src.slice(heroStart, heroEnd);
   const bodyStart = src.indexOf("function DashboardBody(");
-  assert.ok(bodyStart > heroEnd, "DashboardBody must exist after hero");
+  assert.ok(bodyStart > 0, "DashboardBody must exist");
   const body = src.slice(bodyStart);
-  assert.equal(hero.split('variant="compact"').length - 1, 2, "hero must render 2 compact KPIs");
-  assert.equal(body.split('variant="compact"').length - 1, 4, "content body must render 4 summary compact KPIs");
+  assert.equal(body.split('variant="compact"').length - 1, 6, "DashboardBody must render all 6 compact KPIs together");
   assert.equal(src.split('variant="compact"').length - 1, 6);
-  assert.ok(src.includes("showKpis ?"));
+  assert.ok(body.includes("lg:grid-cols-6"), "all 6 compact KPIs must share a single desktop grid row");
 });
 
 test("theme selector uses shared state, unique IDs, compact trigger and safe drawer portal", () => {
