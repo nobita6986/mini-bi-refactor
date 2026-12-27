@@ -680,6 +680,7 @@ const RECONCILE_STATUS_OPTIONS: ReadonlyArray<{
 export const QUEUE_PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 export type QueuePageSize = (typeof QUEUE_PAGE_SIZE_OPTIONS)[number];
 const QUEUE_PAGE_SIZE: QueuePageSize = 20;
+export const CRM_LEGACY_COMMON_POOL_ACTIONS_ENABLED = false;
 
 export function normalizeQueuePageSize(
   raw: number | string | null | undefined,
@@ -3456,7 +3457,8 @@ export function CrmManagementWorkspace({
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
                         Chia cho đội Telesale
                       </Button>
-                      {selectedCycleIds.length === 0 ? (
+                      {CRM_LEGACY_COMMON_POOL_ACTIONS_ENABLED &&
+                      selectedCycleIds.length === 0 ? (
                         <>
                           <Button
                             type="button"
@@ -4469,7 +4471,8 @@ export function CrmManagementWorkspace({
                       >
                         Giao nhân viên
                       </Button>
-                      {poolView === "COMMON_POOL" ? (
+                      {CRM_LEGACY_COMMON_POOL_ACTIONS_ENABLED &&
+                      poolView === "COMMON_POOL" ? (
                         <Button
                           type="button"
                           variant="outline"

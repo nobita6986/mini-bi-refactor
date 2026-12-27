@@ -90,6 +90,7 @@ test("W06D-R2: one shared report component serves both Team Leader and BoD", () 
 
 test("W06D-R2: 'Theo HRP/Vendor của nhóm' card is removed from the shared report", () => {
   assert.doesNotMatch(report, /<header\b/);
+  assert.match(report, /!view\.requireTeamSelection && view\.scopeNote/);
   assert.doesNotMatch(report, /Theo HRP\/Vendor của nhóm/);
   assert.doesNotMatch(report, /ProviderDonut/);
   assert.doesNotMatch(leader, /Theo HRP\/Vendor của nhóm/);

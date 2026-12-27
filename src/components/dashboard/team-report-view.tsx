@@ -135,7 +135,9 @@ export function TeamReportView({
 
   return (
     <div className="space-y-4">
-      <ScopeNote label="Phạm vi báo cáo nhóm">{view.scopeNote}</ScopeNote>
+      {!view.requireTeamSelection && view.scopeNote ? (
+        <ScopeNote label="Phạm vi báo cáo nhóm">{view.scopeNote}</ScopeNote>
+      ) : null}
         <FiltersOrError optionsResult={optionsResult} showRecruiter={view.showRecruiterFilter} />
         {!view.requireTeamSelection && !data.empty.noSources && !data.empty.noFacts ? (
           <PeriodComparisonBanner comparison={comparison} />
