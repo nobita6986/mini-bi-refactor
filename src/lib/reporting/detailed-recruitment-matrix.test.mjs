@@ -515,6 +515,8 @@ test("Detailed Matrix (4): Dashboard UI places 'Báo cáo chi tiết' at 'Báo c
   assert.ok(panelSrc.includes("STT"));
   assert.ok(panelSrc.includes("Họ tên"));
   assert.ok(!panelSrc.includes("Mã nhân viên"));
+  assert.ok(!panelSrc.includes("BoD · Báo cáo chi tiết"));
+  assert.ok(!panelSrc.includes("Báo cáo chi tiết tuyển dụng"));
   assert.ok(panelSrc.includes("formatRecruiterNameWithWorkMonths"));
   assert.ok(panelSrc.includes("DETAILED_MATRIX_PROVIDER_OPTIONS"));
   assert.ok(panelSrc.includes("detailed-matrix-top-scrollbar"));
