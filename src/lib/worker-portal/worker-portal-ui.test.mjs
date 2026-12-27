@@ -168,6 +168,12 @@ const {
   resolveWorkerHistoryLoadState,
 } = await import("@/components/worker-portal/worker-history-view");
 const {
+  WorkerSalaryAdvancesWorkspace,
+  resolveWorkerSalaryAdvancesLoadState,
+  formatSalaryAdvanceVnd,
+  formatSalaryAdvanceMonthVi,
+} = await import("@/components/worker-portal/worker-salary-advances-workspace");
+const {
   WorkerAccountView,
   resolveWorkerAccountSummaryState,
 } = await import("@/components/worker-portal/worker-account-view");
@@ -626,6 +632,7 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       "src/components/worker-portal/worker-history-view.tsx",
       "src/components/worker-portal/worker-account-view.tsx",
       "src/components/worker-portal/worker-attendance-view.tsx",
+      "src/components/worker-portal/worker-salary-advances-workspace.tsx",
     ];
     for (const rel of uiFiles) {
       const src = readRel(rel);
@@ -1644,3 +1651,152 @@ function createInteractiveAttendanceMount() {
     return instance;
   };
 }
+
+describe("WorkerSalaryAdvancesWorkspace", () => {
+  const sampleData = {
+    worker_account_id: "55555555-5555-4555-8555-555555555555",
+    page: 1,
+    page_size: 25,
+    total: 2,
+    month: null,
+    available_months: ["2026-12", "2026-11"],
+    summary: {
+      total_count: 2,
+      approved_count: 1,
+      approved_amount_vnd: "1500000",
+      disbursed_count: 1,
+      disbursed_amount_vnd: "1500000",
+      pending_count: 1,
+      this_month_amount_vnd: "1500000",
+    },
+    items: [
+      {
+        request_id: "1a2b3c4d-1111-4111-8111-000000000001",
+        voucher_code: "UL-1A2B3C4D",
+        worker_entry_id: "10000000-0000-4000-8000-000000000101",
+        employee_code: "NV001",
+        project_id: "PROJ_A",
+        project_name: "Dự án A",
+        requested_amount_vnd: "1500000",
+        payment_method: "CASH",
+        request_state: "APPROVED",
+        evidence_review_state: "REVIEWED",
+        is_disbursed: true,
+        disbursed_at: "2026-12-20T09:30:00.000000Z",
+        decided_at: "2026-12-20T08:00:00.000000Z",
+        created_at: "2026-12-20T07:15:00.000000Z",
+        effective_date: "2026-12-20",
+        evidence_photos: [
+          {
+            version: 2,
+            evidence_kind: "CASH_HANDOVER_PHOTO",
+            mime_type: "image/jpeg",
+            size_bytes: 245120,
+            uploaded_at: "2026-12-20T09:20:00.000000Z",
+            preview_url:
+              "/api/worker/salary-advances/1a2b3c4d-1111-4111-8111-000000000001/evidence/2/preview",
+          },
+        ],
+      },
+      {
+        request_id: "2b3c4d5e-2222-4222-8222-000000000002",
+        voucher_code: "UL-2B3C4D5E",
+        worker_entry_id: "10000000-0000-4000-8000-000000000101",
+        employee_code: "NV001",
+        project_id: "PROJ_A",
+        project_name: "Dự án A",
+        requested_amount_vnd: "500000",
+        payment_method: "BANK_TRANSFER",
+        request_state: "OPEN",
+        evidence_review_state: "NOT_UPLOADED",
+        is_disbursed: false,
+        disbursed_at: null,
+        decided_at: null,
+        created_at: "2026-12-22T07:15:00.000000Z",
+        effective_date: "2026-12-22",
+        evidence_photos: [],
+      },
+    ],
+  };
+
+  it("formats VND currency and month labels cleanly", () => {
+    assert.equal(formatSalaryAdvanceVnd("1500000"), "1.500.000 ₫");
+    assert.equal(formatSalaryAdvanceVnd("0"), "0 ₫");
+    assert.equal(formatSalaryAdvanceMonthVi("2026-12"), "Tháng 12/2026");
+  });
+
+  it("renders loading, empty, error, and live KPI + request cards + evidence thumbnails without leaking internal notes", () => {
+    const loadingHtml = renderToStaticMarkup(
+      createElement(WorkerSalaryAdvancesWorkspace, {
+        initialState: { kind: "loading" },
+      }),
+    );
+    assert.match(loadingHtml, /Đang tải lịch sử ứng lương/);
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(WorkerSalaryAdvancesWorkspace, {
+        initialState: {
+          kind: "loaded",
+          data: {
+            ...sampleData,
+            total: 0,
+            available_months: [],
+            summary: {
+              total_count: 0,
+              approved_count: 0,
+              approved_amount_vnd: "0",
+              disbursed_count: 0,
+              disbursed_amount_vnd: "0",
+              pending_count: 0,
+              this_month_amount_vnd: "0",
+            },
+            items: [],
+          },
+        },
+      }),
+    );
+    assert.match(emptyHtml, /Chưa có phiếu tạm ứng lương/);
+
+    const loadedHtml = renderToStaticMarkup(
+      createElement(WorkerSalaryAdvancesWorkspace, {
+        initialState: { kind: "loaded", data: sampleData },
+      }),
+    );
+    assert.match(loadedHtml, /Tổng đã nhận ứng/);
+    assert.match(loadedHtml, /Đã duyệt/);
+    assert.match(loadedHtml, /Tháng này/);
+    assert.match(loadedHtml, /Chờ xử lý/);
+    assert.match(loadedHtml, /UL-1A2B3C4D/);
+    assert.match(loadedHtml, /UL-2B3C4D5E/);
+    assert.match(loadedHtml, /1\.500\.000 ₫/);
+    assert.match(loadedHtml, /500\.000 ₫/);
+    assert.match(loadedHtml, /Đã nhận ứng/);
+    assert.match(loadedHtml, /Chờ duyệt/);
+    assert.match(loadedHtml, /Tiền mặt/);
+    assert.match(loadedHtml, /Chuyển khoản/);
+    assert.match(
+      loadedHtml,
+      /\/api\/worker\/salary-advances\/1a2b3c4d-1111-4111-8111-000000000001\/evidence\/2\/preview/,
+    );
+    assert.doesNotMatch(loadedHtml, /Chờ triển khai/);
+    assert.doesNotMatch(
+      loadedHtml,
+      /initial_content|decision_note|disbursed_note|evidence_review_note/i,
+    );
+
+    const errState = resolveWorkerSalaryAdvancesLoadState({
+      ok: false,
+      kind: "network_error",
+      code: "NETWORK_ERROR",
+      status: 0,
+      message: "Lỗi kết nối mạng",
+    });
+    assert.equal(errState.kind, "network_error");
+  });
+
+  it("wires /worker/salary-advances page to WorkerSalaryAdvancesWorkspace", () => {
+    const pageSrc = readRel("src/app/worker/salary-advances/page.tsx");
+    assert.match(pageSrc, /WorkerSalaryAdvancesWorkspace/);
+    assert.doesNotMatch(pageSrc, /Chờ triển khai/);
+  });
+});

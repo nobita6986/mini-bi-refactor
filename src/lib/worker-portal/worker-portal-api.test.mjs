@@ -4,6 +4,7 @@
  * Pure ESM (`node --conditions=react-server --test src/lib/worker-portal/worker-portal-api.test.mjs`).
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -21,6 +22,8 @@ import {
   handleWorkerPortalGetEpisodeDetail,
   handleWorkerPortalGetProfile,
   handleWorkerPortalListEpisodes,
+  handleWorkerPortalListSalaryAdvances,
+  handleWorkerPortalPreviewSalaryAdvanceEvidence,
 } from "./api.ts";
 import {
   WORKER_INITIAL_PASSWORD,
@@ -28,6 +31,8 @@ import {
   maskWorkerCccd,
   normalizeWorkerCccd,
   projectWorkerPortalEpisodeDetail,
+  projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
+  projectWorkerPortalSalaryAdvanceList,
 } from "./contract.ts";
 import {
   provisionWorkerAccount,
@@ -1892,4 +1897,336 @@ test("SEC-08: consecutive worker provisions generate distinct strong random init
     assert.match(pw, /[0-9]/);
     assert.match(pw, /[!@#$%^&*\-_]/);
   }
+});
+
+test("10. Worker Portal Salary Advance History & Evidence Preview API (guards, schema parity, IDOR 404, R2 integrity, security headers)", async () => {
+  const UUID_REQ = "1a2b3c4d-1111-4111-8111-000000000001";
+  const UUID_UPLOAD = "2a2b3c4d-2222-4222-8222-000000000002";
+  const STORAGE_KEY = `salary-advance/requests/${UUID_REQ}/evidence/${UUID_UPLOAD}`;
+  // Minimal valid JPEG bytes (SOI + APP0 + EOI)
+  const VALID_JPEG = Uint8Array.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9,
+  ]);
+  const VALID_SHA = createHash("sha256").update(VALID_JPEG).digest("hex");
+
+  const rpcCalls = [];
+  const rawListPayload = {
+    worker_account_id: UUID_WORKER_ACCOUNT,
+    page: 1,
+    page_size: 25,
+    total: 1,
+    month: "2026-12",
+    available_months: ["2026-12", "2026-11"],
+    summary: {
+      total_count: 4,
+      approved_count: 3,
+      approved_amount_vnd: "4500000",
+      disbursed_count: 2,
+      disbursed_amount_vnd: "3000000",
+      pending_count: 1,
+      this_month_amount_vnd: "3000000",
+    },
+    items: [
+      {
+        request_id: UUID_REQ,
+        voucher_code: "UL-1A2B3C4D",
+        worker_entry_id: UUID_ENTRY,
+        employee_code: "NV001",
+        project_id: "PROJ_A",
+        project_name: "Dự án A",
+        requested_amount_vnd: "1500000",
+        payment_method: "CASH",
+        request_state: "APPROVED",
+        evidence_review_state: "REVIEWED",
+        is_disbursed: true,
+        disbursed_at: "2026-12-20T09:30:00.000000Z",
+        decided_at: "2026-12-20T08:00:00.000000Z",
+        created_at: "2026-12-20T07:15:00.000000Z",
+        effective_date: "2026-12-20",
+        // Extra internal note fields must be stripped by strict projection
+        initial_content: "INTERNAL_SECRET_NOTE",
+        decision_note: "INTERNAL_DECISION_NOTE",
+        disbursed_note: "INTERNAL_DISBURSED_NOTE",
+        evidence_review_note: "INTERNAL_REVIEW_NOTE",
+        bill_storage_key: "salary-advance/disbursement-batches/secret",
+        evidence_photos: [
+          {
+            version: 2,
+            evidence_kind: "CASH_HANDOVER_PHOTO",
+            mime_type: "image/jpeg",
+            size_bytes: VALID_JPEG.byteLength,
+            uploaded_at: "2026-12-20T09:20:00.000000Z",
+            preview_url: `/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`,
+          },
+        ],
+      },
+    ],
+  };
+
+  let previewMode = "ok";
+  const repo = createWorkerPortalRepository(async (name, args) => {
+    rpcCalls.push({ name, args });
+    if (name === "worker_portal_list_salary_advances") {
+      return { data: rawListPayload, error: null };
+    }
+    if (name === "worker_portal_get_salary_advance_evidence_preview_context") {
+      if (previewMode === "not_found") {
+        return {
+          data: null,
+          error: { code: "P0002", message: "WORKER_NOT_FOUND" },
+        };
+      }
+      return {
+        data: {
+          storage_key: STORAGE_KEY,
+          mime_type: "image/jpeg",
+          size_bytes: VALID_JPEG.byteLength,
+          checksum_sha256: previewMode === "bad_checksum" ? "0".repeat(64) : VALID_SHA,
+          evidence_version: 2,
+          evidence_kind: "CASH_HANDOVER_PHOTO",
+        },
+        error: null,
+      };
+    }
+    throw new Error(`Unexpected RPC: ${name}`);
+  });
+
+  const makeStorage = (mode = "found") => ({
+    available: () => mode !== "unavailable",
+    readFinalBounded: async () =>
+      mode === "found"
+        ? { kind: "found", bytes: VALID_JPEG }
+        : { kind: "missing" },
+  });
+
+  // 10a. Feature flag off -> 404
+  const flagOffList = await handleWorkerPortalListSalaryAdvances(
+    jsonReq("/api/worker/salary-advances"),
+    "false",
+    { resolveSession: makeWorkerSession(), repository: repo },
+  );
+  assert.equal(flagOffList.status, 404);
+  assert.equal(flagOffList.headers.get("cache-control"), "private, no-store");
+
+  const flagOffPreview = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`),
+    UUID_REQ,
+    "2",
+    "false",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage() },
+  );
+  assert.equal(flagOffPreview.status, 404);
+
+  // 10b. Disallowed authority header -> 400
+  const badHeader = await handleWorkerPortalListSalaryAdvances(
+    jsonReq("/api/worker/salary-advances", "GET", undefined, {
+      "x-worker-account-id": UUID_WORKER_ACCOUNT,
+    }),
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo },
+  );
+  assert.equal(badHeader.status, 400);
+  assert.equal((await badHeader.json()).code, "CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+
+  // 10c. Unauthenticated -> 401; non-worker (operator) -> 403
+  const unauth = await handleWorkerPortalListSalaryAdvances(
+    jsonReq("/api/worker/salary-advances"),
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: false, reason: "UNAUTHENTICATED" },
+      }),
+      repository: repo,
+    },
+  );
+  assert.equal(unauth.status, 401);
+
+  const nonWorker = await handleWorkerPortalListSalaryAdvances(
+    jsonReq("/api/worker/salary-advances"),
+    "true",
+    { resolveSession: makeOperatorSession(), repository: repo },
+  );
+  assert.equal(nonWorker.status, 403);
+  assert.equal((await nonWorker.json()).code, "WORKER_FORBIDDEN");
+
+  // 10d. Invalid query params -> 400
+  for (const qs of [
+    "month=2026-13",
+    "month=2026-00",
+    "month=invalid",
+    "page=0",
+    "page=1001",
+    "page_size=0",
+    "page_size=101",
+    "unknown=1",
+    "month=2026-12&month=2026-11",
+  ]) {
+    const res = await handleWorkerPortalListSalaryAdvances(
+      jsonReq(`/api/worker/salary-advances?${qs}`),
+      "true",
+      { resolveSession: makeWorkerSession(), repository: repo },
+    );
+    assert.equal(res.status, 400, `Expected 400 for query: ${qs}`);
+  }
+
+  // 10e. Disallowed authority query param -> 400 CLIENT_AUTHORITY_FIELD_FORBIDDEN
+  const badQueryAuth = await handleWorkerPortalListSalaryAdvances(
+    jsonReq(`/api/worker/salary-advances?worker_account_id=${UUID_WORKER_ACCOUNT}`),
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo },
+  );
+  assert.equal(badQueryAuth.status, 400);
+  assert.equal((await badQueryAuth.json()).code, "CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+
+  // 10f. Valid list response with month=ALL -> p_month=null, strict schema parity, zero internal notes
+  const allMonthRes = await handleWorkerPortalListSalaryAdvances(
+    jsonReq("/api/worker/salary-advances?month=ALL&page=1&page_size=25"),
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo },
+  );
+  assert.equal(allMonthRes.status, 200);
+  assert.equal(allMonthRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(allMonthRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(allMonthRes.headers.get("referrer-policy"), "no-referrer");
+  const listText = await allMonthRes.text();
+  assert.equal(listText.includes("INTERNAL_SECRET_NOTE"), false);
+  assert.equal(listText.includes("INTERNAL_DECISION_NOTE"), false);
+  assert.equal(listText.includes("INTERNAL_DISBURSED_NOTE"), false);
+  assert.equal(listText.includes("INTERNAL_REVIEW_NOTE"), false);
+  assert.equal(listText.includes("bill_storage_key"), false);
+  const listJson = JSON.parse(listText);
+  assert.equal(listJson.ok, true);
+  assert.equal(listJson.worker_account_id, UUID_WORKER_ACCOUNT);
+  assert.deepEqual(listJson.available_months, ["2026-12", "2026-11"]);
+  assert.equal(listJson.summary.disbursed_amount_vnd, "3000000");
+  assert.equal(listJson.items.length, 1);
+  assert.equal(listJson.items[0].voucher_code, "UL-1A2B3C4D");
+  assert.equal(
+    listJson.items[0].evidence_photos[0].preview_url,
+    `/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`,
+  );
+  assert.equal(rpcCalls.at(-1).name, "worker_portal_list_salary_advances");
+  assert.equal(rpcCalls.at(-1).args.p_month, null);
+
+  // 10g. Invalid requestId / version / query params on preview -> 400
+  const badUuid = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq("/api/worker/salary-advances/not-a-uuid/evidence/2/preview"),
+    "not-a-uuid",
+    "2",
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage() },
+  );
+  assert.equal(badUuid.status, 400);
+
+  for (const badVer of ["0", "-1", "1000001", "abc", "02"]) {
+    const res = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+      jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/${badVer}/preview`),
+      UUID_REQ,
+      badVer,
+      "true",
+      { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage() },
+    );
+    assert.equal(res.status, 400, `Expected 400 for version: ${badVer}`);
+  }
+
+  const previewWithQuery = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview?foo=bar`),
+    UUID_REQ,
+    "2",
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage() },
+  );
+  assert.equal(previewWithQuery.status, 400);
+
+  // 10h. IDOR / non-owned / withdrawn / stale-cycle -> 404 NOT_FOUND
+  previewMode = "not_found";
+  const idorRes = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`),
+    UUID_REQ,
+    "2",
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage() },
+  );
+  assert.equal(idorRes.status, 404);
+  assert.equal((await idorRes.json()).code, "NOT_FOUND");
+
+  // 10i. R2 missing object -> 503
+  previewMode = "ok";
+  const r2Missing = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`),
+    UUID_REQ,
+    "2",
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage("missing") },
+  );
+  assert.equal(r2Missing.status, 503);
+
+  // 10j. Checksum mismatch -> 503
+  previewMode = "bad_checksum";
+  const badSha = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`),
+    UUID_REQ,
+    "2",
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage("found") },
+  );
+  assert.equal(badSha.status, 503);
+
+  // 10k. Happy path binary inline image response with strict security headers
+  previewMode = "ok";
+  const imgRes = await handleWorkerPortalPreviewSalaryAdvanceEvidence(
+    jsonReq(`/api/worker/salary-advances/${UUID_REQ}/evidence/2/preview`),
+    UUID_REQ,
+    "2",
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo, storage: makeStorage("found") },
+  );
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get("content-type"), "image/jpeg");
+  assert.equal(imgRes.headers.get("content-disposition"), "inline");
+  assert.equal(imgRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(imgRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(imgRes.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(imgRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+  const returnedBytes = new Uint8Array(await imgRes.arrayBuffer());
+  assert.deepEqual(returnedBytes, VALID_JPEG);
+
+  // 10l. Direct projector rejects tampered preview_url
+  const tampered = structuredClone(rawListPayload);
+  tampered.items[0].evidence_photos[0].preview_url = "/api/salary-advance/evil";
+  assert.equal(projectWorkerPortalSalaryAdvanceList(tampered), null);
+  assert.equal(
+    projectWorkerPortalSalaryAdvanceEvidencePreviewContext({
+      storage_key: STORAGE_KEY,
+      mime_type: "image/svg+xml",
+      size_bytes: 123,
+      checksum_sha256: VALID_SHA,
+      evidence_version: 2,
+      evidence_kind: "CASH_HANDOVER_PHOTO",
+    }),
+    null,
+  );
+});
+
+test("11. Worker Portal Salary Advances migration static safety checks (LF, zero 40001, ACL, search_path)", () => {
+  const migrationPath = path.resolve(
+    "supabase/migrations/20261226213000_worker_portal_salary_advances.sql",
+  );
+  const raw = fs.readFileSync(migrationPath);
+  assert.equal(raw.includes(0x0d), false, "Migration must use strict LF (0 CR bytes)");
+  const sql = raw.toString("utf8");
+  assert.doesNotMatch(sql, /errcode\s*=\s*'40001'/i, "Migration must NEVER use errcode = '40001'");
+  assert.match(sql, /public\.worker_portal_list_salary_advances\(/);
+  assert.match(sql, /public\.worker_portal_get_salary_advance_evidence_preview_context\(/);
+  assert.match(sql, /security definer/i);
+  assert.match(sql, /set search_path = pg_catalog, public/i);
+  assert.match(sql, /revoke all on function public\.worker_portal_list_salary_advances\(uuid, uuid, text, integer, integer\)\s+from public, anon, authenticated, service_role;/i);
+  assert.match(sql, /grant execute on function public\.worker_portal_list_salary_advances\(uuid, uuid, text, integer, integer\)\s+to service_role;/i);
+  assert.match(sql, /revoke all on function public\.worker_portal_get_salary_advance_evidence_preview_context\(uuid, uuid, uuid, integer\)\s+from public, anon, authenticated, service_role;/i);
+  assert.match(sql, /grant execute on function public\.worker_portal_get_salary_advance_evidence_preview_context\(uuid, uuid, uuid, integer\)\s+to service_role;/i);
+  assert.doesNotMatch(sql, /initial_content|decision_note|disbursed_note|evidence_review_note|bill_storage_key/i);
+  assert.match(sql, /r\.request_state\s*<>\s*'WITHDRAWN'/i);
+  assert.match(sql, /EVIDENCE_RETAKE_REQUESTED/);
+  assert.match(sql, /raise exception 'WORKER_NOT_FOUND' using errcode = 'P0002'/i);
 });

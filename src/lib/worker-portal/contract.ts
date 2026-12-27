@@ -1688,6 +1688,407 @@ export function projectWorkerPortalEpisodeDetail(
   };
 }
 
+/* ---------- 10. Worker Portal: Salary Advance History & Evidence ---------- */
+
+export const WORKER_SALARY_ADVANCE_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+export const WORKER_SALARY_ADVANCE_EVIDENCE_MAX_VERSION = 1_000_000;
+
+const SALARY_ADVANCE_QUERY_KEYS = new Set(["month", "page", "page_size"]);
+
+export type WorkerPortalSalaryAdvanceQuery = {
+  month: string | null;
+  page: number;
+  page_size: number;
+};
+
+export function parseWorkerPortalSalaryAdvancesQuery(
+  url: URL,
+): WorkerParseResult<WorkerPortalSalaryAdvanceQuery> {
+  const seenKeys = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    const normalized = key.replace(/[-_]/g, "").toLowerCase();
+    if (
+      FORBIDDEN_WORKER_OVERRIDE_KEYS.has(normalized) ||
+      normalized === "appuserid" ||
+      normalized === "actorid" ||
+      normalized === "authsubject"
+    ) {
+      return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN", status: 400 };
+    }
+    if (!SALARY_ADVANCE_QUERY_KEYS.has(key) || seenKeys.has(key)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    seenKeys.add(key);
+  }
+
+  let month: string | null = null;
+  const rawMonth = url.searchParams.get("month");
+  if (rawMonth !== null) {
+    const trimmed = rawMonth.trim();
+    if (trimmed !== "" && trimmed.toUpperCase() !== "ALL") {
+      if (!WORKER_SALARY_ADVANCE_MONTH_PATTERN.test(trimmed)) {
+        return { ok: false, code: "WORKER_INVALID", status: 400 };
+      }
+      month = trimmed;
+    }
+  }
+
+  const page = parsePositiveIntQuery(url.searchParams.get("page"), 1, 1, 1000);
+  const page_size = parsePositiveIntQuery(url.searchParams.get("page_size"), 25, 1, 100);
+  if (page === null || page_size === null) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  return { ok: true, value: { month, page, page_size } };
+}
+
+export function parseWorkerPortalEvidenceVersionParam(
+  raw: string,
+): WorkerParseResult<number> {
+  if (typeof raw !== "string") {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const trimmed = raw.trim();
+  if (!/^[1-9]\d{0,6}$/.test(trimmed)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const num = Number(trimmed);
+  if (
+    !Number.isSafeInteger(num) ||
+    num < 1 ||
+    num > WORKER_SALARY_ADVANCE_EVIDENCE_MAX_VERSION
+  ) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  return { ok: true, value: num };
+}
+
+export type WorkerPortalSalaryAdvancePaymentMethod = "CASH" | "BANK_TRANSFER";
+export type WorkerPortalSalaryAdvanceRequestState =
+  | "OPEN"
+  | "NEEDS_INFO"
+  | "APPROVED"
+  | "REJECTED"
+  | "HANDLED_EXTERNALLY";
+export type WorkerPortalSalaryAdvanceEvidenceReviewState =
+  | "NOT_UPLOADED"
+  | "PENDING_REVIEW"
+  | "REVIEWED"
+  | "RETAKE_REQUIRED";
+export type WorkerPortalSalaryAdvanceEvidenceKind =
+  | "CASH_HANDOVER_PHOTO"
+  | "BANK_TRANSFER_RECEIPT";
+export type WorkerPortalSalaryAdvanceEvidenceMimeType = "image/jpeg" | "image/png";
+
+export type WorkerPortalSalaryAdvanceEvidencePhoto = {
+  version: number;
+  evidence_kind: WorkerPortalSalaryAdvanceEvidenceKind;
+  mime_type: WorkerPortalSalaryAdvanceEvidenceMimeType;
+  size_bytes: number;
+  uploaded_at: string;
+  preview_url: string;
+};
+
+export type WorkerPortalSalaryAdvanceSummary = {
+  total_count: number;
+  approved_count: number;
+  approved_amount_vnd: string;
+  disbursed_count: number;
+  disbursed_amount_vnd: string;
+  pending_count: number;
+  this_month_amount_vnd: string;
+};
+
+export type WorkerPortalSalaryAdvanceItem = {
+  request_id: string;
+  voucher_code: string;
+  worker_entry_id: string;
+  employee_code: string;
+  project_id: string;
+  project_name: string;
+  requested_amount_vnd: string;
+  payment_method: WorkerPortalSalaryAdvancePaymentMethod;
+  request_state: WorkerPortalSalaryAdvanceRequestState;
+  evidence_review_state: WorkerPortalSalaryAdvanceEvidenceReviewState;
+  is_disbursed: boolean;
+  disbursed_at: string | null;
+  decided_at: string | null;
+  created_at: string;
+  effective_date: string;
+  evidence_photos: WorkerPortalSalaryAdvanceEvidencePhoto[];
+};
+
+export type WorkerPortalSalaryAdvanceList = {
+  worker_account_id: string;
+  page: number;
+  page_size: number;
+  total: number;
+  month: string | null;
+  available_months: string[];
+  summary: WorkerPortalSalaryAdvanceSummary;
+  items: WorkerPortalSalaryAdvanceItem[];
+};
+
+export type WorkerPortalSalaryAdvanceEvidencePreviewContext = {
+  storage_key: string;
+  mime_type: WorkerPortalSalaryAdvanceEvidenceMimeType;
+  size_bytes: number;
+  checksum_sha256: string;
+  evidence_version: number;
+  evidence_kind: WorkerPortalSalaryAdvanceEvidenceKind;
+};
+
+function nonNegDecimalStr(v: unknown): string | null {
+  return typeof v === "string" && /^\d+$/.test(v) ? v : null;
+}
+
+function monthStr(v: unknown): string | null {
+  return typeof v === "string" && WORKER_SALARY_ADVANCE_MONTH_PATTERN.test(v) ? v : null;
+}
+
+function salaryAdvancePaymentMethodVal(
+  v: unknown,
+): WorkerPortalSalaryAdvancePaymentMethod | null {
+  return v === "CASH" || v === "BANK_TRANSFER" ? v : null;
+}
+
+function salaryAdvanceRequestStateVal(
+  v: unknown,
+): WorkerPortalSalaryAdvanceRequestState | null {
+  return v === "OPEN" ||
+    v === "NEEDS_INFO" ||
+    v === "APPROVED" ||
+    v === "REJECTED" ||
+    v === "HANDLED_EXTERNALLY"
+    ? v
+    : null;
+}
+
+function salaryAdvanceEvidenceReviewStateVal(
+  v: unknown,
+): WorkerPortalSalaryAdvanceEvidenceReviewState | null {
+  return v === "NOT_UPLOADED" ||
+    v === "PENDING_REVIEW" ||
+    v === "REVIEWED" ||
+    v === "RETAKE_REQUIRED"
+    ? v
+    : null;
+}
+
+function salaryAdvanceEvidenceKindVal(
+  v: unknown,
+): WorkerPortalSalaryAdvanceEvidenceKind | null {
+  return v === "CASH_HANDOVER_PHOTO" || v === "BANK_TRANSFER_RECEIPT" ? v : null;
+}
+
+function salaryAdvanceEvidenceMimeTypeVal(
+  v: unknown,
+): WorkerPortalSalaryAdvanceEvidenceMimeType | null {
+  return v === "image/jpeg" || v === "image/png" ? v : null;
+}
+
+export function projectWorkerPortalSalaryAdvanceList(
+  raw: unknown,
+): WorkerPortalSalaryAdvanceList | null {
+  if (!isRecord(raw)) return null;
+  const worker_account_id = isUuid(raw.worker_account_id) ? raw.worker_account_id : null;
+  const page = posInt(raw.page);
+  const page_size = posInt(raw.page_size);
+  const total = nonNegInt(raw.total);
+  const month = raw.month === null ? null : monthStr(raw.month);
+  if (
+    !worker_account_id ||
+    page === null ||
+    page > 1000 ||
+    page_size === null ||
+    page_size > 100 ||
+    total === null ||
+    (raw.month !== null && month === null) ||
+    !Array.isArray(raw.available_months) ||
+    !isRecord(raw.summary) ||
+    !Array.isArray(raw.items)
+  ) {
+    return null;
+  }
+
+  const available_months: string[] = [];
+  for (const m of raw.available_months) {
+    const parsedMonth = monthStr(m);
+    if (!parsedMonth) return null;
+    available_months.push(parsedMonth);
+  }
+
+  const s = raw.summary;
+  const total_count = nonNegInt(s.total_count);
+  const approved_count = nonNegInt(s.approved_count);
+  const approved_amount_vnd = nonNegDecimalStr(s.approved_amount_vnd);
+  const disbursed_count = nonNegInt(s.disbursed_count);
+  const disbursed_amount_vnd = nonNegDecimalStr(s.disbursed_amount_vnd);
+  const pending_count = nonNegInt(s.pending_count);
+  const this_month_amount_vnd = nonNegDecimalStr(s.this_month_amount_vnd);
+  if (
+    total_count === null ||
+    approved_count === null ||
+    approved_amount_vnd === null ||
+    disbursed_count === null ||
+    disbursed_amount_vnd === null ||
+    pending_count === null ||
+    this_month_amount_vnd === null
+  ) {
+    return null;
+  }
+
+  const items: WorkerPortalSalaryAdvanceItem[] = [];
+  for (const entry of raw.items) {
+    if (!isRecord(entry)) return null;
+    const request_id = isUuid(entry.request_id) ? entry.request_id : null;
+    const voucher_code = nonEmptyStr(entry.voucher_code);
+    const worker_entry_id = isUuid(entry.worker_entry_id) ? entry.worker_entry_id : null;
+    const employee_code = nonEmptyStr(entry.employee_code);
+    const project_id = nonEmptyStr(entry.project_id);
+    const project_name = nonEmptyStr(entry.project_name);
+    const requested_amount_vnd = nonNegDecimalStr(entry.requested_amount_vnd);
+    const payment_method = salaryAdvancePaymentMethodVal(entry.payment_method);
+    const request_state = salaryAdvanceRequestStateVal(entry.request_state);
+    const evidence_review_state = salaryAdvanceEvidenceReviewStateVal(
+      entry.evidence_review_state,
+    );
+    const is_disbursed =
+      typeof entry.is_disbursed === "boolean" ? entry.is_disbursed : null;
+    const disbursed_at = nullableStr(entry.disbursed_at);
+    const decided_at = nullableStr(entry.decided_at);
+    const created_at = nonEmptyStr(entry.created_at);
+    const effective_date =
+      typeof entry.effective_date === "string" &&
+      /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(entry.effective_date)
+        ? entry.effective_date
+        : null;
+    if (
+      !request_id ||
+      !voucher_code ||
+      !worker_entry_id ||
+      !employee_code ||
+      !project_id ||
+      !project_name ||
+      !requested_amount_vnd ||
+      !payment_method ||
+      !request_state ||
+      !evidence_review_state ||
+      is_disbursed === null ||
+      disbursed_at === undefined ||
+      decided_at === undefined ||
+      !created_at ||
+      !effective_date ||
+      !Array.isArray(entry.evidence_photos)
+    ) {
+      return null;
+    }
+
+    const evidence_photos: WorkerPortalSalaryAdvanceEvidencePhoto[] = [];
+    for (const p of entry.evidence_photos) {
+      if (!isRecord(p)) return null;
+      const version = posInt(p.version);
+      const evidence_kind = salaryAdvanceEvidenceKindVal(p.evidence_kind);
+      const mime_type = salaryAdvanceEvidenceMimeTypeVal(p.mime_type);
+      const size_bytes = posInt(p.size_bytes);
+      const uploaded_at = nonEmptyStr(p.uploaded_at);
+      const expectedPreviewUrl = `/api/worker/salary-advances/${request_id}/evidence/${version}/preview`;
+      const preview_url = nonEmptyStr(p.preview_url);
+      if (
+        version === null ||
+        version > WORKER_SALARY_ADVANCE_EVIDENCE_MAX_VERSION ||
+        !evidence_kind ||
+        !mime_type ||
+        size_bytes === null ||
+        !uploaded_at ||
+        preview_url !== expectedPreviewUrl
+      ) {
+        return null;
+      }
+      evidence_photos.push({
+        version,
+        evidence_kind,
+        mime_type,
+        size_bytes,
+        uploaded_at,
+        preview_url,
+      });
+    }
+
+    items.push({
+      request_id,
+      voucher_code,
+      worker_entry_id,
+      employee_code,
+      project_id,
+      project_name,
+      requested_amount_vnd,
+      payment_method,
+      request_state,
+      evidence_review_state,
+      is_disbursed,
+      disbursed_at,
+      decided_at,
+      created_at,
+      effective_date,
+      evidence_photos,
+    });
+  }
+
+  return {
+    worker_account_id,
+    page,
+    page_size,
+    total,
+    month,
+    available_months,
+    summary: {
+      total_count,
+      approved_count,
+      approved_amount_vnd,
+      disbursed_count,
+      disbursed_amount_vnd,
+      pending_count,
+      this_month_amount_vnd,
+    },
+    items,
+  };
+}
+
+export function projectWorkerPortalSalaryAdvanceEvidencePreviewContext(
+  raw: unknown,
+): WorkerPortalSalaryAdvanceEvidencePreviewContext | null {
+  if (!isRecord(raw)) return null;
+  const storage_key = nonEmptyStr(raw.storage_key);
+  const mime_type = salaryAdvanceEvidenceMimeTypeVal(raw.mime_type);
+  const size_bytes = posInt(raw.size_bytes);
+  const checksum_sha256 =
+    typeof raw.checksum_sha256 === "string" && /^[0-9a-f]{64}$/.test(raw.checksum_sha256)
+      ? raw.checksum_sha256
+      : null;
+  const evidence_version = posInt(raw.evidence_version);
+  const evidence_kind = salaryAdvanceEvidenceKindVal(raw.evidence_kind);
+  if (
+    !storage_key ||
+    !mime_type ||
+    size_bytes === null ||
+    !checksum_sha256 ||
+    evidence_version === null ||
+    evidence_version > WORKER_SALARY_ADVANCE_EVIDENCE_MAX_VERSION ||
+    !evidence_kind
+  ) {
+    return null;
+  }
+  return {
+    storage_key,
+    mime_type,
+    size_bytes,
+    checksum_sha256,
+    evidence_version,
+    evidence_kind,
+  };
+}
+
 /* ---------- Canonical T1B JSON Fixtures (Masked CCCD Only, Zero Secrets) ---------- */
 
 export const WORKER_PORTAL_T1B_FIXTURES = Object.freeze({

@@ -11,6 +11,8 @@ import {
   projectWorkerPortalEpisodeDetail,
   projectWorkerPortalEpisodeList,
   projectWorkerPortalProfile,
+  projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
+  projectWorkerPortalSalaryAdvanceList,
   projectWorkerProvisionBegin,
   projectWorkerProvisionFinalize,
   projectWorkerReconcileLink,
@@ -25,6 +27,8 @@ import {
   type WorkerPortalEpisodeList,
   type WorkerPortalErrorCode,
   type WorkerPortalProfile,
+  type WorkerPortalSalaryAdvanceEvidencePreviewContext,
+  type WorkerPortalSalaryAdvanceList,
   type WorkerProfileAccountStatusDto,
   type WorkerProvisionBeginData,
   type WorkerProvisionFinalizeData,
@@ -161,6 +165,19 @@ export type WorkerPortalRepository = {
     app_user_id: string;
     entry_id: string;
   }): Promise<WorkerPortalRepoOutcome<WorkerPortalEpisodeDetail>>;
+  listPortalSalaryAdvances(input: {
+    auth_subject: string;
+    app_user_id: string;
+    month: string | null;
+    page: number;
+    page_size: number;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalSalaryAdvanceList>>;
+  getPortalSalaryAdvanceEvidencePreviewContext(input: {
+    auth_subject: string;
+    app_user_id: string;
+    request_id: string;
+    evidence_version: number;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalSalaryAdvanceEvidencePreviewContext>>;
 };
 
 function createServiceRoleRpc(): WorkerPortalRpc {
@@ -570,6 +587,33 @@ export function createWorkerPortalRepository(
           p_entry_id: input.entry_id,
         },
         projectWorkerPortalEpisodeDetail,
+        { portalContext: true },
+      );
+    },
+    listPortalSalaryAdvances(input) {
+      return call(
+        "worker_portal_list_salary_advances",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_month: input.month,
+          p_page: input.page,
+          p_page_size: input.page_size,
+        },
+        projectWorkerPortalSalaryAdvanceList,
+        { portalContext: true },
+      );
+    },
+    getPortalSalaryAdvanceEvidencePreviewContext(input) {
+      return call(
+        "worker_portal_get_salary_advance_evidence_preview_context",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+          p_evidence_version: input.evidence_version,
+        },
+        projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
         { portalContext: true },
       );
     },
