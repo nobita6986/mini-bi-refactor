@@ -2652,6 +2652,9 @@ test("portalRoute and resolvePortalProxyDecision isolate worker complaints/refer
   for (const [p, method, expectedAction] of [
     ["/worker/complaints", "GET", "worker-read"],
     ["/worker/referrals", "GET", "worker-read"],
+    ["/worker/salary-advances", "GET", "worker-read"],
+    ["/api/worker/salary-advances", "GET", "worker-read"],
+    [`/api/worker/salary-advances/${sampleCid}/evidence/2/preview`, "GET", "worker-read"],
     ["/api/worker/complaints", "GET", "worker-complaints"],
     ["/api/worker/complaints", "POST", "worker-complaints"],
     [`/api/worker/complaints/${sampleCid}`, "GET", "worker-read"],
@@ -2678,6 +2681,24 @@ test("portalRoute and resolvePortalProxyDecision isolate worker complaints/refer
   }
 
   // Public portal host MUST deny internal BI /worker-complaints* & /worker-referrals* routes
+  assert.equal(
+    resolvePortalProxyDecision({
+      host: PUBLIC_JOB_HOST,
+      path: "/api/worker/salary-advances",
+      method: "POST",
+      preview: undefined,
+      workerPortalEnabled: true,
+    }).kind,
+    "deny",
+  );
+  assert.equal(
+    portalRoute(PUBLIC_JOB_HOST, `/api/worker/salary-advances/${sampleCid}/evidence/0/preview`, { workerPortalEnabled: true }),
+    "deny",
+  );
+  assert.equal(
+    portalRoute(PUBLIC_JOB_HOST, `/api/worker/salary-advances/${sampleCid}/evidence/10000000/preview`, { workerPortalEnabled: true }),
+    "deny",
+  );
   for (const internalPath of [
     "/worker-complaints",
     "/worker-referrals",
