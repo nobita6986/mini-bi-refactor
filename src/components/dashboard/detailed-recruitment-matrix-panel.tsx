@@ -20,7 +20,6 @@ import {
   FloatingTableNav,
 } from "@/components/ui/floating-table-nav";
 import { useNotify } from "@/components/ui/notify-provider";
-import { formatTimestamp } from "@/lib/format";
 import { formatVnDate } from "@/lib/vn-date-format";
 import {
   ALL_RECRUITERS_TEAM_FILTER,
@@ -255,7 +254,6 @@ function isReadyDetailedMatrixEnvelope(value: unknown): value is {
  */
 export function DetailedRecruitmentMatrixPanel({
   data,
-  generatedAt,
   optionsResult,
 }: {
   data: ReportingData;
@@ -597,26 +595,7 @@ export function DetailedRecruitmentMatrixPanel({
       data-bi-page-frame="true"
       className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
     >
-      <header className="rounded-2xl border border-border bg-gradient-to-r from-primary/10 via-surface to-secondary/10 px-5 py-4">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium uppercase tracking-wide text-primary">
-            BoD · Báo cáo chi tiết
-          </p>
-          <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-foreground">
-            Báo cáo chi tiết tuyển dụng
-          </h1>
-          <p className="mt-0.5 max-w-2xl text-sm text-muted">
-            Bảng chi tiết số lượng tuyển dụng theo từng nhân viên tuyển dụng và mốc thời gian (Ngày / Tuần / Tháng), đối soát khớp với tổng số liệu trên Dashboard.
-          </p>
-          {generatedAt ? (
-            <p className="mt-1 text-xs text-muted">
-              Báo cáo tạo lúc: <time>{formatTimestamp(generatedAt)}</time>
-            </p>
-          ) : null}
-        </div>
-      </header>
-
-      <div className="mt-4 space-y-4">
+      <div className="space-y-4">
         <FiltersOrError optionsResult={optionsResult} />
 
         <Card className="p-4">

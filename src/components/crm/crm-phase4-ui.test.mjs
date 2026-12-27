@@ -282,6 +282,7 @@ const {
 } = await import("@/components/crm/crm-client-helpers");
 const {
   CrmManagementWorkspace,
+  QUEUE_PAGE_SIZE_OPTIONS,
   WEIGHTS_PAGE_SIZE,
   WEIGHTS_UNASSIGNED_DEPT_VALUE,
   buildCleanupStandardPoolBody,
@@ -293,6 +294,7 @@ const {
   hasActiveQueueFilters,
   isOffboardingSubfilterDisabled,
   isWeightDraftDirty,
+  normalizeQueuePageSize,
   parseAllocationWeightInput,
   parseMinOffDaysInput,
   resolveManagementVisibleTabs,
@@ -667,19 +669,9 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
 
     assert.match(html, /data-testid="crm-auto-dispatch-weighted-btn"/);
     assert.match(html, /Chia cho đội Telesale/);
-    assert.match(html, /data-testid="crm-cleanup-standard-btn"/);
-    assert.match(html, /Làm sạch &amp; Phân phối theo quy tắc/);
-    assert.match(html, /data-testid="crm-assign-last-project-pm-btn"/);
-    assert.match(html, /Giao về QLDA dự án gần nhất/);
-    const assignLastPmBtnEmpty = html.match(
-      /<button[^>]*data-testid="crm-assign-last-project-pm-btn"[^>]*>/,
-    );
-    assert.ok(assignLastPmBtnEmpty, "Expected Giao về QLDA dự án gần nhất button");
-    assert.match(
-      assignLastPmBtnEmpty[0],
-      /\bdisabled\b/,
-      "Header Giao về QLDA dự án gần nhất button must be disabled when queue total_count === 0",
-    );
+    assert.doesNotMatch(html, /data-testid="crm-cleanup-standard-btn"/);
+    assert.doesNotMatch(html, /data-testid="crm-assign-last-project-pm-btn"/);
+    assert.doesNotMatch(html, /data-testid="crm-pool-bulk-assign-last-project-pm-btn"/);
     const countInput = html.match(
       /<input[^>]*data-testid="crm-auto-dispatch-count-input"[^>]*>/,
     );
@@ -1359,6 +1351,25 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
 
     // Full-width Bộ lọc danh sách card with native <select> filters (ZERO stacked pill rows)
     assert.match(commonHtml, /Bộ lọc danh sách/);
+    assert.deepEqual([...QUEUE_PAGE_SIZE_OPTIONS], [20, 50, 100]);
+    assert.equal(normalizeQueuePageSize(20), 20);
+    assert.equal(normalizeQueuePageSize(50), 50);
+    assert.equal(normalizeQueuePageSize(100), 100);
+    assert.equal(normalizeQueuePageSize("50"), 50);
+    assert.equal(normalizeQueuePageSize("100"), 100);
+    assert.equal(normalizeQueuePageSize("25"), 20);
+    assert.equal(normalizeQueuePageSize(undefined), 20);
+    assert.match(
+      commonHtml,
+      /<select[^>]*data-testid="crm-queue-page-size-select"[^>]*>/,
+    );
+    assert.match(commonHtml, /20 hồ sơ \/ trang/);
+    assert.match(commonHtml, /50 hồ sơ \/ trang/);
+    assert.match(commonHtml, /100 hồ sơ \/ trang/);
+    assert.match(
+      commonHtml,
+      /<select[^>]*data-testid="crm-queue-pager-page-size-select"[^>]*>/,
+    );
     // E2E mobile 390px regression guard: filter card header actions must wrap (min-w-0 max-w-full, never shrink-0)
     assert.match(
       commonHtml,

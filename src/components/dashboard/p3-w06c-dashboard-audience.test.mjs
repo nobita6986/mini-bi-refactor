@@ -21,8 +21,8 @@ test("W06C: the dashboard dispatches on the DB-authoritative audience", () => {
   assert.match(view, /<OwnDashboardView/);
   // BoD layout is gated behind a DB-confirmed `all` (mode.kind === "all").
   assert.ok(
-    view.indexOf("mode.kind === \"own\"") < view.indexOf("BoD · Báo cáo điều hành"),
-    "the BoD hero must render only after the team/own modes are excluded",
+    view.indexOf("mode.kind === \"own\"") < view.indexOf("<DashboardBody"),
+    "the BoD DashboardBody must render only after the team/own modes are excluded",
   );
 });
 
@@ -36,7 +36,6 @@ test("W06C: a successful read without a usable audience renders a neutral error,
   const errorAt = view.indexOf('mode.kind === "error"');
   assert.ok(errorAt > 0, "the audience error branch must exist");
   assert.ok(errorAt < view.indexOf("<DashboardBody"), "no fact section may render before the audience error");
-  assert.ok(errorAt < view.indexOf("BoD · Báo cáo điều hành"), "no BoD hero may render before the audience error");
   // The scoped audience is never guessed from a missing payload.
   assert.ok(!/resolveDashboardAudience\(/.test(view), "the dashboard must not invent a fallback audience");
 });

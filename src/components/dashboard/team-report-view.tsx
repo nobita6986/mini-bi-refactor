@@ -16,7 +16,6 @@ import {
 } from "@/lib/reporting/p1-dashboard-period";
 import type { PeriodComparisonResult } from "@/lib/reporting/p1-period-comparison";
 import { buildMemberContributions } from "@/lib/reporting/p3-w06c-audience-view";
-import { formatTimestamp } from "@/lib/format";
 import type { ReportingBucket, ReportingData } from "@/lib/reporting/p1-reporting";
 import type { ReportingOptionsResult } from "@/lib/reporting/p1-options-server";
 import type { TeamReportDetail } from "@/lib/reporting/p3-w06d-team-report-server";
@@ -112,7 +111,6 @@ function isTeamReportPayload(value: unknown): value is {
 
 export function TeamReportView({
   data,
-  generatedAt,
   comparison,
   optionsResult,
   view,
@@ -136,22 +134,10 @@ export function TeamReportView({
   const selectedBucket = selectedKey === null ? null : buckets.find((bucket) => bucket.key === selectedKey) ?? null;
 
   return (
-    <>
-      <header className="rounded-[10px] border border-border border-l-4 border-l-primary bg-surface px-5 py-4 shadow-[var(--shadow-card)]">
-        <div className="min-w-0 flex-1">
-          <p className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-xs font-medium uppercase tracking-wider text-primary">{view.eyebrow}</p>
-          <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-[var(--navy)] sm:text-2xl">{view.title}</h1>
-          {view.description ? <p className="mt-1 max-w-2xl text-sm text-muted">{view.description}</p> : null}
-          {generatedAt ? (
-            <p className="mt-1.5 text-xs text-muted">
-              Báo cáo tạo lúc: <time className="font-mono text-[var(--navy)]">{formatTimestamp(generatedAt)}</time>
-            </p>
-          ) : null}
-        </div>
-      </header>
-
-      <div className="mt-4 space-y-4">
+    <div className="space-y-4">
+      {!view.requireTeamSelection && view.scopeNote ? (
         <ScopeNote label="Phạm vi báo cáo nhóm">{view.scopeNote}</ScopeNote>
+      ) : null}
         <FiltersOrError optionsResult={optionsResult} showRecruiter={view.showRecruiterFilter} />
         {!view.requireTeamSelection && !data.empty.noSources && !data.empty.noFacts ? (
           <PeriodComparisonBanner comparison={comparison} />
@@ -180,8 +166,7 @@ export function TeamReportView({
         ) : (
           <TeamReportBody data={data} view={view} />
         )}
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -295,52 +280,18 @@ function TeamPicker({
           ? selectedKey
           : null;
 
-  const pickerTotal = buckets.reduce((sum, bucket) => sum + bucket.recruitedCount, 0);
-
   return (
     <Card>
       <CardHeader title={view.pickerHeading} description={view.pickerDescription} />
       <TeamBucketChart
         buckets={buckets}
+        selectedKey={selectedKey}
         highlightedKey={activeHighlightKey}
         onHoverKey={setHoveredKey}
+        onFocusKey={setFocusedKey}
+        onSelect={onSelect}
+        listAriaLabel="Danh sách nhóm báo cáo"
       />
-      <div className="mt-5 border-t border-border pt-4">
-        <h3 className="text-sm font-semibold text-foreground">{view.pickerTitle}</h3>
-        <ul aria-label="Danh sách nhóm báo cáo" className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {buckets.map((bucket) => {
-            const isHighlighted = activeHighlightKey === bucket.key && selectedKey !== bucket.key;
-            return (
-              <li key={bucket.key}>
-                <button
-                  type="button"
-                  aria-pressed={selectedKey === bucket.key}
-                  onMouseEnter={() => setHoveredKey(bucket.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                  onFocus={() => setFocusedKey(bucket.key)}
-                  onBlur={() => setFocusedKey(null)}
-                  onClick={() => onSelect(bucket.key)}
-                  className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-[var(--ui-motion-hover,160ms)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 ${selectedKey === bucket.key
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : isHighlighted
-                      ? "border-primary/40 bg-primary/5 text-foreground"
-                      : "border-border bg-surface text-foreground hover:bg-muted/10"}`}
-                >
-                  <span className="min-w-0 break-words">{bucket.display}</span>
-                  <span className="shrink-0 font-mono tabular-nums">
-                    {bucket.recruitedCount}
-                    {buckets.length > 1 && pickerTotal > 0 ? (
-                      <span className="ml-1 text-xs font-normal text-muted">
-                        / {pickerTotal} ({Math.round((bucket.recruitedCount / pickerTotal) * 100)}%)
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
     </Card>
   );
 }

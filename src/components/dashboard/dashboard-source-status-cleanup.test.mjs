@@ -54,7 +54,8 @@ test("remaining business dashboard KPIs and charts stay rendered", () => {
   assert.equal(view.split("buildDailyTrend(").length - 1, 1, "daily trend must be built once");
   assert.ok(view.includes('variant="compact"'));
   assert.ok(!view.includes('aria-label="Chỉ số chính" className="grid grid-cols-1'), "old KPI section must be removed");
-  assert.ok(view.includes("!report.data.empty.noSources && !report.data.empty.noFacts && !report.data.empty.noMatches"));
+  assert.ok(view.includes("data.empty.noSources || data.empty.noFacts"));
+  assert.ok(view.includes("data.empty.noMatches ?"));
 });
 
 test("legacy source filter is hidden while its URL parser remains compatible", () => {

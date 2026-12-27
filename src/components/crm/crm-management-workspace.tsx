@@ -677,7 +677,20 @@ const RECONCILE_STATUS_OPTIONS: ReadonlyArray<{
   { value: "ALL", label: "Tất cả" },
 ];
 
-const QUEUE_PAGE_SIZE = 20;
+export const QUEUE_PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
+export type QueuePageSize = (typeof QUEUE_PAGE_SIZE_OPTIONS)[number];
+const QUEUE_PAGE_SIZE: QueuePageSize = 20;
+export const CRM_LEGACY_COMMON_POOL_ACTIONS_ENABLED = false;
+
+export function normalizeQueuePageSize(
+  raw: number | string | null | undefined,
+): QueuePageSize {
+  const parsed = typeof raw === "string" ? Number.parseInt(raw, 10) : raw;
+  if (parsed === 50) return 50;
+  if (parsed === 100) return 100;
+  return 20;
+}
+
 const RECONCILE_PAGE_SIZE = 20;
 
 function reconcileStatusBadge(status: string): { label: string; tone: BadgeTone } {
@@ -1036,6 +1049,8 @@ export function CrmManagementWorkspace({
   const [queueSearch, setQueueSearch] = useState("");
   const [queueAppliedSearch, setQueueAppliedSearch] = useState("");
   const [queuePage, setQueuePage] = useState(1);
+  const [queuePageSize, setQueuePageSize] =
+    useState<QueuePageSize>(QUEUE_PAGE_SIZE);
   const [queueItems, setQueueItems] = useState<CrmCareCycleItem[]>(
     initialQueueItems ?? [],
   );
@@ -1146,6 +1161,14 @@ export function CrmManagementWorkspace({
     setQueuePage(1);
   };
 
+  const handleQueuePageSizeChange = (nextSize: number | string) => {
+    const normalized = normalizeQueuePageSize(nextSize);
+    if (normalized === queuePageSize) return;
+    setQueuePageSize(normalized);
+    setQueuePage(1);
+    setSelectedCycleIds([]);
+  };
+
   const switchPoolView = (nextView: ManagementPoolView) => {
     setPoolView(nextView);
     setSelectedCycleIds([]);
@@ -1214,7 +1237,7 @@ export function CrmManagementWorkspace({
       params.set("search", queueAppliedSearch.trim());
     }
     params.set("page", String(queuePage));
-    params.set("page_size", String(QUEUE_PAGE_SIZE));
+    params.set("page_size", String(queuePageSize));
 
     const res = await crmApiFetch<LeadsListPayload>(
       `/api/crm/leads?${params.toString()}`,
@@ -1243,6 +1266,7 @@ export function CrmManagementWorkspace({
     queueAppliedSearch,
     queueAssigneeFilter,
     queuePage,
+    queuePageSize,
     stopCareOnlyWithPhone,
     stopCareReasonFilter,
   ]);
@@ -3369,6 +3393,23 @@ export function CrmManagementWorkspace({
                     hồ sơ trong{" "}
                     <strong className="text-foreground">{activePoolLabel}</strong>
                   </span>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+                    <span>Hiển thị</span>
+                    <select
+                      aria-label="Số hồ sơ mỗi trang"
+                      data-testid="crm-queue-page-size-select"
+                      disabled={queueLoading}
+                      className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50"
+                      value={queuePageSize}
+                      onChange={(e) => handleQueuePageSizeChange(e.target.value)}
+                    >
+                      {QUEUE_PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size} hồ sơ / trang
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   {queueHasActiveFilters ? (
                     <Button
                       type="button"
@@ -3416,7 +3457,8 @@ export function CrmManagementWorkspace({
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
                         Chia cho đội Telesale
                       </Button>
-                      {selectedCycleIds.length === 0 ? (
+                      {CRM_LEGACY_COMMON_POOL_ACTIONS_ENABLED &&
+                      selectedCycleIds.length === 0 ? (
                         <>
                           <Button
                             type="button"
@@ -3985,6 +4027,12 @@ export function CrmManagementWorkspace({
                     pageCount={Math.max(1, queuePagination.total_pages)}
                     total={queuePagination.total_count}
                     disabled={queueLoading}
+                    pageSize={queuePageSize}
+                    pageSizeOptions={QUEUE_PAGE_SIZE_OPTIONS}
+                    pageSizeUnitLabel="hồ sơ / trang"
+                    pageSizeAriaLabel="Số hồ sơ mỗi trang"
+                    pageSizeTestId="crm-queue-pager-page-size-select"
+                    onPageSizeChange={handleQueuePageSizeChange}
                     onPageChange={(next) => setQueuePage(next)}
                   />
                 }
@@ -4423,7 +4471,8 @@ export function CrmManagementWorkspace({
                       >
                         Giao nhân viên
                       </Button>
-                      {poolView === "COMMON_POOL" ? (
+                      {CRM_LEGACY_COMMON_POOL_ACTIONS_ENABLED &&
+                      poolView === "COMMON_POOL" ? (
                         <Button
                           type="button"
                           variant="outline"

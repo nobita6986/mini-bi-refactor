@@ -151,7 +151,6 @@ export function DashboardView({
   const summary = computeDashboardSummary(report.data);
   const trend = report.ok ? buildDailyTrend(report.data.byDate, report.data.applied.from, report.data.applied.to) : [];
   const dataDays = trend.filter((p) => p.count > 0);
-  const showKpis = report.ok && !report.data.empty.noSources && !report.data.empty.noFacts && !report.data.empty.noMatches;
   return (
     <BodDashboardTabs
       data={report.data}
@@ -163,37 +162,16 @@ export function DashboardView({
           data-bi-page-frame="true"
           className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
         >
-          <header data-bi-panel="overview" className="rounded-[10px] border border-border border-l-4 border-l-primary bg-surface px-5 py-4 shadow-[var(--shadow-card)]">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 flex-1">
-                <p className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-xs font-medium uppercase tracking-wider text-primary">BoD · Báo cáo điều hành</p>
-                <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-[var(--navy)] sm:text-2xl">Tổng quan tuyển dụng</h1>
-                <p className="mt-1 max-w-2xl text-sm text-muted">Lượt tuyển ghi nhận theo ngày, dự án, người tuyển, {shortName}/Vendor và loại hình.</p>
-                {generatedAt ? (
-                  <p className="mt-1.5 text-xs text-muted">Báo cáo tạo lúc: <time className="font-mono text-[var(--navy)]">{formatTimestamp(generatedAt)}</time></p>
-                ) : null}
-              </div>
-              {showKpis ? (
-                <div data-bi-desk-intro-metrics aria-label="Chỉ số chính" className="grid w-full grid-cols-2 gap-2.5 sm:w-auto sm:min-w-72 sm:grid-cols-2">
-                  <KpiCard variant="compact" label="Tổng tuyển mới" value={summary.recruitedTotal} hint="lượt tuyển ghi nhận" accent="var(--primary)" />
-                  <KpiCard variant="compact" label="Số ngày có tuyển" value={summary.activeHiringDays} hint="trong khoảng hiển thị" accent="var(--secondary)" />
-                </div>
-              ) : null}
-            </div>
-          </header>
-
-          <div className="mt-4">
-            <DashboardBody
-              data={report.data}
-              summary={summary}
-              comparison={report.comparison}
-              workforce={report.workforce}
-              optionsResult={optionsResult}
-              trend={trend}
-              dataDays={dataDays}
-              shortName={shortName}
-            />
-          </div>
+          <DashboardBody
+            data={report.data}
+            summary={summary}
+            comparison={report.comparison}
+            workforce={report.workforce}
+            optionsResult={optionsResult}
+            trend={trend}
+            dataDays={dataDays}
+            shortName={shortName}
+          />
         </main>
       }
     />
@@ -280,7 +258,21 @@ function DashboardBody({
             comparison={comparison}
             filters={<FiltersOrError optionsResult={optionsResult} />}
             metrics={
-                <section aria-label="Chỉ số tổng hợp tuyển dụng" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <section aria-label="Chỉ số tổng hợp tuyển dụng" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                  <KpiCard
+                    variant="compact"
+                    label="Tổng tuyển mới"
+                    value={summary.recruitedTotal}
+                    hint="lượt tuyển ghi nhận"
+                    accent="var(--primary)"
+                  />
+                  <KpiCard
+                    variant="compact"
+                    label="Số ngày có tuyển"
+                    value={summary.activeHiringDays}
+                    hint="trong khoảng hiển thị"
+                    accent="var(--secondary)"
+                  />
                   <KpiCard
                     variant="compact"
                     label="Recruiter có phát sinh tuyển"
