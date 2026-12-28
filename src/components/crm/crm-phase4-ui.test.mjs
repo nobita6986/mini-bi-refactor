@@ -4819,4 +4819,160 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     // Empty source returns null
     assert.equal(formatCrmAdsSummary({ rawContext: { quang_cao: "" } }), null);
   });
+
+  it("Manager bulk and full-assignee Recall to Kho chung helper & SSR controls render cleanly", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { CrmManagementWorkspace, buildManagerRecallToPoolBody } = await import(
+      "@/components/crm/crm-management-workspace"
+    );
+
+    const assigneeId = "83044abf-cc62-4611-9f8d-34f63bd3f2d1";
+    const cycleId = "b4b2e7f1-02ef-42e4-af07-58652768b49e";
+
+    assert.deepEqual(
+      buildManagerRecallToPoolBody({
+        mode: "SELECTED",
+        careCycleIds: [cycleId],
+        reason: "  Rút 1 số chọn về Kho chung  ",
+        idempotencyKey: "idem-sel-1",
+      }),
+      {
+        action: "RECALL_TO_POOL",
+        care_cycle_ids: [cycleId],
+        target_app_user_id: null,
+        reason: "Rút 1 số chọn về Kho chung",
+        idempotency_key: "idem-sel-1",
+      },
+    );
+
+    assert.deepEqual(
+      buildManagerRecallToPoolBody({
+        mode: "ASSIGNEE",
+        assigneeUserId: assigneeId,
+        reason: "  Nhân sự nghỉ việc riêng  ",
+        idempotencyKey: "idem-asg-1",
+      }),
+      {
+        action: "RECALL_TO_POOL",
+        care_cycle_ids: [],
+        target_app_user_id: assigneeId,
+        reason: "Nhân sự nghỉ việc riêng",
+        idempotency_key: "idem-asg-1",
+      },
+    );
+
+    const managerAccess = {
+      canAccess: true,
+      isFullAdmin: true,
+      roles: ["CRM_ADMIN"],
+      canOperateLeads: true,
+      canSelfClaimQueue: false,
+      canManageCrm: true,
+      canAdminCrm: true,
+      canViewBodAnalytics: true,
+      canResolveDisputes: true,
+      actorPersonId: null,
+    };
+
+    const mockCatalogs = {
+      projects: [],
+      industrial_parks: [],
+      provinces: [],
+      active_campaigns: [],
+      tags: [],
+      crm_assignees: [
+        {
+          app_user_id: assigneeId,
+          display_name: "Dương Văn Thông",
+          roles: ["CRM_AGENT"],
+          is_telesale: true,
+        },
+      ],
+    };
+
+    const mockWeights = {
+      can_edit_weights: true,
+      can_manage_telesale: true,
+      auto_weighted_dispatch_enabled: true,
+      auto_assign_ads_lead_to_telesale: true,
+      active_telesale_count: 2,
+      items: [
+        {
+          app_user_id: assigneeId,
+          employee_code: "HRP0012",
+          display_name: "Dương Văn Thông",
+          department_name: "Phòng Marketing",
+          allocation_weight: 1,
+          auto_dispatch_enabled: true,
+          is_telesale: true,
+          has_base_crm_role: true,
+          max_open_assigned: null,
+          weight_source: "MANUAL_BOD",
+          note: null,
+          version: 1,
+          open_assigned_count: 91,
+          overdue_open_count: 0,
+          assigned_last_7d_count: 30,
+          converted_last_7d_count: 2,
+        },
+      ],
+    };
+
+    // 1. ASSIGNED view with filtered assignee + selected row shows BOTH recall buttons
+    const assignedHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialQueueAssigneeFilter: assigneeId,
+        initialSelectedCycleIds: [cycleId],
+        initialCatalogs: mockCatalogs,
+        initialWeightsData: mockWeights,
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(assignedHtml, /data-testid="crm-assigned-recall-assignee-btn"/);
+    assert.match(assignedHtml, /Rút toàn bộ của Dương Văn Thông về Kho chung/);
+    assert.match(assignedHtml, /data-testid="crm-assigned-release-to-queue-btn"/);
+    assert.match(assignedHtml, /Rút về Kho chung/);
+
+    // 2. ASSIGNEE recall dialog renders pause-auto-dispatch checkbox for active Telesale
+    const assigneeDialogHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialQueueAssigneeFilter: assigneeId,
+        initialRecallDialogMode: "ASSIGNEE",
+        initialCatalogs: mockCatalogs,
+        initialWeightsData: mockWeights,
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-to-pool-dialog"/);
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-to-pool-reason"/);
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-pause-auto-dispatch"/);
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-to-pool-confirm-btn"/);
+    assert.match(assigneeDialogHtml, /91/);
+
+    // 3. SELECTED recall dialog does NOT render pause-auto-dispatch checkbox
+    const selectedDialogHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialSelectedCycleIds: [cycleId],
+        initialRecallDialogMode: "SELECTED",
+        initialCatalogs: mockCatalogs,
+        initialWeightsData: mockWeights,
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(selectedDialogHtml, /data-testid="crm-recall-to-pool-dialog"/);
+    assert.doesNotMatch(
+      selectedDialogHtml,
+      /data-testid="crm-recall-pause-auto-dispatch"/,
+    );
+  });
 });

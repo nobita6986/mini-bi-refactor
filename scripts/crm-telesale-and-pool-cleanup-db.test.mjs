@@ -2047,4 +2047,121 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.equal(v5Legacy.items[0].latest_ad_name, "EP vina");
     assert.equal(v5Legacy.items[0].latest_entry_type, "CLICK_TO_MESSENGER");
   });
+
+  it("7. Migration #400 RECALL_TO_POOL: manager recalls selected or all open leads of 1 agent to Kho chung without triggering weighted auto-redispatch", async () => {
+    // Enable auto_weighted_dispatch_enabled = true to PROVE RECALL_TO_POOL holds leads in QUEUED!
+    await updatePolicyV3(actors.admin, {
+      auto_weighted_dispatch_enabled: true,
+      auto_assign_ads_lead_to_telesale: false,
+    });
+
+    // Seed 3 fresh ASSIGNED cycles owned by actors.agentOnly
+    const cIds = [];
+    for (let i = 1; i <= 3; i++) {
+      const ing = await rpcOn(
+        db,
+        "crm_ingest_external_lead_v1",
+        [
+          nextIdem(`recall400_${i}`), "FACEBOOK", `Lead Recall 400 #${i}`, `098940010${i}`,
+          null, null, null, null, null, null, null, null, null, "{}",
+        ],
+        CASTS.ingestExternal,
+      );
+      cIds.push(ing.care_cycle_id);
+    }
+
+    const asgRes = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        cIds, actors.agentOnly.app, null, "Seed recall 400", nextIdem("asg_rec400"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(asgRes.affected_count, 3);
+
+    // Non-manager MUST be forbidden
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.agentOnly.auth, actors.agentOnly.app, "RECALL_TO_POOL",
+        [cIds[0]], null, null, "Agent cannot recall", nextIdem("rec400_forb"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+
+    // Mode A: Selected recall (1 cycle) -> stays QUEUED despite auto_weighted_dispatch_enabled = true
+    const selRes = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "RECALL_TO_POOL",
+        [cIds[0]], null, null, "Thu hồi lẻ 1 số về kho", nextIdem("rec400_sel"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(selRes.affected_count, 1);
+    assert.equal(selRes.dispatched_count, 0, "RECALL_TO_POOL must NEVER auto-redispatch to Telesale");
+    assert.deepEqual(selRes.affected_cycle_ids, [cIds[0]]);
+
+    const { rows: [c0After] } = await db.query(
+      `select queue_state, assigned_app_user_id, previous_assigned_app_user_id::text,
+              last_reclaim_reason, reclaimed_to_pool_count
+         from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [cIds[0]],
+    );
+    assert.equal(c0After.queue_state, "QUEUED");
+    assert.equal(c0After.assigned_app_user_id, null);
+    assert.equal(c0After.previous_assigned_app_user_id, actors.agentOnly.app);
+    assert.equal(c0After.last_reclaim_reason, "Thu hồi lẻ 1 số về kho");
+    assert.equal(c0After.reclaimed_to_pool_count, 1);
+
+    // Mode B: Full-assignee recall (remaining 2 cycles of actors.agentOnly)
+    const allRes = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "RECALL_TO_POOL",
+        [], actors.agentOnly.app, null, "Nhân sự nghỉ việc riêng 3 ngày", nextIdem("rec400_all"),
+        "ALL", null, null, null, null, null, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(allRes.affected_count, 2);
+    assert.equal(allRes.dispatched_count, 0);
+
+    const { rows: remAfter } = await db.query(
+      `select care_cycle_id::text, queue_state, assigned_app_user_id, previous_assigned_app_user_id::text, last_reclaim_reason
+         from public.crm_care_cycles where care_cycle_id = any($1::uuid[])`,
+      [[cIds[1], cIds[2]]],
+    );
+    assert.equal(remAfter.length, 2);
+    for (const row of remAfter) {
+      assert.equal(row.queue_state, "QUEUED");
+      assert.equal(row.assigned_app_user_id, null);
+      assert.equal(row.previous_assigned_app_user_id, actors.agentOnly.app);
+      assert.equal(row.last_reclaim_reason, "Nhân sự nghỉ việc riêng 3 ngày");
+    }
+
+    // Verify audit events logged with recall_mode metadata
+    const { rows: evRows } = await db.query(
+      `select event_kind, metadata->>'recall_mode' as recall_mode, metadata->>'skip_auto_weighted_dispatch' as skip_flag
+         from public.crm_assignment_events
+        where care_cycle_id = any($1::uuid[])
+          and event_kind = 'RELEASE_TO_POOL'
+        order by created_at asc`,
+      [cIds],
+    );
+    assert.equal(evRows.length, 3);
+    assert.equal(evRows.filter((e) => e.recall_mode === "SELECTED").length, 1);
+    assert.equal(evRows.filter((e) => e.recall_mode === "BY_ASSIGNEE").length, 2);
+    assert.ok(evRows.every((e) => e.skip_flag === "true"));
+  });
 });

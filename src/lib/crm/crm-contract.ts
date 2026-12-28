@@ -271,6 +271,7 @@ export const CRM_ASSIGN_ACTIONS = [
   "REASSIGN",
   "RECLAIM_EXPIRED",
   "RELEASE_TO_QUEUE",
+  "RECALL_TO_POOL",
   "AUTO_DISPATCH_WEIGHTED",
   "ASSIGN_TO_LAST_PROJECT_PM",
 ] as const;
@@ -2396,6 +2397,23 @@ export const assignOrClaimCyclesBodySchema = z
         ctx.addIssue({
           code: "custom",
           message: "reason (min 3 chars) required on RELEASE_TO_QUEUE",
+        });
+      }
+    } else if (val.action === "RECALL_TO_POOL") {
+      const hasSelectedIds =
+        idsLen >= 1 && idsLen <= 200 && !val.target_app_user_id;
+      const hasAssigneeRecall = idsLen === 0 && Boolean(val.target_app_user_id);
+      if (!hasSelectedIds && !hasAssigneeRecall) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Either care_cycle_ids (1..200) or target_app_user_id required on RECALL_TO_POOL",
+        });
+      }
+      if (!val.reason || val.reason.length < 3) {
+        ctx.addIssue({
+          code: "custom",
+          message: "reason (min 3 chars) required on RECALL_TO_POOL",
         });
       }
     } else if (val.action === "RECLAIM_EXPIRED") {
