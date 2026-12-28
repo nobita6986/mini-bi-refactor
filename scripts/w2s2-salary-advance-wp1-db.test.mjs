@@ -2490,8 +2490,29 @@ test("(#2) Full W2S2 Salary Advance WP1 acceptance across all 7 mandatory verifi
       [VENDOR_1_ID, VENDOR_RECRUITER_2_ID],
     );
 
-    // Verify neither vendor-recruited worker appears in salary_advance_list_project_workers
-    const pickerExcludingVendor = await repo.listProjectWorkers({
+    // Verify browse mode (search: null) still excludes vendor-recruited workers
+    const pickerBrowseExcludingVendor = await repo.listProjectWorkers({
+      auth_subject: PM_1.auth,
+      app_user_id: PM_1.app,
+      project_id: PRJ_1,
+      search: null,
+      cursor: null,
+      page_size: 100,
+    });
+    assert.equal(pickerBrowseExcludingVendor.ok, true);
+    assert.equal(
+      pickerBrowseExcludingVendor.data.workers.some(
+        (w) =>
+          w.employee_code === "hrp-2026-800051" ||
+          w.employee_code === "hrp-2026-800052",
+      ),
+      false,
+      "Browse mode (search=null) must still exclude vendor-recruited workers from QLDA worker picker",
+    );
+
+    // Verify active search mode (search non-empty) surfaces matching vendor-recruited workers
+    // with explicit is_eligible=false + WORKER_VENDOR_RECRUITED so QLDA sees the exact block reason
+    const pickerSearchShowingVendor = await repo.listProjectWorkers({
       auth_subject: PM_1.auth,
       app_user_id: PM_1.app,
       project_id: PRJ_1,
@@ -2499,12 +2520,20 @@ test("(#2) Full W2S2 Salary Advance WP1 acceptance across all 7 mandatory verifi
       cursor: null,
       page_size: 20,
     });
-    assert.equal(pickerExcludingVendor.ok, true);
+    assert.equal(pickerSearchShowingVendor.ok, true);
     assert.deepEqual(
-      pickerExcludingVendor.data.workers.map((w) => w.employee_code),
-      [],
-      "Vendor-recruited workers (both entry provider_type='vendor' and recruiter vendor membership) must be excluded from QLDA worker picker",
+      pickerSearchShowingVendor.data.workers.map((w) => w.employee_code),
+      ["hrp-2026-800051", "hrp-2026-800052"],
+      "Active search must surface matching vendor-recruited workers with ineligibility reason",
     );
+    for (const vw of pickerSearchShowingVendor.data.workers) {
+      assert.equal(vw.is_eligible, false);
+      assert.equal(vw.provider_type, "vendor");
+      assert.ok(
+        Array.isArray(vw.ineligible_reasons) &&
+          vw.ineligible_reasons.includes("WORKER_VENDOR_RECRUITED"),
+      );
+    }
 
     // Verify direct/API creation attempt for either vendor-recruited worker fails with SALARY_ADVANCE_WORKER_VENDOR_RECRUITED
     for (const [idx, vendorEntryId] of [

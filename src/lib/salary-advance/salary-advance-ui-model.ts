@@ -391,6 +391,7 @@ export type CreateSalaryAdvanceDraftInput = {
   projectId: string;
   hasActiveAccountant?: boolean;
   workerEntryId: string;
+  workerSearchText?: string;
   requestedAmountRaw: string;
   paymentMethod?: string | null;
   selectedWorker?: SalaryAdvanceWorkerOption | null;
@@ -843,7 +844,18 @@ export function describeWorkerEligibility(
 
   const isEligible =
     worker?.is_eligible === false ? false : derivedReasons.length === 0;
-  const reasonLabels = derivedReasons.map(getWorkerIneligibleReasonLabel);
+  const vendorRecruiterName =
+    worker &&
+    "recruiter_display_name" in worker &&
+    typeof worker.recruiter_display_name === "string"
+      ? worker.recruiter_display_name.trim()
+      : "";
+  const reasonLabels = derivedReasons.map((code) => {
+    if (code === "WORKER_VENDOR_RECRUITED" && vendorRecruiterName.length > 0) {
+      return `Người lao động do Vendor tuyển dụng (${vendorRecruiterName}) không thuộc diện ứng lương trên BI`;
+    }
+    return getWorkerIneligibleReasonLabel(code);
+  });
 
   if (!isEligible) {
     const joinedReasons =
@@ -2056,8 +2068,26 @@ export function filterSelectableProjectWorkers<
     "employment_status" | "ineligible_reasons"
   > & {
     provider_type?: SalaryAdvanceWorkerProviderType | null;
+    is_eligible?: boolean | null;
+    is_recent_off_eligible?: boolean | null;
   },
->(workers: ReadonlyArray<T>): T[] {
+>(
+  workers: ReadonlyArray<T>,
+  options?: { includeIneligibleOnSearch?: boolean }
+): T[] {
+  if (options?.includeIneligibleOnSearch) {
+    const eligibleFirst: T[] = [];
+    const ineligibleAfter: T[] = [];
+    for (const worker of workers) {
+      const hidden = isProjectWorkerHiddenFromPicker(worker);
+      if (!hidden && worker.is_eligible !== false) {
+        eligibleFirst.push(worker);
+      } else {
+        ineligibleAfter.push(worker);
+      }
+    }
+    return [...eligibleFirst, ...ineligibleAfter];
+  }
   return workers.filter((worker) => !isProjectWorkerHiddenFromPicker(worker));
 }
 
@@ -2678,7 +2708,9 @@ export function validateCreateSalaryAdvanceDraft(
 
   const workerEntryId = draft.workerEntryId.trim();
   if (!workerEntryId) {
-    fieldErrors.workerEntryId = "Vui lòng chọn người lao động thuộc dự án.";
+    fieldErrors.workerEntryId = draft.workerSearchText?.trim()
+      ? "Vui lòng chọn một người lao động đủ điều kiện từ danh sách gợi ý bên dưới."
+      : "Vui lòng chọn người lao động thuộc dự án.";
   } else if (draft.selectedWorker) {
     const eligibility = describeWorkerEligibility(draft.selectedWorker);
     if (!eligibility.isEligible) {

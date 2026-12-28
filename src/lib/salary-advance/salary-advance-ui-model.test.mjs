@@ -2062,8 +2062,46 @@ test("Vendor-recruited workers are hidden from QLDA picker and blocked by descri
   assert.deepEqual(
     selectable.map((w) => w.employee_code),
     ["NV093"],
-    "Vendor-recruited workers must be excluded from QLDA picker"
+    "Vendor-recruited workers must be excluded from QLDA browse picker"
   );
+
+  // Active search mode keeps vendor workers after eligible workers so QLDA sees exact reason
+  const selectableOnSearch = filterSelectableProjectWorkers(
+    [vendorWorkerByProvider, hrpWorker, vendorWorkerByReason],
+    { includeIneligibleOnSearch: true }
+  );
+  assert.deepEqual(
+    selectableOnSearch.map((w) => w.employee_code),
+    ["NV093", "NV091", "NV092"],
+    "Active search must order eligible workers first and still show vendor workers with clear ineligibility reason"
+  );
+
+  const vendorWithRecruiterName = {
+    ...vendorWorkerByProvider,
+    recruiter_display_name: "VD Bình Minh (Bắc Ninh)",
+  };
+  const vendorNamedElig = describeWorkerEligibility(vendorWithRecruiterName);
+  assert.equal(vendorNamedElig.isEligible, false);
+  assert.ok(
+    vendorNamedElig.reasonLabels.some((r) =>
+      r.includes("VD Bình Minh (Bắc Ninh)")
+    ),
+    "Vendor ineligibility reason should include vendor display name when available"
+  );
+
+  const typedUnselectedDraft = validateCreateSalaryAdvanceDraft({
+    projectId: "PRJ_NORTH",
+    hasActiveAccountant: true,
+    workerEntryId: "",
+    workerSearchText: "Phạm Thị Thanh Hà",
+    requestedAmountRaw: "500000",
+    paymentMethod: "BANK_TRANSFER",
+    initialContent: "ứng lương trả trọ",
+  });
+  assert.equal(typedUnselectedDraft.ok, false);
+  if (!typedUnselectedDraft.ok) {
+    assert.match(typedUnselectedDraft.message, /danh sách gợi ý/);
+  }
 
   const vendorElig = describeWorkerEligibility(vendorWorkerByProvider);
   assert.equal(vendorElig.isEligible, false);

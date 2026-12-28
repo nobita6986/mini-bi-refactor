@@ -580,8 +580,11 @@ export function SalaryAdvanceWorkspace() {
   }, [activeManagedProjects, createProjectId]);
 
   const selectableCreateWorkers = useMemo(
-    () => filterSelectableProjectWorkers(workers),
-    [workers]
+    () =>
+      filterSelectableProjectWorkers(workers, {
+        includeIneligibleOnSearch: workerSearchInput.trim().length > 0,
+      }),
+    [workers, workerSearchInput]
   );
 
   const selectedCreateWorker = useMemo(() => {
@@ -978,12 +981,15 @@ export function SalaryAdvanceWorkspace() {
           return;
         }
 
+        const includeIneligibleOnSearch = search.trim().length > 0;
         const nextWorkers = filterSelectableProjectWorkers(
-          json.data.workers ?? []
+          json.data.workers ?? [],
+          { includeIneligibleOnSearch }
         );
         setWorkers((prev) =>
           filterSelectableProjectWorkers(
-            isAppend ? [...prev, ...nextWorkers] : nextWorkers
+            isAppend ? [...prev, ...nextWorkers] : nextWorkers,
+            { includeIneligibleOnSearch }
           )
         );
         setWorkersHasMore(Boolean(json.data.has_more));
@@ -1854,6 +1860,7 @@ export function SalaryAdvanceWorkspace() {
       projectId: createProjectId,
       hasActiveAccountant: selectedCreateProject?.has_active_accountant,
       workerEntryId: createWorkerEntryId,
+      workerSearchText: workerSearchInput,
       paymentMethod: createPaymentMethod,
       selectedWorker: selectedCreateWorker,
       requestedAmountRaw: createAmountRaw,
