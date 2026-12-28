@@ -151,7 +151,7 @@ export function useSearchParams() { return new URLSearchParams(); }`,
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 const names = [
   "AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bot","Calendar","Check","CheckCircle2",
-  "ChevronDown","ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Lock","Megaphone","MessageSquare",
+  "ChevronDown","ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Headset","Lock","Megaphone","MessageSquare",
   "MessageSquarePlus","PenLine","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
   "ShieldAlert","Sparkles","Tag","User","UserCheck","X","XCircle"
 ];
@@ -170,6 +170,7 @@ export const ChevronRight = map.ChevronRight;
 export const Clock = map.Clock;
 export const Copy = map.Copy;
 export const ExternalLink = map.ExternalLink;
+export const Headset = map.Headset;
 export const Lock = map.Lock;
 export const Megaphone = map.Megaphone;
 export const MessageSquare = map.MessageSquare;
@@ -1053,6 +1054,51 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     assert.match(pickerHtml, /Chọn Nhân viên phụ trách/);
     assert.match(pickerHtml, /data-testid="crm-pool-assign-target-popover"[^>]*data-side="top"|data-side="top"[^>]*data-testid="crm-pool-assign-target-popover"/);
     assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-option-__all__"/);
+
+    // Telesale priority sorting, badge/icon, and "Chỉ Telesale" toggle button
+    const mixedStaff = [
+      { app_user_id: "u-an", display_name: "An Nhân Viên", is_telesale: false },
+      { app_user_id: "u-vu", display_name: "Vũ Quang Huy", is_telesale: true },
+      { app_user_id: "u-may", display_name: "maynt.td", is_telesale: true },
+      { app_user_id: "u-binh", display_name: "Bình Tuyển Dụng" },
+    ];
+    assert.deepEqual(
+      sortCrmAssigneesVi(mixedStaff).map((u) => u.display_name),
+      ["maynt.td", "Vũ Quang Huy", "An Nhân Viên", "Bình Tuyển Dụng"],
+      "Telesale staff must sort first in Vietnamese order ahead of non-Telesale staff",
+    );
+    assert.deepEqual(
+      filterCrmStaffOptions(mixedStaff, "", null, { onlyTelesale: true }).map(
+        (u) => u.display_name,
+      ),
+      ["maynt.td", "Vũ Quang Huy"],
+    );
+    assert.deepEqual(
+      filterCrmStaffOptions(mixedStaff, "telesale", null).map(
+        (u) => u.display_name,
+      ),
+      ["maynt.td", "Vũ Quang Huy"],
+    );
+
+    const telesalePickerHtml = renderToStaticMarkup(
+      createElement(CrmStaffFilterCombobox, {
+        assignees: mixedStaff,
+        value: "u-vu",
+        onChange: () => {},
+        dataTestId: "crm-telesale-picker",
+        includeEmptyOption: false,
+      }),
+    );
+    assert.match(telesalePickerHtml, /data-testid="crm-telesale-picker-telesale-only"/);
+    assert.match(telesalePickerHtml, /Chỉ Telesale \(2\)/);
+    assert.match(telesalePickerHtml, /data-telesale="true"/);
+    assert.match(telesalePickerHtml, />Telesale</);
+    // Telesale appears before non-Telesale in rendered listbox
+    assert.ok(
+      telesalePickerHtml.indexOf("crm-telesale-picker-option-u-vu") <
+        telesalePickerHtml.indexOf("crm-telesale-picker-option-u-an"),
+      "Telesale options must render before non-Telesale options",
+    );
     assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-clear"/);
     assert.ok(
       pickerHtml.indexOf("Đào Xuân Hải") < pickerHtml.indexOf("Đỗ Đức Thuận") &&

@@ -8,6 +8,7 @@ import {
   BarChart3,
   CheckCircle2,
   ExternalLink,
+  Headset,
   MessageSquare,
   Plug,
   Plus,
@@ -2182,6 +2183,17 @@ export function CrmManagementWorkspace({
 
   const canEditWeights = weightsData?.can_edit_weights === true;
   const canManageTelesale = weightsData?.can_manage_telesale === true;
+
+  const telesaleUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of catalogs?.crm_assignees ?? []) {
+      if (a.is_telesale) ids.add(a.app_user_id);
+    }
+    for (const w of weightsData?.items ?? []) {
+      if (w.is_telesale) ids.add(w.app_user_id);
+    }
+    return ids;
+  }, [catalogs?.crm_assignees, weightsData?.items]);
 
   const filteredAssigneeWeightItem = useMemo(
     () =>
@@ -4700,8 +4712,27 @@ export function CrmManagementWorkspace({
                                 <div className="flex flex-col gap-1 text-xs">
                                   {item.assigned_display_name ? (
                                     <>
-                                      <span className="font-medium">
-                                        {item.assigned_display_name}
+                                      <span
+                                        className="inline-flex items-center gap-1 font-medium"
+                                        title={
+                                          item.assigned_app_user_id &&
+                                          telesaleUserIds.has(
+                                            item.assigned_app_user_id,
+                                          )
+                                            ? "Telesale"
+                                            : undefined
+                                        }
+                                      >
+                                        {item.assigned_app_user_id &&
+                                        telesaleUserIds.has(
+                                          item.assigned_app_user_id,
+                                        ) ? (
+                                          <Headset
+                                            className="h-3.5 w-3.5 shrink-0 text-primary"
+                                            aria-hidden="true"
+                                          />
+                                        ) : null}
+                                        <span>{item.assigned_display_name}</span>
                                       </span>
                                       {item.assignment_origin ===
                                       "PRIORITY_OFFBOARDING_VENDOR_PM" ? (

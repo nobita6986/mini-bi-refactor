@@ -11,6 +11,7 @@ import {
   Copy,
   ExternalLink,
   Filter,
+  Headset,
   LayoutGrid,
   Phone,
   RefreshCw,
@@ -518,6 +519,13 @@ export function CrmLeadsWorkspace({
     () => sortCrmAssigneesVi(catalogs?.crm_assignees ?? []),
     [catalogs?.crm_assignees],
   );
+  const telesaleUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of catalogs?.crm_assignees ?? []) {
+      if (a.is_telesale) ids.add(a.app_user_id);
+    }
+    return ids;
+  }, [catalogs?.crm_assignees]);
   const [presets, setPresets] = useState<CrmFilterPreset[]>([]);
   const [queuedCount, setQueuedCount] = useState<number | null>(null);
   const [poolCounts, setPoolCounts] = useState<Partial<CrmPoolCounts> | null>(
@@ -2042,8 +2050,25 @@ export function CrmLeadsWorkspace({
                             />
 
                             <div className={styles.kanbanCardFooter}>
-                              <span className="truncate min-w-0">
-                                {item.assigned_display_name ?? "Kho Lead chung"}
+                              <span
+                                className="inline-flex min-w-0 items-center gap-1"
+                                title={
+                                  item.assigned_app_user_id &&
+                                  telesaleUserIds.has(item.assigned_app_user_id)
+                                    ? "Telesale"
+                                    : undefined
+                                }
+                              >
+                                {item.assigned_app_user_id &&
+                                telesaleUserIds.has(item.assigned_app_user_id) ? (
+                                  <Headset
+                                    className="h-3 w-3 shrink-0 text-primary"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                                <span className="truncate">
+                                  {item.assigned_display_name ?? "Kho Lead chung"}
+                                </span>
                               </span>
                               <select
                                 aria-label={`Đổi giai đoạn cho ${item.full_name}`}
@@ -2414,8 +2439,25 @@ export function CrmLeadsWorkspace({
 
                         <td data-label="Lịch hẹn & Phụ trách" className="px-3 py-3 align-top">
                           <div className="space-y-1">
-                            <p className="font-medium text-foreground">
-                              {item.assigned_display_name ?? "Kho Lead chung"}
+                            <p
+                              className="inline-flex items-center gap-1 font-medium text-foreground"
+                              title={
+                                item.assigned_app_user_id &&
+                                telesaleUserIds.has(item.assigned_app_user_id)
+                                  ? "Telesale"
+                                  : undefined
+                              }
+                            >
+                              {item.assigned_app_user_id &&
+                              telesaleUserIds.has(item.assigned_app_user_id) ? (
+                                <Headset
+                                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                              <span>
+                                {item.assigned_display_name ?? "Kho Lead chung"}
+                              </span>
                             </p>
                             {item.next_action_due_at && item.stage !== "PENDING_INTAKE" ? (
                               <p

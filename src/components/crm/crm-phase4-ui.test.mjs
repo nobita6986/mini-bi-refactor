@@ -147,7 +147,7 @@ export function useSearchParams() { return new URLSearchParams(globalThis.__CRM_
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 const names = [
   "AlertCircle","AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bookmark","Bot","Calendar","CalendarCheck","CalendarClock","Check","CheckCircle2",
-  "CheckSquare","ChevronDown","ChevronLeft","ChevronRight","ChevronUp","Clock","Copy","ExternalLink","Filter","Inbox","LayoutGrid","ListFilter","Lock","Megaphone","MessageSquare",
+  "CheckSquare","ChevronDown","ChevronLeft","ChevronRight","ChevronUp","Clock","Copy","ExternalLink","Filter","Headset","Inbox","LayoutGrid","ListFilter","Lock","Megaphone","MessageSquare",
   "MessageSquarePlus","PenLine","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
   "ShieldAlert","ShieldCheck","Sparkles","Table2","Tag","Trash2","User","UserCheck","UserPlus","Users","X","XCircle"
 ];
@@ -173,6 +173,7 @@ export const Clock = map.Clock;
 export const Copy = map.Copy;
 export const ExternalLink = map.ExternalLink;
 export const Filter = map.Filter;
+export const Headset = map.Headset;
 export const Inbox = map.Inbox;
 export const LayoutGrid = map.LayoutGrid;
 export const ListFilter = map.ListFilter;
@@ -1913,15 +1914,29 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     // Vietnamese collation sorting in Weights table (Đào/Đỗ sort before Vũ)
     const viSortedWeights = filterAndPaginateWeights(
       [
-        { ...twelveWeights[0], app_user_id: "w-vu", display_name: "Vũ Văn Chi" },
-        { ...twelveWeights[1], app_user_id: "w-thuan", display_name: "Đỗ Đức Thuận" },
-        { ...twelveWeights[2], app_user_id: "w-hai", display_name: "Đào Xuân Hải" },
+        { ...twelveWeights[0], app_user_id: "w-vu", display_name: "Vũ Văn Chi", is_telesale: false },
+        { ...twelveWeights[1], app_user_id: "w-thuan", display_name: "Đỗ Đức Thuận", is_telesale: false },
+        { ...twelveWeights[2], app_user_id: "w-hai", display_name: "Đào Xuân Hải", is_telesale: false },
       ],
       { search: "", department: "", onlyEnabled: false, page: 1 },
     );
     assert.deepEqual(
       viSortedWeights.pageItems.map((item) => item.display_name),
       ["Đào Xuân Hải", "Đỗ Đức Thuận", "Vũ Văn Chi"],
+    );
+
+    // Telesale staff sort to the top of Weights table ahead of non-Telesale
+    const tlsFirstWeights = filterAndPaginateWeights(
+      [
+        { ...twelveWeights[0], app_user_id: "w-an", display_name: "An Nội Bộ", is_telesale: false },
+        { ...twelveWeights[1], app_user_id: "w-vu", display_name: "Vũ Quang Huy", is_telesale: true },
+        { ...twelveWeights[2], app_user_id: "w-may", display_name: "maynt.td", is_telesale: true },
+      ],
+      { search: "", department: "", onlyEnabled: false, page: 1 },
+    );
+    assert.deepEqual(
+      tlsFirstWeights.pageItems.map((item) => item.display_name),
+      ["maynt.td", "Vũ Quang Huy", "An Nội Bộ"],
     );
 
     // Guard: ZERO native <select> elements render crm_assignees across all CRM UI workspaces
