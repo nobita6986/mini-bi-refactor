@@ -1472,6 +1472,14 @@ export const WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_salary_advances(uuid, uuid, text, integer, integer)",
   "public.worker_portal_get_salary_advance_evidence_preview_context(uuid, uuid, uuid, integer)",
 ]);
+export const CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME =
+  "20261228100000_crm_worker_returned_to_work_auto_sync_and_audit.sql";
+export const CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES = Object.freeze([
+  "public.crm_audit_returned_to_work_leads_v1(uuid, uuid, boolean, boolean, boolean, boolean, boolean, boolean, integer, text)",
+]);
+export const CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_INTERNAL_SIGNATURES = Object.freeze([
+  "public.crm__internal_close_open_cycles_for_returned_worker(uuid, text, boolean)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2140,6 +2148,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerPortalSalaryAdvancesApplied: has(
       WORKER_PORTAL_SALARY_ADVANCES_MIGRATION_NAME,
     ),
+    crmReturnedToWorkSyncAndAuditApplied: has(
+      CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2283,6 +2294,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     salaryAdvanceDisbursingAccountantsApplied = false,
     salaryAdvanceDisbursementBatchesApplied = false,
     workerPortalSalaryAdvancesApplied = false,
+    crmReturnedToWorkSyncAndAuditApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2574,6 +2586,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(workerPortalSalaryAdvancesApplied
       ? WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES
+      : []),
+    ...(crmReturnedToWorkSyncAndAuditApplied
+      ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
