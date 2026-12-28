@@ -6583,6 +6583,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmMultiFanpageBranchRoutingApplied = names.includes(
             CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME,
           );
+          const crmReturnedToWorkSyncAndAuditApplied = names.includes(
+            CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME,
+          );
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -6778,6 +6781,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmMultiFanpageBranchRoutingApplied
               ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
               : []),
+            ...(crmReturnedToWorkSyncAndAuditApplied
+              ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
+              : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -6806,7 +6812,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmMultiFanpageBranchRoutingApplied) {
+          if (crmReturnedToWorkSyncAndAuditApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              70,
+              "CRM Returned-to-Work Sync & Audit must have exact 70 public crm_* RPCs",
+            );
+            for (const sig of CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Returned-to-Work Sync & Audit RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmMultiFanpageBranchRoutingApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               69,
