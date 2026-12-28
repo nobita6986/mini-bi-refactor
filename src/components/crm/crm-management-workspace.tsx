@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -432,6 +439,52 @@ export type WeightRowDraft = {
   is_telesale?: boolean;
   max_open_assigned: string;
 };
+
+const WEIGHTS_TELESALE_ONLY_STORAGE_KEY = "hrp_crm_weights_telesale_only_v1";
+const WEIGHTS_TELESALE_ONLY_EVENT = "hrp:crm-weights-telesale-only-change";
+
+function readWeightsTelesaleOnly(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    return window.localStorage.getItem(WEIGHTS_TELESALE_ONLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeWeightsTelesaleOnly(enabled: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (enabled) {
+      window.localStorage.setItem(WEIGHTS_TELESALE_ONLY_STORAGE_KEY, "1");
+    } else {
+      window.localStorage.removeItem(WEIGHTS_TELESALE_ONLY_STORAGE_KEY);
+    }
+    window.dispatchEvent(new Event(WEIGHTS_TELESALE_ONLY_EVENT));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function subscribeWeightsTelesaleOnly(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleSync = () => onStoreChange();
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === WEIGHTS_TELESALE_ONLY_STORAGE_KEY) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener(WEIGHTS_TELESALE_ONLY_EVENT, handleSync);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener(WEIGHTS_TELESALE_ONLY_EVENT, handleSync);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getServerWeightsTelesaleOnly(): boolean {
+  return false;
+}
 
 export const WEIGHTS_PAGE_SIZE = 10;
 export const WEIGHTS_UNASSIGNED_DEPT_VALUE = "__UNASSIGNED__";
@@ -2133,21 +2186,12 @@ export function CrmManagementWorkspace({
   const [weightsSearch, setWeightsSearch] = useState("");
   const [weightsDeptFilter, setWeightsDeptFilter] = useState("");
   const [weightsOnlyEnabled, setWeightsOnlyEnabled] = useState(false);
-  const [weightsOnlyTelesale, setWeightsOnlyTelesale] = useState(false);
+  const weightsOnlyTelesale = useSyncExternalStore(
+    subscribeWeightsTelesaleOnly,
+    readWeightsTelesaleOnly,
+    getServerWeightsTelesaleOnly,
+  );
   const [weightsPage, setWeightsPage] = useState(1);
-
-  useEffect(() => {
-    try {
-      if (
-        typeof window !== "undefined" &&
-        window.localStorage?.getItem("hrp_crm_weights_telesale_only_v1") === "1"
-      ) {
-        setWeightsOnlyTelesale(true);
-      }
-    } catch {
-      // Ignore storage access errors in restricted browsers
-    }
-  }, []);
 
   const loadWeights = useCallback(async () => {
     setWeightsLoading(true);
@@ -3336,25 +3380,8 @@ export function CrmManagementWorkspace({
                 className={styles.checkboxTouch}
                 checked={weightsOnlyTelesale}
                 onChange={(e) => {
-                  const next = e.target.checked;
-                  setWeightsOnlyTelesale(next);
+                  writeWeightsTelesaleOnly(e.target.checked);
                   setWeightsPage(1);
-                  try {
-                    if (typeof window !== "undefined" && window.localStorage) {
-                      if (next) {
-                        window.localStorage.setItem(
-                          "hrp_crm_weights_telesale_only_v1",
-                          "1",
-                        );
-                      } else {
-                        window.localStorage.removeItem(
-                          "hrp_crm_weights_telesale_only_v1",
-                        );
-                      }
-                    }
-                  } catch {
-                    // Ignore storage access errors
-                  }
                 }}
               />
               <span>Chỉ hiện Đội Telesale</span>

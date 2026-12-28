@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
 import { Check, ChevronDown, Headset, Search, X } from "lucide-react";
@@ -62,6 +63,26 @@ export function writePersistedCrmTelesaleOnly(enabled: boolean): void {
   } catch {
     // Ignore storage quota / private-mode restrictions
   }
+}
+
+function subscribeCrmTelesaleOnly(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleSync = () => onStoreChange();
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === CRM_STAFF_TELESALE_ONLY_STORAGE_KEY) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener(CRM_STAFF_TELESALE_ONLY_EVENT, handleSync);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener(CRM_STAFF_TELESALE_ONLY_EVENT, handleSync);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getServerCrmTelesaleOnly(): boolean {
+  return false;
 }
 
 function normalizeStaffDisplayName(
@@ -217,34 +238,14 @@ export function CrmStaffFilterCombobox({
 
   const [open, setOpen] = useState(initialOpen);
   const [query, setQuery] = useState("");
-  const [telesaleOnly, setTelesaleOnly] = useState(false);
+  const telesaleOnly = useSyncExternalStore(
+    subscribeCrmTelesaleOnly,
+    readPersistedCrmTelesaleOnly,
+    getServerCrmTelesaleOnly,
+  );
   const [activeIndex, setActiveIndex] = useState(-1);
 
-  useEffect(() => {
-    setTelesaleOnly(readPersistedCrmTelesaleOnly());
-    const handleSync = (event: Event) => {
-      const detail = (event as CustomEvent<boolean>).detail;
-      if (typeof detail === "boolean") {
-        setTelesaleOnly(detail);
-      } else {
-        setTelesaleOnly(readPersistedCrmTelesaleOnly());
-      }
-    };
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === CRM_STAFF_TELESALE_ONLY_STORAGE_KEY) {
-        setTelesaleOnly(event.newValue === "1");
-      }
-    };
-    window.addEventListener(CRM_STAFF_TELESALE_ONLY_EVENT, handleSync);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      window.removeEventListener(CRM_STAFF_TELESALE_ONLY_EVENT, handleSync);
-      window.removeEventListener("storage", handleStorage);
-    };
-  }, []);
-
   const updateTelesaleOnly = (next: boolean) => {
-    setTelesaleOnly(next);
     writePersistedCrmTelesaleOnly(next);
   };
 

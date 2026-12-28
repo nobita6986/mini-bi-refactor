@@ -1133,6 +1133,8 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
       useId: () => "test-id",
       useMemo: (fn) => fn(),
       useEffect: () => {},
+      useSyncExternalStore: (_subscribe, getSnapshot, getServerSnapshot) =>
+        (getServerSnapshot ?? getSnapshot)(),
       useRef: (initial) => {
         const idx = refCursor++;
         if (!(idx in refSlots)) refSlots[idx] = { current: initial };
@@ -1169,7 +1171,7 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
         if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
         if (request === "lucide-react") {
           const icon = (props) => jsx("svg", props);
-          return { Check: icon, ChevronDown: icon, Search: icon, X: icon };
+          return { Check: icon, ChevronDown: icon, Headset: icon, Search: icon, X: icon };
         }
         if (request === "radix-ui") {
           return {
