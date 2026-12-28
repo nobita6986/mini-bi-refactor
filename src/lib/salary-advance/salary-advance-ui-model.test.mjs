@@ -2802,3 +2802,49 @@ test("salaryAdvanceErrorMessage distinguishes network disconnects from server un
   assert.match(srvMsg, /Hệ thống tạm thời chưa xử lý được yêu cầu/);
   assert.notEqual(netMsg, srvMsg);
 });
+
+test("QR-only worker (BANK_QR uploaded without text bank fields) is eligible for BANK_TRANSFER", () => {
+  const qrWorker = {
+    worker_entry_id: "0612c52a-ef96-4734-94b2-8db483909fe4",
+    employee_code: "hrp-2026-005460",
+    display_name: "Đằng Minh Chiến",
+    first_work_date: "2026-12-10",
+    has_portrait: false,
+    employment_status: "ON",
+    active_on_project_count: 1,
+    has_duplicate_cccd: false,
+    is_eligible: true,
+    is_borrowed_id: false,
+    bank_transfer_eligible: true,
+    bank_ineligible_reason: null,
+    bank_account: {
+      has_bank_account: true,
+      bank_id: null,
+      institution_name: "Chuyển khoản qua mã QR",
+      account_number: "Theo ảnh mã QR",
+      account_number_masked: "Theo ảnh mã QR",
+      account_holder_name: "Đằng Minh Chiến",
+      is_self_owned: true,
+      is_qr_only: true,
+    },
+  };
+
+  const view = describeWorkerBankTransferEligibility(qrWorker);
+  assert.equal(view.canUseBankTransfer, true);
+  assert.equal(view.hasBankAccount, true);
+  assert.equal(view.isSelfOwned, true);
+  assert.equal(view.tone, "success");
+  assert.equal(view.statusLabel, "Hợp lệ (Chuyển khoản qua ảnh mã QR)");
+  assert.equal(view.blockingMessage, null);
+
+  const draft = validateCreateSalaryAdvanceDraft({
+    projectId: "SUNWAY",
+    hasActiveAccountant: true,
+    workerEntryId: qrWorker.worker_entry_id,
+    selectedWorker: qrWorker,
+    requestedAmountRaw: "1000000",
+    paymentMethod: "BANK_TRANSFER",
+    initialContent: "Ứng lương chuyển khoản qua QR ZaloPay",
+  });
+  assert.equal(draft.ok, true);
+});

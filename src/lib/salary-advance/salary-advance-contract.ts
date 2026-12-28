@@ -331,6 +331,7 @@ export type SalaryAdvanceWorkerBankAccountInfo = {
   account_number_masked: string | null;
   account_holder_name: string | null;
   is_self_owned: boolean;
+  is_qr_only?: boolean;
 };
 
 export type SalaryAdvancePaymentDestinationSnapshot = {
