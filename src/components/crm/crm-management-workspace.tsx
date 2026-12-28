@@ -2,12 +2,20 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
   ExternalLink,
+  Headset,
   MessageSquare,
   Plug,
   Plus,
@@ -359,6 +367,32 @@ export function buildMoveToStopCareBody(options: {
   };
 }
 
+export function buildManagerRecallToPoolBody(options: {
+  mode: "SELECTED" | "ASSIGNEE";
+  careCycleIds?: readonly string[];
+  assigneeUserId?: string | null;
+  reason: string;
+  idempotencyKey: string;
+}): Record<string, unknown> {
+  const trimmedReason = options.reason.trim();
+  if (options.mode === "ASSIGNEE") {
+    return {
+      action: "RECALL_TO_POOL",
+      care_cycle_ids: [],
+      target_app_user_id: options.assigneeUserId ?? null,
+      reason: trimmedReason,
+      idempotency_key: options.idempotencyKey,
+    };
+  }
+  return {
+    action: "RECALL_TO_POOL",
+    care_cycle_ids: [...(options.careCycleIds ?? [])],
+    target_app_user_id: null,
+    reason: trimmedReason,
+    idempotency_key: options.idempotencyKey,
+  };
+}
+
 export type CrmPhase4PolicyFields = {
   auto_assign_offboarding_to_recruiter: boolean;
   recruiter_offboarding_priority_days: number;
@@ -405,6 +439,52 @@ export type WeightRowDraft = {
   is_telesale?: boolean;
   max_open_assigned: string;
 };
+
+const WEIGHTS_TELESALE_ONLY_STORAGE_KEY = "hrp_crm_weights_telesale_only_v1";
+const WEIGHTS_TELESALE_ONLY_EVENT = "hrp:crm-weights-telesale-only-change";
+
+function readWeightsTelesaleOnly(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    return window.localStorage.getItem(WEIGHTS_TELESALE_ONLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeWeightsTelesaleOnly(enabled: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (enabled) {
+      window.localStorage.setItem(WEIGHTS_TELESALE_ONLY_STORAGE_KEY, "1");
+    } else {
+      window.localStorage.removeItem(WEIGHTS_TELESALE_ONLY_STORAGE_KEY);
+    }
+    window.dispatchEvent(new Event(WEIGHTS_TELESALE_ONLY_EVENT));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function subscribeWeightsTelesaleOnly(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleSync = () => onStoreChange();
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === WEIGHTS_TELESALE_ONLY_STORAGE_KEY) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener(WEIGHTS_TELESALE_ONLY_EVENT, handleSync);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener(WEIGHTS_TELESALE_ONLY_EVENT, handleSync);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getServerWeightsTelesaleOnly(): boolean {
+  return false;
+}
 
 export const WEIGHTS_PAGE_SIZE = 10;
 export const WEIGHTS_UNASSIGNED_DEPT_VALUE = "__UNASSIGNED__";
@@ -865,6 +945,8 @@ export function CrmManagementWorkspace({
   initialFullAccess,
   initialQueueItems,
   initialSelectedCycleIds,
+  initialQueueAssigneeFilter = "",
+  initialRecallDialogMode = null,
   initialStopCareDialogMode = null,
   initialCleanupDialogOpen = false,
   initialCleanupPreview = null,
@@ -884,6 +966,8 @@ export function CrmManagementWorkspace({
   initialFullAccess?: CrmAccess | null;
   initialQueueItems?: CrmCareCycleItem[];
   initialSelectedCycleIds?: string[];
+  initialQueueAssigneeFilter?: string;
+  initialRecallDialogMode?: "SELECTED" | "ASSIGNEE" | null;
   initialStopCareDialogMode?: "COMMON_POOL" | "ASSIGNED" | null;
   initialCleanupDialogOpen?: boolean;
   initialCleanupPreview?: CrmCleanupStandardPoolResult | null;
@@ -1039,7 +1123,9 @@ export function CrmManagementWorkspace({
   const [poolMinOffDays, setPoolMinOffDays] = useState("");
   const [poolOnlyWithPhone, setPoolOnlyWithPhone] = useState(true);
   // ASSIGNED filters
-  const [queueAssigneeFilter, setQueueAssigneeFilter] = useState("");
+  const [queueAssigneeFilter, setQueueAssigneeFilter] = useState(
+    initialQueueAssigneeFilter,
+  );
   const [onlyStopCareProposed, setOnlyStopCareProposed] = useState(false);
   // STOP_CARE filters
   const [stopCareReasonFilter, setStopCareReasonFilter] = useState<
@@ -1080,6 +1166,13 @@ export function CrmManagementWorkspace({
   const [stopCareDialogMode, setStopCareDialogMode] = useState<
     "COMMON_POOL" | "ASSIGNED" | null
   >(initialStopCareDialogMode);
+  const [recallDialogMode, setRecallDialogMode] = useState<
+    "SELECTED" | "ASSIGNEE" | null
+  >(initialRecallDialogMode);
+  const [recallReason, setRecallReason] = useState("");
+  const [recallPauseAutoDispatch, setRecallPauseAutoDispatch] = useState(true);
+  const [recallBusy, setRecallBusy] = useState(false);
+  const recallInFlightRef = useRef(false);
   const [assignBusy, setAssignBusy] = useState(false);
   const [stopCareBusy, setStopCareBusy] = useState(false);
   const stopCareInFlightRef = useRef(false);
@@ -2093,7 +2186,11 @@ export function CrmManagementWorkspace({
   const [weightsSearch, setWeightsSearch] = useState("");
   const [weightsDeptFilter, setWeightsDeptFilter] = useState("");
   const [weightsOnlyEnabled, setWeightsOnlyEnabled] = useState(false);
-  const [weightsOnlyTelesale, setWeightsOnlyTelesale] = useState(false);
+  const weightsOnlyTelesale = useSyncExternalStore(
+    subscribeWeightsTelesaleOnly,
+    readWeightsTelesaleOnly,
+    getServerWeightsTelesaleOnly,
+  );
   const [weightsPage, setWeightsPage] = useState(1);
 
   const loadWeights = useCallback(async () => {
@@ -2143,6 +2240,192 @@ export function CrmManagementWorkspace({
 
   const canEditWeights = weightsData?.can_edit_weights === true;
   const canManageTelesale = weightsData?.can_manage_telesale === true;
+
+  const telesaleUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of catalogs?.crm_assignees ?? []) {
+      if (a.is_telesale) ids.add(a.app_user_id);
+    }
+    for (const w of weightsData?.items ?? []) {
+      if (w.is_telesale) ids.add(w.app_user_id);
+    }
+    return ids;
+  }, [catalogs?.crm_assignees, weightsData?.items]);
+
+  const filteredAssigneeWeightItem = useMemo(
+    () =>
+      queueAssigneeFilter
+        ? (weightsData?.items.find(
+            (i) => i.app_user_id === queueAssigneeFilter,
+          ) ?? null)
+        : null,
+    [queueAssigneeFilter, weightsData],
+  );
+
+  const filteredAssigneeName = useMemo(() => {
+    if (!queueAssigneeFilter) return "";
+    const fromAssignees = sortedAssignees.find(
+      (a) => a.app_user_id === queueAssigneeFilter,
+    )?.display_name;
+    if (fromAssignees) return fromAssignees;
+    if (filteredAssigneeWeightItem?.display_name) {
+      return filteredAssigneeWeightItem.display_name;
+    }
+    return "nhân sự đã chọn";
+  }, [queueAssigneeFilter, sortedAssignees, filteredAssigneeWeightItem]);
+
+  const canOfferPauseAutoDispatch =
+    recallDialogMode === "ASSIGNEE" &&
+    canEditWeights &&
+    Boolean(filteredAssigneeWeightItem?.auto_dispatch_enabled);
+
+  const resetRecallModalState = () => {
+    setRecallDialogMode(null);
+    setRecallReason("");
+    setRecallPauseAutoDispatch(true);
+  };
+
+  const openRecallDialog = (mode: "SELECTED" | "ASSIGNEE") => {
+    if (mode === "SELECTED" && selectedCycleIds.length === 0) {
+      notify.warning({ title: "Vui lòng chọn ít nhất 1 hồ sơ Lead." });
+      return;
+    }
+    if (mode === "ASSIGNEE" && !queueAssigneeFilter) {
+      notify.warning({ title: "Vui lòng lọc theo 1 Nhân viên phụ trách trước." });
+      return;
+    }
+    setRecallReason("");
+    setRecallPauseAutoDispatch(
+      mode === "ASSIGNEE" &&
+        canEditWeights &&
+        Boolean(filteredAssigneeWeightItem?.auto_dispatch_enabled),
+    );
+    setRecallDialogMode(mode);
+  };
+
+  const handleSubmitRecallDialog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recallDialogMode || recallBusy || recallInFlightRef.current) return;
+    const trimmedReason = recallReason.trim();
+    if (trimmedReason.length < 3) {
+      notify.warning({
+        title: "Vui lòng nhập lý do rút về Kho chung (tối thiểu 3 ký tự).",
+      });
+      return;
+    }
+    if (recallDialogMode === "SELECTED" && selectedCycleIds.length === 0) {
+      notify.warning({ title: "Vui lòng chọn ít nhất 1 hồ sơ Lead." });
+      return;
+    }
+    if (recallDialogMode === "ASSIGNEE" && !queueAssigneeFilter) {
+      notify.warning({ title: "Chưa chọn Nhân viên phụ trách cần rút Lead." });
+      return;
+    }
+
+    recallInFlightRef.current = true;
+    setRecallBusy(true);
+    try {
+      let pausedAutoDispatch = false;
+      if (
+        recallDialogMode === "ASSIGNEE" &&
+        canOfferPauseAutoDispatch &&
+        recallPauseAutoDispatch &&
+        filteredAssigneeWeightItem
+      ) {
+        const weightKey = newIdempotencyKey("recall_pause_weight");
+        const weightRes = await crmJsonRequest<{
+          weight: Record<string, unknown>;
+        }>("/api/crm/dispatch-weights", {
+          method: "POST",
+          idempotencyKey: weightKey,
+          body: {
+            target_app_user_id: filteredAssigneeWeightItem.app_user_id,
+            allocation_weight: filteredAssigneeWeightItem.allocation_weight,
+            auto_dispatch_enabled: false,
+            ...(canManageTelesale
+              ? { is_telesale: Boolean(filteredAssigneeWeightItem.is_telesale) }
+              : {}),
+            max_open_assigned: filteredAssigneeWeightItem.max_open_assigned,
+            note: `Tạm tắt nhận tự động khi rút Lead: ${trimmedReason}`.slice(
+              0,
+              500,
+            ),
+            expected_version: filteredAssigneeWeightItem.version,
+            idempotency_key: weightKey,
+          },
+        });
+        if (!weightRes.ok) {
+          notify.error({
+            title: `Không thể tạm tắt nhận tự động cho ${filteredAssigneeName}`,
+            description: weightRes.message,
+          });
+          if (weightRes.code === "VERSION_CONFLICT") {
+            await loadWeights();
+          }
+          return;
+        }
+        pausedAutoDispatch = true;
+      }
+
+      const key = newIdempotencyKey("recall_to_pool");
+      const body = buildManagerRecallToPoolBody({
+        mode: recallDialogMode,
+        careCycleIds: selectedCycleIds,
+        assigneeUserId: queueAssigneeFilter || null,
+        reason: trimmedReason,
+        idempotencyKey: key,
+      });
+      const res = await crmJsonRequest<AssignMutationPayload>(
+        "/api/crm/leads/assign",
+        {
+          method: "POST",
+          idempotencyKey: key,
+          body,
+        },
+      );
+      if (!res.ok) {
+        notify.error({ title: res.message });
+        return;
+      }
+
+      const modeSnapshot = recallDialogMode;
+      const assigneeNameSnapshot = filteredAssigneeName;
+      resetRecallModalState();
+      setSelectedCycleIds([]);
+
+      if (res.data.affected_count > 0) {
+        notify.success({
+          title:
+            modeSnapshot === "ASSIGNEE"
+              ? `Đã rút ${res.data.affected_count} hồ sơ của ${assigneeNameSnapshot} về Kho chung`
+              : `Đã rút ${res.data.affected_count} hồ sơ đã chọn về Kho chung`,
+          description: pausedAutoDispatch
+            ? `Đã đồng thời tạm tắt Nhận Lead tự động (Telesale) của ${assigneeNameSnapshot}.`
+            : res.data.skipped_cycle_ids.length > 0
+              ? `${res.data.skipped_cycle_ids.length} hồ sơ bỏ qua do trạng thái không còn phù hợp.`
+              : undefined,
+        });
+      } else {
+        notify.info({
+          title:
+            modeSnapshot === "ASSIGNEE"
+              ? `${assigneeNameSnapshot} hiện không còn hồ sơ đang mở để rút về Kho chung.`
+              : "Không có hồ sơ nào phù hợp để rút về Kho chung.",
+          description: pausedAutoDispatch
+            ? `Đã tạm tắt Nhận Lead tự động (Telesale) của ${assigneeNameSnapshot}.`
+            : undefined,
+        });
+      }
+
+      await loadQueue();
+      if (pausedAutoDispatch || modeSnapshot === "ASSIGNEE") {
+        await loadWeights();
+      }
+    } finally {
+      recallInFlightRef.current = false;
+      setRecallBusy(false);
+    }
+  };
   const activeTelesaleCount =
     typeof weightsData?.active_telesale_count === "number"
       ? weightsData.active_telesale_count
@@ -3097,7 +3380,7 @@ export function CrmManagementWorkspace({
                 className={styles.checkboxTouch}
                 checked={weightsOnlyTelesale}
                 onChange={(e) => {
-                  setWeightsOnlyTelesale(e.target.checked);
+                  writeWeightsTelesaleOnly(e.target.checked);
                   setWeightsPage(1);
                 }}
               />
@@ -3692,6 +3975,20 @@ export function CrmManagementWorkspace({
                         Giao chủ động
                       </Button>
                     </div>
+                  ) : null}
+                  {poolView === "ASSIGNED" && queueAssigneeFilter ? (
+                    <Button
+                      type="button"
+                      variant="danger-outline"
+                      size="md"
+                      loading={recallBusy}
+                      disabled={assignBusy || recallBusy}
+                      data-testid="crm-assigned-recall-assignee-btn"
+                      onClick={() => openRecallDialog("ASSIGNEE")}
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      Rút toàn bộ của {filteredAssigneeName} về Kho chung…
+                    </Button>
                   ) : null}
                   {poolView === "ASSIGNED" ? (
                     <Button
@@ -4472,8 +4769,27 @@ export function CrmManagementWorkspace({
                                 <div className="flex flex-col gap-1 text-xs">
                                   {item.assigned_display_name ? (
                                     <>
-                                      <span className="font-medium">
-                                        {item.assigned_display_name}
+                                      <span
+                                        className="inline-flex items-center gap-1 font-medium"
+                                        title={
+                                          item.assigned_app_user_id &&
+                                          telesaleUserIds.has(
+                                            item.assigned_app_user_id,
+                                          )
+                                            ? "Telesale"
+                                            : undefined
+                                        }
+                                      >
+                                        {item.assigned_app_user_id &&
+                                        telesaleUserIds.has(
+                                          item.assigned_app_user_id,
+                                        ) ? (
+                                          <Headset
+                                            className="h-3.5 w-3.5 shrink-0 text-primary"
+                                            aria-hidden="true"
+                                          />
+                                        ) : null}
+                                        <span>{item.assigned_display_name}</span>
                                       </span>
                                       {item.assignment_origin ===
                                       "PRIORITY_OFFBOARDING_VENDOR_PM" ? (
@@ -4731,6 +5047,21 @@ export function CrmManagementWorkspace({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full border-l border-border pl-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        data-testid="crm-assigned-release-to-queue-btn"
+                        disabled={
+                          assignBusy ||
+                          recallBusy ||
+                          selectedCycleIds.length === 0
+                        }
+                        onClick={() => openRecallDialog("SELECTED")}
+                      >
+                        <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                        Rút về Kho chung…
+                      </Button>
                       <Button
                         type="button"
                         variant="danger-outline"
@@ -6812,6 +7143,147 @@ export function CrmManagementWorkspace({
           </div>
         ) : null}
       </div>
+
+      {/* Manager Bulk / Full-Assignee Recall to Kho chung Dialog */}
+      <FormDialog
+        open={recallDialogMode !== null}
+        onOpenChange={(open) => {
+          if (!open && !recallBusy) {
+            resetRecallModalState();
+          }
+        }}
+        title={
+          recallDialogMode === "ASSIGNEE"
+            ? `Rút toàn bộ Lead của ${filteredAssigneeName} về Kho chung`
+            : "Rút hồ sơ đã chọn về Kho chung"
+        }
+        description={
+          recallDialogMode === "ASSIGNEE"
+            ? `Thu hồi toàn bộ hồ sơ đang mở của ${filteredAssigneeName} về Kho chung để Quản lý điều phối lại.`
+            : `Thu hồi ${selectedCycleIds.length} hồ sơ đã chọn về Kho chung để Quản lý điều phối lại.`
+        }
+        closeDisabled={recallBusy}
+        dataTestId="crm-recall-to-pool-dialog"
+      >
+        <form
+          onSubmit={(e) => void handleSubmitRecallDialog(e)}
+          className="space-y-4"
+        >
+          <StatusBanner tone="warning">
+            <span className="inline-flex items-start gap-1.5">
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                {recallDialogMode === "ASSIGNEE" ? (
+                  <>
+                    Toàn bộ hồ sơ đang mở của{" "}
+                    <strong>{filteredAssigneeName}</strong>
+                    {typeof filteredAssigneeWeightItem?.open_assigned_count ===
+                    "number" ? (
+                      <>
+                        {" "}
+                        (hiện có{" "}
+                        <strong className={styles.tabNums}>
+                          {filteredAssigneeWeightItem.open_assigned_count}
+                        </strong>{" "}
+                        hồ sơ)
+                      </>
+                    ) : null}{" "}
+                    sẽ được rút về <strong>Kho Lead chung</strong> (hồ sơ NLĐ
+                    Vendor nghỉ việc về <strong>Kho Vendor</strong>) và{" "}
+                    <strong>giữ nguyên tại kho</strong> (không tự bắn lại sang
+                    Telesale).
+                  </>
+                ) : (
+                  <>
+                    <strong className={styles.tabNums}>
+                      {selectedCycleIds.length}
+                    </strong>{" "}
+                    hồ sơ đã chọn sẽ được rút về{" "}
+                    <strong>Kho Lead chung</strong> (hồ sơ NLĐ Vendor nghỉ việc
+                    về <strong>Kho Vendor</strong>) và{" "}
+                    <strong>giữ nguyên tại kho</strong> (không tự bắn lại sang
+                    Telesale).
+                  </>
+                )}{" "}
+                Hệ thống sẽ lưu rõ người phụ trách trước đó và lý do thu hồi để
+                người nhận sau nắm được ngữ cảnh.
+              </span>
+            </span>
+          </StatusBanner>
+
+          <div className={styles.fieldGroup}>
+            <label htmlFor="crm-recall-reason" className={styles.fieldLabel}>
+              Lý do rút về Kho chung <span className="text-red-600">*</span>
+            </label>
+            <textarea
+              id="crm-recall-reason"
+              rows={3}
+              minLength={3}
+              maxLength={500}
+              required
+              disabled={recallBusy}
+              data-testid="crm-recall-to-pool-reason"
+              placeholder="VD: Nhân sự nghỉ việc riêng / nghỉ phép nhiều ngày, thu hồi về Kho chung để chia lại..."
+              className={styles.inputControl}
+              value={recallReason}
+              onChange={(e) => setRecallReason(e.target.value)}
+            />
+          </div>
+
+          {canOfferPauseAutoDispatch ? (
+            <label className="flex min-h-11 items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={recallBusy}
+                data-testid="crm-recall-pause-auto-dispatch"
+                className={`${styles.checkboxTouch} mt-0.5`}
+                checked={recallPauseAutoDispatch}
+                onChange={(e) => setRecallPauseAutoDispatch(e.target.checked)}
+              />
+              <span className="space-y-0.5">
+                <span className="block font-medium text-foreground">
+                  Đồng thời tạm tắt Nhận Lead tự động (Telesale) của{" "}
+                  {filteredAssigneeName}
+                </span>
+                <span className="block text-xs text-muted">
+                  Tránh hệ thống tự chia lại Lead Ads mới cho nhân sự trong thời
+                  gian nghỉ. Khi đi làm lại, có thể bật lại ở tab Cấu hình &amp;
+                  Đội Telesale.
+                </span>
+              </span>
+            </label>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={recallBusy}
+              onClick={resetRecallModalState}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              loading={recallBusy}
+              disabled={
+                recallBusy ||
+                recallReason.trim().length < 3 ||
+                (recallDialogMode === "SELECTED" &&
+                  selectedCycleIds.length === 0) ||
+                (recallDialogMode === "ASSIGNEE" && !queueAssigneeFilter)
+              }
+              data-testid="crm-recall-to-pool-confirm-btn"
+            >
+              Xác nhận rút về Kho chung
+            </Button>
+          </div>
+        </form>
+      </FormDialog>
 
       {/* Stop-Care Confirmation Modal (COMMON_POOL & ASSIGNED bulk action) */}
       <FormDialog

@@ -147,7 +147,7 @@ export function useSearchParams() { return new URLSearchParams(globalThis.__CRM_
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 const names = [
   "AlertCircle","AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bookmark","Bot","Calendar","CalendarCheck","CalendarClock","Check","CheckCircle2",
-  "CheckSquare","ChevronDown","ChevronLeft","ChevronRight","ChevronUp","Clock","Copy","ExternalLink","Filter","Inbox","LayoutGrid","ListFilter","Lock","Megaphone","MessageSquare",
+  "CheckSquare","ChevronDown","ChevronLeft","ChevronRight","ChevronUp","Clock","Copy","ExternalLink","Filter","Headset","Inbox","LayoutGrid","ListFilter","Lock","Megaphone","MessageSquare",
   "MessageSquarePlus","PenLine","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
   "ShieldAlert","ShieldCheck","Sparkles","Table2","Tag","Trash2","User","UserCheck","UserPlus","Users","X","XCircle"
 ];
@@ -173,6 +173,7 @@ export const Clock = map.Clock;
 export const Copy = map.Copy;
 export const ExternalLink = map.ExternalLink;
 export const Filter = map.Filter;
+export const Headset = map.Headset;
 export const Inbox = map.Inbox;
 export const LayoutGrid = map.LayoutGrid;
 export const ListFilter = map.ListFilter;
@@ -1913,15 +1914,29 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     // Vietnamese collation sorting in Weights table (Đào/Đỗ sort before Vũ)
     const viSortedWeights = filterAndPaginateWeights(
       [
-        { ...twelveWeights[0], app_user_id: "w-vu", display_name: "Vũ Văn Chi" },
-        { ...twelveWeights[1], app_user_id: "w-thuan", display_name: "Đỗ Đức Thuận" },
-        { ...twelveWeights[2], app_user_id: "w-hai", display_name: "Đào Xuân Hải" },
+        { ...twelveWeights[0], app_user_id: "w-vu", display_name: "Vũ Văn Chi", is_telesale: false },
+        { ...twelveWeights[1], app_user_id: "w-thuan", display_name: "Đỗ Đức Thuận", is_telesale: false },
+        { ...twelveWeights[2], app_user_id: "w-hai", display_name: "Đào Xuân Hải", is_telesale: false },
       ],
       { search: "", department: "", onlyEnabled: false, page: 1 },
     );
     assert.deepEqual(
       viSortedWeights.pageItems.map((item) => item.display_name),
       ["Đào Xuân Hải", "Đỗ Đức Thuận", "Vũ Văn Chi"],
+    );
+
+    // Telesale staff sort to the top of Weights table ahead of non-Telesale
+    const tlsFirstWeights = filterAndPaginateWeights(
+      [
+        { ...twelveWeights[0], app_user_id: "w-an", display_name: "An Nội Bộ", is_telesale: false },
+        { ...twelveWeights[1], app_user_id: "w-vu", display_name: "Vũ Quang Huy", is_telesale: true },
+        { ...twelveWeights[2], app_user_id: "w-may", display_name: "maynt.td", is_telesale: true },
+      ],
+      { search: "", department: "", onlyEnabled: false, page: 1 },
+    );
+    assert.deepEqual(
+      tlsFirstWeights.pageItems.map((item) => item.display_name),
+      ["maynt.td", "Vũ Quang Huy", "An Nội Bộ"],
     );
 
     // Guard: ZERO native <select> elements render crm_assignees across all CRM UI workspaces
@@ -4818,5 +4833,161 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
 
     // Empty source returns null
     assert.equal(formatCrmAdsSummary({ rawContext: { quang_cao: "" } }), null);
+  });
+
+  it("Manager bulk and full-assignee Recall to Kho chung helper & SSR controls render cleanly", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { CrmManagementWorkspace, buildManagerRecallToPoolBody } = await import(
+      "@/components/crm/crm-management-workspace"
+    );
+
+    const assigneeId = "83044abf-cc62-4611-9f8d-34f63bd3f2d1";
+    const cycleId = "b4b2e7f1-02ef-42e4-af07-58652768b49e";
+
+    assert.deepEqual(
+      buildManagerRecallToPoolBody({
+        mode: "SELECTED",
+        careCycleIds: [cycleId],
+        reason: "  Rút 1 số chọn về Kho chung  ",
+        idempotencyKey: "idem-sel-1",
+      }),
+      {
+        action: "RECALL_TO_POOL",
+        care_cycle_ids: [cycleId],
+        target_app_user_id: null,
+        reason: "Rút 1 số chọn về Kho chung",
+        idempotency_key: "idem-sel-1",
+      },
+    );
+
+    assert.deepEqual(
+      buildManagerRecallToPoolBody({
+        mode: "ASSIGNEE",
+        assigneeUserId: assigneeId,
+        reason: "  Nhân sự nghỉ việc riêng  ",
+        idempotencyKey: "idem-asg-1",
+      }),
+      {
+        action: "RECALL_TO_POOL",
+        care_cycle_ids: [],
+        target_app_user_id: assigneeId,
+        reason: "Nhân sự nghỉ việc riêng",
+        idempotency_key: "idem-asg-1",
+      },
+    );
+
+    const managerAccess = {
+      canAccess: true,
+      isFullAdmin: true,
+      roles: ["CRM_ADMIN"],
+      canOperateLeads: true,
+      canSelfClaimQueue: false,
+      canManageCrm: true,
+      canAdminCrm: true,
+      canViewBodAnalytics: true,
+      canResolveDisputes: true,
+      actorPersonId: null,
+    };
+
+    const mockCatalogs = {
+      projects: [],
+      industrial_parks: [],
+      provinces: [],
+      active_campaigns: [],
+      tags: [],
+      crm_assignees: [
+        {
+          app_user_id: assigneeId,
+          display_name: "Dương Văn Thông",
+          roles: ["CRM_AGENT"],
+          is_telesale: true,
+        },
+      ],
+    };
+
+    const mockWeights = {
+      can_edit_weights: true,
+      can_manage_telesale: true,
+      auto_weighted_dispatch_enabled: true,
+      auto_assign_ads_lead_to_telesale: true,
+      active_telesale_count: 2,
+      items: [
+        {
+          app_user_id: assigneeId,
+          employee_code: "HRP0012",
+          display_name: "Dương Văn Thông",
+          department_name: "Phòng Marketing",
+          allocation_weight: 1,
+          auto_dispatch_enabled: true,
+          is_telesale: true,
+          has_base_crm_role: true,
+          max_open_assigned: null,
+          weight_source: "MANUAL_BOD",
+          note: null,
+          version: 1,
+          open_assigned_count: 91,
+          overdue_open_count: 0,
+          assigned_last_7d_count: 30,
+          converted_last_7d_count: 2,
+        },
+      ],
+    };
+
+    // 1. ASSIGNED view with filtered assignee + selected row shows BOTH recall buttons
+    const assignedHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialQueueAssigneeFilter: assigneeId,
+        initialSelectedCycleIds: [cycleId],
+        initialCatalogs: mockCatalogs,
+        initialWeightsData: mockWeights,
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(assignedHtml, /data-testid="crm-assigned-recall-assignee-btn"/);
+    assert.match(assignedHtml, /Rút toàn bộ của Dương Văn Thông về Kho chung/);
+    assert.match(assignedHtml, /data-testid="crm-assigned-release-to-queue-btn"/);
+    assert.match(assignedHtml, /Rút về Kho chung/);
+
+    // 2. ASSIGNEE recall dialog renders pause-auto-dispatch checkbox for active Telesale
+    const assigneeDialogHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialQueueAssigneeFilter: assigneeId,
+        initialRecallDialogMode: "ASSIGNEE",
+        initialCatalogs: mockCatalogs,
+        initialWeightsData: mockWeights,
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-to-pool-dialog"/);
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-to-pool-reason"/);
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-pause-auto-dispatch"/);
+    assert.match(assigneeDialogHtml, /data-testid="crm-recall-to-pool-confirm-btn"/);
+    assert.match(assigneeDialogHtml, /91/);
+
+    // 3. SELECTED recall dialog does NOT render pause-auto-dispatch checkbox
+    const selectedDialogHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialSelectedCycleIds: [cycleId],
+        initialRecallDialogMode: "SELECTED",
+        initialCatalogs: mockCatalogs,
+        initialWeightsData: mockWeights,
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(selectedDialogHtml, /data-testid="crm-recall-to-pool-dialog"/);
+    assert.doesNotMatch(
+      selectedDialogHtml,
+      /data-testid="crm-recall-pause-auto-dispatch"/,
+    );
   });
 });

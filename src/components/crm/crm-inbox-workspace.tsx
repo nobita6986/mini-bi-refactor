@@ -10,6 +10,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Headset,
   MessageSquare,
   Phone,
   RefreshCw,
@@ -1019,6 +1020,13 @@ export function CrmInboxWorkspace({
     () => sortCrmAssigneesVi(catalogs?.crm_assignees ?? []),
     [catalogs?.crm_assignees],
   );
+  const telesaleUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of catalogs?.crm_assignees ?? []) {
+      if (a.is_telesale) ids.add(a.app_user_id);
+    }
+    return ids;
+  }, [catalogs?.crm_assignees]);
 
   const tabs = useMemo(() => getInboxTabsForRole(canManage), [canManage]);
   const effectiveBucket: CrmInboxBucket = canManage ? bucket : "MY_ASSIGNED";
@@ -2031,8 +2039,26 @@ export function CrmInboxWorkspace({
                                 (item.has_phone ? "09****xxxx" : "Chưa có SĐT")}
                             </span>
                             {item.assigned_display_name ? (
-                              <span className="truncate">
-                                · {item.assigned_display_name}
+                              <span
+                                className="inline-flex min-w-0 items-center gap-1 truncate"
+                                title={
+                                  item.assigned_app_user_id &&
+                                  telesaleUserIds.has(item.assigned_app_user_id)
+                                    ? "Telesale"
+                                    : undefined
+                                }
+                              >
+                                <span>·</span>
+                                {item.assigned_app_user_id &&
+                                telesaleUserIds.has(item.assigned_app_user_id) ? (
+                                  <Headset
+                                    className="h-3 w-3 shrink-0 text-primary"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                                <span className="truncate">
+                                  {item.assigned_display_name}
+                                </span>
                               </span>
                             ) : (
                               <span className="font-medium text-amber-700 dark:text-amber-300">

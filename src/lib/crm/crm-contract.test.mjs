@@ -1747,3 +1747,61 @@ test("Telesale & standard pool cleanup contract parsers validate strictly", () =
     true,
   );
 });
+
+test("parseAssignOrClaimCyclesBody validates RECALL_TO_POOL (selected & full-assignee modes)", () => {
+  assert.ok(CRM_ASSIGN_ACTIONS.includes("RECALL_TO_POOL"));
+
+  // Selected mode (1..200 IDs, no target_app_user_id)
+  const selOk = parseAssignOrClaimCyclesBody(
+    {
+      action: "RECALL_TO_POOL",
+      care_cycle_ids: [CYCLE_ID],
+      reason: "  Thu hồi về Kho chung để chia lại  ",
+    },
+    "idem-recall-sel-1",
+  );
+  assert.equal(selOk.ok, true);
+  if (selOk.ok) {
+    assert.equal(selOk.data.action, "RECALL_TO_POOL");
+    assert.deepEqual(selOk.data.care_cycle_ids, [CYCLE_ID]);
+    assert.equal(selOk.data.target_app_user_id, null);
+    assert.equal(selOk.data.reason, "Thu hồi về Kho chung để chia lại");
+  }
+
+  // Full-assignee mode (empty care_cycle_ids, target_app_user_id set)
+  const assigneeOk = parseAssignOrClaimCyclesBody(
+    {
+      action: "RECALL_TO_POOL",
+      care_cycle_ids: [],
+      target_app_user_id: USER_ID,
+      reason: "Nhân sự nghỉ phép 3 ngày",
+    },
+    "idem-recall-assignee-1",
+  );
+  assert.equal(assigneeOk.ok, true);
+  if (assigneeOk.ok) {
+    assert.equal(assigneeOk.data.action, "RECALL_TO_POOL");
+    assert.deepEqual(assigneeOk.data.care_cycle_ids, []);
+    assert.equal(assigneeOk.data.target_app_user_id, USER_ID);
+    assert.equal(assigneeOk.data.reason, "Nhân sự nghỉ phép 3 ngày");
+  }
+
+  // Reject invalid combinations
+  for (const badBody of [
+    { action: "RECALL_TO_POOL", care_cycle_ids: [], reason: "Thiếu cả ID lẫn nhân sự" },
+    { action: "RECALL_TO_POOL", care_cycle_ids: [CYCLE_ID], target_app_user_id: USER_ID, reason: "Không được truyền cả 2" },
+    { action: "RECALL_TO_POOL", care_cycle_ids: [CYCLE_ID], reason: "ab" },
+    { action: "RECALL_TO_POOL", target_app_user_id: USER_ID, reason: "  " },
+    {
+      action: "RECALL_TO_POOL",
+      care_cycle_ids: Array.from({ length: 201 }, () => CYCLE_ID),
+      reason: "Vượt quá 200 hồ sơ",
+    },
+  ]) {
+    assert.equal(
+      parseAssignOrClaimCyclesBody(badBody, "idem-recall-bad").ok,
+      false,
+      `expected rejection for ${JSON.stringify(badBody)}`,
+    );
+  }
+});
