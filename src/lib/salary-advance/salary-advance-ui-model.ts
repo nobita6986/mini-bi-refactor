@@ -2069,7 +2069,7 @@ export function filterSelectableProjectWorkers<
   > & {
     provider_type?: SalaryAdvanceWorkerProviderType | null;
     is_eligible?: boolean | null;
-    is_recent_off_eligible?: boolean | null;
+    is_recent_off_eligible?: boolean;
   },
 >(
   workers: ReadonlyArray<T>,
