@@ -297,6 +297,7 @@ export const CRM_NOTIFICATION_KINDS = [
   "INTAKE_MISMATCH_ALERT",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
+  "WORKER_RETURNED_TO_WORK",
 ] as const;
 export type CrmNotificationKind = (typeof CRM_NOTIFICATION_KINDS)[number];
 
@@ -1469,6 +1470,56 @@ export type CrmCleanupStandardPoolResult = {
   remaining_actionable_count: number;
   has_more: boolean;
   active_telesale_count: number;
+  replayed?: boolean;
+};
+
+export const CRM_RETURNED_TO_WORK_AUDIT_BUCKETS = [
+  "COMMON_POOL",
+  "VENDOR_POOL",
+  "ASSIGNED_UNWORKED",
+  "ASSIGNED_WORKED",
+] as const;
+export type CrmReturnedToWorkAuditBucket =
+  (typeof CRM_RETURNED_TO_WORK_AUDIT_BUCKETS)[number];
+
+export type CrmReturnedToWorkAuditMatchKind = "WORKER_ID" | "PHONE";
+
+export type CrmReturnedToWorkPreviewItem = {
+  care_cycle_id: string;
+  contact_id: string;
+  full_name: string;
+  worker_code: string | null;
+  bucket: CrmReturnedToWorkAuditBucket;
+  match_kind: CrmReturnedToWorkAuditMatchKind;
+  queue_state: CrmQueueState;
+  stage: CrmStage;
+  latest_source_channel: CrmSourceChannel | null;
+  assigned_display_name: string | null;
+  on_project_id: string;
+  on_project_name: string;
+  on_employee_code: string;
+  on_first_work_date: string | null;
+  lead_created_at: string;
+};
+
+export type CrmAuditReturnedToWorkResult = {
+  dry_run: boolean;
+  total_detected_count: number;
+  total_selected_count: number;
+  common_pool_count: number;
+  vendor_pool_count: number;
+  assigned_unworked_count: number;
+  assigned_worked_count: number;
+  worker_id_match_count: number;
+  phone_match_count: number;
+  closed_count: number;
+  closed_common_pool_count: number;
+  closed_vendor_pool_count: number;
+  closed_assigned_unworked_count: number;
+  closed_assigned_worked_count: number;
+  remaining_selected_count: number;
+  has_more: boolean;
+  preview_items: CrmReturnedToWorkPreviewItem[];
   replayed?: boolean;
 };
 
@@ -3024,6 +3075,51 @@ export function parseCleanupStandardPoolBody(
   headerIdempotencyKey: string | null,
 ): ParseOutcome<CleanupStandardPoolInput> {
   const parsed = cleanupStandardPoolBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const normalizedHeader =
+    headerIdempotencyKey !== null && headerIdempotencyKey.trim() !== ""
+      ? headerIdempotencyKey
+      : null;
+  const normalizedBody =
+    parsed.data.idempotency_key !== null && parsed.data.idempotency_key.trim() !== ""
+      ? parsed.data.idempotency_key
+      : undefined;
+  if (parsed.data.dry_run) {
+    if (normalizedHeader !== null || normalizedBody !== undefined) {
+      const idem = resolveIdempotencyKey(normalizedHeader, normalizedBody);
+      if (!idem.ok) return idem;
+      return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
+    }
+    return { ok: true, data: { ...parsed.data, idempotency_key: null } };
+  }
+  const idem = resolveIdempotencyKey(normalizedHeader, normalizedBody);
+  if (!idem.ok) return idem;
+  return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
+}
+
+export const auditReturnedToWorkBodySchema = z.strictObject({
+  dry_run: z.boolean().default(true),
+  include_common_pool: z.boolean().default(true),
+  include_vendor_pool: z.boolean().default(true),
+  include_assigned_unworked: z.boolean().default(true),
+  include_assigned_worked: z.boolean().default(false),
+  include_phone_match: z.boolean().default(false),
+  batch_limit: z.number().int().min(1).max(500).default(500),
+  idempotency_key: z
+    .union([z.string(), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+});
+export type AuditReturnedToWorkInput = Omit<
+  z.output<typeof auditReturnedToWorkBodySchema>,
+  "idempotency_key"
+> & { idempotency_key: string | null };
+
+export function parseAuditReturnedToWorkBody(
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<AuditReturnedToWorkInput> {
+  const parsed = auditReturnedToWorkBodySchema.safeParse(raw);
   if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
   const normalizedHeader =
     headerIdempotencyKey !== null && headerIdempotencyKey.trim() !== ""

@@ -63,6 +63,7 @@ import {
   type CrmAttributionDisputeFilterStatus,
   type CrmAttributionDisputeItem,
   type CrmAttributionDisputeListResponse,
+  type CrmAuditReturnedToWorkResult,
   type CrmCareCycleItem,
   type CrmCatalogs,
   type CrmCleanupStandardPoolResult,
@@ -1101,6 +1102,21 @@ export function CrmManagementWorkspace({
   } | null>(null);
   const cleanupPreviewReqRef = useRef(0);
 
+  const [rtwDialogOpen, setRtwDialogOpen] = useState(false);
+  const [rtwIncludeCommonPool, setRtwIncludeCommonPool] = useState(true);
+  const [rtwIncludeVendorPool, setRtwIncludeVendorPool] = useState(true);
+  const [rtwIncludeAssignedUnworked, setRtwIncludeAssignedUnworked] =
+    useState(true);
+  const [rtwIncludeAssignedWorked, setRtwIncludeAssignedWorked] =
+    useState(false);
+  const [rtwIncludePhoneMatch, setRtwIncludePhoneMatch] = useState(false);
+  const [rtwPreview, setRtwPreview] =
+    useState<CrmAuditReturnedToWorkResult | null>(null);
+  const [rtwPreviewLoading, setRtwPreviewLoading] = useState(false);
+  const [rtwPreviewError, setRtwPreviewError] = useState<string | null>(null);
+  const [rtwBusy, setRtwBusy] = useState(false);
+  const rtwPreviewReqRef = useRef(0);
+
   const resetStopCareModalState = () => {
     setStopCareDialogMode(null);
     setStopCareReasonCode(CRM_STOP_CARE_REASON_CODES[0]);
@@ -1705,6 +1721,142 @@ export function CrmManagementWorkspace({
     } finally {
       setCleanupBusy(false);
       setCleanupProgress(null);
+    }
+  };
+
+  const runRtwAuditPreview = useCallback(
+    async (opts: {
+      includeCommonPool: boolean;
+      includeVendorPool: boolean;
+      includeAssignedUnworked: boolean;
+      includeAssignedWorked: boolean;
+      includePhoneMatch: boolean;
+    }) => {
+      const reqId = ++rtwPreviewReqRef.current;
+      setRtwPreviewLoading(true);
+      setRtwPreviewError(null);
+      const res = await crmJsonRequest<CrmAuditReturnedToWorkResult>(
+        "/api/crm/leads/audit-returned-to-work",
+        {
+          method: "POST",
+          body: {
+            dry_run: true,
+            include_common_pool: opts.includeCommonPool,
+            include_vendor_pool: opts.includeVendorPool,
+            include_assigned_unworked: opts.includeAssignedUnworked,
+            include_assigned_worked: opts.includeAssignedWorked,
+            include_phone_match: opts.includePhoneMatch,
+            batch_limit: 500,
+          },
+        },
+      );
+      if (reqId !== rtwPreviewReqRef.current) return;
+      setRtwPreviewLoading(false);
+      if (!res.ok) {
+        setRtwPreviewError(res.message);
+        setRtwPreview(null);
+        return;
+      }
+      setRtwPreview(res.data);
+    },
+    [],
+  );
+
+  const openRtwAuditDialog = () => {
+    const defaults = {
+      includeCommonPool: true,
+      includeVendorPool: true,
+      includeAssignedUnworked: true,
+      includeAssignedWorked: false,
+      includePhoneMatch: false,
+    };
+    setRtwIncludeCommonPool(defaults.includeCommonPool);
+    setRtwIncludeVendorPool(defaults.includeVendorPool);
+    setRtwIncludeAssignedUnworked(defaults.includeAssignedUnworked);
+    setRtwIncludeAssignedWorked(defaults.includeAssignedWorked);
+    setRtwIncludePhoneMatch(defaults.includePhoneMatch);
+    setRtwPreview(null);
+    setRtwPreviewError(null);
+    setRtwDialogOpen(true);
+    void runRtwAuditPreview(defaults);
+  };
+
+  const handleConfirmRtwAudit = async () => {
+    if (rtwBusy || rtwPreviewLoading) return;
+    setRtwBusy(true);
+    let totalClosed = 0;
+    let totalCommon = 0;
+    let totalVendor = 0;
+    let totalUnworked = 0;
+    let totalWorked = 0;
+    let batchesDone = 0;
+    let lastHasMore = false;
+    const maxBatches = 20;
+
+    try {
+      while (batchesDone < maxBatches) {
+        const key = newIdempotencyKey("audit_rtw");
+        const res = await crmJsonRequest<CrmAuditReturnedToWorkResult>(
+          "/api/crm/leads/audit-returned-to-work",
+          {
+            method: "POST",
+            idempotencyKey: key,
+            body: {
+              dry_run: false,
+              include_common_pool: rtwIncludeCommonPool,
+              include_vendor_pool: rtwIncludeVendorPool,
+              include_assigned_unworked: rtwIncludeAssignedUnworked,
+              include_assigned_worked: rtwIncludeAssignedWorked,
+              include_phone_match: rtwIncludePhoneMatch,
+              batch_limit: 500,
+              idempotency_key: key,
+            },
+          },
+        );
+        if (!res.ok) {
+          notify.error({
+            title: "Lỗi khi rà soát & đóng hồ sơ NLĐ đã đi làm lại",
+            description:
+              totalClosed > 0
+                ? `${res.message} (Đã đóng ${totalClosed} hồ sơ ở các lô trước).`
+                : res.message,
+          });
+          if (totalClosed > 0) {
+            await loadQueue();
+          }
+          return;
+        }
+        batchesDone += 1;
+        totalClosed += res.data.closed_count;
+        totalCommon += res.data.closed_common_pool_count;
+        totalVendor += res.data.closed_vendor_pool_count;
+        totalUnworked += res.data.closed_assigned_unworked_count;
+        totalWorked += res.data.closed_assigned_worked_count;
+        lastHasMore = Boolean(res.data.has_more);
+        if (!lastHasMore || res.data.closed_count === 0) {
+          break;
+        }
+      }
+
+      setRtwDialogOpen(false);
+      const parts: string[] = [];
+      if (totalCommon > 0) parts.push(`Kho chung: ${totalCommon}`);
+      if (totalVendor > 0) parts.push(`Kho Vendor: ${totalVendor}`);
+      if (totalUnworked > 0) parts.push(`NVTD chưa gọi: ${totalUnworked}`);
+      if (totalWorked > 0) parts.push(`NVTD đang CS: ${totalWorked}`);
+      if (totalClosed > 0) {
+        notify.success({
+          title: `Đã rà soát & đóng ${totalClosed} hồ sơ NLĐ đã đi làm lại`,
+          description: parts.length > 0 ? parts.join(" · ") : undefined,
+        });
+      } else {
+        notify.info({
+          title: "Không còn hồ sơ nào khớp NLĐ đang đi làm lại cần đóng",
+        });
+      }
+      await loadQueue();
+    } finally {
+      setRtwBusy(false);
     }
   };
 
@@ -3552,6 +3704,20 @@ export function CrmManagementWorkspace({
                     >
                       <RotateCcw className="h-4 w-4" aria-hidden="true" />
                       Thu hồi đầu việc quá hạn
+                    </Button>
+                  ) : null}
+                  {poolView !== "STOP_CARE" && selectedCycleIds.length === 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="md"
+                      loading={rtwBusy}
+                      disabled={assignBusy || cleanupBusy || rtwBusy}
+                      data-testid="crm-audit-returned-to-work-btn"
+                      onClick={openRtwAuditDialog}
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      Rà soát NLĐ đã đi làm lại
                     </Button>
                   ) : null}
                   <Button
@@ -6972,6 +7138,300 @@ export function CrmManagementWorkspace({
               onClick={() => void handleConfirmCleanupStandard()}
             >
               Xác nhận chạy 1 lần
+            </Button>
+          </div>
+        </div>
+      </FormDialog>
+
+      {/* Manual Audit & Bulk Close Returned-to-Work Leads Dialog */}
+      <FormDialog
+        open={rtwDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !rtwBusy) setRtwDialogOpen(false);
+        }}
+        title="Rà soát NLĐ đã đi làm lại"
+        description="Đối chiếu các Lead CRM đang mở với danh sách NLĐ thực tế đang làm việc (ON, đã xác nhận đầu vào). Luôn giữ nguyên hồ sơ Bước 4 đang chờ đối soát ghi công và không chặn tái chăm sóc nếu sau này NLĐ nghỉ lại."
+        closeDisabled={rtwBusy}
+      >
+        <div
+          className="space-y-4"
+          data-testid="crm-audit-returned-to-work-dialog"
+        >
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="flex min-h-11 items-start justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm cursor-pointer">
+              <span className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  disabled={rtwBusy}
+                  data-testid="crm-rtw-opt-common-pool"
+                  className={`${styles.checkboxTouch} mt-0.5`}
+                  checked={rtwIncludeCommonPool}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRtwIncludeCommonPool(next);
+                    void runRtwAuditPreview({
+                      includeCommonPool: next,
+                      includeVendorPool: rtwIncludeVendorPool,
+                      includeAssignedUnworked: rtwIncludeAssignedUnworked,
+                      includeAssignedWorked: rtwIncludeAssignedWorked,
+                      includePhoneMatch: rtwIncludePhoneMatch,
+                    });
+                  }}
+                />
+                <span className="font-medium">Kho Lead chung</span>
+              </span>
+              <strong className={`text-xs text-[var(--navy)] ${styles.tabNums}`}>
+                {rtwPreview ? rtwPreview.common_pool_count : "—"}
+              </strong>
+            </label>
+
+            <label className="flex min-h-11 items-start justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm cursor-pointer">
+              <span className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  disabled={rtwBusy}
+                  data-testid="crm-rtw-opt-vendor-pool"
+                  className={`${styles.checkboxTouch} mt-0.5`}
+                  checked={rtwIncludeVendorPool}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRtwIncludeVendorPool(next);
+                    void runRtwAuditPreview({
+                      includeCommonPool: rtwIncludeCommonPool,
+                      includeVendorPool: next,
+                      includeAssignedUnworked: rtwIncludeAssignedUnworked,
+                      includeAssignedWorked: rtwIncludeAssignedWorked,
+                      includePhoneMatch: rtwIncludePhoneMatch,
+                    });
+                  }}
+                />
+                <span className="font-medium">Kho Vendor</span>
+              </span>
+              <strong className={`text-xs text-[var(--navy)] ${styles.tabNums}`}>
+                {rtwPreview ? rtwPreview.vendor_pool_count : "—"}
+              </strong>
+            </label>
+
+            <label className="flex min-h-11 items-start justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm cursor-pointer">
+              <span className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  disabled={rtwBusy}
+                  data-testid="crm-rtw-opt-assigned-unworked"
+                  className={`${styles.checkboxTouch} mt-0.5`}
+                  checked={rtwIncludeAssignedUnworked}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRtwIncludeAssignedUnworked(next);
+                    void runRtwAuditPreview({
+                      includeCommonPool: rtwIncludeCommonPool,
+                      includeVendorPool: rtwIncludeVendorPool,
+                      includeAssignedUnworked: next,
+                      includeAssignedWorked: rtwIncludeAssignedWorked,
+                      includePhoneMatch: rtwIncludePhoneMatch,
+                    });
+                  }}
+                />
+                <span className="font-medium">
+                  Đang giao NVTD — Chưa gọi (Mới)
+                </span>
+              </span>
+              <strong className={`text-xs text-[var(--navy)] ${styles.tabNums}`}>
+                {rtwPreview ? rtwPreview.assigned_unworked_count : "—"}
+              </strong>
+            </label>
+
+            <label className="flex min-h-11 items-start justify-between gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm cursor-pointer">
+              <span className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  disabled={rtwBusy}
+                  data-testid="crm-rtw-opt-assigned-worked"
+                  className={`${styles.checkboxTouch} mt-0.5`}
+                  checked={rtwIncludeAssignedWorked}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRtwIncludeAssignedWorked(next);
+                    void runRtwAuditPreview({
+                      includeCommonPool: rtwIncludeCommonPool,
+                      includeVendorPool: rtwIncludeVendorPool,
+                      includeAssignedUnworked: rtwIncludeAssignedUnworked,
+                      includeAssignedWorked: next,
+                      includePhoneMatch: rtwIncludePhoneMatch,
+                    });
+                  }}
+                />
+                <span>
+                  <span className="block font-medium">
+                    Đang giao NVTD — Đang CS / Hẹn PV
+                  </span>
+                  <span className="block text-[11px] text-muted">
+                    Chỉ tích nếu xác nhận không cần giữ để chốt ghi công
+                  </span>
+                </span>
+              </span>
+              <strong className={`text-xs text-[var(--navy)] ${styles.tabNums}`}>
+                {rtwPreview ? rtwPreview.assigned_worked_count : "—"}
+              </strong>
+            </label>
+          </div>
+
+          <label className="flex min-h-10 items-start gap-2.5 rounded-xl border border-dashed border-border bg-surface-muted/40 px-3 py-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={rtwBusy}
+              data-testid="crm-rtw-opt-phone-match"
+              className={`${styles.checkboxTouch} mt-0.5`}
+              checked={rtwIncludePhoneMatch}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setRtwIncludePhoneMatch(next);
+                void runRtwAuditPreview({
+                  includeCommonPool: rtwIncludeCommonPool,
+                  includeVendorPool: rtwIncludeVendorPool,
+                  includeAssignedUnworked: rtwIncludeAssignedUnworked,
+                  includeAssignedWorked: rtwIncludeAssignedWorked,
+                  includePhoneMatch: next,
+                });
+              }}
+            />
+            <span>
+              <strong className="text-foreground">
+                Quét mở rộng theo SĐT
+              </strong>{" "}
+              <span className="text-muted">
+                (đối chiếu thêm các Lead chưa gắn mã NLĐ nhưng trùng SĐT duy nhất với NLĐ đang ON)
+              </span>
+            </span>
+          </label>
+
+          {rtwPreviewError ? <ErrorState detail={rtwPreviewError} /> : null}
+
+          {rtwPreviewLoading && !rtwPreview ? (
+            <div className="h-32 animate-pulse rounded-xl bg-surface-muted" />
+          ) : rtwPreview ? (
+            <div
+              className="space-y-3"
+              data-testid="crm-rtw-preview-summary"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface-muted/40 px-3 py-2.5 text-sm">
+                <span className="text-muted">
+                  Tổng phát hiện:{" "}
+                  <strong className={`text-[var(--navy)] ${styles.tabNums}`}>
+                    {rtwPreview.total_detected_count}
+                  </strong>
+                  {rtwIncludePhoneMatch ? (
+                    <span className="ml-2 text-xs">
+                      (Mã NLĐ: {rtwPreview.worker_id_match_count} · SĐT:{" "}
+                      {rtwPreview.phone_match_count})
+                    </span>
+                  ) : null}
+                </span>
+                <span className="font-semibold text-primary">
+                  Sẽ đóng:{" "}
+                  <strong className={`text-base ${styles.tabNums}`}>
+                    {rtwPreview.total_selected_count}
+                  </strong>{" "}
+                  hồ sơ
+                </span>
+              </div>
+
+              {rtwPreview.preview_items.length > 0 ? (
+                <div className="max-h-60 overflow-y-auto rounded-xl border border-border/80 bg-surface">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-surface-muted/95 text-[11px] uppercase text-muted border-b border-border/70">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">NLĐ</th>
+                        <th className="px-3 py-2 font-semibold">Vị trí CRM</th>
+                        <th className="px-3 py-2 font-semibold">Dự án đang ON</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/50">
+                      {rtwPreview.preview_items.map((item) => {
+                        const bucketLabel =
+                          item.bucket === "COMMON_POOL"
+                            ? "Kho chung"
+                            : item.bucket === "VENDOR_POOL"
+                              ? "Kho Vendor"
+                              : item.assigned_display_name ?? "Đang giao NVTD";
+                        return (
+                          <tr key={item.care_cycle_id} className="align-top">
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-foreground">
+                                {item.full_name}
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                {item.worker_code ?? "Chưa gắn mã"}
+                                {item.match_kind === "PHONE" ? " · Khớp SĐT" : ""}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-foreground">
+                                {bucketLabel}
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                {STAGE_LABELS[item.stage] ?? item.stage}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-foreground">
+                                {item.on_project_name}
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                {item.on_employee_code}
+                                {item.on_first_work_date
+                                  ? ` · Vào làm ${formatHcmDateOnly(item.on_first_work_date)}`
+                                  : ""}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-border/70 bg-surface-muted/30 px-4 py-5 text-center text-xs text-muted">
+                  Không có hồ sơ nào trong phạm vi đang chọn khớp với NLĐ đang làm việc (ON).
+                </div>
+              )}
+
+              {rtwPreview.total_selected_count > rtwPreview.preview_items.length ? (
+                <p className="text-[11px] text-muted">
+                  Đang hiển thị {rtwPreview.preview_items.length} /{" "}
+                  {rtwPreview.total_selected_count} hồ sơ mới nhất. Khi xác nhận, hệ thống sẽ đóng toàn bộ{" "}
+                  {rtwPreview.total_selected_count} hồ sơ đã chọn.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={rtwBusy}
+              onClick={() => setRtwDialogOpen(false)}
+            >
+              Đóng
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              loading={rtwBusy}
+              disabled={
+                rtwBusy ||
+                rtwPreviewLoading ||
+                !rtwPreview ||
+                rtwPreview.total_selected_count === 0
+              }
+              data-testid="crm-rtw-confirm-btn"
+              onClick={() => void handleConfirmRtwAudit()}
+            >
+              Xác nhận đóng{" "}
+              {rtwPreview && rtwPreview.total_selected_count > 0
+                ? `${rtwPreview.total_selected_count} hồ sơ`
+                : ""}
             </Button>
           </div>
         </div>

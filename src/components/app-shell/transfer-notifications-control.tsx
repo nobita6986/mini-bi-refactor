@@ -74,7 +74,8 @@ export type CrmNotificationKind =
   | "PROJECT_HANDOFF_REJECTED"
   | "INTAKE_MISMATCH_ALERT"
   | "ATTRIBUTION_DISPUTE_OPENED"
-  | "ATTRIBUTION_DISPUTE_RESOLVED";
+  | "ATTRIBUTION_DISPUTE_RESOLVED"
+  | "WORKER_RETURNED_TO_WORK";
 
 export type CrmNotificationItem = {
   notification_id: string;
@@ -109,6 +110,7 @@ const CRM_NOTIFICATION_KINDS = new Set<string>([
   "INTAKE_MISMATCH_ALERT",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
+  "WORKER_RETURNED_TO_WORK",
 ]);
 
 const EMPTY_TRANSFER_PAYLOAD: TransferNotificationsPayload = { unread_count: 0, items: [] };
@@ -396,6 +398,7 @@ export function getNotificationKindLabel(
   if (item.kind === "PROJECT_HANDOFF") return "Bàn giao nhận việc";
   if (item.kind === "PROJECT_HANDOFF_REJECTED") return "Từ chối tiếp nhận";
   if (item.kind === "INTAKE_MISMATCH_ALERT") return "Lệch tiếp nhận dự án";
+  if (item.kind === "WORKER_RETURNED_TO_WORK") return "NLĐ đã đi làm lại";
   return "Khiếu nại ghi công";
 }
 

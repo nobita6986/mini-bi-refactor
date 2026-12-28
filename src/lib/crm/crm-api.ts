@@ -11,6 +11,7 @@ import {
   parseAcknowledgeIntakeMismatchBody,
   parseAnalyticsSummaryQuery,
   parseAssignOrClaimCyclesBody,
+  parseAuditReturnedToWorkBody,
   parseCleanupStandardPoolBody,
   parseConvertTier1ByCccdBody,
   parseCreateAttributionDisputeBody,
@@ -1020,6 +1021,27 @@ export function handlePostCrmLeadsCleanupStandard(
     },
     (actor, body) =>
       dependencies.repository.cleanupPoolByStandardRules({ ...actor, ...body }),
+    { allowEmptyBody: true },
+  );
+}
+
+export function handlePostCrmLeadsAuditReturnedToWork(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseAuditReturnedToWorkBody(rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.auditReturnedToWorkLeads({ ...actor, ...body }),
     { allowEmptyBody: true },
   );
 }
