@@ -1099,6 +1099,16 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
         telesalePickerHtml.indexOf("crm-telesale-picker-option-u-an"),
       "Telesale options must render before non-Telesale options",
     );
+
+    // Persists "Chỉ Telesale" preference in browser localStorage safely and does not reset on popover close
+    assert.match(comboboxSrc, /CRM_STAFF_TELESALE_ONLY_STORAGE_KEY/);
+    assert.match(comboboxSrc, /readPersistedCrmTelesaleOnly/);
+    assert.match(comboboxSrc, /writePersistedCrmTelesaleOnly/);
+    assert.doesNotMatch(
+      comboboxSrc,
+      /closePopover[\s\S]*?setTelesaleOnly\(false\)/,
+      "Closing the staff popover must NOT clear the persisted Chỉ Telesale preference",
+    );
     assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-clear"/);
     assert.ok(
       pickerHtml.indexOf("Đào Xuân Hải") < pickerHtml.indexOf("Đỗ Đức Thuận") &&

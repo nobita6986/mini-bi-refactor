@@ -33,6 +33,36 @@ export type CrmStaffFilterEntry = {
 };
 
 const ALL_STAFF_DEFAULT_LABEL = "Tất cả nhân sự";
+export const CRM_STAFF_TELESALE_ONLY_STORAGE_KEY =
+  "hrp_crm_staff_picker_telesale_only_v1";
+const CRM_STAFF_TELESALE_ONLY_EVENT = "hrp:crm-staff-telesale-only-change";
+
+export function readPersistedCrmTelesaleOnly(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    return window.localStorage.getItem(CRM_STAFF_TELESALE_ONLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writePersistedCrmTelesaleOnly(enabled: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (enabled) {
+      window.localStorage.setItem(CRM_STAFF_TELESALE_ONLY_STORAGE_KEY, "1");
+    } else {
+      window.localStorage.removeItem(CRM_STAFF_TELESALE_ONLY_STORAGE_KEY);
+    }
+    window.dispatchEvent(
+      new CustomEvent<boolean>(CRM_STAFF_TELESALE_ONLY_EVENT, {
+        detail: enabled,
+      }),
+    );
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
 
 function normalizeStaffDisplayName(
   displayName: string | null | undefined,
@@ -190,6 +220,34 @@ export function CrmStaffFilterCombobox({
   const [telesaleOnly, setTelesaleOnly] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
 
+  useEffect(() => {
+    setTelesaleOnly(readPersistedCrmTelesaleOnly());
+    const handleSync = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") {
+        setTelesaleOnly(detail);
+      } else {
+        setTelesaleOnly(readPersistedCrmTelesaleOnly());
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === CRM_STAFF_TELESALE_ONLY_STORAGE_KEY) {
+        setTelesaleOnly(event.newValue === "1");
+      }
+    };
+    window.addEventListener(CRM_STAFF_TELESALE_ONLY_EVENT, handleSync);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(CRM_STAFF_TELESALE_ONLY_EVENT, handleSync);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  const updateTelesaleOnly = (next: boolean) => {
+    setTelesaleOnly(next);
+    writePersistedCrmTelesaleOnly(next);
+  };
+
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
@@ -249,7 +307,6 @@ export function CrmStaffFilterCombobox({
   const closePopover = (restoreFocus = false) => {
     setOpen(false);
     setQuery("");
-    setTelesaleOnly(false);
     setActiveIndex(-1);
     if (restoreFocus) {
       triggerRef.current?.focus();
@@ -261,7 +318,6 @@ export function CrmStaffFilterCombobox({
     setOpen(nextOpen);
     if (!nextOpen) {
       setQuery("");
-      setTelesaleOnly(false);
       setActiveIndex(-1);
     } else {
       const selectedIdx = visible.findIndex((opt) => opt.app_user_id === value);
@@ -455,7 +511,7 @@ export function CrmStaffFilterCombobox({
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
-                  setTelesaleOnly(false);
+                  updateTelesaleOnly(false);
                   setActiveIndex(0);
                   inputRef.current?.focus();
                 }}
@@ -474,7 +530,7 @@ export function CrmStaffFilterCombobox({
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
-                  setTelesaleOnly((prev) => !prev);
+                  updateTelesaleOnly(!effectiveTelesaleOnly);
                   setActiveIndex(0);
                   inputRef.current?.focus();
                 }}
