@@ -1065,10 +1065,22 @@ test("WP10 Cross-Department Recruitment (PG18): Cases 1-5 (Direct Entry, Negativ
     }
 
     const { rows: [{ today_vn: todayVn, y: yesterdayVn, d1: leaveDay1, d2: leaveDay2 }] } = await observer.query(
-      `select (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date::text as today_vn,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date - 1)::text as y,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 2)::text as d1,
-              ((clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date + 4)::text as d2`,
+      `with d as (
+         select (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date as today_vn
+       )
+       select d.today_vn::text as today_vn,
+              (d.today_vn - 1)::text as y,
+              (case
+                 when extract(month from d.today_vn) = 12 and extract(day from d.today_vn) >= 27
+                   then d.today_vn - 3
+                 else d.today_vn + 2
+               end)::text as d1,
+              (case
+                 when extract(month from d.today_vn) = 12 and extract(day from d.today_vn) >= 27
+                   then d.today_vn - 1
+                 else d.today_vn + 4
+               end)::text as d2
+         from d`,
     );
 
     // Direct routing snapshot checks

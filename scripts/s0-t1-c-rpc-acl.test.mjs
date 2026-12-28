@@ -323,6 +323,8 @@ import {
   SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES,
   WORKER_PORTAL_SALARY_ADVANCES_MIGRATION_NAME,
   WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES,
+  CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME,
+  CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1535,6 +1537,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_PORTAL_SALARY_ADVANCES_MIGRATION_NAME)
           ? WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME)
+          ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1829,6 +1834,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WORKER_PORTAL_SALARY_ADVANCES_MIGRATION_NAME)
             ? WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME)
+            ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -6575,6 +6583,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmMultiFanpageBranchRoutingApplied = names.includes(
             CRM_MULTI_FANPAGE_BRANCH_ROUTING_MIGRATION_NAME,
           );
+          const crmReturnedToWorkSyncAndAuditApplied = names.includes(
+            CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME,
+          );
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -6770,6 +6781,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmMultiFanpageBranchRoutingApplied
               ? CRM_MULTI_FANPAGE_BRANCH_ROUTING_RPC_SIGNATURES
               : []),
+            ...(crmReturnedToWorkSyncAndAuditApplied
+              ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
+              : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -6798,7 +6812,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmMultiFanpageBranchRoutingApplied) {
+          if (crmReturnedToWorkSyncAndAuditApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              70,
+              "CRM Returned-to-Work Sync & Audit must have exact 70 public crm_* RPCs",
+            );
+            for (const sig of CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Returned-to-Work Sync & Audit RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmMultiFanpageBranchRoutingApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               69,
@@ -7665,6 +7691,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse worker portal salary advances RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME)) {
+                for (const sig of CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse crm returned-to-work audit RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

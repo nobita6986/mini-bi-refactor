@@ -7,6 +7,7 @@ import {
   type AcknowledgeIntakeMismatchResult,
   type AnalyticsSummaryQuery,
   type AssignOrClaimCyclesInput,
+  type AuditReturnedToWorkInput,
   type CleanupStandardPoolInput,
   type ConvertTier1ByCccdInput,
   type CreateAttributionDisputeInput,
@@ -14,6 +15,7 @@ import {
   type CrmAccess,
   type CrmAnalyticsSummary,
   type CrmAttributionDisputeListResponse,
+  type CrmAuditReturnedToWorkResult,
   type CrmCampaignItem,
   type CrmCareCycleDetail,
   type CrmCareCycleItem,
@@ -218,6 +220,9 @@ export type CrmRepository = {
   cleanupPoolByStandardRules(
     input: CrmActorRef & CleanupStandardPoolInput,
   ): Promise<CrmRepoResult<CrmCleanupStandardPoolResult>>;
+  auditReturnedToWorkLeads(
+    input: CrmActorRef & AuditReturnedToWorkInput,
+  ): Promise<CrmRepoResult<CrmAuditReturnedToWorkResult>>;
   manageStopCare(
     input: CrmActorRef & ManageStopCareInput,
   ): Promise<CrmRepoResult<ManageStopCareResult>>;
@@ -455,6 +460,21 @@ export function createCrmRepository(
         p_industrial_park_id: input.industrial_park_id,
         p_min_off_days: input.min_off_days,
         p_search: input.search,
+      });
+    },
+
+    auditReturnedToWorkLeads(input) {
+      return callCrmRpc(rpc, "crm_audit_returned_to_work_leads_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_dry_run: input.dry_run,
+        p_include_common_pool: input.include_common_pool,
+        p_include_vendor_pool: input.include_vendor_pool,
+        p_include_assigned_unworked: input.include_assigned_unworked,
+        p_include_assigned_worked: input.include_assigned_worked,
+        p_include_phone_match: input.include_phone_match,
+        p_batch_limit: input.batch_limit,
+        p_idempotency_key: input.idempotency_key,
       });
     },
 

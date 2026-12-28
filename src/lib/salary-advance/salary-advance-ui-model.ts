@@ -938,6 +938,7 @@ export function describeWorkerBankTransferEligibility(
   const hasBankAccount = Boolean(
     bankAccount?.has_bank_account ?? (accountNumber && accountHolderName)
   );
+  const isQrOnly = Boolean(bankAccount?.is_qr_only);
   const isBorrowedId = Boolean(worker?.is_borrowed_id);
   const nameMatches = Boolean(
     hasBankAccount &&
@@ -945,30 +946,33 @@ export function describeWorkerBankTransferEligibility(
       accountHolderName &&
       isSelfOwnedBankAccountNameMatch(worker.display_name, accountHolderName)
   );
-  const isSelfOwned =
-    typeof bankAccount?.is_self_owned === "boolean"
+  const isSelfOwned = isQrOnly
+    ? true
+    : typeof bankAccount?.is_self_owned === "boolean"
       ? bankAccount.is_self_owned && nameMatches
       : nameMatches;
 
   // Owner-locked decision: for borrowed-ID episodes, relax BANK_ACCOUNT_NOT_SELF_OWNED
   // when a valid bank account is on file; keep strict self-owned check for normal episodes.
+  // QR-only workers (validated BANK_QR on file without text bank fields) are also eligible.
   const allowsBorrowedBank = isBorrowedId && hasBankAccount;
   const canUseBankTransfer =
     typeof worker?.bank_transfer_eligible === "boolean"
       ? worker.bank_transfer_eligible &&
-        hasBankAccount &&
-        (isSelfOwned || allowsBorrowedBank)
-      : hasBankAccount && (isSelfOwned || allowsBorrowedBank);
+        (isQrOnly || (hasBankAccount && (isSelfOwned || allowsBorrowedBank)))
+      : isQrOnly || (hasBankAccount && (isSelfOwned || allowsBorrowedBank));
 
   if (canUseBankTransfer) {
     return {
       canUseBankTransfer: true,
       hasBankAccount: true,
       isSelfOwned,
-      statusLabel: isSelfOwned
-        ? "Tài khoản chính chủ hợp lệ"
-        : "Hợp lệ (Mượn CCCD · STK người thân/chủ CCCD)",
-      tone: isSelfOwned ? "success" : "info",
+      statusLabel: isQrOnly
+        ? "Hợp lệ (Chuyển khoản qua ảnh mã QR)"
+        : isSelfOwned
+          ? "Tài khoản chính chủ hợp lệ"
+          : "Hợp lệ (Mượn CCCD · STK người thân/chủ CCCD)",
+      tone: isQrOnly || isSelfOwned ? "success" : "info",
       reasonCode: null,
       blockingMessage: null,
       bankId,

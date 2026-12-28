@@ -28,6 +28,7 @@ import {
   handlePostCrmDispatchWeights,
   handlePostCrmLeadTags,
   handlePostCrmLeads,
+  handlePostCrmLeadsAuditReturnedToWork,
   handlePostCrmLeadsCleanupStandard,
   handlePostCrmOffboardingEnqueue,
   handlePostCrmPhoneCheck,
@@ -1544,4 +1545,101 @@ test("POST /api/crm/leads/cleanup-standard forwards all 14 args, enforces CSRF/R
   const tlsCall = calls[calls.length - 1];
   assert.equal(tlsCall.fn, "crm_upsert_dispatch_weight_v2");
   assert.equal(tlsCall.args.p_is_telesale, true);
+});
+
+test("CRM returned-to-work audit endpoint forwards dry-run, scope flags, and idempotency", async () => {
+  const { calls, dependencies } = makeDeps(async (fn, args) => {
+    if (fn === "crm_audit_returned_to_work_leads_v1") {
+      return {
+        data: {
+          dry_run: Boolean(args.p_dry_run),
+          total_detected_count: 3,
+          total_selected_count: 2,
+          common_pool_count: 1,
+          vendor_pool_count: 1,
+          assigned_unworked_count: 0,
+          assigned_worked_count: 1,
+          worker_id_match_count: 3,
+          phone_match_count: 0,
+          closed_count: args.p_dry_run ? 0 : 2,
+          closed_common_pool_count: args.p_dry_run ? 0 : 1,
+          closed_vendor_pool_count: args.p_dry_run ? 0 : 1,
+          closed_assigned_unworked_count: 0,
+          closed_assigned_worked_count: 0,
+          remaining_selected_count: args.p_dry_run ? 2 : 0,
+          has_more: false,
+          preview_items: [],
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  // 1. Dry-run without idempotency key -> 200
+  const dryRes = await handlePostCrmLeadsAuditReturnedToWork(
+    makeRequest("/api/crm/leads/audit-returned-to-work", {
+      method: "POST",
+      headers: { "idempotency-key": "" },
+      body: {
+        dry_run: true,
+        include_common_pool: true,
+        include_vendor_pool: true,
+        include_assigned_unworked: true,
+        include_assigned_worked: false,
+        include_phone_match: true,
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(dryRes.status, 200);
+  assert.equal(dryRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(calls[0].fn, "crm_audit_returned_to_work_leads_v1");
+  assert.equal(Object.keys(calls[0].args).length, 10);
+  assert.equal(calls[0].args.p_dry_run, true);
+  assert.equal(calls[0].args.p_include_phone_match, true);
+  assert.equal(calls[0].args.p_include_assigned_worked, false);
+
+  // 2. Non-dry-run without idempotency key -> 400 IDEMPOTENCY_KEY_INVALID
+  const noIdemRes = await handlePostCrmLeadsAuditReturnedToWork(
+    makeRequest("/api/crm/leads/audit-returned-to-work", {
+      method: "POST",
+      headers: { "idempotency-key": "" },
+      body: { dry_run: false, batch_limit: 500 },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(noIdemRes.status, 400);
+  assert.deepEqual(await noIdemRes.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+
+  // 3. Non-dry-run with idempotency key -> 200
+  const runRes = await handlePostCrmLeadsAuditReturnedToWork(
+    makeRequest("/api/crm/leads/audit-returned-to-work", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-audit-rtw-1" },
+      body: { dry_run: false, include_assigned_worked: true, batch_limit: 200 },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(runRes.status, 200);
+  const runCall = calls[calls.length - 1];
+  assert.equal(runCall.args.p_dry_run, false);
+  assert.equal(runCall.args.p_include_assigned_worked, true);
+  assert.equal(runCall.args.p_batch_limit, 200);
+  assert.equal(runCall.args.p_idempotency_key, "idem-audit-rtw-1");
+
+  // 4. CSRF mismatch -> 403
+  const csrfRes = await handlePostCrmLeadsAuditReturnedToWork(
+    makeRequest("/api/crm/leads/audit-returned-to-work", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { dry_run: true },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
 });
