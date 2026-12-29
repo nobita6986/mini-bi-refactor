@@ -149,16 +149,29 @@ export function salaryAdvanceFinalObjectKey(
   return `${environment}/final/${storageKey}`;
 }
 
+const ACTIVE_SCRIPT_NEEDLES = ["<script", "<?php"] as const;
+
 function containsEmbeddedMarkup(bytes: Uint8Array): boolean {
   const lowered = Buffer.from(bytes).toString("latin1").toLowerCase();
   return EMBEDDED_MARKUP_NEEDLES.some((needle) => lowered.includes(needle));
 }
 
+function containsActiveScript(bytes: Uint8Array): boolean {
+  const lowered = Buffer.from(bytes).toString("latin1").toLowerCase();
+  return ACTIVE_SCRIPT_NEEDLES.some((needle) => lowered.includes(needle));
+}
+
+function isAsciiLetter(byte: number): boolean {
+  return (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
+}
+
 /**
- * Checks a valid PNG buffer for embedded markup ONLY in non-IDAT chunks (text/metadata/unknown)
- * so random compressed DEFLATE bytes inside `IDAT` pixel streams never trigger false positives
- * (e.g. accidental 4-byte `<svg` in a 2-5 MB screenshot).
- * Returns `null` if chunk framing is synthetic (caller should fall back to full-buffer scan).
+ * Walks a real PNG container chunk-by-chunk (`IHDR` .. `IEND`) to verify structural
+ * integrity without false-positiving on legitimate compressed/binary/metadata chunks
+ * (`IDAT`, `iCCP`, `zTXt`, `iTXt` XMP, `eXIf`, `caBX` C2PA Content Credentials).
+ * Only rejects active script injection (`<script`, `<?php`) in plain `tEXt` chunks or
+ * unexpected trailing bytes after `IEND`.
+ * Returns `null` if chunk framing is synthetic (caller falls back to full-buffer scan).
  */
 function inspectPngChunksForMarkup(
   bytes: Uint8Array,
@@ -178,26 +191,33 @@ function inspectPngChunksForMarkup(
   let sawIend = false;
   while (offset + 12 <= effectiveEnd) {
     const chunkLen = view.getUint32(offset, false);
-    const chunkType = String.fromCharCode(
-      bytes[offset + 4],
-      bytes[offset + 5],
-      bytes[offset + 6],
-      bytes[offset + 7],
-    );
+    const t0 = bytes[offset + 4];
+    const t1 = bytes[offset + 5];
+    const t2 = bytes[offset + 6];
+    const t3 = bytes[offset + 7];
+    if (
+      !isAsciiLetter(t0) ||
+      !isAsciiLetter(t1) ||
+      !isAsciiLetter(t2) ||
+      !isAsciiLetter(t3)
+    ) {
+      return null;
+    }
+    const chunkType = String.fromCharCode(t0, t1, t2, t3);
     const dataStart = offset + 8;
     const dataEnd = dataStart + chunkLen;
     const nextOffset = dataEnd + 4; // + 4-byte CRC
     if (nextOffset > effectiveEnd) {
       return null;
     }
-    if (chunkType !== "IDAT" && chunkLen > 0) {
-      if (containsEmbeddedMarkup(bytes.subarray(dataStart, dataEnd))) {
+    if (chunkType === "tEXt" && chunkLen > 0) {
+      if (containsActiveScript(bytes.subarray(dataStart, dataEnd))) {
         return true;
       }
     }
     offset = nextOffset;
     if (chunkType === "IEND") {
-      sawIend = true;
+      sawIend = chunkLen === 0;
       break;
     }
   }
@@ -211,15 +231,15 @@ function inspectPngChunksForMarkup(
 }
 
 /**
- * Finds the start offset of compressed Huffman entropy scan data (right after the first
- * JPEG `SOS` `0xFF 0xDA` segment header) so embedded-markup checks inspect all metadata
- * segments (`APP0..APP15`, `COM`, etc.) without false-positiving on random compressed
- * image scan bytes. Returns `null` for synthetic JPEGs without a `SOS` segment.
+ * Walks real JPEG markers up to `SOS` (`0xFF 0xDA`) and inspects only plain `COM` (`0xFF 0xFE`)
+ * comments for active script payloads (`<script`, `<?php`), avoiding false positives on
+ * standard `APP` EXIF/XMP/C2PA/ICC metadata and compressed Huffman scan bytes.
+ * Returns `null` for synthetic JPEGs without a `SOS` marker (caller falls back to full scan).
  */
-function findJpegEntropyStartOffset(
+function inspectJpegSegmentsForMarkup(
   bytes: Uint8Array,
   eoiOffset: number,
-): number | null {
+): boolean | null {
   let offset = 2; // right after SOI (FF D8)
   while (offset + 2 <= eoiOffset) {
     if (bytes[offset] !== 0xff) return null;
@@ -229,7 +249,6 @@ function findJpegEntropyStartOffset(
     if (offset >= eoiOffset) return null;
     const marker = bytes[offset];
     offset += 1;
-    // Standalone markers with no length field (RST0..RST7, TEM, SOI, EOI)
     if (
       marker === 0x00 ||
       marker === 0x01 ||
@@ -241,10 +260,14 @@ function findJpegEntropyStartOffset(
     if (offset + 2 > eoiOffset) return null;
     const segLen = (bytes[offset] << 8) | bytes[offset + 1];
     if (segLen < 2 || offset + segLen > eoiOffset) return null;
+    if (marker === 0xfe && segLen > 2) {
+      if (containsActiveScript(bytes.subarray(offset + 2, offset + segLen))) {
+        return true;
+      }
+    }
     offset += segLen;
     if (marker === 0xda) {
-      // SOS header ended; compressed Huffman entropy data begins here.
-      return offset;
+      return false;
     }
   }
   return null;
@@ -355,11 +378,9 @@ export function inspectSalaryAdvanceEvidenceContent(input: {
       };
     }
     const eoiOffset = last - 1;
-    const entropyStart = findJpegEntropyStartOffset(bytes, eoiOffset);
+    const segMarkup = inspectJpegSegmentsForMarkup(bytes, eoiOffset);
     const hasMarkup =
-      entropyStart !== null
-        ? containsEmbeddedMarkup(bytes.subarray(0, entropyStart))
-        : containsEmbeddedMarkup(bytes);
+      segMarkup !== null ? segMarkup : containsEmbeddedMarkup(bytes);
     if (hasMarkup) {
       return {
         ok: false,

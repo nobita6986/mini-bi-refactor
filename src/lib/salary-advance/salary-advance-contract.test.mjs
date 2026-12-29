@@ -476,6 +476,8 @@ test("inspectSalaryAdvanceEvidenceContent validates JPEG/PNG magic bytes, traile
     return Buffer.concat([len, typeBuf, dataBuf, crc]);
   };
   const ihdrChunk = makePngChunk("IHDR", Buffer.alloc(13));
+  const cabxChunk = makePngChunk("caBX", Buffer.from("jumb\0c2pa<svg xmlns='http://www.w3.org/2000/svg'/>"));
+  const itxtChunk = makePngChunk("iTXt", Buffer.from("XML:com.adobe.xmp\0\0\0\0\0<!doctype xmp><svg/>"));
   const idatWithAccidentalSvg = makePngChunk(
     "IDAT",
     Buffer.concat([Buffer.from([0x78, 0x9c]), Buffer.from("<svg"), Buffer.from([0x01, 0x02])]),
@@ -487,6 +489,8 @@ test("inspectSalaryAdvanceEvidenceContent validates JPEG/PNG magic bytes, traile
     Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       ihdrChunk,
+      cabxChunk,
+      itxtChunk,
       idatWithAccidentalSvg,
       iendChunk,
       Buffer.from([0x00, 0x00]),
