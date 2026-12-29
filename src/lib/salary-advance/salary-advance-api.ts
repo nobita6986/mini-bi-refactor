@@ -2213,7 +2213,7 @@ export async function handlePostCreateSalaryAdvanceDisbursementBatch(
 
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
   let rawPayload: unknown;
-  let billFile: File | null = null;
+  const billFiles: File[] = [];
 
   if (contentType.includes("multipart/form-data")) {
     let formData: FormData;
@@ -2234,9 +2234,16 @@ export async function handlePostCreateSalaryAdvanceDisbursementBatch(
     const rawRecipient = formData.get("recipient_display_name");
     const rawNote = formData.get("note");
     const rawIdem = formData.get("idempotency_key");
-    const rawBill = formData.get("bill");
-    if (rawBill instanceof File && rawBill.size > 0) {
-      billFile = rawBill;
+    for (const entry of [
+      ...formData.getAll("bills"),
+      ...formData.getAll("bill"),
+    ]) {
+      if (entry instanceof File && entry.size > 0) {
+        billFiles.push(entry);
+      }
+    }
+    if (billFiles.length > 10) {
+      return salAdvError("SALARY_ADVANCE_STATE_CONFLICT");
     }
 
     rawPayload = {
@@ -2271,8 +2278,14 @@ export async function handlePostCreateSalaryAdvanceDisbursementBatch(
   let billMimeType: SalaryAdvanceEvidenceMimeType | null = null;
   let billSizeBytes: number | null = null;
   let billChecksumSha256: string | null = null;
+  const extraUploadedBills: Array<{
+    storage_key: string;
+    mime_type: SalaryAdvanceEvidenceMimeType;
+    size_bytes: number;
+    checksum_sha256: string;
+  }> = [];
 
-  if (billFile) {
+  if (billFiles.length > 0) {
     if (
       !dependencies.storage ||
       !dependencies.storage.available() ||
@@ -2294,25 +2307,47 @@ export async function handlePostCreateSalaryAdvanceDisbursementBatch(
       return salAdvError("SALARY_ADVANCE_ACCESS_DENIED");
     }
 
-    const inspected = await readAndInspectBatchBillFile(billFile);
-    if (!inspected.ok) return salAdvError(inspected.code);
+    // Inspect ALL selected bill images before writing any object to R2
+    const inspectedBills: Array<{
+      bytes: Uint8Array;
+      mime_type: SalaryAdvanceEvidenceMimeType;
+      size_bytes: number;
+      checksum_sha256: string;
+    }> = [];
+    for (const candidateFile of billFiles) {
+      const inspected = await readAndInspectBatchBillFile(candidateFile);
+      if (!inspected.ok) return salAdvError(inspected.code);
+      inspectedBills.push(inspected);
+    }
 
     batchId = randomUUID();
-    const uploadId = randomUUID();
-    billStorageKey = buildSalaryAdvanceBatchBillStorageKey(batchId, uploadId);
-    billMimeType = inspected.mime_type;
-    billSizeBytes = inspected.size_bytes;
-    billChecksumSha256 = inspected.checksum_sha256;
-
-    try {
-      await dependencies.storage.putBatchBillFinal({
-        storage_key: billStorageKey,
-        mime_type: inspected.mime_type,
-        bytes: inspected.bytes,
-      });
-    } catch {
-      console.error("[salary-advance] batch bill upload to R2 failed");
-      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    for (let idx = 0; idx < inspectedBills.length; idx += 1) {
+      const inspected = inspectedBills[idx]!;
+      const uploadId = randomUUID();
+      const storageKey = buildSalaryAdvanceBatchBillStorageKey(batchId, uploadId);
+      try {
+        await dependencies.storage.putBatchBillFinal({
+          storage_key: storageKey,
+          mime_type: inspected.mime_type,
+          bytes: inspected.bytes,
+        });
+      } catch {
+        console.error("[salary-advance] batch bill upload to R2 failed");
+        return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+      }
+      if (idx === 0) {
+        billStorageKey = storageKey;
+        billMimeType = inspected.mime_type;
+        billSizeBytes = inspected.size_bytes;
+        billChecksumSha256 = inspected.checksum_sha256;
+      } else {
+        extraUploadedBills.push({
+          storage_key: storageKey,
+          mime_type: inspected.mime_type,
+          size_bytes: inspected.size_bytes,
+          checksum_sha256: inspected.checksum_sha256,
+        });
+      }
     }
   }
 
@@ -2339,7 +2374,31 @@ export async function handlePostCreateSalaryAdvanceDisbursementBatch(
   });
   if (!created.ok) return salAdvError(created.code);
 
-  return salAdvOk(created.data, created.data.replayed ? 200 : 201);
+  let finalBatch = created.data.batch;
+  if (
+    !created.data.replayed &&
+    extraUploadedBills.length > 0 &&
+    typeof dependencies.repository.attachDisbursementBatchBill === "function"
+  ) {
+    for (const extra of extraUploadedBills) {
+      const attached = await dependencies.repository.attachDisbursementBatchBill({
+        auth_subject: actor.auth_subject,
+        app_user_id: actor.app_user_id,
+        batch_id: finalBatch.batch_id,
+        bill_storage_key: extra.storage_key,
+        bill_mime_type: extra.mime_type,
+        bill_size_bytes: extra.size_bytes,
+        bill_checksum_sha256: extra.checksum_sha256,
+      });
+      if (!attached.ok) return salAdvError(attached.code);
+      finalBatch = attached.data.batch;
+    }
+  }
+
+  return salAdvOk(
+    { batch: finalBatch, replayed: created.data.replayed },
+    created.data.replayed ? 200 : 201,
+  );
 }
 
 export async function handleGetSalaryAdvanceDisbursementBatchDetail(
@@ -2503,9 +2562,20 @@ export async function handleGetSalaryAdvanceDisbursementBatchBill(
     return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
   }
   for (const key of url.searchParams.keys()) {
-    if (key !== "v") {
+    if (key !== "v" && key !== "bill_id") {
       return salAdvError("SALARY_ADVANCE_QUERY_INVALID");
     }
+  }
+
+  const rawBillIdParam = url.searchParams.get("bill_id");
+  let requestedBillId: string | null = null;
+  if (rawBillIdParam !== null) {
+    const parsedBillId = parseUuidParam(
+      rawBillIdParam,
+      "SALARY_ADVANCE_QUERY_INVALID",
+    );
+    if (!parsedBillId.ok) return salAdvError(parsedBillId.code);
+    requestedBillId = parsedBillId.id;
   }
 
   const parsedBatchId = parseUuidParam(
@@ -2541,7 +2611,22 @@ export async function handleGetSalaryAdvanceDisbursementBatchBill(
   );
   if (!billCtx.ok) return salAdvError(billCtx.code);
 
-  const billMeta = billCtx.data;
+  let billMeta: {
+    storage_key: string;
+    mime_type: SalaryAdvanceEvidenceMimeType;
+    size_bytes: number;
+    checksum_sha256: string;
+  } = billCtx.data;
+
+  if (requestedBillId !== null) {
+    const matched = (billCtx.data.bills ?? []).find(
+      (b) => b.bill_id.toLowerCase() === requestedBillId.toLowerCase(),
+    );
+    if (!matched) {
+      return salAdvError("SALARY_ADVANCE_EVIDENCE_NOT_FOUND");
+    }
+    billMeta = matched;
+  }
 
   try {
     const finalRead = await dependencies.storage.readBatchBillFinalBounded(
@@ -2634,41 +2719,71 @@ export async function handlePostAttachSalaryAdvanceDisbursementBatchBill(
     return salAdvError("SALARY_ADVANCE_REQUEST_INVALID");
   }
 
-  const rawBill = formData.get("bill");
-  if (!(rawBill instanceof File) || rawBill.size < 1) {
+  const rawBills: File[] = [];
+  for (const entry of [
+    ...formData.getAll("bills"),
+    ...formData.getAll("bill"),
+  ]) {
+    if (entry instanceof File && entry.size >= 1) {
+      rawBills.push(entry);
+    }
+  }
+  if (rawBills.length === 0) {
     return salAdvError("SALARY_ADVANCE_EVIDENCE_UPLOAD_MISSING");
   }
 
-  const inspected = await readAndInspectBatchBillFile(rawBill);
-  if (!inspected.ok) return salAdvError(inspected.code);
-
-  const uploadId = randomUUID();
-  const billStorageKey = buildSalaryAdvanceBatchBillStorageKey(
-    parsedBatchId.id,
-    uploadId,
-  );
-
-  try {
-    await dependencies.storage.putBatchBillFinal({
-      storage_key: billStorageKey,
-      mime_type: inspected.mime_type,
-      bytes: inspected.bytes,
-    });
-  } catch {
-    console.error("[salary-advance] batch bill upload to R2 failed");
-    return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+  const existingBillCount =
+    existing.data.batch.bill_count ??
+    (existing.data.batch.bills?.length ??
+      (existing.data.batch.has_bill ? 1 : 0));
+  if (existingBillCount + rawBills.length > 10) {
+    return salAdvError("SALARY_ADVANCE_STATE_CONFLICT");
   }
 
-  const attached = await dependencies.repository.attachDisbursementBatchBill({
-    auth_subject: actor.auth_subject,
-    app_user_id: actor.app_user_id,
-    batch_id: parsedBatchId.id,
-    bill_storage_key: billStorageKey,
-    bill_mime_type: inspected.mime_type,
-    bill_size_bytes: inspected.size_bytes,
-    bill_checksum_sha256: inspected.checksum_sha256,
-  });
-  if (!attached.ok) return salAdvError(attached.code);
+  // Inspect ALL files before uploading any to R2
+  const inspectedBills: Array<{
+    bytes: Uint8Array;
+    mime_type: SalaryAdvanceEvidenceMimeType;
+    size_bytes: number;
+    checksum_sha256: string;
+  }> = [];
+  for (const file of rawBills) {
+    const inspected = await readAndInspectBatchBillFile(file);
+    if (!inspected.ok) return salAdvError(inspected.code);
+    inspectedBills.push(inspected);
+  }
 
-  return salAdvOk(attached.data, 200);
+  let latestAttachedData: { batch: unknown } | null = null;
+  for (const inspected of inspectedBills) {
+    const uploadId = randomUUID();
+    const billStorageKey = buildSalaryAdvanceBatchBillStorageKey(
+      parsedBatchId.id,
+      uploadId,
+    );
+
+    try {
+      await dependencies.storage.putBatchBillFinal({
+        storage_key: billStorageKey,
+        mime_type: inspected.mime_type,
+        bytes: inspected.bytes,
+      });
+    } catch {
+      console.error("[salary-advance] batch bill upload to R2 failed");
+      return salAdvError("SALARY_ADVANCE_STORAGE_UNAVAILABLE");
+    }
+
+    const attached = await dependencies.repository.attachDisbursementBatchBill({
+      auth_subject: actor.auth_subject,
+      app_user_id: actor.app_user_id,
+      batch_id: parsedBatchId.id,
+      bill_storage_key: billStorageKey,
+      bill_mime_type: inspected.mime_type,
+      bill_size_bytes: inspected.size_bytes,
+      bill_checksum_sha256: inspected.checksum_sha256,
+    });
+    if (!attached.ok) return salAdvError(attached.code);
+    latestAttachedData = attached.data;
+  }
+
+  return salAdvOk(latestAttachedData!, 200);
 }

@@ -38,6 +38,7 @@ import {
 
 const ACCEPTED_BILL_MIMES = new Set(["image/jpeg", "image/jpg", "image/png"]);
 const MAX_BILL_BYTES = 10 * 1024 * 1024;
+const MAX_BATCH_BILLS = 10;
 
 function generateBatchIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -59,9 +60,14 @@ function sumBigIntAmounts(amounts: ReadonlyArray<string>): string {
 export function buildDisbursementBatchBillUrl(
   batchId: string,
   cacheBust?: string | null,
+  billId?: string | null,
 ): string {
   const base = `/api/salary-advance/disbursement-batches/${encodeURIComponent(batchId)}/bill`;
-  return cacheBust ? `${base}?v=${encodeURIComponent(cacheBust)}` : base;
+  const params = new URLSearchParams();
+  if (billId) params.set("bill_id", billId);
+  if (cacheBust) params.set("v", cacheBust);
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
 }
 
 export function buildDisbursementBatchPrintUrl(batchId: string): string {
@@ -112,12 +118,26 @@ export function CreateDisbursementBatchModal({
 
   const [recipientName, setRecipientName] = useState("");
   const [note, setNote] = useState("");
-  const [billFile, setBillFile] = useState<File | null>(null);
-  const [billPreviewUrl, setBillPreviewUrl] = useState<string | null>(null);
+  const [billItems, setBillItems] = useState<
+    Array<{ file: File; previewUrl: string }>
+  >([]);
+  const billItemsRef = useRef<Array<{ file: File; previewUrl: string }>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idempotencyKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    billItemsRef.current = billItems;
+  }, [billItems]);
+
+  useEffect(() => {
+    return () => {
+      for (const item of billItemsRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -125,41 +145,52 @@ export function CreateDisbursementBatchModal({
     queueMicrotask(() => {
       setRecipientName(defaultRecipient);
       setNote("");
-      setBillFile(null);
+      setBillItems((prev) => {
+        for (const item of prev) URL.revokeObjectURL(item.previewUrl);
+        return [];
+      });
       setErrorMsg(null);
     });
   }, [open, defaultRecipient]);
 
-  useEffect(() => {
-    if (!billFile) {
-      queueMicrotask(() => setBillPreviewUrl(null));
-      return;
-    }
-    const url = URL.createObjectURL(billFile);
-    queueMicrotask(() => setBillPreviewUrl(url));
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [billFile]);
-
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-    if (!file) {
-      setBillFile(null);
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (picked.length === 0) return;
+
+    const remaining = MAX_BATCH_BILLS - billItems.length;
+    if (remaining <= 0 || picked.length > remaining) {
+      setErrorMsg(
+        `Mỗi đợt chi gộp hỗ trợ tối đa ${MAX_BATCH_BILLS} ảnh bill (còn chọn thêm được ${Math.max(0, remaining)} ảnh).`,
+      );
       return;
     }
-    if (!ACCEPTED_BILL_MIMES.has((file.type || "").toLowerCase())) {
-      setErrorMsg("Chỉ hỗ trợ ảnh bill định dạng JPEG hoặc PNG.");
-      event.target.value = "";
-      return;
+
+    const nextAdditions: Array<{ file: File; previewUrl: string }> = [];
+    for (const file of picked) {
+      if (!ACCEPTED_BILL_MIMES.has((file.type || "").toLowerCase())) {
+        for (const added of nextAdditions) URL.revokeObjectURL(added.previewUrl);
+        setErrorMsg("Chỉ hỗ trợ ảnh bill định dạng JPEG hoặc PNG.");
+        return;
+      }
+      if (file.size < 1 || file.size > MAX_BILL_BYTES) {
+        for (const added of nextAdditions) URL.revokeObjectURL(added.previewUrl);
+        setErrorMsg("Mỗi ảnh bill không được vượt quá 10MB.");
+        return;
+      }
+      nextAdditions.push({ file, previewUrl: URL.createObjectURL(file) });
     }
-    if (file.size < 1 || file.size > MAX_BILL_BYTES) {
-      setErrorMsg("Ảnh bill vượt quá dung lượng tối đa 10MB.");
-      event.target.value = "";
-      return;
-    }
+
     setErrorMsg(null);
-    setBillFile(file);
+    setBillItems((prev) => [...prev, ...nextAdditions]);
+  };
+
+  const handleRemoveBillItem = (index: number) => {
+    setBillItems((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, idx) => idx !== index);
+    });
   };
 
   const handleSubmit = async () => {
@@ -191,8 +222,8 @@ export function CreateDisbursementBatchModal({
         formData.set("note", note.trim());
       }
       formData.set("idempotency_key", idemKey);
-      if (billFile) {
-        formData.set("bill", billFile);
+      for (const item of billItems) {
+        formData.append("bills", item.file);
       }
 
       const response = await fetch("/api/salary-advance/disbursement-batches", {
@@ -235,7 +266,7 @@ export function CreateDisbursementBatchModal({
       }}
       closeDisabled={submitting}
       title="Gom chi & Đính kèm bill chuyển tiền chung"
-      description="Xác nhận chi gộp 1 cục cho nhiều đơn ứng lương đã duyệt (thường chuyển về QLDA) và lưu chung 1 ảnh bill chuyển tiền."
+      description="Xác nhận chi gộp cho nhiều đơn ứng lương đã duyệt (thường chuyển về QLDA) và đính kèm 1 hoặc nhiều ảnh bill chuyển tiền / phiếu chi."
       contentClassName="sm:w-[min(46rem,calc(100vw-2rem))]"
       dataTestId="salary-advance-create-batch-modal"
     >
@@ -308,21 +339,22 @@ export function CreateDisbursementBatchModal({
           </div>
         </div>
 
-        {/* Optional Shared Bill Image Upload */}
+        {/* Optional Shared Bill Image(s) Upload (up to 10 images) */}
         <div className="rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-[var(--color-text-primary)]">
-                Ảnh bill chuyển tiền chung (tùy chọn — có thể bổ sung sau)
+                Ảnh bill chuyển tiền / phiếu chi (chọn nhiều ảnh · tối đa {MAX_BATCH_BILLS} ảnh)
               </p>
               <p className="text-[11px] text-[var(--color-text-secondary)]">
-                Chụp màn hình lệnh chuyển khoản tổng (JPEG/PNG, tối đa 10MB).
+                Hỗ trợ đính kèm nhiều lệnh chuyển khoản cho cùng 1 đợt chi (JPEG/PNG, mỗi ảnh ≤ 10MB).
               </p>
             </div>
             <div className="flex items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 accept="image/jpeg,image/png"
                 onChange={handleFileChange}
                 className="hidden"
@@ -332,57 +364,81 @@ export function CreateDisbursementBatchModal({
                 variant="secondary"
                 size="sm"
                 type="button"
+                disabled={billItems.length >= MAX_BATCH_BILLS}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                {billFile ? "Đổi ảnh bill" : "Chọn ảnh bill"}
+                {billItems.length > 0
+                  ? `Chọn thêm ảnh (${billItems.length}/${MAX_BATCH_BILLS})`
+                  : "Chọn ảnh bill"}
               </Button>
-              {billFile ? (
+              {billItems.length > 0 ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   type="button"
                   onClick={() => {
-                    setBillFile(null);
+                    setBillItems((prev) => {
+                      for (const item of prev) URL.revokeObjectURL(item.previewUrl);
+                      return [];
+                    });
                     if (fileInputRef.current) fileInputRef.current.value = "";
                   }}
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
-                  Gỡ ảnh
+                  Xóa hết
                 </Button>
               ) : null}
             </div>
           </div>
 
-          {billPreviewUrl && billFile ? (
-            <div className="flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onZoomImage(
-                    billPreviewUrl,
-                    "Ảnh bill chuyển tiền chung",
-                    billFile.name,
-                  )
-                }
-                className="shrink-0 overflow-hidden rounded-md border border-[var(--color-border)] hover:opacity-90"
-                title="Bấm để phóng to ảnh bill"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={billPreviewUrl}
-                  alt="Xem trước ảnh bill chuyển tiền chung"
-                  className="h-16 w-16 object-cover"
-                />
-              </button>
-              <div className="min-w-0 flex-1 text-xs">
-                <p className="truncate font-medium text-[var(--color-text-primary)]">
-                  {billFile.name}
-                </p>
-                <p className="text-[var(--color-text-secondary)]">
-                  {(billFile.size / 1024).toFixed(1)} KB · Bấm vào ảnh để phóng to kiểm tra
-                </p>
-              </div>
+          {billItems.length > 0 ? (
+            <div
+              className="flex flex-wrap items-start gap-2.5"
+              data-testid="salary-advance-batch-selected-bills"
+            >
+              {billItems.map((item, idx) => (
+                <div
+                  key={`${item.file.name}-${item.file.size}-${idx}`}
+                  className="relative flex flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5 w-28"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onZoomImage(
+                        item.previewUrl,
+                        `Ảnh bill #${idx + 1}`,
+                        item.file.name,
+                      )
+                    }
+                    className="relative h-20 w-full overflow-hidden rounded-md bg-[var(--color-surface-subtle)] hover:opacity-90"
+                    title="Bấm để phóng to ảnh bill"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={item.previewUrl}
+                      alt={`Xem trước ảnh bill #${idx + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                    <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[10px] font-semibold text-white">
+                      #{idx + 1}
+                    </span>
+                  </button>
+                  <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                    <span className="truncate text-[var(--color-text-secondary)]">
+                      {item.file.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBillItem(idx)}
+                      className="shrink-0 rounded p-0.5 text-rose-600 hover:bg-rose-500/10"
+                      aria-label={`Gỡ ảnh ${item.file.name}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : null}
         </div>
@@ -457,8 +513,8 @@ export function CreateDisbursementBatchModal({
             data-testid="salary-advance-confirm-create-batch-btn"
           >
             <Receipt className="h-4 w-4" aria-hidden="true" />
-            {billFile
-              ? `Xác nhận chi gộp & Up bill (${selectedRequests.length} đơn)`
+            {billItems.length > 0
+              ? `Xác nhận chi gộp & Up ${billItems.length} bill (${selectedRequests.length} đơn)`
               : `Xác nhận chi gộp (${selectedRequests.length} đơn)`}
           </Button>
         </div>
@@ -670,17 +726,32 @@ export function DisbursementBatchesManagerModal({
   const handleBillUploadChange = async (
     event: React.ChangeEvent<HTMLInputElement>,
   ) => {
-    const file = event.target.files?.[0] ?? null;
+    const picked = Array.from(event.target.files ?? []);
     const targetBatchId = pendingBillTargetBatchRef.current;
-    if (!file || !targetBatchId) return;
+    event.target.value = "";
+    if (picked.length === 0 || !targetBatchId) return;
 
-    if (!ACCEPTED_BILL_MIMES.has((file.type || "").toLowerCase())) {
-      setErrorMsg("Chỉ hỗ trợ ảnh bill định dạng JPEG hoặc PNG.");
+    const targetBatch = batches.find((b) => b.batch_id === targetBatchId);
+    const existingCount =
+      targetBatch?.bill_count ??
+      targetBatch?.bills?.length ??
+      (targetBatch?.has_bill ? 1 : 0);
+    if (existingCount + picked.length > MAX_BATCH_BILLS) {
+      setErrorMsg(
+        `Mỗi đợt chi gộp tối đa ${MAX_BATCH_BILLS} ảnh bill (đã có ${existingCount} ảnh).`,
+      );
       return;
     }
-    if (file.size < 1 || file.size > MAX_BILL_BYTES) {
-      setErrorMsg("Ảnh bill vượt quá dung lượng tối đa 10MB.");
-      return;
+
+    for (const file of picked) {
+      if (!ACCEPTED_BILL_MIMES.has((file.type || "").toLowerCase())) {
+        setErrorMsg("Chỉ hỗ trợ ảnh bill định dạng JPEG hoặc PNG.");
+        return;
+      }
+      if (file.size < 1 || file.size > MAX_BILL_BYTES) {
+        setErrorMsg("Mỗi ảnh bill không được vượt quá 10MB.");
+        return;
+      }
     }
 
     setUploadingBillBatchId(targetBatchId);
@@ -689,7 +760,9 @@ export function DisbursementBatchesManagerModal({
 
     try {
       const formData = new FormData();
-      formData.set("bill", file);
+      for (const file of picked) {
+        formData.append("bills", file);
+      }
       const res = await fetch(
         `/api/salary-advance/disbursement-batches/${encodeURIComponent(targetBatchId)}/bill`,
         {
@@ -719,7 +792,9 @@ export function DisbursementBatchesManagerModal({
         ...prev,
         [updated.batch_id]: String(Date.now()),
       }));
-      setSuccessMsg(`Đã cập nhật ảnh bill cho đợt ${updated.batch_code}.`);
+      setSuccessMsg(
+        `Đã tải thêm ${picked.length} ảnh bill cho đợt ${updated.batch_code} (tổng ${updated.bill_count ?? updated.bills?.length ?? 1} ảnh).`,
+      );
       onBatchMutated();
       setUploadingBillBatchId(null);
     } catch {
@@ -816,6 +891,7 @@ export function DisbursementBatchesManagerModal({
       <input
         ref={billUploadInputRef}
         type="file"
+        multiple
         accept="image/jpeg,image/png"
         onChange={(e) => void handleBillUploadChange(e)}
         className="hidden"
@@ -1097,7 +1173,11 @@ export function DisbursementBatchesManagerModal({
                             {batch.has_bill ? (
                               <StatusBadge tone="success">
                                 <CheckCircle2 className="h-3 w-3 mr-0.5 inline" />
-                                Đã có bill chuyển tiền
+                                Đã có{" "}
+                                {batch.bill_count ??
+                                  batch.bills?.length ??
+                                  1}{" "}
+                                ảnh bill
                               </StatusBadge>
                             ) : (
                               <StatusBadge tone="warning">
@@ -1161,14 +1241,20 @@ export function DisbursementBatchesManagerModal({
                                   variant="secondary"
                                   size="sm"
                                   loading={isUploadingThis}
-                                  disabled={isUploadingThis}
+                                  disabled={
+                                    isUploadingThis ||
+                                    (batch.bill_count ??
+                                      batch.bills?.length ??
+                                      (batch.has_bill ? 1 : 0)) >=
+                                      MAX_BATCH_BILLS
+                                  }
                                   onClick={() =>
                                     handleTriggerBillUpload(batch.batch_id)
                                   }
                                   data-testid={`salary-advance-batch-upload-bill-${batch.batch_id}`}
                                 >
                                   <Upload className="h-3.5 w-3.5" />
-                                  {batch.has_bill ? "Đổi bill" : "Up bill"}
+                                  {batch.has_bill ? "Thêm bill" : "Up bill"}
                                 </Button>
 
                                 <Button
@@ -1225,6 +1311,55 @@ export function DisbursementBatchesManagerModal({
                           </div>
                         </div>
                       </div>
+
+                      {batch.has_bill ? (
+                        <div className="px-3.5 pb-3 flex flex-wrap items-center gap-2">
+                          {(batch.bills && batch.bills.length > 0
+                            ? batch.bills
+                            : [
+                                {
+                                  bill_id: "",
+                                  uploaded_at: batch.bill_uploaded_at ?? "",
+                                  uploaded_by_display_name:
+                                    batch.bill_uploaded_by_display_name ?? "",
+                                },
+                              ]
+                          ).map((billEntry, idx) => {
+                            const thumbUrl = buildDisbursementBatchBillUrl(
+                              batch.batch_id,
+                              billCacheNonce[batch.batch_id] ??
+                                billEntry.uploaded_at ??
+                                batch.bill_uploaded_at,
+                              billEntry.bill_id || null,
+                            );
+                            return (
+                              <button
+                                key={billEntry.bill_id || `legacy-${idx}`}
+                                type="button"
+                                onClick={() =>
+                                  onZoomImage(
+                                    thumbUrl,
+                                    `Bill chuyển tiền ${batch.batch_code} #${idx + 1}`,
+                                    `${batch.batch_code} · Ảnh #${idx + 1} · Chi cho ${batch.recipient_display_name} · ${formatVndAmount(batch.total_amount_vnd)}`,
+                                  )
+                                }
+                                title="Bấm để phóng to ảnh bill"
+                                className="group relative h-16 w-16 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-primary)]"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={thumbUrl}
+                                  alt={`Bill ${batch.batch_code} #${idx + 1}`}
+                                  className="h-full w-full object-cover"
+                                />
+                                <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 text-[10px] font-semibold text-white">
+                                  #{idx + 1}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
 
                       {isConfirmingDelete ? (
                         <div className="px-3.5 py-2.5 border-t border-red-200 bg-red-50/70 dark:bg-red-950/30 flex flex-wrap items-center justify-between gap-2 text-xs">

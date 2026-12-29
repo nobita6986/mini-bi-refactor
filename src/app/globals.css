@@ -584,6 +584,38 @@ div:has(> [role="tablist"]) {
   box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--primary) 58%, transparent);
 }
 
+/* Salary Advance header workspace tabs: match the clean white secondary pill style
+   of "Đợt chi gộp" / "In hàng loạt" / "Xuất Excel" without outer double-capsule halo,
+   so "+ Tạo yêu cầu ứng lương" stands out as the sole primary orange CTA. */
+[data-testid="salary-advance-header-tablist"] {
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  gap: 0.5rem;
+}
+
+[data-testid="salary-advance-header-tablist"] [role="tab"] {
+  border: 1px solid var(--border) !important;
+  background-color: var(--surface);
+  color: var(--muted);
+  box-shadow: var(--shadow-card);
+}
+
+[data-testid="salary-advance-header-tablist"] [role="tab"]:hover:not(:disabled) {
+  color: var(--navy);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border)) !important;
+  background-color: var(--surface-hover);
+}
+
+[data-testid="salary-advance-header-tablist"] [role="tab"][aria-selected="true"] {
+  border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border)) !important;
+  background-color: var(--surface);
+  color: var(--navy);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
 /* Halvi Layout Alignment: unify top header container & prevent nested PageShell/tabpanel double-padding */
 header > div.max-w-6xl {
   max-width: var(--container-7xl, 80rem);

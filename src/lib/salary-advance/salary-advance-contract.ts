@@ -2328,6 +2328,15 @@ export function parseManageDisbursingAccountantBody(
   };
 }
 
+export type SalaryAdvanceDisbursementBatchBill = {
+  bill_id: string;
+  bill_mime_type: SalaryAdvanceEvidenceMimeType;
+  bill_size_bytes: number;
+  uploaded_at: string;
+  uploaded_by_user_id: string;
+  uploaded_by_display_name: string;
+};
+
 export type SalaryAdvanceDisbursementBatchBadge = {
   batch_id: string;
   batch_code: string;
@@ -2336,6 +2345,8 @@ export type SalaryAdvanceDisbursementBatchBadge = {
   total_amount_vnd: string;
   request_count: number;
   has_bill: boolean;
+  bill_count?: number;
+  bills?: SalaryAdvanceDisbursementBatchBill[];
   note: string | null;
   disbursed_by_user_id: string;
   disbursed_by_display_name: string;
@@ -2369,6 +2380,8 @@ export type SalaryAdvanceDisbursementBatch = {
   request_count: number;
   note: string | null;
   has_bill: boolean;
+  bill_count?: number;
+  bills?: SalaryAdvanceDisbursementBatchBill[];
   bill_mime_type: SalaryAdvanceEvidenceMimeType | null;
   bill_size_bytes: number | null;
   bill_uploaded_at: string | null;

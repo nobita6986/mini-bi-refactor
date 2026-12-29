@@ -95,6 +95,19 @@ test("SalaryAdvanceWorkspace covers 'Yêu cầu tôi tạo' (PM), 'Cần xử l�
   );
   assert.match(
     workspaceSource,
+    /data-testid="salary-advance-detail-upload-portrait-btn"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-missing-portrait-box"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-upload-portrait-btn"/
+  );
+  assert.match(workspaceSource, /docType:\s*"WORKER_PORTRAIT"/);
+  assert.match(
+    workspaceSource,
     /data-testid="salary-advance-evidence-photo-card"/
   );
   assert.match(
@@ -303,7 +316,9 @@ test("SalaryAdvanceWorkspace renders mandatory payment method selection, self-ow
     /data-testid="salary-advance-bank-destination-card"/
   );
   assert.match(workspaceSource, /Chứng từ & Đối chiếu chuyển khoản/);
-  assert.match(workspaceSource, /2\. Chứng từ chuyển khoản \(Bill\)/);
+  assert.match(workspaceSource, /2\. Ảnh chuyển tiền cho NLĐ/);
+  assert.match(workspaceSource, /Yêu cầu gửi lại ảnh/);
+  assert.match(workspaceSource, /Đã đối chiếu ảnh hợp lệ/);
   const uploadFormPos = workspaceSource.indexOf(
     'data-testid="salary-advance-evidence-upload-form"'
   );
@@ -645,7 +660,8 @@ test("SalaryAdvanceWorkspace eliminates left-column horizontal scroll, uses numb
   assert.match(workspaceSource, /overflow-y-auto/);
   assert.match(workspaceSource, /table-fixed/);
   assert.match(workspaceSource, /filterAndPaginateSalaryAdvanceRequests/);
-  assert.match(workspaceSource, /data-testid="salary-advance-toggle-completed"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-completion-filter"/);
+  assert.doesNotMatch(workspaceSource, /data-testid="salary-advance-toggle-completed"/);
   assert.match(workspaceSource, /data-testid="salary-advance-list-pagination"/);
   assert.match(workspaceSource, /data-testid="salary-advance-page-prev"/);
   assert.match(workspaceSource, /data-testid="salary-advance-page-next"/);

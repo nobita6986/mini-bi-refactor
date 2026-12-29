@@ -2322,11 +2322,17 @@ test("Disbursement Batches API lifecycle: create with JPEG bill, list, get, upda
   assert.equal(patchRes.status, 200);
   assert.equal((await patchRes.json()).data.batch.request_count, 1);
 
-  // 5. Replace bill image on existing batch
+  // 5. Append multiple bill images on existing batch
   const replaceFd = new FormData();
-  replaceFd.set(
-    "bill",
-    new File([makeValidJpegBytes("replacement-bill")], "bill2.jpg", {
+  replaceFd.append(
+    "bills",
+    new File([makeValidJpegBytes("replacement-bill-a")], "bill2.jpg", {
+      type: "image/jpeg",
+    }),
+  );
+  replaceFd.append(
+    "bills",
+    new File([makeValidJpegBytes("replacement-bill-b")], "bill3.jpg", {
       type: "image/jpeg",
     }),
   );
@@ -2348,7 +2354,7 @@ test("Disbursement Batches API lifecycle: create with JPEG bill, list, get, upda
     deps,
   );
   assert.equal(attachRes.status, 200);
-  assert.equal(uploadedBills.size, 2);
+  assert.equal(uploadedBills.size, 3);
 
   // 6. Delete batch
   const delRes = await handleDeleteSalaryAdvanceDisbursementBatch(

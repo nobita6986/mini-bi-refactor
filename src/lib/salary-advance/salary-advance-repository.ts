@@ -105,12 +105,21 @@ export type SalaryAdvanceWorkerPortraitContextRecord = {
   checksum_sha256: string;
 };
 
+export type SalaryAdvanceDisbursementBatchBillObjectRecord = {
+  bill_id: string;
+  storage_key: string;
+  mime_type: SalaryAdvanceEvidenceMimeType;
+  size_bytes: number;
+  checksum_sha256: string;
+};
+
 export type SalaryAdvanceDisbursementBatchBillContextRecord = {
   batch_id: string;
   storage_key: string;
   mime_type: SalaryAdvanceEvidenceMimeType;
   size_bytes: number;
   checksum_sha256: string;
+  bills?: SalaryAdvanceDisbursementBatchBillObjectRecord[];
 };
 
 export type SalaryAdvanceRepository = {
@@ -1267,12 +1276,38 @@ export function createSalaryAdvanceRepository(
           ) {
             return null;
           }
+          const parsedBills: SalaryAdvanceDisbursementBatchBillObjectRecord[] =
+            Array.isArray(raw.bills)
+              ? raw.bills.flatMap((entry) => {
+                  if (
+                    !isPlainObject(entry) ||
+                    typeof entry.bill_id !== "string" ||
+                    !isOpaqueSalaryAdvanceBatchBillStorageKey(entry.storage_key) ||
+                    (entry.mime_type !== "image/jpeg" &&
+                      entry.mime_type !== "image/png") ||
+                    typeof entry.size_bytes !== "number" ||
+                    typeof entry.checksum_sha256 !== "string"
+                  ) {
+                    return [];
+                  }
+                  return [
+                    {
+                      bill_id: entry.bill_id,
+                      storage_key: entry.storage_key,
+                      mime_type: entry.mime_type,
+                      size_bytes: entry.size_bytes,
+                      checksum_sha256: entry.checksum_sha256,
+                    },
+                  ];
+                })
+              : [];
           return {
             batch_id: raw.batch_id,
             storage_key: raw.storage_key,
             mime_type: raw.mime_type,
             size_bytes: raw.size_bytes,
             checksum_sha256: raw.checksum_sha256,
+            ...(parsedBills.length > 0 ? { bills: parsedBills } : {}),
           };
         },
       );

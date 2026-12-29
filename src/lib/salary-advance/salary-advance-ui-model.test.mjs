@@ -27,6 +27,7 @@ import {
   describeWorkerEligibility,
   evaluateEvidenceComparisonPanel,
   evaluateRequestAttentionForTab,
+  extractQldaHandoverEvidenceItems,
   extractSingleDisbursementAccountantBills,
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
@@ -64,6 +65,7 @@ import {
   resolveActiveRequestDetail,
   resolveAvailableRequestActions,
   resolveSalaryAdvanceActorDisplayName,
+  resolveSalaryAdvanceQueueRoleMode,
   resolveTransitionDisbursementUiState,
   resolveSalaryAdvanceVoucherAccountantName,
   resolveScopedMutationFailureOutcome,
@@ -2590,13 +2592,33 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
       evidence_review_state: "REVIEWED",
       payment_method: "CASH",
       disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: {
+        evidence_version: 1,
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        mime_type: "image/jpeg",
+        size_bytes: 1024,
+        checksum_sha256: "a".repeat(64),
+        uploaded_by_user_id: "u1",
+        uploaded_by_display_name: "PM",
+        uploaded_at: "2026-12-25T10:05:00Z",
+      },
     },
     {
       id: "5",
       request_state: "APPROVED",
-      evidence_review_state: "NOT_UPLOADED",
+      evidence_review_state: "REVIEWED",
       payment_method: "BANK_TRANSFER",
-      disbursed_at: "2026-12-25T10:00:00Z", // BANK_TRANSFER disbursed = completed (optional bill)
+      disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: {
+        evidence_version: 1,
+        evidence_kind: "BANK_TRANSFER_RECEIPT",
+        mime_type: "image/jpeg",
+        size_bytes: 1024,
+        checksum_sha256: "b".repeat(64),
+        uploaded_by_user_id: "u2",
+        uploaded_by_display_name: "KT",
+        uploaded_at: "2026-12-25T10:01:00Z",
+      },
     },
     {
       id: "6",
@@ -2613,6 +2635,41 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
       disbursed_at: null,
     },
   ];
+
+  // Disbursed BANK_TRANSFER without any bill stays visible so disburser can upload forgotten bill
+  assert.equal(
+    isSalaryAdvanceRequestCompleted({
+      request_state: "APPROVED",
+      evidence_review_state: "NOT_UPLOADED",
+      payment_method: "BANK_TRANSFER",
+      disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: null,
+      disbursement_batch: null,
+    }),
+    false
+  );
+
+  // Disbursed BANK_TRANSFER still PENDING_REVIEW must NOT be hidden as completed
+  assert.equal(
+    isSalaryAdvanceRequestCompleted({
+      request_state: "APPROVED",
+      evidence_review_state: "PENDING_REVIEW",
+      payment_method: "BANK_TRANSFER",
+      disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: {
+        evidence_version: 1,
+        evidence_kind: "BANK_TRANSFER_RECEIPT",
+        mime_type: "image/jpeg",
+        size_bytes: 1024,
+        checksum_sha256: "b".repeat(64),
+        uploaded_by_user_id: "u2",
+        uploaded_by_display_name: "KT",
+        uploaded_at: "2026-12-25T10:01:00Z",
+      },
+      disbursement_batch: null,
+    }),
+    false
+  );
 
   assert.equal(isSalaryAdvanceRequestCompleted(sample[0]), false);
   assert.equal(isSalaryAdvanceRequestCompleted(sample[1]), false);
@@ -2683,19 +2740,113 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
   // Showing completed exposes all 7 items
   const allView = filterAndPaginateSalaryAdvanceRequests({
     requests: sample,
-    hideCompleted: false,
+    completionFilter: "ALL",
     requestStateFilter: "ALL",
     evidenceStateFilter: "ALL",
     appliedSearch: "",
     page: 99, // clamped to last page
     pageSize: 3,
   });
+  assert.equal(allView.pendingCount, 3);
+  assert.equal(allView.completedCount, 4);
   assert.equal(allView.totalVisible, 7);
   assert.equal(allView.totalPages, 3);
   assert.equal(allView.safePage, 3);
   assert.deepEqual(
     allView.pageItems.map((x) => x.id),
     ["7"]
+  );
+
+  // COMPLETED filter exposes only the 4 completed items
+  const completedOnlyView = filterAndPaginateSalaryAdvanceRequests({
+    requests: sample,
+    completionFilter: "COMPLETED",
+    requestStateFilter: "ALL",
+    evidenceStateFilter: "ALL",
+    appliedSearch: "",
+    page: 1,
+    pageSize: 10,
+  });
+  assert.equal(completedOnlyView.totalVisible, 4);
+  assert.deepEqual(
+    completedOnlyView.pageItems.map((x) => x.id),
+    ["4", "5", "6", "7"]
+  );
+
+  // Role-scoped completion: Disbursing Accountant finishes once disbursed + bill attached,
+  // while Project Accountant & PM keep seeing it until REVIEWED.
+  assert.equal(
+    resolveSalaryAdvanceQueueRoleMode({
+      tabId: "accountant",
+      isDisbursingAccountant: true,
+      isProjectAccountant: false,
+    }),
+    "DISBURSING_ONLY"
+  );
+  assert.equal(
+    resolveSalaryAdvanceQueueRoleMode({
+      tabId: "accountant",
+      isDisbursingAccountant: false,
+      isProjectAccountant: true,
+    }),
+    "PROJECT_ACCOUNTANT"
+  );
+  assert.equal(
+    resolveSalaryAdvanceQueueRoleMode({
+      tabId: "pm",
+      isDisbursingAccountant: false,
+      isProjectAccountant: false,
+    }),
+    "PM"
+  );
+
+  const disbursedWithBillAwaitingReview = {
+    request_state: "APPROVED",
+    evidence_review_state: "PENDING_REVIEW",
+    payment_method: "CASH",
+    disbursed_at: "2026-12-29T10:00:00Z",
+    current_evidence: {
+      evidence_version: 1,
+      evidence_kind: "CASH_HANDOVER_PHOTO",
+      mime_type: "image/jpeg",
+      size_bytes: 1024,
+      checksum_sha256: "c".repeat(64),
+      uploaded_by_user_id: "u-disburser",
+      uploaded_by_display_name: "KT Chi Tiền",
+      uploaded_at: "2026-12-29T10:01:00Z",
+    },
+    disbursement_batch: null,
+  };
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(
+      disbursedWithBillAwaitingReview,
+      "DISBURSING_ONLY"
+    ),
+    true
+  );
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(
+      disbursedWithBillAwaitingReview,
+      "PROJECT_ACCOUNTANT"
+    ),
+    false
+  );
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(disbursedWithBillAwaitingReview, "PM"),
+    false
+  );
+
+  const disbursedMissingBill = {
+    request_state: "APPROVED",
+    evidence_review_state: "NOT_UPLOADED",
+    payment_method: "CASH",
+    disbursed_at: "2026-12-29T10:00:00Z",
+    current_evidence: null,
+    disbursement_batch: null,
+  };
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(disbursedMissingBill, "DISBURSING_ONLY"),
+    false
   );
 
   // Compact numbered pagination tokens
@@ -3095,4 +3246,23 @@ test("extractSingleDisbursementAccountantBills surfaces disbursing accountant si
     "/api/salary-advance/requests/req-single-bill-1/evidence/3/preview"
   );
   assert.equal(bills[0].uploadedByDisplayName, "Nguyễn Thị Thúy Quỳnh");
+
+  // Also strictly separates KT (PROJECT_ACCOUNTANT) vs QLDA (PROJECT_MANAGER) on BANK_TRANSFER
+  const bankDetail = {
+    ...detail,
+    request: {
+      request_id: "req-single-bill-bank",
+      payment_method: "BANK_TRANSFER",
+    },
+  };
+  const bankAcctBills = extractSingleDisbursementAccountantBills(bankDetail);
+  const bankQldaPhotos = extractQldaHandoverEvidenceItems(bankDetail);
+  assert.equal(bankAcctBills.length, 2);
+  assert.deepEqual(
+    bankAcctBills.map((b) => b.evidenceVersion),
+    [3, 1]
+  );
+  assert.equal(bankQldaPhotos.length, 1);
+  assert.equal(bankQldaPhotos[0].evidenceVersion, 2);
+  assert.equal(bankQldaPhotos[0].uploadedByDisplayName, "Đỗ Đức Thuận");
 });
