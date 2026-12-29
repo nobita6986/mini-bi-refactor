@@ -339,6 +339,9 @@ import {
   PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME,
   PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES,
   PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_INTERNAL_SIGNATURES,
+  ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME,
+  ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES,
+  ACCOUNTING_KPI_QUANTITATIVE_ENGINE_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -353,7 +356,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|accounting_kpi_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1572,6 +1575,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME)
           ? PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES
           : []),
+        ...(names.includes(ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME)
+          ? ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1887,6 +1893,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME)
             ? PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES
+            : []),
+          ...(names.includes(ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME)
+            ? ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -7856,6 +7865,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 ]) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 412 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME)) {
+                for (const sig of [
+                  ...ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES,
+                  ...ACCOUNTING_KPI_QUANTITATIVE_ENGINE_INTERNAL_SIGNATURES,
+                ]) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 413 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

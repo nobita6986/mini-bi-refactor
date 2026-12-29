@@ -512,6 +512,7 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
       }),
     );
     assert.ok(uploadHtml.includes("/api/workday-payroll/template"));
+    assert.ok(uploadHtml.includes('href="/finance/accounting-kpi"'));
     assert.ok(uploadHtml.includes("Tải mẫu Excel chuẩn"));
     assert.ok(uploadHtml.includes("450h"));
     assert.ok(uploadHtml.includes("Mã Công ty &amp; Mã Nhân viên mới chưa ánh xạ"));
