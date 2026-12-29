@@ -1749,9 +1749,9 @@ export function SalaryAdvanceWorkspace() {
     setQuickBankError(null);
 
     const trimmedAcc = quickBankAccountNumber.replace(/\s+/g, "");
-    if (!/^[0-9]{1,64}$/.test(trimmedAcc)) {
+    if (!/^[A-Za-z0-9]{1,64}$/.test(trimmedAcc)) {
       setQuickBankError(
-        "Số tài khoản ngân hàng chỉ gồm chữ số (1–64 ký tự). Nếu là ví điện tử/STK có chữ cái, vui lòng tải ảnh mã QR nhận tiền bên dưới."
+        "Số tài khoản chỉ gồm chữ cái không dấu và chữ số (1–64 ký tự, không khoảng trắng)."
       );
       return;
     }
@@ -7233,19 +7233,18 @@ export function SalaryAdvanceWorkspace() {
                             htmlFor="salary-advance-quick-bank-account"
                             className="text-[11px] font-medium text-[var(--color-text-secondary)]"
                           >
-                            Số tài khoản (chữ số)
+                            Số tài khoản (hỗ trợ chữ &amp; số)
                           </label>
                           <input
                             id="salary-advance-quick-bank-account"
                             data-testid="salary-advance-quick-bank-account"
                             type="text"
-                            inputMode="numeric"
                             value={quickBankAccountNumber}
                             disabled={quickBankSaving || quickQrUploading}
                             onChange={(event) =>
                               setQuickBankAccountNumber(event.target.value)
                             }
-                            placeholder="VD: 19031234567890"
+                            placeholder="VD: 19031234567890 hoặc 99MM25362M..."
                             className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text-primary)]"
                           />
                         </div>
