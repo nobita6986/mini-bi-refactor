@@ -95,6 +95,19 @@ test("SalaryAdvanceWorkspace covers 'Yêu cầu tôi tạo' (PM), 'Cần xử l�
   );
   assert.match(
     workspaceSource,
+    /data-testid="salary-advance-detail-upload-portrait-btn"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-missing-portrait-box"/
+  );
+  assert.match(
+    workspaceSource,
+    /data-testid="salary-advance-create-upload-portrait-btn"/
+  );
+  assert.match(workspaceSource, /docType:\s*"WORKER_PORTRAIT"/);
+  assert.match(
+    workspaceSource,
     /data-testid="salary-advance-evidence-photo-card"/
   );
   assert.match(

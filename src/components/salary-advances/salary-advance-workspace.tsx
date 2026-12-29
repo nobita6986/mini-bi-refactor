@@ -420,6 +420,18 @@ export function SalaryAdvanceWorkspace() {
   const [bankQrImgError, setBankQrImgError] = useState(false);
   const bankQrInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Quick upload for worker portrait (`WORKER_PORTRAIT`) on CASH requests (Create modal + Detail card)
+  const [quickPortraitUploading, setQuickPortraitUploading] = useState(false);
+  const [quickPortraitError, setQuickPortraitError] = useState<string | null>(
+    null
+  );
+  const quickPortraitInputRef = useRef<HTMLInputElement | null>(null);
+  const [detailPortraitUploading, setDetailPortraitUploading] = useState(false);
+  const [detailPortraitUploadError, setDetailPortraitUploadError] = useState<
+    string | null
+  >(null);
+  const detailPortraitInputRef = useRef<HTMLInputElement | null>(null);
+
   // Worker salary advance history dialog state (PM / Accountant / Supervisory)
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [historyDialogTarget, setHistoryDialogTarget] =
@@ -576,6 +588,10 @@ export function SalaryAdvanceWorkspace() {
       setBankQrImgError(false);
       if (bankQrInputRef.current) {
         bankQrInputRef.current.value = "";
+      }
+      setDetailPortraitUploadError(null);
+      if (detailPortraitInputRef.current) {
+        detailPortraitInputRef.current.value = "";
       }
       setPriorHistoryItems([]);
       setPriorHistoryLoading(false);
@@ -1536,6 +1552,10 @@ export function SalaryAdvanceWorkspace() {
     if (quickQrInputRef.current) {
       quickQrInputRef.current.value = "";
     }
+    setQuickPortraitError(null);
+    if (quickPortraitInputRef.current) {
+      quickPortraitInputRef.current.value = "";
+    }
   };
 
   const handleSelectCreateWorker = (workerEntryId: string) => {
@@ -1647,6 +1667,77 @@ export function SalaryAdvanceWorkspace() {
       setBankQrUploading(false);
       if (bankQrInputRef.current) {
         bankQrInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleDetailWorkerPortraitUpload = async (file: File | null) => {
+    if (!activeDetail || !file) return;
+    setDetailPortraitUploadError(null);
+    if (file.type !== "image/jpeg" && file.type !== "image/png") {
+      setDetailPortraitUploadError(
+        "Ảnh chân dung NLĐ chỉ chấp nhận định dạng JPEG hoặc PNG."
+      );
+      return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      setDetailPortraitUploadError(
+        "Ảnh chân dung NLĐ phải lớn hơn 0 và không vượt quá 10 MB."
+      );
+      return;
+    }
+
+    const entryId = activeDetail.request.worker_entry_id;
+    const targetRequestId = activeDetail.request.request_id;
+    setDetailPortraitUploading(true);
+
+    try {
+      const entryRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const entryJson = (await entryRes.json().catch(() => null)) as
+        | { ok?: boolean; entry?: { version?: number } }
+        | null;
+      const entryVersion = entryJson?.entry?.version;
+      if (!entryRes.ok || !entryJson?.ok || typeof entryVersion !== "number") {
+        setDetailPortraitUploadError(
+          "Không đọc được phiên bản hồ sơ NLĐ để tải ảnh chân dung. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      const uploadRes = await uploadDirectEditDocument({
+        entryId,
+        expectedEntryVersion: entryVersion,
+        docType: "WORKER_PORTRAIT",
+        file,
+        reason: "Cập nhật nhanh ảnh chân dung hồ sơ NLĐ trên phiếu ứng lương tiền mặt",
+        idempotencyKey: newSalaryAdvanceIdempotencyKey("sa-dpt"),
+      });
+      if (!uploadRes.ok) {
+        setDetailPortraitUploadError(uploadRes.message);
+        return;
+      }
+
+      setPortraitImgError(false);
+      notify.success({
+        title: "Đã cập nhật ảnh chân dung hồ sơ NLĐ",
+        description:
+          "Kế toán đã có thể đối chiếu và xác nhận «Đã đối chiếu» trên phiếu ứng lương này.",
+      });
+      if (selectedRequestIdRef.current === targetRequestId) {
+        await loadRequestDetail(targetRequestId);
+      }
+      await loadRequests({ includeBadge: true });
+    } catch {
+      setDetailPortraitUploadError(
+        "Mất kết nối mạng khi tải ảnh chân dung NLĐ. Vui lòng thử lại."
+      );
+    } finally {
+      setDetailPortraitUploading(false);
+      if (detailPortraitInputRef.current) {
+        detailPortraitInputRef.current.value = "";
       }
     }
   };
@@ -1880,6 +1971,75 @@ export function SalaryAdvanceWorkspace() {
       setQuickQrUploading(false);
       if (quickQrInputRef.current) {
         quickQrInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleQuickCreateWorkerPortraitUpload = async (file: File | null) => {
+    if (!selectedCreateWorker || !createProjectId || !file) return;
+    setQuickPortraitError(null);
+    if (file.type !== "image/jpeg" && file.type !== "image/png") {
+      setQuickPortraitError(
+        "Ảnh chân dung NLĐ chỉ chấp nhận định dạng JPEG hoặc PNG."
+      );
+      return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      setQuickPortraitError(
+        "Ảnh chân dung NLĐ phải lớn hơn 0 và không vượt quá 10 MB."
+      );
+      return;
+    }
+
+    const entryId = selectedCreateWorker.worker_entry_id;
+    const refreshSearch =
+      workerSearchInput.trim() || selectedCreateWorker.employee_code || "";
+    setQuickPortraitUploading(true);
+
+    try {
+      const entryRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const entryJson = (await entryRes.json().catch(() => null)) as {
+        ok?: boolean;
+        entry?: { version?: number };
+      } | null;
+      const entryVersion = entryJson?.entry?.version;
+      if (!entryRes.ok || !entryJson?.ok || typeof entryVersion !== "number") {
+        setQuickPortraitError(
+          "Không đọc được phiên bản hồ sơ NLĐ để tải ảnh chân dung. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      const uploadRes = await uploadDirectEditDocument({
+        entryId,
+        expectedEntryVersion: entryVersion,
+        docType: "WORKER_PORTRAIT",
+        file,
+        reason: "Cập nhật nhanh ảnh chân dung hồ sơ NLĐ từ màn hình ứng lương",
+        idempotencyKey: newSalaryAdvanceIdempotencyKey("sa-qpt"),
+      });
+      if (!uploadRes.ok) {
+        setQuickPortraitError(uploadRes.message);
+        return;
+      }
+
+      notify.success({
+        title: "Đã cập nhật ảnh chân dung hồ sơ NLĐ",
+        description:
+          "Hồ sơ NLĐ đã có ảnh chân dung chuẩn để Kế toán đối chiếu khi ứng lương tiền mặt.",
+      });
+      await loadProjectWorkers(createProjectId, refreshSearch);
+    } catch {
+      setQuickPortraitError(
+        "Mất kết nối mạng khi tải ảnh chân dung NLĐ. Vui lòng thử lại."
+      );
+    } finally {
+      setQuickPortraitUploading(false);
+      if (quickPortraitInputRef.current) {
+        quickPortraitInputRef.current.value = "";
       }
     }
   };
@@ -5786,6 +5946,57 @@ export function SalaryAdvanceWorkspace() {
                                   </strong>{" "}
                                   ({comparisonModel.workerEmployeeCode}) để Kế toán mở khóa xác nhận «Đã đối chiếu».
                                 </p>
+
+                                {detailPortraitUploadError ? (
+                                  <div className="mt-2.5 w-full max-w-xs text-left">
+                                    <StatusBanner tone="error">
+                                      {detailPortraitUploadError}
+                                    </StatusBanner>
+                                  </div>
+                                ) : null}
+
+                                {isCurrentRequestProjectManager ||
+                                context?.is_supervisory_viewer ? (
+                                  <div className="mt-3 flex flex-col items-center gap-1.5">
+                                    <input
+                                      ref={detailPortraitInputRef}
+                                      type="file"
+                                      accept="image/jpeg,image/png"
+                                      className="hidden"
+                                      data-testid="salary-advance-detail-upload-portrait-input"
+                                      disabled={detailPortraitUploading}
+                                      onChange={(event) => {
+                                        const picked =
+                                          event.target.files?.[0] ?? null;
+                                        void handleDetailWorkerPortraitUpload(
+                                          picked
+                                        );
+                                      }}
+                                    />
+                                    <Button
+                                      type="button"
+                                      variant="primary"
+                                      size="sm"
+                                      loading={detailPortraitUploading}
+                                      disabled={detailPortraitUploading}
+                                      data-testid="salary-advance-detail-upload-portrait-btn"
+                                      onClick={() =>
+                                        detailPortraitInputRef.current?.click()
+                                      }
+                                    >
+                                      <Upload
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                      {detailPortraitUploading
+                                        ? "Đang tải ảnh hồ sơ..."
+                                        : "Tải ảnh chân dung NLĐ lên ngay"}
+                                    </Button>
+                                    <span className="text-[11px] text-[var(--color-text-secondary)]">
+                                      JPEG / PNG · tối đa 10 MB · lưu thẳng vào hồ sơ NLĐ
+                                    </span>
+                                  </div>
+                                ) : null}
                               </div>
                             )}
                           </div>
@@ -7256,6 +7467,75 @@ export function SalaryAdvanceWorkspace() {
                 </div>
               </label>
             </div>
+
+            {createPaymentMethod === "CASH" && selectedCreateWorker ? (
+              !selectedCreateWorker.has_portrait ? (
+                <div
+                  className="mt-1 rounded-lg border border-amber-300/80 bg-amber-50/60 dark:bg-amber-950/20 p-3 text-xs space-y-2"
+                  data-testid="salary-advance-create-missing-portrait-box"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--color-text-primary)]">
+                      NLĐ chưa có ảnh chân dung hồ sơ
+                    </span>
+                    <StatusBadge tone="warning">
+                      Cần bổ sung để đối chiếu
+                    </StatusBadge>
+                  </div>
+                  <p className="text-[var(--color-text-secondary)] leading-relaxed">
+                    Ứng lương tiền mặt cần ảnh chân dung chuẩn trong hồ sơ của{" "}
+                    <strong className="text-[var(--color-text-primary)]">
+                      {selectedCreateWorker.display_name}
+                    </strong>{" "}
+                    để Kế toán đối chiếu. Bạn có thể tải nhanh ngay tại đây hoặc bổ sung sau khi tạo đơn.
+                  </p>
+                  {quickPortraitError ? (
+                    <StatusBanner tone="error">{quickPortraitError}</StatusBanner>
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={quickPortraitInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png"
+                      className="hidden"
+                      data-testid="salary-advance-create-upload-portrait-input"
+                      disabled={quickPortraitUploading || createSubmitting}
+                      onChange={(event) => {
+                        const picked = event.target.files?.[0] ?? null;
+                        void handleQuickCreateWorkerPortraitUpload(picked);
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={quickPortraitUploading}
+                      disabled={quickPortraitUploading || createSubmitting}
+                      data-testid="salary-advance-create-upload-portrait-btn"
+                      onClick={() => quickPortraitInputRef.current?.click()}
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      {quickPortraitUploading
+                        ? "Đang tải ảnh chân dung..."
+                        : "Tải ảnh chân dung NLĐ ngay"}
+                    </Button>
+                    <span className="text-[11px] text-[var(--color-text-secondary)]">
+                      JPEG / PNG · tối đa 10 MB
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="mt-1 flex items-center gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/50 dark:bg-emerald-950/15 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+                  data-testid="salary-advance-create-has-portrait-badge"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Hồ sơ NLĐ đã có ảnh chân dung chuẩn — sẵn sàng đối chiếu ứng lương tiền mặt.
+                  </span>
+                </div>
+              )
+            ) : null}
 
             {createPaymentMethod === "BANK_TRANSFER" &&
             selectedCreateWorker &&
