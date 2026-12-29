@@ -478,6 +478,7 @@ export const WORKDAY_ERROR_CODES = [
   "BODY_INVALID",
   "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
   "WORKDAY_FORBIDDEN",
+  "WORKDAY_DISBURSE_FORBIDDEN",
   "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN",
   "WORKDAY_INVALID_INPUT",
   "WORKDAY_INVALID_POLICY",
@@ -493,6 +494,12 @@ export const WORKDAY_ERROR_CODES = [
   "WORKDAY_BATCH_ALREADY_PUBLISHED",
   "WORKDAY_BATCH_ALREADY_FINALIZED",
   "WORKDAY_CHECK_WINDOW_ACTIVE",
+  "WORKDAY_PAYSLIP_BATCH_NOT_FOUND",
+  "WORKDAY_PAYSLIP_NOT_PUBLISHED",
+  "WORKDAY_PAYSLIP_ALREADY_PAID",
+  "WORKDAY_PAYSLIP_STALE",
+  "WORKDAY_EVIDENCE_NOT_FOUND",
+  "WORKDAY_EVIDENCE_INVALID",
   "WORKDAY_ROW_NOT_FOUND",
   "WORKDAY_ROW_DISPUTED",
   "WORKDAY_CHECK_FINALIZED",
@@ -513,6 +520,8 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   BODY_INVALID: "Dữ liệu gửi lên không hợp lệ hoặc vượt quá kích thước cho phép.",
   CLIENT_AUTHORITY_FIELD_FORBIDDEN: "Yêu cầu chứa trường phân quyền không được phép.",
   WORKDAY_FORBIDDEN: "Bạn không có quyền thực hiện thao tác này trên Kho bảng công.",
+  WORKDAY_DISBURSE_FORBIDDEN:
+    "Chỉ Kế toán chi tiền được phân công mới có quyền xác nhận chi lương và tải chứng từ UNC.",
   WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN:
     "Tệp bảng công chứa dòng thuộc dự án khác ngoài dự án đang chọn.",
   WORKDAY_INVALID_INPUT: "Thông tin đầu vào không hợp lệ. Vui lòng kiểm tra lại.",
@@ -530,6 +539,13 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   WORKDAY_BATCH_ALREADY_FINALIZED: "Lô bảng công này đã được chốt công sang làm lương trước đó.",
   WORKDAY_CHECK_WINDOW_ACTIVE:
     "Cửa sổ check công của người lao động vẫn đang mở và còn dòng chưa xác nhận.",
+  WORKDAY_PAYSLIP_BATCH_NOT_FOUND: "Không tìm thấy đợt bảng lương dự án.",
+  WORKDAY_PAYSLIP_NOT_PUBLISHED: "Chỉ có thể xác nhận thanh toán cho bảng lương đã phát hành.",
+  WORKDAY_PAYSLIP_ALREADY_PAID: "Bảng lương dự án kỳ này đã được xác nhận thanh toán.",
+  WORKDAY_PAYSLIP_STALE: "Đợt bảng lương này đã cũ (stale), vui lòng thao tác trên phiên bản mới nhất.",
+  WORKDAY_EVIDENCE_NOT_FOUND: "Chưa có chứng từ chi lương (UNC) cho đợt bảng lương này.",
+  WORKDAY_EVIDENCE_INVALID:
+    "Tệp chứng từ chi lương (UNC) không hợp lệ (chỉ chấp nhận JPEG/PNG/WebP/PDF, tối đa 10MB).",
   WORKDAY_ROW_NOT_FOUND: "Không tìm thấy dòng bảng công.",
   WORKDAY_ROW_DISPUTED: "Dòng công này đang có khiếu nại, không thể xác nhận đúng.",
   WORKDAY_CHECK_FINALIZED: "Bảng công kỳ này đã được kế toán chốt sang làm lương.",
@@ -552,13 +568,19 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
     case "CSRF_REJECTED":
     case "CLIENT_AUTHORITY_FIELD_FORBIDDEN":
     case "WORKDAY_FORBIDDEN":
+    case "WORKDAY_DISBURSE_FORBIDDEN":
     case "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN":
       return 403;
+    case "WORKDAY_PAYSLIP_BATCH_NOT_FOUND":
+    case "WORKDAY_EVIDENCE_NOT_FOUND":
+      return 404;
     case "WORKDAY_POLICY_IMMUTABLE":
     case "WORKDAY_BATCH_ALREADY_PUBLISHED":
     case "WORKDAY_BATCH_STALE":
     case "WORKDAY_BATCH_ALREADY_FINALIZED":
     case "WORKDAY_CHECK_WINDOW_ACTIVE":
+    case "WORKDAY_PAYSLIP_ALREADY_PAID":
+    case "WORKDAY_PAYSLIP_STALE":
     case "WORKDAY_ROW_DISPUTED":
     case "WORKDAY_CHECK_FINALIZED":
       return 409;
@@ -652,6 +674,8 @@ export type WorkdayProjectCycleMatrixItem = {
   latest_workday_batch_revision: number | null;
   latest_workday_batch_status: WorkdayBatchStatus | null;
   latest_payslip_batch_id: string | null;
+  latest_payslip_batch_revision?: number | null;
+  latest_payslip_batch_status?: WorkdayPayslipBatchStatus | null;
   confirmation_stats: WorkdayConfirmationStats;
   milestone_statuses: {
     cutoff: WorkdayMilestoneStatus;
@@ -661,6 +685,168 @@ export type WorkdayProjectCycleMatrixItem = {
   };
   can_manage_project: boolean;
   can_finalize_workday: boolean;
+  can_mark_payslip_paid?: boolean;
+};
+
+export const WORKDAY_PAYSLIP_BATCH_STATUSES = [
+  "DRAFT",
+  "VALIDATED",
+  "PUBLISHED",
+  "PAID",
+  "REJECTED",
+] as const;
+export type WorkdayPayslipBatchStatus = (typeof WORKDAY_PAYSLIP_BATCH_STATUSES)[number];
+export type WorkdayPayslipPaymentStatus = "UNPAID" | "PAID";
+export type WorkdayPayslipConfirmationState = "CONFIRMED_BY_WORKER" | "DISPUTED";
+
+export type WorkdayPayslipFrameRow = {
+  row_index: number;
+  source_workday_row_id: string | null;
+  worker_id: string;
+  worker_code: string;
+  employee_code: string | null;
+  full_name: string;
+  total_workdays: number | null;
+  hc_workdays: number | null;
+  cn_workdays: number | null;
+  holiday_workdays: number | null;
+  prev_month_workdays: number | null;
+  total_hours: number | null;
+  confirmation_state: WorkdayConfirmationState | null;
+  system_advance_deduction_vnd: number | string;
+  system_advance_disbursed_vnd: number | string;
+  system_advance_approved_unpaid_vnd: number | string;
+  approved_advance_count: number;
+};
+
+export type WorkdayPayslipFrameResult = {
+  period: WorkdayReconPeriod;
+  project: {
+    project_id: string;
+    display_name: string;
+  };
+  source_workday_batch_id: string | null;
+  workday_finalized_at: string | null;
+  rows: WorkdayPayslipFrameRow[];
+};
+
+export type WorkdayPayslipBatchSummary = {
+  total_rows: number;
+  matched_worker_count: number;
+  unmatched_worker_count: number;
+  advance_mismatch_count: number;
+  unpaid_advance_warning_count: number;
+  total_gross_vnd: string;
+  total_system_advance_vnd: string;
+  total_imported_advance_vnd: string;
+  total_other_deduction_vnd: string;
+  total_net_pay_vnd: string;
+};
+
+export type WorkdayPayslipBatch = {
+  payslip_batch_id: string;
+  period_id: string;
+  project_id: string;
+  project_name: string | null;
+  revision: number;
+  source_workday_batch_id: string | null;
+  status: WorkdayPayslipBatchStatus;
+  is_stale: boolean;
+  file_name: string;
+  file_sha256: string;
+  file_size_bytes: number;
+  summary_json: WorkdayPayslipBatchSummary;
+  uploaded_by_app_user_id: string | null;
+  uploaded_by_name: string | null;
+  published_by_app_user_id: string | null;
+  published_by_name: string | null;
+  published_at: string | null;
+  paid_by_app_user_id: string | null;
+  paid_by_name: string | null;
+  paid_at: string | null;
+  has_payment_evidence: boolean;
+  payment_evidence_file_name: string | null;
+  payment_evidence_mime_type: string | null;
+  payment_evidence_byte_size: number | null;
+  payment_note: string | null;
+  rejected_by_app_user_id: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  can_publish: boolean;
+  can_reject: boolean;
+  can_mark_paid: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type WorkdayPayslipRowRecord = {
+  payslip_row_id: string;
+  payslip_batch_id: string;
+  period_id: string;
+  project_id: string;
+  row_index: number;
+  source_workday_row_id: string | null;
+  resolved_worker_id: string | null;
+  resolved_worker_code: string | null;
+  resolved_worker_name: string | null;
+  worker_code_raw: string | null;
+  employee_code_raw: string | null;
+  worker_name_raw: string;
+  total_workdays: number | string;
+  base_salary_vnd: string;
+  overtime_salary_vnd: string;
+  allowance_bonus_vnd: string;
+  gross_income_vnd: string;
+  system_advance_deduction_vnd: string;
+  system_advance_disbursed_vnd: string;
+  system_advance_approved_unpaid_vnd: string;
+  imported_advance_deduction_vnd: string;
+  advance_reconcile_diff_vnd: string;
+  other_deduction_vnd: string;
+  net_pay_vnd: string;
+  payment_status: WorkdayPayslipPaymentStatus;
+  note_raw: string | null;
+  is_stale: boolean;
+  confirmation_state: WorkdayPayslipConfirmationState | null;
+  worker_confirmed_at: string | null;
+  dispute_request_id: string | null;
+};
+
+export type WorkdayPayslipCycleSummary = {
+  cycle_id: string;
+  period_id: string;
+  project_id: string;
+  cycle_status: WorkdayCycleStatus;
+  payslip_published_at: string | null;
+  payroll_paid_at: string | null;
+  latest_payslip_batch_id: string | null;
+};
+
+export type WorkdayPayslipBatchDetailResult = {
+  batch: WorkdayPayslipBatch;
+  period: WorkdayReconPeriod;
+  rows: WorkdayPayslipRowRecord[];
+};
+
+export type WorkdayPayslipPublishResult = {
+  batch: WorkdayPayslipBatch;
+  stale_batch_count: number;
+  cycle: WorkdayPayslipCycleSummary | null;
+};
+
+export type WorkdayPayslipMarkPaidResult = {
+  batch: WorkdayPayslipBatch;
+  paid_row_count: number;
+  cycle: WorkdayPayslipCycleSummary | null;
+};
+
+export type WorkdayPayslipEvidenceContext = {
+  payslip_batch_id: string;
+  storage_key: string;
+  file_name: string | null;
+  mime_type: string | null;
+  byte_size: number | null;
+  sha256: string | null;
 };
 
 export type WorkdayProjectCyclesResult = {
@@ -684,9 +870,13 @@ export type WorkdayActorAccess = {
   can_manage_scoped_payroll?: boolean;
   can_read_all_projects: boolean;
   is_project_scoped_readonly: boolean;
+  is_disbursing_accountant?: boolean;
+  has_active_disbursers?: boolean;
+  can_disburse_payslip?: boolean;
   managed_project_ids: string[];
   accountant_project_ids: string[];
   manageable_project_ids?: string[];
+  disbursable_project_ids?: string[];
   recruiter_project_ids?: string[];
   recruited_project_ids?: string[];
   allowed_project_ids: string[];

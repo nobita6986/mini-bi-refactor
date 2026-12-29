@@ -43,6 +43,8 @@ export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<
   WORKDAY_ROW_NOT_FOUND: "Không tìm thấy dòng bảng công đã phát hành phù hợp.",
   WORKDAY_ROW_DISPUTED: "Dòng công này đang có khiếu nại nên không thể bấm xác nhận đúng.",
   WORKDAY_CHECK_FINALIZED: "Bảng công kỳ này đã được kế toán chốt sang làm lương.",
+  WORKDAY_PAYSLIP_ROW_NOT_FOUND: "Không tìm thấy phiếu lương đã phát hành phù hợp.",
+  WORKDAY_PAYSLIP_ROW_DISPUTED: "Phiếu lương này đang có khiếu nại nên không thể bấm xác nhận đúng.",
   NOT_FOUND: "Tính năng hoặc hồ sơ này hiện chưa khả dụng.",
   WORKER_UNAVAILABLE: "Hệ thống đang bận. Vui lòng thử lại sau ít phút.",
   NETWORK_ERROR:

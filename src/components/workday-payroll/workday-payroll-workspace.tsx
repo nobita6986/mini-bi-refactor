@@ -9,6 +9,8 @@ import type {
   WorkdayActorAccess,
   WorkdayImportBatch,
   WorkdayImportRowRecord,
+  WorkdayPayslipBatch,
+  WorkdayPayslipBatchDetailResult,
   WorkdayProjectCycleMatrixItem,
   WorkdayReconPeriod,
   WorkdayReconPolicy,
@@ -29,11 +31,13 @@ import {
 } from "./workday-payroll-admin-tabs";
 import { WorkdayPayrollCyclesTab } from "./workday-payroll-cycles-tab";
 import { WorkdayPayrollKpiTab } from "./workday-payroll-kpi-tab";
+import { WorkdayPayrollPayslipsTab } from "./workday-payroll-payslips-tab";
 import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
   canUploadWorkdayBatch,
   canViewWorkdayKpiTab,
+  canViewWorkdayPayslipsTab,
   filterProjectOptionsForActor,
   formatWorkdayNumeric,
   getManageableProjectOptionsForActor,
@@ -65,6 +69,8 @@ export function WorkdayPayrollWorkspace({
   initialPolicies = [],
   initialKpiSnapshots = null,
   initialProjectCycles = null,
+  initialPayslipBatches = null,
+  initialPayslipDetail = null,
   projects = [],
   users = [],
 }: {
@@ -80,11 +86,14 @@ export function WorkdayPayrollWorkspace({
   initialPolicies?: WorkdayReconPolicy[];
   initialKpiSnapshots?: WorkdayKpiSnapshotRecord[] | null;
   initialProjectCycles?: WorkdayProjectCycleMatrixItem[] | null;
+  initialPayslipBatches?: WorkdayPayslipBatch[] | null;
+  initialPayslipDetail?: WorkdayPayslipBatchDetailResult | null;
   projects?: WorkdayProjectOption[];
   users?: WorkdayUserOption[];
 }) {
   const canManage = access.can_manage_payroll === true;
   const canUpload = canUploadWorkdayBatch(access);
+  const canViewPayslips = canViewWorkdayPayslipsTab(access);
   const canViewKpi = canViewWorkdayKpiTab(access);
   const visibleTabs = useMemo(() => getVisibleWorkdayTabs(access), [access]);
   const [activeTab, setActiveTab] = useState<WorkdayPayrollTabId>(() =>
@@ -290,7 +299,11 @@ export function WorkdayPayrollWorkspace({
       <PageHeader
         title="Bảng công & Đối soát"
         badge={
-          !canUpload ? (
+          !canUpload && access.is_disbursing_accountant ? (
+            <StatusBadge tone="primary" dataTestId="wp-disbursing-accountant-badge">
+              Kế toán chi tiền
+            </StatusBadge>
+          ) : !canUpload ? (
             <StatusBadge tone="neutral" dataTestId="wp-readonly-badge">
               Chỉ đọc ·{" "}
               {access.can_read_all_projects
@@ -388,6 +401,21 @@ export function WorkdayPayrollWorkspace({
               await reloadBatchesForPeriod(selectedPeriodId);
             }
           }}
+        />
+      ) : null}
+
+      {/* Tab: Bảng lương Dự án */}
+      {activeTab === "payslips" && canViewPayslips ? (
+        <WorkdayPayrollPayslipsTab
+          access={access}
+          periods={periods}
+          selectedPeriodId={selectedPeriodId}
+          onSelectPeriodId={handleSelectPeriod}
+          projects={scopedProjects}
+          manageableProjects={manageableProjects}
+          initialProjectId={initialProjectId}
+          initialBatches={initialPayslipBatches}
+          initialDetail={initialPayslipDetail}
         />
       ) : null}
 

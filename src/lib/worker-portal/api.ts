@@ -19,8 +19,10 @@ import {
   parseProvisionWorkerProfileBody,
   parseReconcileWorkerLinkBody,
   parseWorkerEpisodesQuery,
+  parseWorkerPortalConfirmPayslipBody,
   parseWorkerPortalConfirmWorkdayBody,
   parseWorkerPortalEvidenceVersionParam,
+  parseWorkerPortalPayslipsQuery,
   parseWorkerPortalSalaryAdvancesQuery,
   parseWorkerPortalWorkdayCheckQuery,
   workerPortalHttpStatusForError,
@@ -1096,5 +1098,107 @@ export async function handleWorkerPortalConfirmWorkday(
   return workerOk({
     confirmation: outcome.data.confirmation,
     already_confirmed: outcome.data.already_confirmed,
+  });
+}
+
+/* ---------- 12. Worker Portal: Payslips List & Confirm/Dispute (PR 2) ---------- */
+
+export async function handleWorkerPortalListPayslips(
+  request: Request,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+  const query = parseWorkerPortalPayslipsQuery(url);
+  if (!query.ok) return workerFail(query.code, query.status);
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  if (!deps.repository.listPortalPayslips) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const outcome = await deps.repository.listPortalPayslips({
+    auth_subject: worker.worker.auth_subject,
+    period_id: query.value.period_id,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+
+  return workerOk({
+    worker: outcome.data.worker,
+    periods: outcome.data.periods,
+    items: outcome.data.items,
+  });
+}
+
+export async function handleWorkerPortalConfirmPayslip(
+  request: Request,
+  rowId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(rowId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const contentType =
+    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  let rawBody: unknown = {};
+  if (contentType !== "") {
+    const bodyRes = await readBoundedWorkerJson(request);
+    if (!bodyRes.ok) return bodyRes.response;
+    rawBody = bodyRes.value;
+  }
+
+  if (containsForbiddenWorkerPayloadKey(rawBody)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseWorkerPortalConfirmPayslipBody(rawBody);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  if (parsed.value.idempotency_key) {
+    const mismatch = checkIdempotencyHeaderMismatch(
+      request,
+      parsed.value.idempotency_key,
+    );
+    if (mismatch) return mismatch;
+  }
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  if (!deps.repository.confirmPortalPayslip) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const outcome = await deps.repository.confirmPortalPayslip({
+    auth_subject: worker.worker.auth_subject,
+    payslip_row_id: rowId,
+    action: parsed.value.action,
+    worker_note: parsed.value.worker_note,
+    reason_text: parsed.value.reason_text,
+    idempotency_key: parsed.value.idempotency_key,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+
+  return workerOk({
+    confirmation: outcome.data.confirmation,
+    already_confirmed: outcome.data.already_confirmed,
+    dispute: outcome.data.dispute,
   });
 }

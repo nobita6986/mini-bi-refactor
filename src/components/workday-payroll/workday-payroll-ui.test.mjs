@@ -244,20 +244,25 @@ const React = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const {
   batchStatusBadgeMeta,
+  buildPayslipTemplateDownloadUrl,
   buildWorkdayRowsApiUrl,
   canUploadWorkdayBatch,
   canViewWorkdayKpiTab,
+  canViewWorkdayPayslipsTab,
   cycleStatusBadgeMeta,
   extractAiMatchSuggestions,
   extractRowBorrowedIdInfo,
   filterProjectOptionsForActor,
   formatKpiRecruiterLabel,
+  formatVndDecimalText,
   getManageableProjectOptionsForActor,
   getVisibleWorkdayTabs,
   hasHoursAnomalyWarning,
+  isAdvanceReconcileMismatch,
   matchTierBadgeMeta,
   milestoneStatusBadgeMeta,
   parseWorkdayTabParam,
+  payslipBatchStatusBadgeMeta,
   sanitizeRowForDisplay,
   summarizeBatchHighlights,
   summarizeProjectCyclesMatrix,
@@ -426,9 +431,10 @@ function makeSampleRow(overrides = {}) {
 describe("Workday Payroll Phase 3 UI Model", () => {
   it("gates tabs & scoped project lists cleanly between managers and read-only Recruiter/QLDA", () => {
     const managerTabs = getVisibleWorkdayTabs(true);
-    assert.equal(managerTabs.length, 8);
+    assert.equal(managerTabs.length, 9);
     assert.equal(parseWorkdayTabParam("policies", true), "policies");
     assert.equal(parseWorkdayTabParam("project-cycles", true), "project-cycles");
+    assert.equal(parseWorkdayTabParam("payslips", true), "payslips");
 
     const readonlyTabs = getVisibleWorkdayTabs(false);
     assert.deepEqual(
@@ -703,6 +709,7 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
       "./workday-payroll-workspace.tsx",
       "./workday-payroll-upload-panel.tsx",
       "./workday-payroll-cycles-tab.tsx",
+      "./workday-payroll-payslips-tab.tsx",
       "./workday-payroll-admin-tabs.tsx",
       "./workday-payroll-kpi-tab.tsx",
       "./workday-payroll.module.css",
@@ -952,7 +959,7 @@ describe("PR 1 Project-Scoped Accountant Upload & Project Cycles Matrix", () => 
     assert.equal(canUploadWorkdayBatch(accountantAccess), true);
     assert.deepEqual(
       getVisibleWorkdayTabs(accountantAccess).map((t) => t.id),
-      ["upload", "project-cycles", "rows"],
+      ["upload", "project-cycles", "payslips", "rows"],
     );
     assert.equal(parseWorkdayTabParam(undefined, accountantAccess), "upload");
     assert.deepEqual(
@@ -1139,5 +1146,178 @@ describe("PR 1 Project-Scoped Accountant Upload & Project Cycles Matrix", () => 
     assert.ok(cyclesHtml.includes("Chốt công sang làm lương"));
     assert.ok(cyclesHtml.includes('data-testid="wp-cycle-finalized-badge-PRJ_BETA"'));
     assert.ok(cyclesHtml.includes("Đã xác nhận: 5/5 (TĐ: 2)"));
+  });
+});
+
+describe("PR 2 Payslips Tab (Advance Reconcile Red Warning & Strict #405 Disburser Gating)", () => {
+  it("formats VND, flags advance mismatches, and gates Mark-Paid strictly for DISBURSING_ACCOUNTANT", () => {
+    assert.equal(formatVndDecimalText("12500000"), "12.500.000\u00A0₫");
+    assert.equal(formatVndDecimalText("-500000"), "-500.000\u00A0₫");
+    assert.equal(isAdvanceReconcileMismatch("0"), false);
+    assert.equal(isAdvanceReconcileMismatch("500000"), true);
+    assert.equal(isAdvanceReconcileMismatch("-200000"), true);
+    assert.equal(payslipBatchStatusBadgeMeta("PAID", false).tone, "success");
+    assert.equal(payslipBatchStatusBadgeMeta("DRAFT", false).tone, "warning");
+    assert.equal(
+      buildPayslipTemplateDownloadUrl("p-1", "PRJ_ALPHA"),
+      "/api/workday-payroll/payslips/template?period_id=p-1&project_id=PRJ_ALPHA",
+    );
+
+    const sampleBatch = {
+      payslip_batch_id: "pb-1",
+      period_id: "22222222-2222-4222-8222-222222222222",
+      project_id: "PRJ_ALPHA",
+      project_name: "Dự án Alpha",
+      revision: 1,
+      source_workday_batch_id: "33333333-3333-4333-8333-333333333333",
+      status: "PUBLISHED",
+      is_stale: false,
+      file_name: "bang-luong-alpha-t10.xlsx",
+      file_sha256: "sha1",
+      file_size_bytes: 12000,
+      summary_json: {
+        total_rows: 1,
+        matched_worker_count: 1,
+        unmatched_worker_count: 0,
+        advance_mismatch_count: 1,
+        unpaid_advance_warning_count: 1,
+        total_gross_vnd: "10000000",
+        total_system_advance_vnd: "2000000",
+        total_imported_advance_vnd: "1500000",
+        total_other_deduction_vnd: "0",
+        total_net_pay_vnd: "8500000",
+      },
+      uploaded_by_app_user_id: "u1",
+      uploaded_by_name: "KT Dự án",
+      published_by_app_user_id: "u1",
+      published_by_name: "KT Dự án",
+      published_at: "2026-11-05T08:00:00.000Z",
+      paid_by_app_user_id: null,
+      paid_by_name: null,
+      paid_at: null,
+      has_payment_evidence: false,
+      payment_evidence_file_name: null,
+      payment_evidence_mime_type: null,
+      payment_evidence_byte_size: null,
+      payment_note: null,
+      rejected_by_app_user_id: null,
+      rejected_at: null,
+      rejection_reason: null,
+      can_publish: false,
+      can_reject: false,
+      can_mark_paid: false,
+      created_at: "2026-11-05T07:00:00.000Z",
+      updated_at: "2026-11-05T08:00:00.000Z",
+    };
+
+    const sampleRow = {
+      payslip_row_id: "pr-1",
+      payslip_batch_id: "pb-1",
+      period_id: "22222222-2222-4222-8222-222222222222",
+      project_id: "PRJ_ALPHA",
+      row_index: 1,
+      source_workday_row_id: "wr-1",
+      resolved_worker_id: "w-1",
+      resolved_worker_code: "NV-001",
+      resolved_worker_name: "Nguyễn Văn Lương",
+      worker_code_raw: "NV-001",
+      employee_code_raw: "NV-001",
+      worker_name_raw: "Nguyễn Văn Lương",
+      total_workdays: 26,
+      base_salary_vnd: "7000000",
+      overtime_salary_vnd: "2000000",
+      allowance_bonus_vnd: "1000000",
+      gross_income_vnd: "10000000",
+      system_advance_deduction_vnd: "2000000",
+      system_advance_disbursed_vnd: "1500000",
+      system_advance_approved_unpaid_vnd: "500000",
+      imported_advance_deduction_vnd: "1500000",
+      advance_reconcile_diff_vnd: "-500000",
+      other_deduction_vnd: "0",
+      net_pay_vnd: "8500000",
+      payment_status: "UNPAID",
+      note_raw: null,
+      is_stale: false,
+      confirmation_state: null,
+      worker_confirmed_at: null,
+      dispute_request_id: null,
+    };
+
+    // 1. PROJECT_ACCOUNTANT sees export frame, red advance mismatch alerts, and NO Mark-Paid button when active disbursers exist
+    const paAccess = makeSampleManagerAccess({
+      can_manage_payroll: false,
+      can_manage_scoped_payroll: true,
+      can_read_all_projects: false,
+      is_project_scoped_readonly: false,
+      is_disbursing_accountant: false,
+      has_active_disbursers: true,
+      can_disburse_payslip: false,
+      accountant_project_ids: ["PRJ_ALPHA"],
+      manageable_project_ids: ["PRJ_ALPHA"],
+      allowed_project_ids: ["PRJ_ALPHA"],
+    });
+    const paHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: paAccess,
+        initialTab: "payslips",
+        initialPeriods: makeSamplePeriods(),
+        initialPayslipBatches: [sampleBatch],
+        initialPayslipDetail: {
+          batch: sampleBatch,
+          period: makeSamplePeriods()[0],
+          rows: [sampleRow],
+        },
+        projects: [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+      }),
+    );
+    assert.ok(paHtml.includes('data-testid="workday-payslips-tab"'));
+    assert.ok(paHtml.includes('data-testid="wp-payslip-export-frame-link"'));
+    assert.ok(paHtml.includes('data-testid="wp-payslip-advance-mismatch-banner"'));
+    assert.ok(paHtml.includes('data-testid="wp-payslip-unpaid-advance-banner"'));
+    assert.ok(paHtml.includes('data-testid="wp-payslip-diff-alert-1"'));
+    assert.ok(paHtml.includes("Nguyễn Văn Lương"));
+    assert.ok(paHtml.includes('data-testid="wp-payslip-disburser-gated-note"'));
+    assert.equal(paHtml.includes('data-testid="wp-payslip-mark-paid-btn"'), false);
+
+    // 2. DISBURSING_ACCOUNTANT sees payslips tab + Mark-Paid button & UNC evidence link
+    const disburserAccess = makeSampleManagerAccess({
+      can_manage_payroll: false,
+      can_manage_scoped_payroll: false,
+      can_read_all_projects: true,
+      is_project_scoped_readonly: false,
+      is_disbursing_accountant: true,
+      has_active_disbursers: true,
+      can_disburse_payslip: true,
+      accountant_project_ids: [],
+      manageable_project_ids: [],
+      allowed_project_ids: ["PRJ_ALPHA"],
+    });
+    assert.equal(canViewWorkdayPayslipsTab(disburserAccess), true);
+    assert.equal(parseWorkdayTabParam(undefined, disburserAccess), "payslips");
+
+    const disburserBatch = {
+      ...sampleBatch,
+      can_mark_paid: true,
+      has_payment_evidence: true,
+    };
+    const disburserHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: disburserAccess,
+        initialTab: "payslips",
+        initialPeriods: makeSamplePeriods(),
+        initialPayslipBatches: [disburserBatch],
+        initialPayslipDetail: {
+          batch: disburserBatch,
+          period: makeSamplePeriods()[0],
+          rows: [sampleRow],
+        },
+        projects: [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+      }),
+    );
+    assert.ok(disburserHtml.includes('data-testid="wp-disbursing-accountant-badge"'));
+    assert.ok(disburserHtml.includes('data-testid="wp-payslip-mark-paid-btn"'));
+    assert.ok(disburserHtml.includes("Xác nhận chi lương (PAID) &amp; đính kèm UNC"));
+    assert.ok(disburserHtml.includes('data-testid="wp-payslip-evidence-link"'));
+    assert.equal(disburserHtml.includes('data-testid="wp-payslip-upload-btn"'), false);
   });
 });

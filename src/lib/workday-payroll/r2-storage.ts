@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import type { DocumentEnvironment } from "../direct-entry/document-r2-contract.ts";
@@ -22,6 +23,21 @@ export type WorkdayPayrollStorage = {
     sha256: string;
   }): Promise<void>;
   deleteWorkbook(objectKey: string): Promise<void>;
+  buildPayslipEvidenceKey?(
+    payslipBatchId: string,
+    uploadId: string,
+    ext: string,
+  ): string;
+  putObject?(input: {
+    objectKey: string;
+    bytes: Uint8Array;
+    contentType: string;
+    sha256: string;
+  }): Promise<void>;
+  getObjectBounded?(
+    objectKey: string,
+    maxBytes: number,
+  ): Promise<Uint8Array | null>;
 };
 
 export class WorkdayStorageError extends Error {
@@ -133,6 +149,75 @@ export function createR2WorkdayPayrollStorage(dependencies: {
         );
       } catch {
         throw new WorkdayStorageError("Failed to delete workday workbook from R2");
+      }
+    },
+    buildPayslipEvidenceKey(payslipBatchId, uploadId, ext) {
+      const env = resolveConfig()?.environment;
+      if (!env) {
+        throw new WorkdayStorageError("R2 storage is not configured");
+      }
+      const cleanExt = ext.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!UUID_RE.test(payslipBatchId) || !UUID_RE.test(uploadId) || !cleanExt) {
+        throw new WorkdayStorageError("Invalid parameters for payslip evidence key");
+      }
+      return `${env}/workday-payroll/payslip-evidence/${payslipBatchId.toLowerCase()}/${uploadId.toLowerCase()}.${cleanExt}`;
+    },
+    async putObject({ objectKey, bytes, contentType, sha256 }) {
+      const { config, client } = requireReady();
+      const key = assertSafeKey(objectKey);
+      if (!SHA256_RE.test(sha256) || bytes.byteLength === 0) {
+        throw new WorkdayStorageError("Invalid object payload");
+      }
+      try {
+        await client.send(
+          new PutObjectCommand({
+            Bucket: config.bucket,
+            Key: key,
+            Body: Buffer.from(bytes),
+            ContentType: contentType,
+            ContentLength: bytes.byteLength,
+            Metadata: { sha256 },
+          }),
+        );
+      } catch {
+        throw new WorkdayStorageError("Failed to upload payslip evidence to R2");
+      }
+    },
+    async getObjectBounded(objectKey, maxBytes) {
+      const { config, client } = requireReady();
+      const key = assertSafeKey(objectKey);
+      try {
+        const res = (await client.send(
+          new GetObjectCommand({
+            Bucket: config.bucket,
+            Key: key,
+          }),
+        )) as { Body?: { transformToByteArray?: () => Promise<Uint8Array>; [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array> } };
+        if (!res?.Body) return null;
+        if (typeof res.Body[Symbol.asyncIterator] === "function") {
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          for await (const chunk of res.Body as AsyncIterable<Uint8Array>) {
+            const buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+            total += buf.byteLength;
+            if (total > maxBytes) return null;
+            chunks.push(buf);
+          }
+          const out = new Uint8Array(total);
+          let offset = 0;
+          for (const c of chunks) {
+            out.set(c, offset);
+            offset += c.byteLength;
+          }
+          return out;
+        }
+        if (typeof res.Body.transformToByteArray === "function") {
+          const bytes = await res.Body.transformToByteArray();
+          return bytes.byteLength <= maxBytes ? bytes : null;
+        }
+        return null;
+      } catch {
+        return null;
       }
     },
   };

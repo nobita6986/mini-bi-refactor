@@ -103,6 +103,8 @@ export type WorkerPortalErrorCode =
   | "WORKDAY_ROW_NOT_FOUND"
   | "WORKDAY_ROW_DISPUTED"
   | "WORKDAY_CHECK_FINALIZED"
+  | "WORKDAY_PAYSLIP_ROW_NOT_FOUND"
+  | "WORKDAY_PAYSLIP_ROW_DISPUTED"
   | "WORKER_FORBIDDEN"
   | "PARTNER_FORBIDDEN"
   | "DIRECT_ENTRY_FORBIDDEN"
@@ -114,6 +116,7 @@ export function workerPortalHttpStatusForError(code: WorkerPortalErrorCode): num
     case "WORKER_ACCOUNT_NOT_FOUND":
     case "WORKER_EPISODE_NOT_FOUND":
     case "WORKDAY_ROW_NOT_FOUND":
+    case "WORKDAY_PAYSLIP_ROW_NOT_FOUND":
       return 404;
     case "UNAUTHENTICATED":
       return 401;
@@ -140,6 +143,7 @@ export function workerPortalHttpStatusForError(code: WorkerPortalErrorCode): num
     case "WORKER_PROVISION_INDETERMINATE":
     case "WORKDAY_ROW_DISPUTED":
     case "WORKDAY_CHECK_FINALIZED":
+    case "WORKDAY_PAYSLIP_ROW_DISPUTED":
       return 409;
     case "WORKER_UNAVAILABLE":
     default:
@@ -2564,6 +2568,484 @@ export function projectWorkerPortalConfirmWorkdayResult(
       worker_note,
     },
     already_confirmed: raw.already_confirmed,
+  };
+}
+
+export type WorkerPortalPayslipPaymentStatus = "UNPAID" | "PAID";
+export type WorkerPortalPayslipConfirmationState = "CONFIRMED_BY_WORKER" | "DISPUTED";
+export type WorkerPortalPayslipAction = "CONFIRM" | "DISPUTE";
+
+export type WorkerPortalConfirmPayslipBody = {
+  action: WorkerPortalPayslipAction;
+  worker_note: string | null;
+  reason_text: string | null;
+  idempotency_key: string | null;
+};
+
+export type WorkerPortalPayslipItem = {
+  payslip_row_id: string;
+  payslip_batch_id: string;
+  period_id: string;
+  period_code: string;
+  period_label: string;
+  project_id: string;
+  project_name: string;
+  entry_id: string;
+  employee_code: string;
+  total_workdays: number | null;
+  base_salary_vnd: string;
+  overtime_salary_vnd: string;
+  allowance_bonus_vnd: string;
+  gross_income_vnd: string;
+  advance_deduction_vnd: string;
+  system_advance_deduction_vnd: string;
+  other_deduction_vnd: string;
+  net_pay_vnd: string;
+  payment_status: WorkerPortalPayslipPaymentStatus;
+  published_at: string | null;
+  paid_at: string | null;
+  confirmation_state: WorkerPortalPayslipConfirmationState | null;
+  confirmed_at: string | null;
+  worker_note: string | null;
+  dispute_request_id: string | null;
+  dispute_request_code: string | null;
+  dispute_status: string | null;
+  can_confirm: boolean;
+  can_dispute: boolean;
+};
+
+export type WorkerPortalPayslipList = {
+  worker: WorkerPortalWorkdayCheckWorker;
+  periods: WorkerPortalWorkdayCheckPeriod[];
+  items: WorkerPortalPayslipItem[];
+};
+
+export type WorkerPortalPayslipConfirmation = {
+  confirmation_id: string;
+  payslip_row_id: string;
+  period_id: string;
+  project_id: string;
+  confirmation_state: WorkerPortalPayslipConfirmationState;
+  confirmed_at: string;
+  dispute_request_id: string | null;
+  worker_note: string | null;
+};
+
+export type WorkerPortalPayslipDisputeSummary = {
+  request_id: string;
+  request_code: string;
+  status: string;
+  project_id: string;
+  period_id: string;
+  created_at: string | null;
+};
+
+export type WorkerPortalConfirmPayslipResult = {
+  confirmation: WorkerPortalPayslipConfirmation;
+  already_confirmed: boolean;
+  dispute: WorkerPortalPayslipDisputeSummary | null;
+};
+
+const PAYSLIP_CONFIRM_ALLOWED_KEYS = new Set([
+  "action",
+  "worker_note",
+  "reason_text",
+  "idempotency_key",
+]);
+
+export function parseWorkerPortalPayslipsQuery(
+  url: URL,
+): WorkerParseResult<WorkerPortalWorkdayCheckQuery> {
+  return parseWorkerPortalWorkdayCheckQuery(url);
+}
+
+export function parseWorkerPortalConfirmPayslipBody(
+  body: unknown,
+): WorkerParseResult<WorkerPortalConfirmPayslipBody> {
+  if (!isRecord(body)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const keys = Object.keys(body);
+  if (keys.some((k) => !PAYSLIP_CONFIRM_ALLOWED_KEYS.has(k))) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  let action: WorkerPortalPayslipAction = "CONFIRM";
+  if (Object.hasOwn(body, "action") && body.action !== undefined && body.action !== null) {
+    if (typeof body.action !== "string") {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    const upper = body.action.trim().toUpperCase();
+    if (upper !== "CONFIRM" && upper !== "DISPUTE") {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    action = upper;
+  }
+
+  const parseOptionalText = (raw: unknown): string | null | undefined => {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string" || WORKDAY_NOTE_CONTROL_CHAR_PATTERN.test(raw)) {
+      return undefined;
+    }
+    const trimmed = raw.trim();
+    if (trimmed.length > 1000) return undefined;
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const worker_note = parseOptionalText(body.worker_note);
+  const reason_text = parseOptionalText(body.reason_text);
+  if (worker_note === undefined || reason_text === undefined) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  let idempotency_key: string | null = null;
+  if (
+    Object.hasOwn(body, "idempotency_key") &&
+    body.idempotency_key !== undefined &&
+    body.idempotency_key !== null
+  ) {
+    const parsedKey = parseIdempotencyKey(body.idempotency_key);
+    if (!parsedKey) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    idempotency_key = parsedKey;
+  }
+
+  if (action === "DISPUTE") {
+    const effectiveReason = reason_text ?? worker_note;
+    if (!effectiveReason || effectiveReason.length < 2) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      action,
+      worker_note,
+      reason_text,
+      idempotency_key,
+    },
+  };
+}
+
+function vndDecimalStr(v: unknown): string | null {
+  if (typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v.trim())) {
+    return v.trim();
+  }
+  if (typeof v === "number" && Number.isFinite(v)) {
+    return String(Math.round(Object.is(v, -0) ? 0 : v));
+  }
+  return null;
+}
+
+function payslipConfirmationStateVal(
+  v: unknown,
+): WorkerPortalPayslipConfirmationState | null {
+  return v === "CONFIRMED_BY_WORKER" || v === "DISPUTED" ? v : null;
+}
+
+export function projectWorkerPortalPayslipList(
+  raw: unknown,
+): WorkerPortalPayslipList | null {
+  if (!isRecord(raw) || !exactObjectKeys(raw, ["worker", "periods", "items"])) {
+    return null;
+  }
+
+  const rawWorker = raw.worker;
+  if (
+    !isRecord(rawWorker) ||
+    !exactObjectKeys(rawWorker, ["worker_account_id", "worker_id", "worker_code", "display_name"])
+  ) {
+    return null;
+  }
+  const worker_account_id = isUuid(rawWorker.worker_account_id)
+    ? rawWorker.worker_account_id
+    : null;
+  const worker_id = nullableUuid(rawWorker.worker_id);
+  const worker_code = nullableStr(rawWorker.worker_code);
+  const display_name = nonEmptyStr(rawWorker.display_name);
+  if (!worker_account_id || worker_id === undefined || worker_code === undefined || !display_name) {
+    return null;
+  }
+
+  if (!Array.isArray(raw.periods) || !Array.isArray(raw.items)) {
+    return null;
+  }
+
+  const periods: WorkerPortalWorkdayCheckPeriod[] = [];
+  for (const p of raw.periods) {
+    if (
+      !isRecord(p) ||
+      !exactObjectKeys(p, [
+        "period_id",
+        "period_code",
+        "label",
+        "default_start_date",
+        "default_end_date",
+        "status",
+      ])
+    ) {
+      return null;
+    }
+    const period_id = isUuid(p.period_id) ? p.period_id : null;
+    const period_code = nonEmptyStr(p.period_code);
+    const label = nonEmptyStr(p.label);
+    const default_start_date = nonEmptyStr(p.default_start_date);
+    const default_end_date = nonEmptyStr(p.default_end_date);
+    const status = p.status === "OPEN" || p.status === "CLOSED" ? p.status : null;
+    if (
+      !period_id ||
+      !period_code ||
+      !label ||
+      !default_start_date ||
+      !default_end_date ||
+      !status
+    ) {
+      return null;
+    }
+    periods.push({
+      period_id,
+      period_code,
+      label,
+      default_start_date,
+      default_end_date,
+      status,
+    });
+  }
+
+  const itemKeys = [
+    "payslip_row_id",
+    "payslip_batch_id",
+    "period_id",
+    "period_code",
+    "period_label",
+    "project_id",
+    "project_name",
+    "entry_id",
+    "employee_code",
+    "total_workdays",
+    "base_salary_vnd",
+    "overtime_salary_vnd",
+    "allowance_bonus_vnd",
+    "gross_income_vnd",
+    "advance_deduction_vnd",
+    "system_advance_deduction_vnd",
+    "other_deduction_vnd",
+    "net_pay_vnd",
+    "payment_status",
+    "published_at",
+    "paid_at",
+    "confirmation_state",
+    "confirmed_at",
+    "worker_note",
+    "dispute_request_id",
+    "dispute_request_code",
+    "dispute_status",
+    "can_confirm",
+    "can_dispute",
+  ] as const;
+
+  const items: WorkerPortalPayslipItem[] = [];
+  for (const it of raw.items) {
+    if (!isRecord(it) || !exactObjectKeys(it, itemKeys)) {
+      return null;
+    }
+    const payslip_row_id = isUuid(it.payslip_row_id) ? it.payslip_row_id : null;
+    const payslip_batch_id = isUuid(it.payslip_batch_id) ? it.payslip_batch_id : null;
+    const period_id = isUuid(it.period_id) ? it.period_id : null;
+    const period_code = nonEmptyStr(it.period_code);
+    const period_label = nonEmptyStr(it.period_label);
+    const project_id = nonEmptyStr(it.project_id);
+    const project_name = nonEmptyStr(it.project_name);
+    const entry_id = isUuid(it.entry_id) ? it.entry_id : null;
+    const employee_code = nonEmptyStr(it.employee_code);
+    const total_workdays = nullableFiniteNumeric(it.total_workdays);
+    const base_salary_vnd = vndDecimalStr(it.base_salary_vnd);
+    const overtime_salary_vnd = vndDecimalStr(it.overtime_salary_vnd);
+    const allowance_bonus_vnd = vndDecimalStr(it.allowance_bonus_vnd);
+    const gross_income_vnd = vndDecimalStr(it.gross_income_vnd);
+    const advance_deduction_vnd = vndDecimalStr(it.advance_deduction_vnd);
+    const system_advance_deduction_vnd = vndDecimalStr(it.system_advance_deduction_vnd);
+    const other_deduction_vnd = vndDecimalStr(it.other_deduction_vnd);
+    const net_pay_vnd = vndDecimalStr(it.net_pay_vnd);
+    const payment_status =
+      it.payment_status === "UNPAID" || it.payment_status === "PAID"
+        ? it.payment_status
+        : null;
+    const published_at = nullableStr(it.published_at);
+    const paid_at = nullableStr(it.paid_at);
+    const confirmation_state =
+      it.confirmation_state === null
+        ? null
+        : (payslipConfirmationStateVal(it.confirmation_state) ?? undefined);
+    const confirmed_at = nullableStr(it.confirmed_at);
+    const worker_note = nullableStr(it.worker_note);
+    const dispute_request_id = nullableUuid(it.dispute_request_id);
+    const dispute_request_code = nullableStr(it.dispute_request_code);
+    const dispute_status = nullableStr(it.dispute_status);
+    const can_confirm = typeof it.can_confirm === "boolean" ? it.can_confirm : null;
+    const can_dispute = typeof it.can_dispute === "boolean" ? it.can_dispute : null;
+
+    if (
+      !payslip_row_id ||
+      !payslip_batch_id ||
+      !period_id ||
+      !period_code ||
+      !period_label ||
+      !project_id ||
+      !project_name ||
+      !entry_id ||
+      !employee_code ||
+      total_workdays === undefined ||
+      base_salary_vnd === null ||
+      overtime_salary_vnd === null ||
+      allowance_bonus_vnd === null ||
+      gross_income_vnd === null ||
+      advance_deduction_vnd === null ||
+      system_advance_deduction_vnd === null ||
+      other_deduction_vnd === null ||
+      net_pay_vnd === null ||
+      !payment_status ||
+      published_at === undefined ||
+      paid_at === undefined ||
+      confirmation_state === undefined ||
+      confirmed_at === undefined ||
+      worker_note === undefined ||
+      dispute_request_id === undefined ||
+      dispute_request_code === undefined ||
+      dispute_status === undefined ||
+      can_confirm === null ||
+      can_dispute === null
+    ) {
+      return null;
+    }
+
+    items.push({
+      payslip_row_id,
+      payslip_batch_id,
+      period_id,
+      period_code,
+      period_label,
+      project_id,
+      project_name,
+      entry_id,
+      employee_code,
+      total_workdays,
+      base_salary_vnd,
+      overtime_salary_vnd,
+      allowance_bonus_vnd,
+      gross_income_vnd,
+      advance_deduction_vnd,
+      system_advance_deduction_vnd,
+      other_deduction_vnd,
+      net_pay_vnd,
+      payment_status,
+      published_at,
+      paid_at,
+      confirmation_state,
+      confirmed_at,
+      worker_note,
+      dispute_request_id,
+      dispute_request_code,
+      dispute_status,
+      can_confirm,
+      can_dispute,
+    });
+  }
+
+  return {
+    worker: {
+      worker_account_id,
+      worker_id,
+      worker_code,
+      display_name,
+    },
+    periods,
+    items,
+  };
+}
+
+export function projectWorkerPortalConfirmPayslipResult(
+  raw: unknown,
+): WorkerPortalConfirmPayslipResult | null {
+  if (!isRecord(raw) || !exactObjectKeys(raw, ["confirmation", "already_confirmed", "dispute"])) {
+    return null;
+  }
+  if (typeof raw.already_confirmed !== "boolean") return null;
+  const conf = raw.confirmation;
+  if (
+    !isRecord(conf) ||
+    !exactObjectKeys(conf, [
+      "confirmation_id",
+      "payslip_row_id",
+      "period_id",
+      "project_id",
+      "confirmation_state",
+      "confirmed_at",
+      "dispute_request_id",
+      "worker_note",
+    ])
+  ) {
+    return null;
+  }
+  const confirmation_id = isUuid(conf.confirmation_id) ? conf.confirmation_id : null;
+  const payslip_row_id = isUuid(conf.payslip_row_id) ? conf.payslip_row_id : null;
+  const period_id = isUuid(conf.period_id) ? conf.period_id : null;
+  const project_id = nonEmptyStr(conf.project_id);
+  const confirmation_state = payslipConfirmationStateVal(conf.confirmation_state);
+  const confirmed_at = nonEmptyStr(conf.confirmed_at);
+  const dispute_request_id = nullableUuid(conf.dispute_request_id);
+  const worker_note = nullableStr(conf.worker_note);
+  if (
+    !confirmation_id ||
+    !payslip_row_id ||
+    !period_id ||
+    !project_id ||
+    !confirmation_state ||
+    !confirmed_at ||
+    dispute_request_id === undefined ||
+    worker_note === undefined
+  ) {
+    return null;
+  }
+
+  // Strip internal assignee user IDs (new_task_assignee_ids) from dispute summary
+  let dispute: WorkerPortalPayslipDisputeSummary | null = null;
+  if (raw.dispute !== null) {
+    if (!isRecord(raw.dispute)) return null;
+    const request_id = isUuid(raw.dispute.request_id) ? raw.dispute.request_id : null;
+    const request_code = nonEmptyStr(raw.dispute.request_code);
+    const status = nonEmptyStr(raw.dispute.status);
+    const dProj = nonEmptyStr(raw.dispute.project_id);
+    const dPeriod = isUuid(raw.dispute.period_id) ? raw.dispute.period_id : null;
+    const created_at = nullableStr(raw.dispute.created_at);
+    if (!request_id || !request_code || !status || !dProj || !dPeriod || created_at === undefined) {
+      return null;
+    }
+    dispute = {
+      request_id,
+      request_code,
+      status,
+      project_id: dProj,
+      period_id: dPeriod,
+      created_at,
+    };
+  }
+
+  return {
+    confirmation: {
+      confirmation_id,
+      payslip_row_id,
+      period_id,
+      project_id,
+      confirmation_state,
+      confirmed_at,
+      dispute_request_id,
+      worker_note,
+    },
+    already_confirmed: raw.already_confirmed,
+    dispute,
   };
 }
 

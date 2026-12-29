@@ -170,6 +170,15 @@ const {
   workdayCheckWindowBadgeMeta,
   workdayConfirmationBadgeMeta,
 } = await import("@/components/worker-portal/worker-workday-check-panel");
+const { WorkerPayrollTabs } = await import(
+  "@/components/worker-portal/worker-payroll-tabs"
+);
+const {
+  buildWorkerSalaryAdvancesHref,
+  formatPayslipVnd,
+  workerPayslipConfirmationBadgeMeta,
+  workerPayslipPaymentBadgeMeta,
+} = await import("@/components/worker-portal/worker-payslips-panel");
 
 const SAMPLE_JOB = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -1009,6 +1018,8 @@ describe("Public Job ?ref= capture, QuickApply ref_code pass-through & Worker Sh
       "src/components/worker-portal/worker-complaints-workspace.tsx",
       "src/components/worker-portal/worker-referrals-workspace.tsx",
       "src/components/worker-portal/worker-workday-check-panel.tsx",
+      "src/components/worker-portal/worker-payslips-panel.tsx",
+      "src/components/worker-portal/worker-payroll-tabs.tsx",
     ]) {
       const src = readRel(rel);
       assert.doesNotMatch(src, /localStorage|sessionStorage/);
@@ -1147,7 +1158,94 @@ describe("WorkerWorkdayCheckPanel (/worker/payroll check-window & confirm UI)", 
     assert.match(panelSrc, /\/api\/worker\/disputes/);
 
     const pageSrc = readRel("src/app/worker/payroll/page.tsx");
-    assert.match(pageSrc, /WorkerWorkdayCheckPanel/);
+    assert.match(pageSrc, /WorkerPayrollTabs/);
     assert.match(pageSrc, /hideHeader/);
+  });
+
+  it("renders WorkerPayrollTabs with Check công & Phiếu lương sub-tabs, Net Pay, Advance Deduction link, Confirm & Dispute CTAs", () => {
+    assert.equal(formatPayslipVnd("8500000"), "8.500.000\u00A0₫");
+    assert.equal(workerPayslipPaymentBadgeMeta("PAID").tone, "success");
+    assert.equal(workerPayslipPaymentBadgeMeta("UNPAID").tone, "warning");
+    assert.equal(workerPayslipConfirmationBadgeMeta("CONFIRMED_BY_WORKER").tone, "success");
+    assert.equal(workerPayslipConfirmationBadgeMeta("DISPUTED").tone, "danger");
+    assert.equal(
+      buildWorkerSalaryAdvancesHref("2026-12"),
+      "/worker/salary-advances?month=2026-12",
+    );
+
+    const html = renderToStaticMarkup(
+      createElement(WorkerPayrollTabs, {
+        initialSubTab: "payslips",
+        initialPayslipData: {
+          worker: {
+            worker_account_id: "wa-1",
+            worker_id: "w-1",
+            worker_code: "NLD-001",
+            display_name: "Nguyễn Văn A",
+          },
+          periods: [
+            {
+              period_id: "p-1",
+              period_code: "2026-12",
+              label: "Tháng 12/2026",
+              status: "OPEN",
+            },
+          ],
+          items: [
+            {
+              payslip_row_id: "pr-1",
+              payslip_batch_id: "pb-1",
+              period_id: "p-1",
+              period_code: "2026-12",
+              period_label: "Tháng 12/2026",
+              project_id: "chflex",
+              project_name: "Cty TNHH CH FLEX VINA",
+              entry_id: "30000000-0000-4000-8000-000000000001",
+              employee_code: "NV-001",
+              total_workdays: 26,
+              base_salary_vnd: "7000000",
+              overtime_salary_vnd: "2000000",
+              allowance_bonus_vnd: "1000000",
+              gross_income_vnd: "10000000",
+              advance_deduction_vnd: "1500000",
+              system_advance_deduction_vnd: "1500000",
+              other_deduction_vnd: "0",
+              net_pay_vnd: "8500000",
+              payment_status: "PAID",
+              published_at: "2027-01-05T08:00:00.000Z",
+              paid_at: "2027-01-10T09:00:00.000Z",
+              confirmation_state: null,
+              confirmed_at: null,
+              worker_note: null,
+              dispute_request_id: null,
+              dispute_request_code: null,
+              dispute_status: null,
+              can_confirm: true,
+              can_dispute: true,
+            },
+          ],
+        },
+      }),
+    );
+
+    assert.match(html, /data-testid="worker-payroll-subtab-check"/);
+    assert.match(html, /data-testid="worker-payroll-subtab-payslips"/);
+    assert.match(html, /Check công/);
+    assert.match(html, /Phiếu lương/);
+    assert.match(html, /data-testid="worker-payslips-panel"/);
+    assert.match(html, /8\.500\.000/);
+    assert.match(html, /Tổng thu nhập/);
+    assert.match(html, /Phụ cấp \/ Thưởng/);
+    assert.match(html, /Đã trừ ứng lương/);
+    assert.match(html, /href="\/worker\/salary-advances\?month=2026-12"/);
+    assert.match(html, /Đã thanh toán/);
+    assert.match(html, /data-testid="worker-payslip-confirm-btn-pr-1"/);
+    assert.match(html, /Xác nhận phiếu lương/);
+    assert.match(html, /data-testid="worker-payslip-dispute-btn-pr-1"/);
+    assert.match(html, /Báo sai lương/);
+
+    const payslipsSrc = readRel("src/components/worker-portal/worker-payslips-panel.tsx");
+    assert.match(payslipsSrc, /\/api\/worker\/payslips/);
+    assert.match(payslipsSrc, /\/confirm/);
   });
 });
