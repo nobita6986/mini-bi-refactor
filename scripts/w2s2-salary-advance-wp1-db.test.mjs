@@ -1732,7 +1732,7 @@ test("(#2) Full W2S2 Salary Advance WP1 acceptance across all 7 mandatory verifi
     );
     const req2Id = created2.data.request.request_id;
 
-    // REJECT without reason is allowed (optional reason) and transitions OPEN -> REJECTED
+    // REJECT without reason fails with SALARY_ADVANCE_REASON_REQUIRED
     const rejectNoReason = await repo.transitionRequest({
       auth_subject: ACCT_B.auth,
       app_user_id: ACCT_B.app,
@@ -1748,8 +1748,29 @@ test("(#2) Full W2S2 Salary Advance WP1 acceptance across all 7 mandatory verifi
         message_text: null,
       }),
     });
-    assert.equal(rejectNoReason.ok, true);
-    assert.equal(rejectNoReason.data.request.request_state, "REJECTED");
+    assert.deepEqual(rejectNoReason, {
+      ok: false,
+      code: "SALARY_ADVANCE_REASON_REQUIRED",
+    });
+
+    // REJECT with reason transitions OPEN -> REJECTED
+    const rejectOk = await repo.transitionRequest({
+      auth_subject: ACCT_B.auth,
+      app_user_id: ACCT_B.app,
+      request_id: req2Id,
+      action: "REJECT",
+      expected_version: 1,
+      message_text: "Chưa đủ ngày công thực tế trong kỳ",
+      idempotency_key: "idem-reject-ok-01",
+      request_fingerprint: computeTransitionRequestFingerprint({
+        request_id: req2Id,
+        action: "REJECT",
+        expected_version: 1,
+        message_text: "Chưa đủ ngày công thực tế trong kỳ",
+      }),
+    });
+    assert.equal(rejectOk.ok, true);
+    assert.equal(rejectOk.data.request.request_state, "REJECTED");
 
     // Request 3: QLDA withdraws before decision (OPEN -> WITHDRAWN)
     const created3 = await repo.createRequest({
