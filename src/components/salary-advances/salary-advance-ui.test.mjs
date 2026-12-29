@@ -316,7 +316,9 @@ test("SalaryAdvanceWorkspace renders mandatory payment method selection, self-ow
     /data-testid="salary-advance-bank-destination-card"/
   );
   assert.match(workspaceSource, /Chứng từ & Đối chiếu chuyển khoản/);
-  assert.match(workspaceSource, /2\. Chứng từ chuyển khoản \(Bill\)/);
+  assert.match(workspaceSource, /2\. Ảnh chuyển tiền cho NLĐ/);
+  assert.match(workspaceSource, /Yêu cầu gửi lại ảnh/);
+  assert.match(workspaceSource, /Đã đối chiếu ảnh hợp lệ/);
   const uploadFormPos = workspaceSource.indexOf(
     'data-testid="salary-advance-evidence-upload-form"'
   );

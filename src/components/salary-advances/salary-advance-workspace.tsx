@@ -4245,6 +4245,11 @@ export function SalaryAdvanceWorkspace() {
                           item,
                           currentTabConfig?.id ?? "pm"
                         );
+                        const attentionCoversEvidence = Boolean(
+                          attention.needsAttention &&
+                            item.request_state === "APPROVED" &&
+                            !item.can_confirm_disbursed
+                        );
 
                         return (
                           <tr
@@ -4337,7 +4342,8 @@ export function SalaryAdvanceWorkspace() {
                                         : `Chi gộp: ${item.disbursement_batch.batch_code}`}
                                     </StatusBadge>
                                   ) : null}
-                                  {item.request_state === "APPROVED" ? (
+                                  {item.request_state === "APPROVED" &&
+                                  !attentionCoversEvidence ? (
                                     <StatusBadge tone={evMeta.tone}>
                                       {evMeta.shortLabel}
                                     </StatusBadge>
@@ -6208,7 +6214,7 @@ export function SalaryAdvanceWorkspace() {
                             )}
                             {comparisonModel.requiresWorkerPortraitComparison
                               ? "2. Ảnh NLĐ nhận tiền mặt (QLDA → NLĐ)"
-                              : "2. Chứng từ chuyển khoản (Bill) · QLDA → NLĐ"}
+                              : "2. Ảnh chuyển tiền cho NLĐ (QLDA → NLĐ)"}
                           </span>
                           {activeQldaEvidence ? (
                             <div className="flex items-center gap-1.5">
@@ -6685,9 +6691,7 @@ export function SalaryAdvanceWorkspace() {
                         data-testid="salary-advance-evidence-review-panel"
                       >
                         <div className="text-sm font-semibold text-[var(--color-text-primary)]">
-                          {comparisonModel.requiresWorkerPortraitComparison
-                            ? "Kết luận đối chiếu ảnh của Kế toán dự án"
-                            : "Kết luận đối chiếu chứng từ chuyển khoản của Kế toán dự án"}
+                          Kết luận đối chiếu ảnh của Kế toán dự án
                         </div>
 
                         {comparisonModel.borrowedIdReminder ? (
@@ -6722,9 +6726,7 @@ export function SalaryAdvanceWorkspace() {
                             htmlFor="salary-advance-evidence-review-note"
                             className="text-xs font-medium text-[var(--color-text-secondary)]"
                           >
-                            {comparisonModel.requiresWorkerPortraitComparison
-                              ? "Ghi chú đối chiếu hoặc lý do yêu cầu chụp lại ảnh"
-                              : "Ghi chú đối chiếu hoặc lý do yêu cầu gửi lại chứng từ"}
+                            Ghi chú đối chiếu hoặc lý do yêu cầu gửi lại ảnh (không bắt buộc)
                           </label>
                           <textarea
                             id="salary-advance-evidence-review-note"
@@ -6735,11 +6737,7 @@ export function SalaryAdvanceWorkspace() {
                               setEvidenceReviewNote(event.target.value)
                             }
                             disabled={evidenceReviewSubmitting}
-                            placeholder={
-                              comparisonModel.requiresWorkerPortraitComparison
-                                ? "Nhập nhận xét đối chiếu ảnh hoặc hướng dẫn QLDA chụp lại..."
-                                : "Nhập nhận xét đối chiếu chứng từ hoặc yêu cầu gửi lại bill..."
-                            }
+                            placeholder="Nhập nhận xét đối chiếu ảnh hoặc hướng dẫn QLDA gửi lại ảnh..."
                             className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 text-sm text-[var(--color-text-primary)]"
                           />
                         </div>
@@ -6759,9 +6757,7 @@ export function SalaryAdvanceWorkspace() {
                               void handleSubmitEvidenceReview("RETAKE_REQUIRED")
                             }
                           >
-                            {comparisonModel.requiresWorkerPortraitComparison
-                              ? "Yêu cầu chụp/gửi lại ảnh"
-                              : "Yêu cầu gửi lại chứng từ"}
+                            Yêu cầu gửi lại ảnh
                           </Button>
                           <Button
                             type="button"
@@ -6777,9 +6773,7 @@ export function SalaryAdvanceWorkspace() {
                               void handleSubmitEvidenceReview("REVIEWED")
                             }
                           >
-                            {comparisonModel.requiresWorkerPortraitComparison
-                              ? "Đã đối chiếu ảnh hợp lệ"
-                              : "Đã đối chiếu chứng từ hợp lệ"}
+                            Đã đối chiếu ảnh hợp lệ
                           </Button>
                         </div>
                       </div>
