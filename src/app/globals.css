@@ -584,6 +584,35 @@ div:has(> [role="tablist"]) {
   box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--primary) 58%, transparent);
 }
 
+/* Salary Advance header workspace tabs: distinct cool slate-navy pill so active tab
+   ("Yêu cầu tôi tạo" / "Cần xử lý") never visually collides with the burnt-orange
+   primary CTA ("+ Tạo yêu cầu ứng lương") beside it, and count badge stays crisp. */
+[data-testid="salary-advance-header-tablist"] [role="tab"][aria-selected="true"] {
+  background-color: #1e293b;
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.45);
+}
+
+[data-testid="salary-advance-header-tablist"] [role="tab"][aria-selected="true"]:hover {
+  background-color: #0f172a;
+}
+
+[data-testid="salary-advance-header-tablist"]
+  [role="tab"][aria-selected="true"]
+  [data-testid^="salary-advance-tab-badge-"]
+  > * {
+  background-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+}
+
+html[data-color-mode="dark"]
+  [data-testid="salary-advance-header-tablist"]
+  [role="tab"][aria-selected="true"] {
+  background-color: #334155;
+  color: #f8fafc;
+}
+
 /* Halvi Layout Alignment: unify top header container & prevent nested PageShell/tabpanel double-padding */
 header > div.max-w-6xl {
   max-width: var(--container-7xl, 80rem);
