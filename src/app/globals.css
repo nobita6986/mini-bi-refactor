@@ -584,33 +584,36 @@ div:has(> [role="tablist"]) {
   box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--primary) 58%, transparent);
 }
 
-/* Salary Advance header workspace tabs: distinct cool slate-navy pill so active tab
-   ("Yêu cầu tôi tạo" / "Cần xử lý") never visually collides with the burnt-orange
-   primary CTA ("+ Tạo yêu cầu ứng lương") beside it, and count badge stays crisp. */
+/* Salary Advance header workspace tabs: match the clean white secondary pill style
+   of "Đợt chi gộp" / "In hàng loạt" / "Xuất Excel" without outer double-capsule halo,
+   so "+ Tạo yêu cầu ứng lương" stands out as the sole primary orange CTA. */
+[data-testid="salary-advance-header-tablist"] {
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  gap: 0.5rem;
+}
+
+[data-testid="salary-advance-header-tablist"] [role="tab"] {
+  border: 1px solid var(--border) !important;
+  background-color: var(--surface);
+  color: var(--muted);
+  box-shadow: var(--shadow-card);
+}
+
+[data-testid="salary-advance-header-tablist"] [role="tab"]:hover:not(:disabled) {
+  color: var(--navy);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border)) !important;
+  background-color: var(--surface-hover);
+}
+
 [data-testid="salary-advance-header-tablist"] [role="tab"][aria-selected="true"] {
-  background-color: #1e293b;
-  color: #ffffff;
-  box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.45);
-}
-
-[data-testid="salary-advance-header-tablist"] [role="tab"][aria-selected="true"]:hover {
-  background-color: #0f172a;
-}
-
-[data-testid="salary-advance-header-tablist"]
-  [role="tab"][aria-selected="true"]
-  [data-testid^="salary-advance-tab-badge-"]
-  > * {
-  background-color: rgba(255, 255, 255, 0.22);
-  border-color: rgba(255, 255, 255, 0.35);
-  color: #ffffff;
-}
-
-html[data-color-mode="dark"]
-  [data-testid="salary-advance-header-tablist"]
-  [role="tab"][aria-selected="true"] {
-  background-color: #334155;
-  color: #f8fafc;
+  border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border)) !important;
+  background-color: var(--surface);
+  color: var(--navy);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
 }
 
 /* Halvi Layout Alignment: unify top header container & prevent nested PageShell/tabpanel double-padding */
