@@ -2836,7 +2836,9 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
     false
   );
 
-  const disbursedMissingBill = {
+  // Disbursing Accountant bill upload is optional: disbursed request without bill still moves
+  // to "Đã chi xong" for DISBURSING_ONLY, while remaining pending for PM / Project Accountant until REVIEWED.
+  const disbursedWithoutBill = {
     request_state: "APPROVED",
     evidence_review_state: "NOT_UPLOADED",
     payment_method: "CASH",
@@ -2845,8 +2847,26 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
     disbursement_batch: null,
   };
   assert.equal(
-    isSalaryAdvanceRequestCompleted(disbursedMissingBill, "DISBURSING_ONLY"),
+    isSalaryAdvanceRequestCompleted(disbursedWithoutBill, "DISBURSING_ONLY"),
+    true
+  );
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(disbursedWithoutBill, "PROJECT_ACCOUNTANT"),
     false
+  );
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(disbursedWithoutBill, "PM"),
+    false
+  );
+  assert.equal(
+    isSalaryAdvanceRequestCompleted(
+      {
+        ...disbursedWithoutBill,
+        evidence_review_state: "REVIEWED",
+      },
+      "SUPERVISORY"
+    ),
+    true
   );
 
   // Compact numbered pagination tokens

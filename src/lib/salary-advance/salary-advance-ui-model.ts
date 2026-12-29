@@ -3545,10 +3545,10 @@ export function getSalaryAdvanceCompletionFilterCopy(
   switch (roleMode) {
     case "DISBURSING_ONLY":
       return {
-        pendingLabel: "Chờ chi tiền & up bill",
+        pendingLabel: "Chờ chi tiền",
         completedLabel: "Đã chi xong",
         allLabel: "Tất cả",
-        pendingHint: "Tự ẩn đơn đã chi tiền và đã có bill",
+        pendingHint: "Tự ẩn đơn đã xác nhận chi tiền (tải bill là tùy chọn)",
       };
     case "PM":
       return {
@@ -3563,7 +3563,7 @@ export function getSalaryAdvanceCompletionFilterCopy(
         pendingLabel: "Chờ xử lý & đối soát",
         completedLabel: "Đã xong",
         allLabel: "Tất cả",
-        pendingHint: "Giữ hiện đơn chờ duyệt và đơn còn chờ đối soát chứng từ",
+        pendingHint: "Giữ hiện đơn chờ duyệt và đơn còn chờ đối soát ảnh",
       };
     case "SUPERVISORY":
     default:
@@ -3611,29 +3611,16 @@ export function isSalaryAdvanceRequestCompleted(
   }
   if (request.request_state === "APPROVED") {
     if (roleMode === "DISBURSING_ONLY") {
-      if (Boolean(request.disbursed_at)) {
-        // Disbursing Accountant finishes once money is disbursed AND a bill (single or batch) is attached.
-        // Requests without any bill stay in pending so forgotten bills are surfaced immediately.
-        return hasSalaryAdvanceDisbursementBill(request);
-      }
-      // Legacy pre-disbursement requests that were already REVIEWED are treated as completed.
-      return request.evidence_review_state === "REVIEWED";
+      // Bill upload is optional for Disbursing Accountant: once disbursed (or legacy REVIEWED),
+      // the request moves to "Đã chi xong" while still allowing optional bill upload later.
+      return (
+        Boolean(request.disbursed_at) ||
+        request.evidence_review_state === "REVIEWED"
+      );
     }
 
-    if (roleMode === "PM" || roleMode === "PROJECT_ACCOUNTANT") {
-      // PM and Project Accountant stay involved until evidence reconciliation reaches REVIEWED
-      // (both CASH and BANK_TRANSFER).
-      return request.evidence_review_state === "REVIEWED";
-    }
-
-    // Combined Project + Disbursing Accountant or Supervisory:
-    // keep disbursed requests without any bill visible, otherwise completed when REVIEWED.
-    if (
-      Boolean(request.disbursed_at) &&
-      !hasSalaryAdvanceDisbursementBill(request)
-    ) {
-      return false;
-    }
+    // PM, Project Accountant, and Supervisory close the request once evidence is REVIEWED
+    // (both CASH and BANK_TRANSFER), regardless of whether Disbursing Accountant uploaded a bill.
     return request.evidence_review_state === "REVIEWED";
   }
   return false;
