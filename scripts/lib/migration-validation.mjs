@@ -1489,6 +1489,12 @@ export const LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES = Object.fr
 export const LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_INTERNAL_SIGNATURES = Object.freeze([
   "public.leave_management__internal_normalize_search(text)",
 ]);
+export const DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_MIGRATION_NAME =
+  "20261229220000_direct_entry_permanent_over_90d_audit.sql";
+export const DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_list_permanent_over_90d_candidates(uuid, uuid, integer)",
+  "public.direct_entry_apply_permanent_over_90d_off(uuid, uuid, uuid, integer, date, text, boolean, text)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2163,6 +2169,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     leaveApprovalInboxFiltersAndHistoryApplied: has(
       LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_MIGRATION_NAME,
     ),
+    directEntryPermanentOver90dAuditApplied: has(
+      DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2308,6 +2317,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerPortalSalaryAdvancesApplied = false,
     crmReturnedToWorkSyncAndAuditApplied = false,
     leaveApprovalInboxFiltersAndHistoryApplied = false,
+    directEntryPermanentOver90dAuditApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2605,6 +2615,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(leaveApprovalInboxFiltersAndHistoryApplied
       ? LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES
+      : []),
+    ...(directEntryPermanentOver90dAuditApplied
+      ? DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

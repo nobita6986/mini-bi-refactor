@@ -23,6 +23,7 @@ import {
   WorkerAccountResetPasswordDialog,
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
+import { PermanentOver90dAuditDialog } from "@/components/direct-entry/permanent-over-90d-audit-dialog";
 import { RootWorkerProfileDetailDialog } from "@/components/direct-entry/root-worker-profile-detail-dialog";
 import { formatBorrowedCccdBadge } from "./borrowed-cccd-helpers";
 import {
@@ -293,6 +294,7 @@ export function WorkerOperations({
   canExport = false,
   canExportAll = false,
   canManageReviewHolds,
+  canAuditPermanentOver90d = false,
   actor = null,
   workerPortalEnabled = false,
   canResetWorkerPassword = false,
@@ -318,6 +320,8 @@ export function WorkerOperations({
   canExportAll?: boolean;
   /** Server-resolved review holds management authority matching SQL assert_review_hold_ops. */
   canManageReviewHolds?: boolean;
+  /** Admin / BoD ONLY server-resolved authority for Permanent > 90d ON -> OFF audit. */
+  canAuditPermanentOver90d?: boolean;
   actor?: WorkerOperationsActor | null;
   /** Gates internal NLĐ account provisioning section strictly on `WORKER_PORTAL_ENABLED`. */
   workerPortalEnabled?: boolean;
@@ -585,6 +589,7 @@ export function WorkerOperations({
   const [quickOffboardingReason, setQuickOffboardingReason] = useState("");
   const [quickOffboardingBusy, setQuickOffboardingBusy] = useState(false);
   const [quickOffboardingProgress, setQuickOffboardingProgress] = useState(0);
+  const [permanentOver90dOpen, setPermanentOver90dOpen] = useState(false);
   const [loanDecisionBusyEntryId, setLoanDecisionBusyEntryId] = useState<string | null>(null);
   const [catalogs, setCatalogs] = useState<Record<string, DraftCatalog>>({});
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -595,6 +600,7 @@ export function WorkerOperations({
   useEffect(() => () => { rootDetailOpenSeqRef.current += 1; }, []);
   const resetPasswordOpenerRef = useRef<HTMLElement | null>(null);
   const quickOffboardingOpenerRef = useRef<HTMLElement | null>(null);
+  const permanentOver90dOpenerRef = useRef<HTMLElement | null>(null);
   const filterId = useId();
   const providerTypeFilterId = useId();
   const firstWorkDateFromId = useId();
@@ -2482,6 +2488,24 @@ export function WorkerOperations({
                         </button>
                       )
                     ) : null}
+                    {canAuditPermanentOver90d &&
+                      !onlyUnattached &&
+                      !quickOffboardingMode &&
+                      workerPage !== null &&
+                      workerPage.state === "ready" &&
+                      tab === "all" ? (
+                      <button
+                        type="button"
+                        className={buttonClass + " whitespace-nowrap shrink-0"}
+                        data-testid="worker-permanent-over-90d-audit-btn"
+                        onClick={(event) => {
+                          permanentOver90dOpenerRef.current = event.currentTarget;
+                          setPermanentOver90dOpen(true);
+                        }}
+                      >
+                        Rà soát Chính thức &gt; 90 ngày
+                      </button>
+                    ) : null}
                   </div>
                 </>
               }
@@ -3319,6 +3343,15 @@ export function WorkerOperations({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      {canAuditPermanentOver90d ? (
+        <PermanentOver90dAuditDialog
+          open={permanentOver90dOpen}
+          onOpenChange={setPermanentOver90dOpen}
+          openerRef={permanentOver90dOpenerRef}
+          onCompleted={() => reload()}
+        />
+      ) : null}
 
       <IntakeBatchDetailDialog
         submissionId={selectedBatchSubmissionId}

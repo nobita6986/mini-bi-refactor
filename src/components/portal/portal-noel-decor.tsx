@@ -2,6 +2,7 @@
 
 import { useId, type ReactNode } from "react";
 import { Snowflake } from "lucide-react";
+import { PORTAL_NOEL_SEASON_ACTIVE } from "@/lib/portal/noel-config";
 import { useOptionalPortalNoel } from "./portal-noel-provider";
 
 function SantaHatSvg({ uid }: { uid: string }) {
@@ -205,7 +206,7 @@ export function PortalNoelControlButton({
   variant?: "spatial" | "subpage";
 }) {
   const noel = useOptionalPortalNoel();
-  if (!noel) return null;
+  if (!PORTAL_NOEL_SEASON_ACTIVE || !noel) return null;
 
   const { enabled, toggleEnabled } = noel;
 

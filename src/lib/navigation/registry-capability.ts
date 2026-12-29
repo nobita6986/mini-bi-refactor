@@ -241,6 +241,25 @@ export const recruitmentLocationCatalogNavPredicate: NavCapabilityPredicate = (a
 
 export const attendanceFullAdminOrBodNavPredicate = recruitmentLocationCatalogNavPredicate;
 
+/**
+ * Strict Admin / BoD-only predicate for Permanent > 90 continuous days ON -> OFF audit.
+ * Mirrors SQL `public.direct_entry__internal_is_admin_or_bod`:
+ * - Full Admin triple (`adminSecurityNavPredicate`), OR
+ * - `entry_admin` @ ALL, OR
+ * - BoD executive signals (`hasCrmBodAnalyticsAccess` or `report_analytics_view` + `report_view` @ ALL).
+ * Intentionally excludes Accounting (`entry_privileged_edit`), PM, Team Leader, and Recruiter.
+ */
+export const canAuditPermanentOver90dWorkers: NavCapabilityPredicate = (actor) => {
+  if (!isInternalBiActor(actor)) return false;
+  if (adminSecurityNavPredicate(actor)) return true;
+  if (hasNavAllCapability(actor, "entry_admin")) return true;
+  if (actor.hasCrmBodAnalyticsAccess === true) return true;
+  return (
+    hasNavAllCapability(actor, "report_analytics_view") &&
+    hasNavAllCapability(actor, "report_view")
+  );
+};
+
 const ATTENDANCE_TEAM_LEADER_REQUIRED_CAPABILITIES: readonly Capability[] = [
   "team_manager_assign",
   "report_view",

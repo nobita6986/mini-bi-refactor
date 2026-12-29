@@ -20,11 +20,18 @@ export type PortalNoelConfig = {
 };
 
 /**
+ * Master seasonal switch for Jobs Portal Noel ambiance (falling snow, Santa hat,
+ * snow caps, and the header Snowflake toggle button).
+ * Flip to `true` next Christmas season to re-enable Noel mode & its toggle button.
+ */
+export const PORTAL_NOEL_SEASON_ACTIVE = false;
+
+/**
  * Calibrated defaults for `public/brand/hrpartner-logo.png` (2166x1706)
- * and jobs-web snowfall ambiance. Always starts enabled on page load.
+ * and jobs-web snowfall ambiance. Follows `PORTAL_NOEL_SEASON_ACTIVE`.
  */
 export const DEFAULT_PORTAL_NOEL_CONFIG: Readonly<PortalNoelConfig> = {
-  enabled: true,
+  enabled: PORTAL_NOEL_SEASON_ACTIVE,
   hat: {
     left: 24.3,
     top: 2.0,

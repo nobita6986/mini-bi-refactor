@@ -45,12 +45,15 @@ import {
   buildVoidFinanceEntryPayload,
   classifyFinanceApiFailure,
   createFinanceIdempotencyKey,
+  defaultCostCategoryForLineKind,
   evaluateBudgetBand,
   formatFinancePct,
   formatFinanceVnd,
   formatPeriodMonthLabel,
   formatSignedFinanceVnd,
+  formatVndInputPreview,
   hcmCurrentPeriodMonth,
+  isCostCategoryPrimaryForLineKind,
   normalizeBranchFinanceDetail,
   resolveCostCategoryLabel,
   resolveFinanceLineKindLabel,
@@ -233,10 +236,12 @@ export function BranchFinanceTabPanel({
 
   const openEntryDialog = () => {
     setEntryLineKind("OPEX_RECURRING");
-    setEntryCategory("RENT_FACILITY");
+    setEntryCategory(defaultCostCategoryForLineKind("OPEX_RECURRING"));
     setEntryAmount("");
     setEntryDescription("");
-    setEntryOccurredOn(`${periodMonth}-01`);
+    setEntryOccurredOn(
+      periodMonth === hcmCurrentPeriodMonth() ? hcmTodayIso() : `${periodMonth}-01`,
+    );
     setEntryProjectId("");
     setEntryError(null);
     setEntryIdemKey(createFinanceIdempotencyKey());
@@ -426,9 +431,33 @@ export function BranchFinanceTabPanel({
       }
       setCopyBusy(false);
       setCopyOpen(false);
-      notify.success({
-        title: `Đã sao chép chi phí cố định sang ${formatPeriodMonthLabel(periodMonth)}`,
-      });
+      const copyData =
+        payload &&
+        typeof payload === "object" &&
+        "data" in payload &&
+        payload.data &&
+        typeof payload.data === "object"
+          ? (payload.data as { copied_count?: unknown; lease_added?: unknown })
+          : null;
+      const copiedCount =
+        typeof copyData?.copied_count === "number" ? copyData.copied_count : null;
+      const leaseAdded =
+        typeof copyData?.lease_added === "number" ? copyData.lease_added : 0;
+      const totalAdded = (copiedCount ?? 0) + leaseAdded;
+      if (copiedCount !== null && totalAdded === 0) {
+        notify.info({
+          title: `Không có chi phí cố định mới để sao chép sang ${formatPeriodMonthLabel(periodMonth)}`,
+          description:
+            "Các khoản cố định tháng trước đã được sao chép trước đó hoặc tháng trước chưa có khoản cố định nào.",
+        });
+      } else {
+        notify.success({
+          title:
+            copiedCount !== null
+              ? `Đã sao chép ${totalAdded} khoản chi phí cố định sang ${formatPeriodMonthLabel(periodMonth)}`
+              : `Đã sao chép chi phí cố định sang ${formatPeriodMonthLabel(periodMonth)}`,
+        });
+      }
       await fetchBranchFinance(periodMonth);
     } catch {
       setCopyBusy(false);
@@ -1496,25 +1525,32 @@ export function BranchFinanceTabPanel({
               </StatusBanner>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="plan-revenue-expected"
-                  className="text-sm font-medium text-foreground"
-                >
-                  Doanh thu kỳ vọng (VNĐ)
-                </label>
-                <input
-                  id="plan-revenue-expected"
-                  type="number"
-                  min={0}
-                  step={1000}
-                  className={INPUT_CLASS}
-                  value={planRevExpected}
-                  disabled={planBusy}
-                  onChange={(e) => setPlanRevExpected(e.target.value)}
-                />
-              </div>
+            <div className={cn("grid grid-cols-1 gap-3", !isHo && "sm:grid-cols-2")}>
+              {!isHo ? (
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="plan-revenue-expected"
+                    className="text-sm font-medium text-foreground"
+                  >
+                    Doanh thu kỳ vọng (VNĐ)
+                  </label>
+                  <input
+                    id="plan-revenue-expected"
+                    type="text"
+                    inputMode="numeric"
+                    className={INPUT_CLASS}
+                    placeholder="VD: 1.800.000.000"
+                    value={planRevExpected}
+                    disabled={planBusy}
+                    onChange={(e) => setPlanRevExpected(e.target.value)}
+                  />
+                  {formatVndInputPreview(planRevExpected, { allowZero: true }) ? (
+                    <span className="font-mono text-xs text-muted">
+                      = {formatVndInputPreview(planRevExpected, { allowZero: true })}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
 
               <div className="flex flex-col gap-1">
                 <label
@@ -1525,14 +1561,19 @@ export function BranchFinanceTabPanel({
                 </label>
                 <input
                   id="plan-opex-budget"
-                  type="number"
-                  min={0}
-                  step={1000}
+                  type="text"
+                  inputMode="numeric"
                   className={INPUT_CLASS}
+                  placeholder="VD: 150.000.000"
                   value={planOpexBudget}
                   disabled={planBusy}
                   onChange={(e) => setPlanOpexBudget(e.target.value)}
                 />
+                {formatVndInputPreview(planOpexBudget, { allowZero: true }) ? (
+                  <span className="font-mono text-xs text-muted">
+                    = {formatVndInputPreview(planOpexBudget, { allowZero: true })}
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -1626,9 +1667,11 @@ export function BranchFinanceTabPanel({
                   className={INPUT_CLASS}
                   value={entryLineKind}
                   disabled={entryBusy}
-                  onChange={(e) =>
-                    setEntryLineKind(e.target.value as BranchFinanceLineKind)
-                  }
+                  onChange={(e) => {
+                    const nextKind = e.target.value as BranchFinanceLineKind;
+                    setEntryLineKind(nextKind);
+                    setEntryCategory(defaultCostCategoryForLineKind(nextKind));
+                  }}
                 >
                   {BRANCH_FINANCE_LINE_KINDS.map((k) => (
                     <option key={k} value={k}>
@@ -1640,7 +1683,9 @@ export function BranchFinanceTabPanel({
 
               <div className="flex flex-col gap-1">
                 <label htmlFor="entry-category" className="text-sm font-medium text-foreground">
-                  Danh mục chức năng *
+                  {isCostCategoryPrimaryForLineKind(entryLineKind)
+                    ? "Danh mục chức năng *"
+                    : "Danh mục chức năng (mặc định)"}
                 </label>
                 <select
                   id="entry-category"
@@ -1685,16 +1730,35 @@ export function BranchFinanceTabPanel({
                 </div>
                 <input
                   id="entry-amount"
-                  type="number"
-                  min={1}
-                  step={1000}
+                  type="text"
+                  inputMode={
+                    entryLineKind === "WORKER_PAYROLL_VENDOR_ADJ" ? "text" : "numeric"
+                  }
                   required
                   className={INPUT_CLASS}
-                  placeholder="VD: 28000000"
+                  placeholder={
+                    entryLineKind === "WORKER_PAYROLL_VENDOR_ADJ"
+                      ? "VD: 500.000 hoặc -500.000"
+                      : "VD: 1.520.000 hoặc 1520000"
+                  }
                   value={entryAmount}
                   disabled={entryBusy}
                   onChange={(e) => setEntryAmount(e.target.value)}
                 />
+                {formatVndInputPreview(entryAmount, {
+                  allowNegative: entryLineKind === "WORKER_PAYROLL_VENDOR_ADJ",
+                }) ? (
+                  <span className="font-mono text-xs text-muted">
+                    ={" "}
+                    {formatVndInputPreview(entryAmount, {
+                      allowNegative: entryLineKind === "WORKER_PAYROLL_VENDOR_ADJ",
+                    })}
+                  </span>
+                ) : entryLineKind === "WORKER_PAYROLL_VENDOR_ADJ" ? (
+                  <span className="text-[11px] text-muted">
+                    Có thể nhập số âm (VD: -500000) để điều chỉnh giảm chi phí Vendor.
+                  </span>
+                ) : null}
               </div>
 
               <div className="flex flex-col gap-1">
@@ -1713,6 +1777,11 @@ export function BranchFinanceTabPanel({
                   onChange={setEntryOccurredOn}
                   className={INPUT_CLASS}
                 />
+                {entryOccurredOn && !entryOccurredOn.startsWith(periodMonth) ? (
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Lưu ý: ngày phát sinh khác {formatPeriodMonthLabel(periodMonth)}, bút toán vẫn ghi nhận vào kỳ đang chọn.
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -1723,12 +1792,22 @@ export function BranchFinanceTabPanel({
               <input
                 id="entry-project-id"
                 type="text"
+                list="branch-finance-project-options"
                 className={INPUT_CLASS}
                 placeholder="Để trống nếu tính chung toàn đơn vị"
                 value={entryProjectId}
                 disabled={entryBusy}
                 onChange={(e) => setEntryProjectId(e.target.value)}
               />
+              {data?.vendor_project_costs.length ? (
+                <datalist id="branch-finance-project-options">
+                  {data.vendor_project_costs.map((vp) => (
+                    <option key={vp.project_id} value={vp.project_id}>
+                      {vp.project_name}
+                    </option>
+                  ))}
+                </datalist>
+              ) : null}
             </div>
 
             <div className="flex flex-col gap-1">

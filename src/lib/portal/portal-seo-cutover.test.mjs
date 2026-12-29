@@ -151,6 +151,8 @@ test("jobSitemap emits https://hrpartner.vn <loc> URLs by default and respects P
       "/viec-lam",
       "/gioi-thieu",
       "/lien-he",
+      "/chinh-sach-bao-mat",
+      "/xoa-du-lieu",
       "/viec-lam/cong-nhan-lap-rap-11111111-1111-4111-8111-111111111111",
       "/viec-lam/ky-thuat-vien-22222222-2222-4222-8222-222222222222",
     ]) {
@@ -159,6 +161,8 @@ test("jobSitemap emits https://hrpartner.vn <loc> URLs by default and respects P
         `missing <loc> for ${expectedPath}`,
       );
     }
+    assert.equal(page1Xml.includes("/privacy</loc>"), false);
+    assert.equal(page1Xml.includes("/account-deletion</loc>"), false);
   });
 
   await withEnv({ PUBLIC_JOBS_CANONICAL_HOST: "hrpvietnam.vn" }, async () => {
@@ -208,7 +212,15 @@ test("resolvePortalProxyDecision redirects vieclammienbac.com.vn public job rout
     headers: { "Cache-Control": "no-store" },
   });
 
-  for (const staticPath of ["/viec-lam", "/gioi-thieu", "/lien-he"]) {
+  for (const staticPath of [
+    "/viec-lam",
+    "/gioi-thieu",
+    "/lien-he",
+    "/chinh-sach-bao-mat",
+    "/xoa-du-lieu",
+    "/privacy",
+    "/account-deletion",
+  ]) {
     const res = resolvePortalProxyDecision({
       host: "vieclammienbac.com.vn",
       path: staticPath,

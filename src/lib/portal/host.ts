@@ -7,7 +7,8 @@ const DIRECT_LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const SEGMENT = "[a-zA-Z0-9-]{1,120}";
 
 const publicVanityPage = new RegExp(`^/viec-lam(?:/${SEGMENT})?/?$`);
-const publicInfoPage = /^\/(?:gioi-thieu|lien-he)\/?$/;
+const publicInfoPage =
+  /^\/(?:gioi-thieu|lien-he|chinh-sach-bao-mat|xoa-du-lieu|privacy|account-deletion)\/?$/;
 const publicApi = new RegExp(`^/api/public/jobs(?:/${SEGMENT})?/?$`);
 const publicJobMediaApi = new RegExp(`^/api/public/jobs/${SEGMENT}/media/?$`);
 const publicProjectPhotoApi =
@@ -15,7 +16,9 @@ const publicProjectPhotoApi =
 const publicApplyApi = new RegExp(`^/api/public/jobs/${SEGMENT}/apply/?$`);
 const publicBrandingAssetApi =
   /^\/api\/branding\/assets\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
-const legacyRedirectPath = new RegExp(`^(?:/|/viec-lam(?:/${SEGMENT})?/?|/(?:gioi-thieu|lien-he)/?)$`);
+const legacyRedirectPath = new RegExp(
+  `^(?:/|/viec-lam(?:/${SEGMENT})?/?|/(?:gioi-thieu|lien-he|chinh-sach-bao-mat|xoa-du-lieu|privacy|account-deletion)/?)$`,
+);
 
 const portalAuthReadPaths = /^\/(?:login|api\/auth\/session)\/?$/;
 const portalAuthWritePaths = /^\/api\/auth\/(?:login|logout|change-password)\/?$/;

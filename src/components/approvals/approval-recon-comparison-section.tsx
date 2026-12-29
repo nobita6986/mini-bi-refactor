@@ -115,7 +115,7 @@ function ItemReviewForm({
           <input
             type="number"
             min={0}
-            step={1000}
+            step={1}
             className={styles.filterControl}
             disabled={busy || decision !== "COMPENSATE"}
             placeholder={decision === "COMPENSATE" ? "VD: 350000" : "0 (không chi bù)"}
