@@ -457,27 +457,101 @@ test("inspectSalaryAdvanceEvidenceContent validates JPEG/PNG magic bytes, traile
 
   // Polyglot JPEG containing <script
   const polyglotJpeg = makeValidJpegBytes("<script>alert(1)</script>");
+  const polyglotRes = inspectSalaryAdvanceEvidenceContent({
+    mime_type: "image/jpeg",
+    expected_size_bytes: polyglotJpeg.byteLength,
+    expected_checksum_sha256: sha256Hex(polyglotJpeg),
+    bytes: polyglotJpeg,
+  });
+  assert.equal(polyglotRes.ok, false);
+  assert.equal(polyglotRes.code, "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID");
+
+  // Real PNG chunk framing with accidental `<svg` inside compressed IDAT pixel data
+  // plus trailing 0x00 padding MUST pass without false positive
+  const makePngChunk = (type, dataBuf) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(dataBuf.length, 0);
+    const typeBuf = Buffer.from(type, "ascii");
+    const crc = Buffer.from([0x00, 0x00, 0x00, 0x00]);
+    return Buffer.concat([len, typeBuf, dataBuf, crc]);
+  };
+  const ihdrChunk = makePngChunk("IHDR", Buffer.alloc(13));
+  const idatWithAccidentalSvg = makePngChunk(
+    "IDAT",
+    Buffer.concat([Buffer.from([0x78, 0x9c]), Buffer.from("<svg"), Buffer.from([0x01, 0x02])]),
+  );
+  const iendChunk = Buffer.from([
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+  ]);
+  const realPngWithIdatSvgAndPad = new Uint8Array(
+    Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      ihdrChunk,
+      idatWithAccidentalSvg,
+      iendChunk,
+      Buffer.from([0x00, 0x00]),
+    ]),
+  );
+  const realPngSha = sha256Hex(realPngWithIdatSvgAndPad);
+  assert.deepEqual(
+    inspectSalaryAdvanceEvidenceContent({
+      mime_type: "image/png",
+      expected_size_bytes: realPngWithIdatSvgAndPad.byteLength,
+      expected_checksum_sha256: realPngSha,
+      bytes: realPngWithIdatSvgAndPad,
+    }),
+    { ok: true, checksum_sha256: realPngSha },
+  );
+
+  // Real PNG with `<script>` injected into tEXt metadata chunk MUST still be rejected
+  const textPolyglotChunk = makePngChunk("tEXt", Buffer.from("Comment\0<script>alert(1)</script>"));
+  const pngWithMetaScript = new Uint8Array(
+    Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      ihdrChunk,
+      textPolyglotChunk,
+      iendChunk,
+    ]),
+  );
+  const pngMetaRes = inspectSalaryAdvanceEvidenceContent({
+    mime_type: "image/png",
+    expected_size_bytes: pngWithMetaScript.byteLength,
+    expected_checksum_sha256: sha256Hex(pngWithMetaScript),
+    bytes: pngWithMetaScript,
+  });
+  assert.equal(pngMetaRes.ok, false);
+  assert.equal(pngMetaRes.code, "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID");
+
+  // Real JPEG with accidental `<svg` inside compressed entropy scan after SOS (FF DA) MUST pass
+  const realJpegWithEntropySvg = new Uint8Array(
+    Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46]), // SOI + APP0
+      Buffer.from([0xff, 0xda, 0x00, 0x04, 0x01, 0x02]), // SOS header
+      Buffer.from("compressed<svg>entropy-bytes"), // Huffman scan payload
+      Buffer.from([0xff, 0xd9]), // EOI
+    ]),
+  );
+  const realJpegSha = sha256Hex(realJpegWithEntropySvg);
   assert.deepEqual(
     inspectSalaryAdvanceEvidenceContent({
       mime_type: "image/jpeg",
-      expected_size_bytes: polyglotJpeg.byteLength,
-      expected_checksum_sha256: sha256Hex(polyglotJpeg),
-      bytes: polyglotJpeg,
+      expected_size_bytes: realJpegWithEntropySvg.byteLength,
+      expected_checksum_sha256: realJpegSha,
+      bytes: realJpegWithEntropySvg,
     }),
-    { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" },
+    { ok: true, checksum_sha256: realJpegSha },
   );
 
   // Truncated PNG missing IEND trailer
   const truncatedPng = pngBytes.slice(0, pngBytes.byteLength - 2);
-  assert.deepEqual(
-    inspectSalaryAdvanceEvidenceContent({
-      mime_type: "image/png",
-      expected_size_bytes: truncatedPng.byteLength,
-      expected_checksum_sha256: sha256Hex(truncatedPng),
-      bytes: truncatedPng,
-    }),
-    { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" },
-  );
+  const truncRes = inspectSalaryAdvanceEvidenceContent({
+    mime_type: "image/png",
+    expected_size_bytes: truncatedPng.byteLength,
+    expected_checksum_sha256: sha256Hex(truncatedPng),
+    bytes: truncatedPng,
+  });
+  assert.equal(truncRes.ok, false);
+  assert.equal(truncRes.code, "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID");
 
   // Checksum mismatch
   assert.deepEqual(

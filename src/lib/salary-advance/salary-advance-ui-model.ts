@@ -2970,6 +2970,84 @@ export function isSalaryAdvanceConflictError(
   return CONFLICT_ERROR_CODES.has(code);
 }
 
+/**
+ * Sniffs actual JPEG/PNG magic bytes from a browser Blob so mislabeled files
+ * (e.g. a JPEG saved with `.png` extension from Zalo/banking apps) declare their
+ * true MIME type, and transcodes browser-decodable non-JPEG/PNG images (like WebP
+ * renamed to `.png`) to clean JPEG before uploading.
+ */
+async function normalizeBrowserEvidenceBlob(
+  file: Blob & { type: string; size: number; name?: string },
+  fallbackMimeType: SalaryAdvanceEvidenceMimeType,
+): Promise<{
+  blob: Blob;
+  mimeType: SalaryAdvanceEvidenceMimeType;
+  sizeBytes: number;
+}> {
+  if (typeof file.slice !== "function" || typeof file.arrayBuffer !== "function") {
+    return { blob: file, mimeType: fallbackMimeType, sizeBytes: file.size };
+  }
+  try {
+    const headerBuf = await file.slice(0, 12).arrayBuffer();
+    const h = new Uint8Array(headerBuf);
+    const isPng =
+      h.byteLength >= 8 &&
+      h[0] === 0x89 &&
+      h[1] === 0x50 &&
+      h[2] === 0x4e &&
+      h[3] === 0x47 &&
+      h[4] === 0x0d &&
+      h[5] === 0x0a &&
+      h[6] === 0x1a &&
+      h[7] === 0x0a;
+    if (isPng) {
+      return { blob: file, mimeType: "image/png", sizeBytes: file.size };
+    }
+    const isJpeg =
+      h.byteLength >= 3 && h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff;
+    if (isJpeg) {
+      return { blob: file, mimeType: "image/jpeg", sizeBytes: file.size };
+    }
+    // Browser-only fallback: if a WebP/HEIC/other image was saved with `.png`/`.jpg`
+    // extension, normalize it via canvas into clean JPEG so server inspection succeeds.
+    if (
+      typeof window !== "undefined" &&
+      typeof document !== "undefined" &&
+      typeof createImageBitmap === "function"
+    ) {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0);
+          const converted = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob((b) => resolve(b), "image/jpeg", 0.92),
+          );
+          if (
+            converted &&
+            converted.size > 0 &&
+            converted.size <= SALARY_ADVANCE_EVIDENCE_MAX_BYTES
+          ) {
+            return {
+              blob: converted,
+              mimeType: "image/jpeg",
+              sizeBytes: converted.size,
+            };
+          }
+        }
+      } finally {
+        bitmap.close();
+      }
+    }
+  } catch {
+    // Fall back to preflight metadata if header sniff or canvas conversion fails
+  }
+  return { blob: file, mimeType: fallbackMimeType, sizeBytes: file.size };
+}
+
 export async function uploadSalaryAdvanceEvidence(params: {
   requestId: string;
   expectedVersion: number;
@@ -3014,7 +3092,11 @@ export async function uploadSalaryAdvanceEvidence(params: {
     };
   }
 
-  const checksumSha256 = await sha256Fn(params.file);
+  const normalized = await normalizeBrowserEvidenceBlob(
+    params.file,
+    preflight.mimeType,
+  );
+  const checksumSha256 = await sha256Fn(normalized.blob);
   const reserveKey =
     params.reserveIdempotencyKey ?? newSalaryAdvanceIdempotencyKey("sa-ev-res");
   const finalizeKey =
@@ -3032,8 +3114,8 @@ export async function uploadSalaryAdvanceEvidence(params: {
       },
       body: JSON.stringify({
         expected_version: params.expectedVersion,
-        mime_type: preflight.mimeType,
-        size_bytes: preflight.sizeBytes,
+        mime_type: normalized.mimeType,
+        size_bytes: normalized.sizeBytes,
         checksum_sha256: checksumSha256,
         caption_note: trimmedCaption.length > 0 ? trimmedCaption : null,
         idempotency_key: reserveKey,
@@ -3064,13 +3146,13 @@ export async function uploadSalaryAdvanceEvidence(params: {
     ...(reservation.upload.headers ?? {}),
   };
   if (!putHeaders["Content-Type"] && !putHeaders["content-type"]) {
-    putHeaders["Content-Type"] = preflight.mimeType;
+    putHeaders["Content-Type"] = normalized.mimeType;
   }
 
   const putResponse = await fetchFn(reservation.upload.url, {
     method: reservation.upload.method || "PUT",
     headers: putHeaders,
-    body: params.file,
+    body: normalized.blob,
   });
 
   if (!putResponse.ok) {
@@ -3189,8 +3271,9 @@ export function salaryAdvanceErrorMessage(
     case "SALARY_ADVANCE_EVIDENCE_CHECKSUM_INVALID":
       return "Mã kiểm tra toàn vẹn ảnh (SHA-256) không khớp. Vui lòng chọn lại ảnh và tải lên lại.";
     case "SALARY_ADVANCE_EVIDENCE_UPLOAD_MISSING":
+      return "Tệp ảnh chưa được tải lên kho lưu trữ. Vui lòng thử tải lên lại.";
     case "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID":
-      return "Tệp ảnh tải lên kho lưu trữ không hợp lệ hoặc chưa hoàn tất.";
+      return "Nội dung tệp ảnh không đúng định dạng JPEG/PNG hợp lệ (hoặc tệp bị lỗi). Vui lòng chọn ảnh JPEG/PNG khác.";
     case "SALARY_ADVANCE_UPLOAD_SUPERSEDED":
     case "SALARY_ADVANCE_UPLOAD_EXPIRED":
       return "Phiên tải ảnh lên đã hết hạn hoặc bị thay thế. Vui lòng thực hiện tải ảnh lại.";
