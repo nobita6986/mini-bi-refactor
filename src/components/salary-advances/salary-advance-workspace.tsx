@@ -80,6 +80,7 @@ import {
   describeWorkerEligibility,
   evaluateEvidenceComparisonPanel,
   evaluateRequestAttentionForTab,
+  extractSingleDisbursementAccountantBills,
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
   filterAndPaginateSalaryAdvanceRequests,
@@ -286,6 +287,9 @@ export function SalaryAdvanceWorkspace() {
   >("ALL");
   const [fromDateFilter, setFromDateFilter] = useState<string>("");
   const [toDateFilter, setToDateFilter] = useState<string>("");
+  const [undisbursedOnlyFilter, setUndisbursedOnlyFilter] = useState(false);
+  const [singleBillUploading, setSingleBillUploading] = useState(false);
+  const singleBillInputRef = useRef<HTMLInputElement | null>(null);
   const [searchInput, setSearchInput] = useState<string>("");
   const [appliedSearch, setAppliedSearch] = useState<string>("");
 
@@ -3115,14 +3119,82 @@ export function SalaryAdvanceWorkspace() {
     ? evaluateEvidenceComparisonPanel(activeDetail, selectedEvidenceVersion)
     : null;
 
+  const singleDisbursementBills = useMemo(
+    () => extractSingleDisbursementAccountantBills(activeDetail),
+    [activeDetail]
+  );
+
+  const handleQuickSingleBillUpload = async (chosenList: File[]) => {
+    if (!activeDetail || chosenList.length === 0 || singleBillUploading) return;
+    const targetRequest = activeDetail.request;
+    const preflight = validateEvidenceFilesPreflight(
+      chosenList,
+      currentCycleEvidenceCount
+    );
+    if (!preflight.ok) {
+      notify.error({
+        title: "Không thể tải chứng từ chi tiền",
+        description: preflight.message,
+      });
+      return;
+    }
+
+    setSingleBillUploading(true);
+    try {
+      const result = await uploadSalaryAdvanceEvidenceBatch({
+        requestId: targetRequest.request_id,
+        expectedVersion: targetRequest.version,
+        files: chosenList,
+        existingCountInCycle: currentCycleEvidenceCount,
+        captionNote: "Chứng từ chi tiền lẻ (Bill CK / Phiếu chi)",
+      });
+
+      if (!result.ok) {
+        if (result.latestData) {
+          applyMutationDetailResponse(result.latestData);
+        }
+        notify.error({
+          title: "Tải lên chứng từ chi tiền thất bại",
+          description: result.message,
+        });
+        return;
+      }
+
+      applyMutationDetailResponse(result.data);
+      notify.success({
+        title: "Đã tải lên chứng từ chi tiền lẻ",
+        description:
+          "QLDA, Kế toán dự án và Ban Giám đốc đã có thể xem ngay trên phiếu này.",
+      });
+      await loadRequests({ includeBadge: true });
+    } catch {
+      notify.error({
+        title: "Lỗi kết nối khi tải chứng từ",
+        description: salaryAdvanceErrorMessage("SALARY_ADVANCE_NETWORK_ERROR"),
+      });
+    } finally {
+      setSingleBillUploading(false);
+      if (singleBillInputRef.current) {
+        singleBillInputRef.current.value = "";
+      }
+    }
+  };
+
   const availableActions = resolveAvailableRequestActions(
     activeDetail?.request.allowed_actions
   );
 
+  const filteredByDisbursementRequests = useMemo(() => {
+    if (!undisbursedOnlyFilter) return requests;
+    return requests.filter(
+      (r) => r.request_state === "APPROVED" && !r.disbursed_at
+    );
+  }, [requests, undisbursedOnlyFilter]);
+
   const listView = useMemo(
     () =>
       filterAndPaginateSalaryAdvanceRequests({
-        requests,
+        requests: filteredByDisbursementRequests,
         hideCompleted,
         requestStateFilter,
         evidenceStateFilter,
@@ -3131,7 +3203,7 @@ export function SalaryAdvanceWorkspace() {
         pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
       }),
     [
-      requests,
+      filteredByDisbursementRequests,
       hideCompleted,
       requestStateFilter,
       evidenceStateFilter,
@@ -3635,6 +3707,25 @@ export function SalaryAdvanceWorkspace() {
                 >
                   7 ngày
                 </button>
+                {context?.is_disbursing_accountant ||
+                context?.is_supervisory_viewer ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUndisbursedOnlyFilter((prev) => !prev);
+                      setListPage(1);
+                    }}
+                    data-testid="salary-advance-filter-undisbursed-only"
+                    aria-pressed={undisbursedOnlyFilter}
+                    className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      undisbursedOnlyFilter
+                        ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                        : "border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/40 hover:text-[var(--color-primary)]"
+                    }`}
+                  >
+                    Chờ chi tiền
+                  </button>
+                ) : null}
                 {fromDateFilter || toDateFilter ? (
                   <button
                     type="button"
@@ -4842,7 +4933,135 @@ export function SalaryAdvanceWorkspace() {
                             </a>
                           </div>
                         </div>
-                      ) : null}
+                      ) : (
+                        <div
+                          data-testid="salary-advance-detail-single-bill-card"
+                          className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 space-y-2 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-semibold text-[var(--color-text-primary)]">
+                                Chứng từ chi tiền lẻ (Bill CK / Phiếu chi)
+                              </span>
+                              {singleDisbursementBills.length > 0 ? (
+                                <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                                  Đã tải {singleDisbursementBills.length} ảnh · Mới nhất bởi{" "}
+                                  <strong className="text-[var(--color-text-primary)]">
+                                    {singleDisbursementBills[0]!.uploadedByDisplayName}
+                                  </strong>{" "}
+                                  ({formatDateTimeVi(singleDisbursementBills[0]!.uploadedAt)})
+                                </p>
+                              ) : (
+                                <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                                  Chưa đính kèm bill chuyển khoản / phiếu chi lẻ.
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {singleDisbursementBills.length > 0 ? (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  data-testid="salary-advance-detail-view-single-bill-btn"
+                                  onClick={() => {
+                                    const bill = singleDisbursementBills[0]!;
+                                    setLightboxImage({
+                                      src: bill.previewUrl,
+                                      alt: `Chứng từ chi tiền lẻ #${bill.evidenceVersion}`,
+                                      title: `Chứng từ chi tiền lẻ (Bill CK / Phiếu chi) #${bill.evidenceVersion}`,
+                                      subtitle: `Tải bởi ${bill.uploadedByDisplayName} · ${formatDateTimeVi(bill.uploadedAt)}`,
+                                    });
+                                  }}
+                                >
+                                  <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Xem bill / phiếu chi
+                                </Button>
+                              ) : null}
+
+                              {comparisonModel?.canUploadEvidence &&
+                              remainingEvidenceSlots > 0 &&
+                              Boolean(context?.is_disbursing_accountant) ? (
+                                <>
+                                  <input
+                                    ref={singleBillInputRef}
+                                    type="file"
+                                    multiple
+                                    accept="image/jpeg,image/png"
+                                    className="sr-only"
+                                    data-testid="salary-advance-detail-single-bill-input"
+                                    disabled={singleBillUploading}
+                                    onChange={(event) => {
+                                      const files = Array.from(
+                                        event.target.files ?? []
+                                      );
+                                      if (files.length > 0) {
+                                        void handleQuickSingleBillUpload(files);
+                                      }
+                                    }}
+                                  />
+                                  <Button
+                                    type="button"
+                                    variant={
+                                      singleDisbursementBills.length === 0
+                                        ? "primary"
+                                        : "ghost"
+                                    }
+                                    size="sm"
+                                    loading={singleBillUploading}
+                                    disabled={singleBillUploading}
+                                    data-testid="salary-advance-detail-upload-single-bill-btn"
+                                    onClick={() =>
+                                      singleBillInputRef.current?.click()
+                                    }
+                                  >
+                                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {singleBillUploading
+                                      ? "Đang tải bill..."
+                                      : singleDisbursementBills.length > 0
+                                        ? "Tải thêm bill"
+                                        : "Tải lên Bill CK / Phiếu chi"}
+                                  </Button>
+                                </>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {singleDisbursementBills.length > 0 ? (
+                            <div
+                              className="flex flex-wrap items-center gap-2 pt-1"
+                              data-testid="salary-advance-detail-single-bill-thumbnails"
+                            >
+                              {singleDisbursementBills.map((bill) => (
+                                <button
+                                  key={bill.evidenceVersion}
+                                  type="button"
+                                  onClick={() =>
+                                    setLightboxImage({
+                                      src: bill.previewUrl,
+                                      alt: `Chứng từ chi tiền lẻ #${bill.evidenceVersion}`,
+                                      title: `Chứng từ chi tiền lẻ (Bill CK / Phiếu chi) #${bill.evidenceVersion}`,
+                                      subtitle: `Tải bởi ${bill.uploadedByDisplayName} · ${formatDateTimeVi(bill.uploadedAt)}`,
+                                    })
+                                  }
+                                  title="Bấm để phóng to xem rõ chứng từ chi tiền"
+                                  className="group relative overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5 hover:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                >
+                                  <img
+                                    src={bill.previewUrl}
+                                    alt={`Bill chi tiền #${bill.evidenceVersion}`}
+                                    className="h-14 w-14 rounded object-cover"
+                                  />
+                                  <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 text-[10px] font-semibold text-white">
+                                    #{bill.evidenceVersion}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                   ) : null}
 
@@ -4923,9 +5142,7 @@ export function SalaryAdvanceWorkspace() {
                         }}
                       >
                         <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
-                        {activeDetail.request.disbursed_at
-                          ? "Up bill / Gom vào đợt chi"
-                          : "Gom chi & Up bill"}
+                        Gom chi &amp; Up bill
                       </Button>
                     ) : null}
 

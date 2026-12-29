@@ -27,6 +27,7 @@ import {
   describeWorkerEligibility,
   evaluateEvidenceComparisonPanel,
   evaluateRequestAttentionForTab,
+  extractSingleDisbursementAccountantBills,
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
   filterAndPaginateSalaryAdvanceRequests,
@@ -3025,4 +3026,73 @@ test("resolveTransitionDisbursementUiState gates Bill CK / Phiếu chi upload be
   assert.equal(confirmQuotaFull.uploadButtonEnabled, false);
   assert.equal(confirmQuotaFull.submitBlockedByCheckbox, false);
   assert.equal(confirmQuotaFull.submitLabel, "Xác nhận đã chi & Tải chứng từ");
+});
+
+test("extractSingleDisbursementAccountantBills surfaces disbursing accountant single bills to all stakeholders while separating PM cash photos", () => {
+  const detail = {
+    request: {
+      request_id: "req-single-bill-1",
+      payment_method: "CASH",
+    },
+    events: [
+      {
+        event_id: "ev-1",
+        event_seq: 1,
+        event_type: "EVIDENCE_UPLOADED",
+        actor_user_id: "u-quynh",
+        actor_display_name: "Nguyễn Thị Thúy Quỳnh",
+        actor_role: "PROJECT_ACCOUNTANT",
+        from_request_state: "APPROVED",
+        to_request_state: "APPROVED",
+        from_evidence_review_state: "NOT_UPLOADED",
+        to_evidence_review_state: "PENDING_REVIEW",
+        message_text: "Phiếu chi tiền mặt",
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        evidence_version: 1,
+        created_at: "2026-12-29T03:35:00Z",
+      },
+      {
+        event_id: "ev-2",
+        event_seq: 2,
+        event_type: "EVIDENCE_UPLOADED",
+        actor_user_id: "u-qlda",
+        actor_display_name: "Đỗ Đức Thuận",
+        actor_role: "PROJECT_MANAGER",
+        from_request_state: "APPROVED",
+        to_request_state: "APPROVED",
+        from_evidence_review_state: "PENDING_REVIEW",
+        to_evidence_review_state: "PENDING_REVIEW",
+        message_text: "Ảnh NLĐ nhận tiền",
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        evidence_version: 2,
+        created_at: "2026-12-29T03:40:00Z",
+      },
+      {
+        event_id: "ev-3",
+        event_seq: 3,
+        event_type: "EVIDENCE_UPLOADED",
+        actor_user_id: "u-quynh",
+        actor_display_name: "Nguyễn Thị Thúy Quỳnh",
+        actor_role: "PROJECT_ACCOUNTANT",
+        from_request_state: "APPROVED",
+        to_request_state: "APPROVED",
+        from_evidence_review_state: "PENDING_REVIEW",
+        to_evidence_review_state: "PENDING_REVIEW",
+        message_text: "Bill CK bổ sung",
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        evidence_version: 3,
+        created_at: "2026-12-29T03:45:00Z",
+      },
+    ],
+  };
+
+  const bills = extractSingleDisbursementAccountantBills(detail);
+  assert.equal(bills.length, 2);
+  assert.equal(bills[0].evidenceVersion, 3);
+  assert.equal(bills[1].evidenceVersion, 1);
+  assert.equal(
+    bills[0].previewUrl,
+    "/api/salary-advance/requests/req-single-bill-1/evidence/3/preview"
+  );
+  assert.equal(bills[0].uploadedByDisplayName, "Nguyễn Thị Thúy Quỳnh");
 });

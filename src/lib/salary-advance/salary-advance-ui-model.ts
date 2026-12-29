@@ -4039,10 +4039,67 @@ export function resolveTransitionDisbursementUiState(params: {
     showDisbursementSection: true,
     requireDisbursedCheckboxToSubmit,
     uploadButtonEnabled,
-    submitBlockedByCheckbox,
     uploadButtonLabel,
+    submitBlockedByCheckbox,
     uploadSectionLabel,
     uploadHelperText,
     submitLabel,
   };
+}
+
+export type SalaryAdvanceSingleDisbursementBill = {
+  evidenceVersion: number;
+  previewUrl: string;
+  uploadedByDisplayName: string;
+  uploadedAt: string;
+  captionNote: string | null;
+  evidenceKind: SalaryAdvanceEvidenceKind;
+  actorRole: string;
+};
+
+/**
+ * Extracts individual payment bills / cash vouchers uploaded by the Disbursing Accountant
+ * (or any BANK_TRANSFER receipt) so ALL stakeholders (QLDA, Project Accountant, Disbursing
+ * Accountant, Admin/BoD) can immediately see and inspect the single-disbursement bill right
+ * inside the disbursement banner at the top of the request detail.
+ */
+export function extractSingleDisbursementAccountantBills(
+  detail: Pick<SalaryAdvanceRequestDetail, "request" | "events"> | null | undefined
+): SalaryAdvanceSingleDisbursementBill[] {
+  if (!detail) return [];
+  const requestId = detail.request.request_id;
+  const isBankTransfer = detail.request.payment_method === "BANK_TRANSFER";
+  const items: SalaryAdvanceSingleDisbursementBill[] = [];
+
+  for (const ev of detail.events) {
+    if (
+      ev.event_type !== "EVIDENCE_UPLOADED" ||
+      typeof ev.evidence_version !== "number" ||
+      ev.evidence_version < 1
+    ) {
+      continue;
+    }
+    const isAccountantUpload = ev.actor_role === "PROJECT_ACCOUNTANT";
+    const isBankReceipt =
+      isBankTransfer || ev.evidence_kind === "BANK_TRANSFER_RECEIPT";
+    if (!isAccountantUpload && !isBankReceipt) {
+      continue;
+    }
+    items.push({
+      evidenceVersion: ev.evidence_version,
+      previewUrl: `/api/salary-advance/requests/${encodeURIComponent(requestId)}/evidence/${ev.evidence_version}/preview`,
+      uploadedByDisplayName: resolveSalaryAdvanceActorDisplayName(
+        ev.actor_display_name
+      ),
+      uploadedAt: ev.created_at,
+      captionNote: ev.message_text ?? null,
+      evidenceKind:
+        ev.evidence_kind === "BANK_TRANSFER_RECEIPT"
+          ? "BANK_TRANSFER_RECEIPT"
+          : "CASH_HANDOVER_PHOTO",
+      actorRole: ev.actor_role,
+    });
+  }
+
+  return items.sort((a, b) => b.evidenceVersion - a.evidenceVersion);
 }
