@@ -3543,15 +3543,8 @@ export function isSalaryAdvanceRequestCompleted(
     if (Boolean(request.disbursed_at) && !hasSalaryAdvanceDisbursementBill(request)) {
       return false;
     }
-    if (request.evidence_review_state === "REVIEWED") {
-      return true;
-    }
-    if (
-      request.payment_method === "BANK_TRANSFER" &&
-      Boolean(request.disbursed_at)
-    ) {
-      return true;
-    }
+    // Both CASH and BANK_TRANSFER remain active until evidence is REVIEWED.
+    return request.evidence_review_state === "REVIEWED";
   }
   return false;
 }

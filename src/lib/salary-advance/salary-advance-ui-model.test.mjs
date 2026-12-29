@@ -2605,7 +2605,7 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
     {
       id: "5",
       request_state: "APPROVED",
-      evidence_review_state: "PENDING_REVIEW",
+      evidence_review_state: "REVIEWED",
       payment_method: "BANK_TRANSFER",
       disbursed_at: "2026-12-25T10:00:00Z",
       current_evidence: {
@@ -2643,6 +2643,28 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
       payment_method: "BANK_TRANSFER",
       disbursed_at: "2026-12-25T10:00:00Z",
       current_evidence: null,
+      disbursement_batch: null,
+    }),
+    false
+  );
+
+  // Disbursed BANK_TRANSFER still PENDING_REVIEW must NOT be hidden as completed
+  assert.equal(
+    isSalaryAdvanceRequestCompleted({
+      request_state: "APPROVED",
+      evidence_review_state: "PENDING_REVIEW",
+      payment_method: "BANK_TRANSFER",
+      disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: {
+        evidence_version: 1,
+        evidence_kind: "BANK_TRANSFER_RECEIPT",
+        mime_type: "image/jpeg",
+        size_bytes: 1024,
+        checksum_sha256: "b".repeat(64),
+        uploaded_by_user_id: "u2",
+        uploaded_by_display_name: "KT",
+        uploaded_at: "2026-12-25T10:01:00Z",
+      },
       disbursement_batch: null,
     }),
     false
