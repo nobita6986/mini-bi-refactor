@@ -355,7 +355,7 @@ $patch_sa_batch_access_strict_disburser$;
 do $patch_sa_create_batch_strict_disburser$
 declare
   v_sig regprocedure :=
-    'public.salary_advance_create_disbursement_batch(uuid,uuid,uuid[],text,text,uuid,text,text,integer,text,text,text)'::regprocedure;
+    'public.salary_advance_create_disbursement_batch(uuid,uuid,uuid,uuid[],text,text,text,text,integer,text,text,text)'::regprocedure;
   v_before_owner oid;
   v_before_acl aclitem[];
   v_before_secdef boolean;
