@@ -3505,6 +3505,77 @@ export function resolveSalaryAdvanceVoucherAccountantName(
 
 export const SALARY_ADVANCE_LIST_PAGE_SIZE = 10;
 
+export type SalaryAdvanceQueueRoleMode =
+  | "DISBURSING_ONLY"
+  | "PROJECT_ACCOUNTANT"
+  | "PROJECT_ACCOUNTANT_AND_DISBURSING"
+  | "PM"
+  | "SUPERVISORY";
+
+export type SalaryAdvanceCompletionFilter = "PENDING" | "COMPLETED" | "ALL";
+
+export function resolveSalaryAdvanceQueueRoleMode(params: {
+  tabId: SalaryAdvanceWorkspaceTabId | null | undefined;
+  isDisbursingAccountant?: boolean | null;
+  isProjectAccountant?: boolean | null;
+}): SalaryAdvanceQueueRoleMode {
+  if (params.tabId === "pm") {
+    return "PM";
+  }
+  if (params.tabId === "supervisory") {
+    return "SUPERVISORY";
+  }
+  if (params.isDisbursingAccountant && !params.isProjectAccountant) {
+    return "DISBURSING_ONLY";
+  }
+  if (params.isDisbursingAccountant && params.isProjectAccountant) {
+    return "PROJECT_ACCOUNTANT_AND_DISBURSING";
+  }
+  return "PROJECT_ACCOUNTANT";
+}
+
+export function getSalaryAdvanceCompletionFilterCopy(
+  roleMode: SalaryAdvanceQueueRoleMode
+): {
+  pendingLabel: string;
+  completedLabel: string;
+  allLabel: string;
+  pendingHint: string;
+} {
+  switch (roleMode) {
+    case "DISBURSING_ONLY":
+      return {
+        pendingLabel: "Chờ chi tiền & up bill",
+        completedLabel: "Đã chi xong",
+        allLabel: "Tất cả",
+        pendingHint: "Tự ẩn đơn đã chi tiền và đã có bill",
+      };
+    case "PM":
+      return {
+        pendingLabel: "Đang xử lý & chờ đối soát",
+        completedLabel: "Đã xong",
+        allLabel: "Tất cả",
+        pendingHint: "Giữ hiện đơn chờ duyệt, chờ chi, chờ up ảnh hoặc chờ đối soát",
+      };
+    case "PROJECT_ACCOUNTANT":
+    case "PROJECT_ACCOUNTANT_AND_DISBURSING":
+      return {
+        pendingLabel: "Chờ xử lý & đối soát",
+        completedLabel: "Đã xong",
+        allLabel: "Tất cả",
+        pendingHint: "Giữ hiện đơn chờ duyệt và đơn còn chờ đối soát chứng từ",
+      };
+    case "SUPERVISORY":
+    default:
+      return {
+        pendingLabel: "Đang xử lý",
+        completedLabel: "Đã xong",
+        allLabel: "Tất cả",
+        pendingHint: "Hiển thị các phiếu đang trong quy trình duyệt / chi / đối soát",
+      };
+  }
+}
+
 export function hasSalaryAdvanceDisbursementBill(
   request: Partial<
     Pick<
@@ -3528,7 +3599,8 @@ export function isSalaryAdvanceRequestCompleted(
         SalaryAdvanceRequestSummary,
         "current_evidence" | "disbursement_batch"
       >
-    >
+    >,
+  roleMode: SalaryAdvanceQueueRoleMode = "PROJECT_ACCOUNTANT_AND_DISBURSING"
 ): boolean {
   if (
     request.request_state === "REJECTED" ||
@@ -3538,24 +3610,45 @@ export function isSalaryAdvanceRequestCompleted(
     return true;
   }
   if (request.request_state === "APPROVED") {
-    // Disbursed requests without any attached bill (single or batch) stay visible
-    // so Disbursing Accountant never forgets to upload the bill.
-    if (Boolean(request.disbursed_at) && !hasSalaryAdvanceDisbursementBill(request)) {
+    if (roleMode === "DISBURSING_ONLY") {
+      if (Boolean(request.disbursed_at)) {
+        // Disbursing Accountant finishes once money is disbursed AND a bill (single or batch) is attached.
+        // Requests without any bill stay in pending so forgotten bills are surfaced immediately.
+        return hasSalaryAdvanceDisbursementBill(request);
+      }
+      // Legacy pre-disbursement requests that were already REVIEWED are treated as completed.
+      return request.evidence_review_state === "REVIEWED";
+    }
+
+    if (roleMode === "PM" || roleMode === "PROJECT_ACCOUNTANT") {
+      // PM and Project Accountant stay involved until evidence reconciliation reaches REVIEWED
+      // (both CASH and BANK_TRANSFER).
+      return request.evidence_review_state === "REVIEWED";
+    }
+
+    // Combined Project + Disbursing Accountant or Supervisory:
+    // keep disbursed requests without any bill visible, otherwise completed when REVIEWED.
+    if (
+      Boolean(request.disbursed_at) &&
+      !hasSalaryAdvanceDisbursementBill(request)
+    ) {
       return false;
     }
-    // Both CASH and BANK_TRANSFER remain active until evidence is REVIEWED.
     return request.evidence_review_state === "REVIEWED";
   }
   return false;
 }
 
 export function shouldAutoHideCompletedRequests(params: {
-  hideCompleted: boolean;
+  hideCompleted?: boolean;
+  completionFilter?: SalaryAdvanceCompletionFilter;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
   appliedSearch: string;
 }): boolean {
-  if (!params.hideCompleted) {
+  const mode: SalaryAdvanceCompletionFilter =
+    params.completionFilter ?? (params.hideCompleted === false ? "ALL" : "PENDING");
+  if (mode !== "PENDING") {
     return false;
   }
   if (
@@ -3605,16 +3698,25 @@ export function filterAndPaginateSalaryAdvanceRequests<
   T extends Pick<
     SalaryAdvanceRequestSummary,
     "request_state" | "evidence_review_state" | "payment_method" | "disbursed_at"
-  >,
+  > &
+    Partial<
+      Pick<
+        SalaryAdvanceRequestSummary,
+        "current_evidence" | "disbursement_batch"
+      >
+    >,
 >(params: {
   requests: readonly T[];
-  hideCompleted: boolean;
+  hideCompleted?: boolean;
+  completionFilter?: SalaryAdvanceCompletionFilter;
+  roleMode?: SalaryAdvanceQueueRoleMode;
   requestStateFilter: "ALL" | SalaryAdvanceRequestState;
   evidenceStateFilter: "ALL" | SalaryAdvanceEvidenceReviewState;
   appliedSearch: string;
   page: number;
   pageSize?: number;
 }): {
+  pendingCount: number;
   completedCount: number;
   autoHidingCompleted: boolean;
   visibleRequests: T[];
@@ -3630,21 +3732,39 @@ export function filterAndPaginateSalaryAdvanceRequests<
     1,
     Math.floor(params.pageSize ?? SALARY_ADVANCE_LIST_PAGE_SIZE)
   );
+  const roleMode = params.roleMode ?? "PROJECT_ACCOUNTANT_AND_DISBURSING";
+  const requestedFilter: SalaryAdvanceCompletionFilter =
+    params.completionFilter ?? (params.hideCompleted === false ? "ALL" : "PENDING");
+
   let completedCount = 0;
+  let pendingCount = 0;
   for (const item of params.requests) {
-    if (isSalaryAdvanceRequestCompleted(item)) {
+    if (isSalaryAdvanceRequestCompleted(item, roleMode)) {
       completedCount += 1;
+    } else {
+      pendingCount += 1;
     }
   }
+
   const autoHidingCompleted = shouldAutoHideCompletedRequests({
-    hideCompleted: params.hideCompleted,
+    completionFilter: requestedFilter,
     requestStateFilter: params.requestStateFilter,
     evidenceStateFilter: params.evidenceStateFilter,
     appliedSearch: params.appliedSearch,
   });
-  const visibleRequests = autoHidingCompleted
-    ? params.requests.filter((item) => !isSalaryAdvanceRequestCompleted(item))
-    : [...params.requests];
+
+  let visibleRequests: T[];
+  if (requestedFilter === "COMPLETED") {
+    visibleRequests = params.requests.filter((item) =>
+      isSalaryAdvanceRequestCompleted(item, roleMode)
+    );
+  } else if (autoHidingCompleted) {
+    visibleRequests = params.requests.filter(
+      (item) => !isSalaryAdvanceRequestCompleted(item, roleMode)
+    );
+  } else {
+    visibleRequests = [...params.requests];
+  }
 
   const totalVisible = visibleRequests.length;
   const totalPages = Math.max(1, Math.ceil(totalVisible / pageSize));
@@ -3655,6 +3775,7 @@ export function filterAndPaginateSalaryAdvanceRequests<
   const rangeEnd = totalVisible === 0 ? 0 : startIdx + pageItems.length;
 
   return {
+    pendingCount,
     completedCount,
     autoHidingCompleted,
     visibleRequests,

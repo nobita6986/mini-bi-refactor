@@ -8,8 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  Eye,
-  EyeOff,
   History,
   ImagePlus,
   Layers,
@@ -102,6 +100,7 @@ import {
   getPaymentMethodMeta,
   getRequestStateMeta,
   getSalaryAdvanceActorRoleLabel,
+  getSalaryAdvanceCompletionFilterCopy,
   getSalaryAdvanceEventTone,
   getSalaryAdvanceEventTypeLabel,
   isSalaryAdvanceConflictError,
@@ -112,7 +111,9 @@ import {
   resolveActiveRequestDetail,
   resolveAvailableRequestActions,
   resolveSalaryAdvanceActorDisplayName,
+  resolveSalaryAdvanceQueueRoleMode,
   resolveScopedMutationFailureOutcome,
+  type SalaryAdvanceCompletionFilter,
   resolveTransitionDisbursementUiState,
   resolveVisibleSalaryAdvanceTabs,
   salaryAdvanceErrorMessage,
@@ -317,9 +318,10 @@ export function SalaryAdvanceWorkspace() {
   const [requestsNextCursor, setRequestsNextCursor] = useState<string | null>(
     null
   );
-  const [hideCompleted, setHideCompleted] = useState<boolean>(true);
+  const [completionFilter, setCompletionFilter] =
+    useState<SalaryAdvanceCompletionFilter>("PENDING");
   const [listPage, setListPage] = useState<number>(1);
-  const hideCompletedRef = useRef<boolean>(true);
+  const completionFilterRef = useRef<SalaryAdvanceCompletionFilter>("PENDING");
 
   // Selected request detail state
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
@@ -828,9 +830,15 @@ export function SalaryAdvanceWorkspace() {
         setRequestsNextCursor(outcome.data.next_cursor ?? null);
 
         if (!isAppend) {
+          const loadRoleMode = resolveSalaryAdvanceQueueRoleMode({
+            tabId: currentTabId,
+            isDisbursingAccountant: context?.is_disbursing_accountant,
+            isProjectAccountant: context?.is_project_accountant,
+          });
           const filteredView = filterAndPaginateSalaryAdvanceRequests({
             requests: nextRows,
-            hideCompleted: hideCompletedRef.current,
+            completionFilter: completionFilterRef.current,
+            roleMode: loadRoleMode,
             requestStateFilter,
             evidenceStateFilter,
             appliedSearch,
@@ -865,6 +873,8 @@ export function SalaryAdvanceWorkspace() {
     [
       currentTabId,
       currentTabQueue,
+      context?.is_disbursing_accountant,
+      context?.is_project_accountant,
       projectFilter,
       createdByFilter,
       requestStateFilter,
@@ -1176,6 +1186,8 @@ export function SalaryAdvanceWorkspace() {
     setRequestsError(null);
     selectRequest(null);
     setActiveTab(nextTabId);
+    completionFilterRef.current = "PENDING";
+    setCompletionFilter("PENDING");
     setProjectFilter("ALL");
     setCreatedByFilter("ALL");
     setRequestStateFilter("ALL");
@@ -3113,11 +3125,31 @@ export function SalaryAdvanceWorkspace() {
     );
   }, [requests, undisbursedOnlyFilter]);
 
+  const queueRoleMode = useMemo(
+    () =>
+      resolveSalaryAdvanceQueueRoleMode({
+        tabId: currentTabId,
+        isDisbursingAccountant: context?.is_disbursing_accountant,
+        isProjectAccountant: context?.is_project_accountant,
+      }),
+    [
+      currentTabId,
+      context?.is_disbursing_accountant,
+      context?.is_project_accountant,
+    ]
+  );
+
+  const completionFilterCopy = useMemo(
+    () => getSalaryAdvanceCompletionFilterCopy(queueRoleMode),
+    [queueRoleMode]
+  );
+
   const listView = useMemo(
     () =>
       filterAndPaginateSalaryAdvanceRequests({
         requests: filteredByDisbursementRequests,
-        hideCompleted,
+        completionFilter,
+        roleMode: queueRoleMode,
         requestStateFilter,
         evidenceStateFilter,
         appliedSearch,
@@ -3126,7 +3158,8 @@ export function SalaryAdvanceWorkspace() {
       }),
     [
       filteredByDisbursementRequests,
-      hideCompleted,
+      completionFilter,
+      queueRoleMode,
       requestStateFilter,
       evidenceStateFilter,
       appliedSearch,
@@ -3138,28 +3171,38 @@ export function SalaryAdvanceWorkspace() {
     ? buildSalaryAdvanceDecisionGuide(activeDetail.request, availableActions)
     : null;
 
-  const handleToggleHideCompleted = useCallback(() => {
-    const next = !hideCompletedRef.current;
-    hideCompletedRef.current = next;
-    setHideCompleted(next);
-    setListPage(1);
-    const nextView = filterAndPaginateSalaryAdvanceRequests({
-      requests: requestsRef.current,
-      hideCompleted: next,
+  const handleChangeCompletionFilter = useCallback(
+    (next: SalaryAdvanceCompletionFilter) => {
+      completionFilterRef.current = next;
+      setCompletionFilter(next);
+      setListPage(1);
+      const nextView = filterAndPaginateSalaryAdvanceRequests({
+        requests: filteredByDisbursementRequests,
+        completionFilter: next,
+        roleMode: queueRoleMode,
+        requestStateFilter,
+        evidenceStateFilter,
+        appliedSearch,
+        page: 1,
+        pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
+      });
+      const nextSelected = reconcileSelectedRequestIdFromList(
+        selectedRequestIdRef.current,
+        nextView.visibleRequests
+      );
+      if (nextSelected !== selectedRequestIdRef.current) {
+        selectRequest(nextSelected);
+      }
+    },
+    [
+      filteredByDisbursementRequests,
+      queueRoleMode,
       requestStateFilter,
       evidenceStateFilter,
       appliedSearch,
-      page: 1,
-      pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
-    });
-    const nextSelected = reconcileSelectedRequestIdFromList(
-      selectedRequestIdRef.current,
-      nextView.visibleRequests
-    );
-    if (nextSelected !== selectedRequestIdRef.current) {
-      selectRequest(nextSelected);
-    }
-  }, [requestStateFilter, evidenceStateFilter, appliedSearch, selectRequest]);
+      selectRequest,
+    ]
+  );
 
   const handleCopyAccountNumber = useCallback(
     async (accountNumber: string) => {
@@ -3487,6 +3530,59 @@ export function SalaryAdvanceWorkspace() {
       {/* Filter Toolbar — balanced 2-row full-width layout */}
       <FilterToolbar dataTestId="salary-advance-filter-toolbar">
         <div className="space-y-2.5">
+          {/* Row 0: Role-scoped queue progress filter (moved out of left queue header) */}
+          <div
+            data-testid="salary-advance-completion-filter"
+            className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--color-border)]/70"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-[var(--color-text-secondary)] mr-1">
+                Phạm vi xử lý:
+              </span>
+              {(
+                [
+                  {
+                    value: "PENDING" as const,
+                    label: `${completionFilterCopy.pendingLabel} (${listView.pendingCount})`,
+                  },
+                  {
+                    value: "COMPLETED" as const,
+                    label: `${completionFilterCopy.completedLabel} (${listView.completedCount})`,
+                  },
+                  {
+                    value: "ALL" as const,
+                    label: `${completionFilterCopy.allLabel} (${listView.pendingCount + listView.completedCount})`,
+                  },
+                ] as const
+              ).map((option) => {
+                const isActive = completionFilter === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={`salary-advance-completion-filter-${option.value.toLowerCase()}`}
+                    aria-pressed={isActive}
+                    onClick={() => handleChangeCompletionFilter(option.value)}
+                    className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white shadow-xs"
+                        : "border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/40 hover:text-[var(--color-primary)]"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[11px] text-[var(--color-text-secondary)]">
+              {completionFilter === "PENDING"
+                ? completionFilterCopy.pendingHint
+                : completionFilter === "COMPLETED"
+                  ? "Đang xem các phiếu đã hoàn tất ở bước của bạn"
+                  : "Đang hiển thị toàn bộ phiếu (gồm cả phiếu đã xong)"}
+            </span>
+          </div>
+
           {/* Row 1: 4 evenly balanced select/combobox filters across full width */}
           <div
             data-testid="salary-advance-filter-grid"
@@ -3745,42 +3841,13 @@ export function SalaryAdvanceWorkspace() {
                     : requestsError
                       ? "Không thể tải danh sách yêu cầu"
                       : listView.totalVisible === 0
-                        ? listView.autoHidingCompleted && listView.completedCount > 0
-                          ? `Không còn phiếu chờ xử lý (đang ẩn ${listView.completedCount} phiếu đã hoàn thành)`
+                        ? completionFilter === "PENDING" &&
+                          listView.completedCount > 0
+                          ? "Không còn phiếu nào chờ bạn xử lý"
                           : "Không có yêu cầu phù hợp"
-                        : `Hiển thị ${listView.rangeStart}–${listView.rangeEnd} / ${listView.totalVisible}${requestsHasMore ? "+" : ""} phiếu${
-                            listView.autoHidingCompleted && listView.completedCount > 0
-                              ? ` · ẩn ${listView.completedCount} đã xong`
-                              : ""
-                          }`
+                        : `Hiển thị ${listView.rangeStart}–${listView.rangeEnd} / ${listView.totalVisible}${requestsHasMore ? "+" : ""} phiếu`
                 }
               />
-
-              {listView.completedCount > 0 ? (
-                <button
-                  type="button"
-                  data-testid="salary-advance-toggle-completed"
-                  onClick={handleToggleHideCompleted}
-                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface)] whitespace-nowrap shrink-0"
-                  title={
-                    hideCompleted
-                      ? "Đang tự động ẩn các phiếu đã hoàn thành / đã đóng. Bấm để xem tất cả."
-                      : "Bấm để tự động ẩn các phiếu đã hoàn thành / đã đóng."
-                  }
-                >
-                  {hideCompleted ? (
-                    <>
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      Hiện đã xong ({listView.completedCount})
-                    </>
-                  ) : (
-                    <>
-                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                      Ẩn đã xong ({listView.completedCount})
-                    </>
-                  )}
-                </button>
-              ) : null}
             </div>
 
             {requestsLoading ? (
@@ -3805,26 +3872,32 @@ export function SalaryAdvanceWorkspace() {
               <div className="p-6 space-y-3">
                 <EmptyState
                   title={
-                    listView.autoHidingCompleted && listView.completedCount > 0
-                      ? "Tất cả phiếu trong danh sách đã hoàn thành"
+                    completionFilter === "PENDING" &&
+                    listView.autoHidingCompleted &&
+                    listView.completedCount > 0
+                      ? "Không còn phiếu nào chờ bạn xử lý"
                       : "Chưa có yêu cầu ứng lương phù hợp"
                   }
                   description={
-                    listView.autoHidingCompleted && listView.completedCount > 0
-                      ? `Hệ thống đang tự ẩn ${listView.completedCount} phiếu đã hoàn thành để hàng đợi gọn gàng. Bấm «Hiện đã xong» nếu bạn cần tra cứu lại.`
+                    completionFilter === "PENDING" &&
+                    listView.autoHidingCompleted &&
+                    listView.completedCount > 0
+                      ? `Tất cả ${listView.completedCount} phiếu hiện có đã hoàn tất ở bước của bạn. Chọn bộ lọc «${completionFilterCopy.completedLabel}» hoặc «Tất cả» ở thanh lọc phía trên để tra cứu lại.`
                       : currentTabConfig?.id === "pm"
                         ? "Bạn có thể nhấn «+ Tạo yêu cầu ứng lương» để gửi đề nghị ứng lương mới cho người lao động trong dự án."
                         : "Hiện không có yêu cầu ứng lương nào khớp với bộ lọc đang chọn."
                   }
                 />
-                {listView.autoHidingCompleted && listView.completedCount > 0 ? (
+                {completionFilter === "PENDING" &&
+                listView.autoHidingCompleted &&
+                listView.completedCount > 0 ? (
                   <div className="flex justify-center">
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={handleToggleHideCompleted}
+                      onClick={() => handleChangeCompletionFilter("COMPLETED")}
                     >
-                      Hiện {listView.completedCount} phiếu đã hoàn thành
+                      Xem {listView.completedCount} phiếu {completionFilterCopy.completedLabel.toLowerCase()}
                     </Button>
                   </div>
                 ) : null}
