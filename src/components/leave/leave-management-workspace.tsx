@@ -2455,7 +2455,7 @@ export function LeaveManagementWorkspace({
                         setInboxSearchInput(e.target.value);
                         setInboxPage(1);
                       }}
-                      placeholder="Gõ nhanh tên nhân sự, mã HRP, team..."
+                      placeholder="Gõ nhanh tên nhân sự, mã NV, team..."
                       className="w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     />
                   </div>
