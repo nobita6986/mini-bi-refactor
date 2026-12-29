@@ -855,7 +855,7 @@ export function WorkdayPoliciesTab({
               id="wp-pol-rate"
               type="number"
               min={0}
-              step={1000}
+              step={1}
               className={styles.control}
               placeholder="VD: 350000"
               value={dailyRate}

@@ -16,6 +16,7 @@ import {
 import { canExportAllWorkers, canExportWorkers } from "@/lib/direct-entry/worker-export-ui-model";
 import {
   adminSecurityNavPredicate,
+  canAuditPermanentOver90dWorkers,
   canManageWorkerReviewHolds,
   canReadWorkerDirectoryCatalog,
   resolveAllowedWorkerOperationsTabs,
@@ -109,6 +110,7 @@ export default async function WorkerOperationsPage({
           canExport={canExport}
           canExportAll={canExportAll}
           canManageReviewHolds={canManageReviewHolds}
+          canAuditPermanentOver90d={projection !== null && canAuditPermanentOver90dWorkers(projection)}
           actor={actorProjection}
           workerPortalEnabled={workerPortalEnabled}
           canResetWorkerPassword={workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection)}

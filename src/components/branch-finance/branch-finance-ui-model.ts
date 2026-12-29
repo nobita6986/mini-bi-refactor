@@ -925,13 +925,59 @@ export function normalizeBranchFinanceDetail(
 // Mutation Payload Builders & Validation
 // ---------------------------------------------------------------------------
 
-function parseVndInputString(raw: string): number {
-  const trimmed = raw.trim();
+export function defaultCostCategoryForLineKind(
+  lineKind: BranchFinanceLineKind,
+): CostCategoryCode {
+  switch (lineKind) {
+    case "OPEX_RECURRING":
+      return "RENT_FACILITY";
+    case "OPEX_ADHOC":
+      return "UTILITIES";
+    case "CAPEX_MANUAL":
+      return "IT_HARDWARE";
+    case "REVENUE_ACTUAL":
+    case "STAFF_PAYROLL":
+    case "WORKER_PAYROLL_HRP":
+    case "WORKER_PAYROLL_VENDOR_ADJ":
+    default:
+      return "OTHER";
+  }
+}
+
+export function isCostCategoryPrimaryForLineKind(
+  lineKind: BranchFinanceLineKind,
+): boolean {
+  return (
+    lineKind === "OPEX_RECURRING" ||
+    lineKind === "OPEX_ADHOC" ||
+    lineKind === "CAPEX_MANUAL"
+  );
+}
+
+export function parseVndInputString(raw: string): number {
+  const trimmed = raw.trim().replace(/₫|vnđ|vnd/gi, "").trim();
   if (trimmed === "") return NaN;
   if (/^-?\d{1,3}(?:[.,\s]\d{3})+$/.test(trimmed)) {
     return Number(trimmed.replace(/[.,\s]/g, ""));
   }
-  return Number(trimmed);
+  const compact = trimmed.replace(/\s+/g, "");
+  if (/^-?\d+$/.test(compact)) {
+    return Number(compact);
+  }
+  return Number(compact);
+}
+
+export function formatVndInputPreview(
+  raw: string,
+  options: { allowNegative?: boolean; allowZero?: boolean } = {},
+): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = parseVndInputString(trimmed);
+  if (!Number.isFinite(num) || !Number.isInteger(num)) return null;
+  if (!options.allowNegative && num < 0) return null;
+  if (!options.allowZero && num === 0) return null;
+  return `${num.toLocaleString("vi-VN")} ₫`;
 }
 
 export function buildUpsertPeriodPlanPayload(input: {
@@ -1034,8 +1080,19 @@ export function buildCreateFinanceEntryPayload(input: {
     return { ok: false, message: "Nhóm danh mục chi phí không hợp lệ." };
   }
   const amt = parseVndInputString(input.amountRaw);
-  if (!Number.isFinite(amt) || Math.round(amt) <= 0) {
-    return { ok: false, message: "Số tiền bút toán phải lớn hơn 0 VNĐ." };
+  const roundedAmt = Number.isFinite(amt) ? Math.round(amt) : NaN;
+  const allowNegative = input.lineKind === "WORKER_PAYROLL_VENDOR_ADJ";
+  if (
+    !Number.isFinite(amt) ||
+    !Number.isSafeInteger(roundedAmt) ||
+    (allowNegative ? roundedAmt === 0 : roundedAmt <= 0)
+  ) {
+    return {
+      ok: false,
+      message: allowNegative
+        ? "Số tiền điều chỉnh phải là số nguyên khác 0 (có thể nhập số âm để giảm chi phí)."
+        : "Số tiền bút toán phải là số nguyên lớn hơn 0 VNĐ.",
+    };
   }
   const description = input.description.trim();
   if (description.length < 3) {

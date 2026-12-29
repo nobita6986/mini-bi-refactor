@@ -518,6 +518,58 @@ describe("Branch Finance & P&L UI + Model (Phase 4 & Phase 5)", () => {
     assert.doesNotMatch(branchOpsHtml, /data-testid="branch-finance-edit-plan-btn"/);
   });
 
+  it("allows round/non-1000 VND amounts without step={1000} lock and supports negative vendor adjustments", () => {
+    const tabSrc = readRel("src/components/branch-finance/branch-finance-tab-panel.tsx");
+    assert.equal(tabSrc.includes("step={1000}"), false, "must never use step={1000} on VND inputs");
+
+    const roundEntry = buildCreateFinanceEntryPayload({
+      branchId: CN_BN_ID,
+      periodMonth: "2026-12",
+      lineKind: "OPEX_RECURRING",
+      costCategoryCode: "UTILITIES",
+      amountRaw: "1520000",
+      description: "Tiền điện nước văn phòng tháng 12",
+      occurredOn: "2026-12-29",
+    });
+    assert.equal(roundEntry.ok, true);
+    if (roundEntry.ok) assert.equal(roundEntry.body.amount_vnd, 1_520_000);
+
+    const oddEntry = buildCreateFinanceEntryPayload({
+      branchId: CN_BN_ID,
+      periodMonth: "2026-12",
+      lineKind: "OPEX_ADHOC",
+      costCategoryCode: "STATIONERY",
+      amountRaw: "1.520.550",
+      description: "Văn phòng phẩm lẻ",
+      occurredOn: "2026-12-29",
+    });
+    assert.equal(oddEntry.ok, true);
+    if (oddEntry.ok) assert.equal(oddEntry.body.amount_vnd, 1_520_550);
+
+    const negativeVendorAdj = buildCreateFinanceEntryPayload({
+      branchId: CN_BN_ID,
+      periodMonth: "2026-12",
+      lineKind: "WORKER_PAYROLL_VENDOR_ADJ",
+      costCategoryCode: "OTHER",
+      amountRaw: "-500.000",
+      description: "Điều chỉnh giảm công nợ Vendor thừa",
+      occurredOn: "2026-12-29",
+    });
+    assert.equal(negativeVendorAdj.ok, true);
+    if (negativeVendorAdj.ok) assert.equal(negativeVendorAdj.body.amount_vnd, -500_000);
+
+    const negativeOpexRejected = buildCreateFinanceEntryPayload({
+      branchId: CN_BN_ID,
+      periodMonth: "2026-12",
+      lineKind: "OPEX_RECURRING",
+      costCategoryCode: "UTILITIES",
+      amountRaw: "-500000",
+      description: "Không cho số âm cho OPEX",
+      occurredOn: "2026-12-29",
+    });
+    assert.equal(negativeOpexRejected.ok, false);
+  });
+
   it("enforces source hygiene across src/components/branch-finance and src/app/finance/branches", () => {
     for (const relPath of [
       "src/components/branch-finance/branch-finance-ui-model.ts",

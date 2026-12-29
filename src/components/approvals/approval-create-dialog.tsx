@@ -1254,7 +1254,7 @@ function ApprovalCreateDialogInner({
                   data-testid="approval-create-amount-input"
                   type="number"
                   min={0}
-                  step={1000}
+                  step={1}
                   className={styles.filterControl}
                   placeholder="VD: 3000000"
                   value={manualAmount}
@@ -1406,7 +1406,7 @@ function ApprovalCreateDialogInner({
                       <input
                         type="number"
                         min={0}
-                        step={1000}
+                        step={1}
                         placeholder="Đơn giá"
                         aria-label={`Đơn giá ${idx + 1}`}
                         className={styles.filterControl}

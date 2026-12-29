@@ -4896,3 +4896,20 @@ test("PR #132 Borrowed CCCD: WorkerOperations renders Mượn CCCD badge on work
     /Tìm theo tên NLĐ, tên\/CCCD người cho mượn, mã NLD-\/hrp-, SĐT hoặc CCCD\.\.\./,
   );
 });
+
+test("PR #156 Permanent > 90d audit: WorkerOperations mounts PermanentOver90dAuditDialog strictly for Admin/BoD", () => {
+  const auditDialogSource = readFileSync(
+    new URL("./permanent-over-90d-audit-dialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(page, /canAuditPermanentOver90dWorkers\(projection\)/);
+  assert.match(page, /canAuditPermanentOver90d=\{projection !== null && canAuditPermanentOver90dWorkers\(projection\)\}/);
+  assert.match(source, /canAuditPermanentOver90d = false/);
+  assert.match(source, /canAuditPermanentOver90d &&[\s\S]{0,400}data-testid="worker-permanent-over-90d-audit-btn"/);
+  assert.match(source, /canAuditPermanentOver90d \? \([\s\S]{0,80}<PermanentOver90dAuditDialog/);
+  assert.match(auditDialogSource, /\/api\/direct-entry\/workers\/permanent-over-90d/);
+  assert.match(auditDialogSource, /data-testid="worker-permanent-over-90d-dialog"/);
+  assert.match(auditDialogSource, /data-testid="worker-permanent-over-90d-submit"/);
+  assert.match(auditDialogSource, /suppress_crm: suppressCrm/);
+  assert.match(auditDialogSource, /Không đẩy sang CRM tuyển lại/);
+});
