@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   handleExportMonthlyLeaveReport,
   handleGetApprovalInbox,
+  handleGetEmployeeLeaveHistory,
   handleGetLeaveAdminConfig,
   handleGetMonthlyLeaveReport,
   handleGetMyLeaveSummary,
@@ -20,7 +21,9 @@ import {
   parseApplyOpeningBatchBody,
   parseCreateLeaveRequestBody,
   parseDecideLeaveRequestBody,
+  parseEmployeeLeaveHistoryQuery,
   parseGetAdminOverviewQuery,
+  parseListApprovalInboxQuery,
   parseMonthlyReportQuery,
   parseMyLeaveSummaryQuery,
   parsePatchAdminConfigBody,
@@ -60,6 +63,23 @@ function createNoopRepo(overrides = {}) {
     },
     async listApprovalInbox() {
       return { ok: true, data: { total: 0, items: [] } };
+    },
+    async getEmployeeHistory() {
+      return {
+        ok: true,
+        data: {
+          leave_year: 2026,
+          year_month: null,
+          status_filter: "ALL",
+          account: { app_user_id: TARGET_APP, display_name: "Lê Thị Hải Yến", personnel_code: "HRP0001" },
+          balance: { available_units: 9, reserved_units: 0, consumed_units: 3, total_granted_units: 12 },
+          total: 0,
+          total_approved_units: 0,
+          limit: 10,
+          offset: 0,
+          items: [],
+        },
+      };
     },
     async decideRequest() {
       return { ok: true, data: { replayed: false, request: { request_id: REQ_ID, status: "APPROVED" } } };
@@ -1336,4 +1356,107 @@ test("SEC-20: leave monthly report XLSX export neutralizes formula triggers and 
   assert.equal(detailSheet.getRow(2).getCell(1).value, "'=NV01");
   assert.equal(detailSheet.getRow(2).getCell(2).value, "'  +Nguyễn Formula");
   assert.equal(detailSheet.getRow(2).getCell(9).value, "'=CUSTOM");
+});
+
+test("parseListApprovalInboxQuery, handleGetApprovalInbox, parseEmployeeLeaveHistoryQuery, and handleGetEmployeeLeaveHistory support inbox filters and employee history popup", async () => {
+  const parsedInbox = parseListApprovalInboxQuery(
+    new URL(
+      "https://bi.example.com/api/leave/approvals?status=APPROVED&search=Hải+Yến&leave_type=UNPAID&unit_kind=RECRUITMENT&from_date=2026-12-01&to_date=2026-12-31&limit=20&offset=0",
+    ),
+  );
+  assert.deepEqual(parsedInbox, {
+    ok: true,
+    status_filter: "APPROVED",
+    limit: 20,
+    offset: 0,
+    search: "Hải Yến",
+    leave_type: "UNPAID",
+    unit_kind: "RECRUITMENT",
+    from_date: "2026-12-01",
+    to_date: "2026-12-31",
+  });
+
+  // Reversed date range is rejected
+  assert.deepEqual(
+    parseListApprovalInboxQuery(
+      new URL("https://bi.example.com/api/leave/approvals?from_date=2026-12-31&to_date=2026-12-01"),
+    ),
+    { ok: false, code: "LEAVE_FILTER_INVALID" },
+  );
+
+  // Invalid leave type is rejected
+  assert.deepEqual(
+    parseListApprovalInboxQuery(
+      new URL("https://bi.example.com/api/leave/approvals?leave_type=MATERNITY"),
+    ),
+    { ok: false, code: "LEAVE_TYPE_INVALID" },
+  );
+
+  // Forward all inbox filters through handleGetApprovalInbox -> repository -> RPC v2
+  const rpcCalls = [];
+  const repo = createLeaveRepository(async (fn, args) => {
+    rpcCalls.push({ fn, args });
+    return { data: { total: 1, items: [] }, error: null };
+  });
+  const inboxRes = await handleGetApprovalInbox(
+    new Request(
+      "https://bi.example.com/api/leave/approvals?status=APPROVED&search=linh&leave_type=ANNUAL&unit_kind=RECRUITMENT&from_date=2026-12-01&to_date=2026-12-31&limit=20&offset=0",
+    ),
+    "true",
+    { resolveSession: mockActiveSession(), repository: repo },
+  );
+  assert.equal(inboxRes.status, 200);
+  assert.equal(rpcCalls[0].fn, "leave_management_list_approval_inbox_v2");
+  assert.equal(rpcCalls[0].args.p_search, "linh");
+  assert.equal(rpcCalls[0].args.p_leave_type, "ANNUAL");
+  assert.equal(rpcCalls[0].args.p_unit_kind, "RECRUITMENT");
+  assert.equal(rpcCalls[0].args.p_from_date, "2026-12-01");
+  assert.equal(rpcCalls[0].args.p_to_date, "2026-12-31");
+
+  // Employee leave history query parser
+  assert.deepEqual(
+    parseEmployeeLeaveHistoryQuery(
+      new URL("https://bi.example.com/api/leave/employees/u/history?year_month=2026-12&status=APPROVED&limit=10&offset=10"),
+    ),
+    {
+      ok: true,
+      leave_year: null,
+      year_month: "2026-12",
+      status_filter: "APPROVED",
+      limit: 10,
+      offset: 10,
+    },
+  );
+  assert.deepEqual(
+    parseEmployeeLeaveHistoryQuery(
+      new URL("https://bi.example.com/api/leave/employees/u/history?year_month=2026-13"),
+    ),
+    { ok: false, code: "LEAVE_REPORT_YEAR_MONTH_INVALID" },
+  );
+
+  // Invalid target UUID -> 400
+  const badUuidRes = await handleGetEmployeeLeaveHistory(
+    new Request("https://bi.example.com/api/leave/employees/not-a-uuid/history"),
+    "not-a-uuid",
+    "true",
+    { resolveSession: mockActiveSession(), repository: repo },
+  );
+  assert.equal(badUuidRes.status, 400);
+
+  // Valid employee history request -> invokes leave_management_get_employee_history
+  const histRes = await handleGetEmployeeLeaveHistory(
+    new Request(
+      `https://bi.example.com/api/leave/employees/${TARGET_APP}/history?year_month=2026-12&status=ALL&limit=10&offset=0`,
+    ),
+    TARGET_APP,
+    "true",
+    { resolveSession: mockActiveSession(), repository: repo },
+  );
+  assert.equal(histRes.status, 200);
+  assert.equal(rpcCalls[1].fn, "leave_management_get_employee_history");
+  assert.equal(rpcCalls[1].args.p_target_app_user_id, TARGET_APP);
+  assert.equal(rpcCalls[1].args.p_year_month, "2026-12");
+  assert.equal(rpcCalls[1].args.p_status_filter, "ALL");
+  assert.equal(rpcCalls[1].args.p_limit, 10);
+  assert.equal(rpcCalls[1].args.p_offset, 0);
 });

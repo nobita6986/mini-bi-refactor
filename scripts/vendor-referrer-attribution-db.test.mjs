@@ -120,6 +120,7 @@ import {
   SALARY_ADVANCE_DISBURSEMENT_BATCHES_RPC_SIGNATURES,
   WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES,
   CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES,
+  LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1900,6 +1901,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmReturnedToWorkSyncAndAuditApplied
         ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.leaveApprovalInboxFiltersAndHistoryApplied
+        ? LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

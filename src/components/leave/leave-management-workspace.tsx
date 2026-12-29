@@ -47,6 +47,8 @@ import {
   LEAVE_TYPES,
   LEAVE_UNIT_KINDS,
   autoAllocateDraftDaysByBalance,
+  buildApprovalInboxQuery,
+  buildEmployeeLeaveHistoryQuery,
   buildMonthlyLeaveReportExportUrl,
   buildMonthlyLeaveReportQuery,
   buildOpeningBatchApplyRows,
@@ -101,6 +103,7 @@ import {
   type LeaveApprovalInboxProjection,
   type LeaveDecisionCode,
   type LeaveDraftDayRow,
+  type LeaveEmployeeHistoryProjection,
   type LeaveEmploymentStatus,
   type LeaveMeSummaryProjection,
   type LeaveMonthlyReportProjection,
@@ -116,8 +119,33 @@ import {
 } from "@/lib/leave/leave-ui-model";
 
 const INBOX_PAGE_SIZE = 20;
+const EMPLOYEE_HISTORY_PAGE_SIZE = 10;
 const ADMIN_PAGE_SIZE = 25;
 const REPORT_PAGE_SIZE = 50;
+
+const LEAVE_MONTH_OPTIONS = [
+  { value: "ALL", label: "Tất cả các tháng" },
+  { value: "01", label: "Tháng 01" },
+  { value: "02", label: "Tháng 02" },
+  { value: "03", label: "Tháng 03" },
+  { value: "04", label: "Tháng 04" },
+  { value: "05", label: "Tháng 05" },
+  { value: "06", label: "Tháng 06" },
+  { value: "07", label: "Tháng 07" },
+  { value: "08", label: "Tháng 08" },
+  { value: "09", label: "Tháng 09" },
+  { value: "10", label: "Tháng 10" },
+  { value: "11", label: "Tháng 11" },
+  { value: "12", label: "Tháng 12" },
+] as const;
+
+type EmployeeHistoryTarget = {
+  app_user_id: string;
+  display_name: string;
+  personnel_code: string | null;
+  unit_kind: string;
+  team_name: string | null;
+};
 
 type OpeningDraftUiRow = {
   id: string;
@@ -283,11 +311,29 @@ export function LeaveManagementWorkspace({
 
   // 2. Approver Inbox State
   const [inboxStatusFilter, setInboxStatusFilter] = useState<LeaveRequestStatusFilter>("PENDING");
+  const [inboxSearchInput, setInboxSearchInput] = useState<string>("");
+  const [inboxAppliedSearch, setInboxAppliedSearch] = useState<string>("");
+  const [inboxLeaveTypeFilter, setInboxLeaveTypeFilter] = useState<LeaveType | "ALL">("ALL");
+  const [inboxUnitKindFilter, setInboxUnitKindFilter] = useState<LeaveUnitKind | "ALL">("ALL");
+  const [inboxFromDate, setInboxFromDate] = useState<string>("");
+  const [inboxToDate, setInboxToDate] = useState<string>("");
   const [inboxPage, setInboxPage] = useState<number>(1);
   const [inboxLoading, setInboxLoading] = useState<boolean>(false);
   const [inboxErrorCode, setInboxErrorCode] = useState<string | null>(null);
   const [inboxData, setInboxData] = useState<LeaveApprovalInboxProjection | null>(null);
   const [pendingApprovalCount, setPendingApprovalCount] = useState<number>(0);
+  const inboxSeqRef = useRef<number>(0);
+
+  // Employee Leave History & Balance Modal State (opened from Approvals table)
+  const [historyTarget, setHistoryTarget] = useState<EmployeeHistoryTarget | null>(null);
+  const [historyYear, setHistoryYear] = useState<number>(() => currentVietnamLeaveYear());
+  const [historyMonth, setHistoryMonth] = useState<string>("ALL");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<LeaveRequestStatusFilter>("ALL");
+  const [historyPage, setHistoryPage] = useState<number>(1);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [historyErrorCode, setHistoryErrorCode] = useState<string | null>(null);
+  const [historyData, setHistoryData] = useState<LeaveEmployeeHistoryProjection | null>(null);
+  const historySeqRef = useRef<number>(0);
 
   // Approver Decision Dialog State
   const [decisionTarget, setDecisionTarget] = useState<LeaveRequestProjection | null>(null);
@@ -382,40 +428,159 @@ export function LeaveManagementWorkspace({
   }, []);
 
   // Load Approver Inbox
+  const inboxDateRangeInvalid =
+    inboxFromDate.trim() !== "" &&
+    inboxToDate.trim() !== "" &&
+    inboxFromDate.trim() > inboxToDate.trim();
+
+  const hasActiveInboxExtraFilters =
+    inboxAppliedSearch.trim() !== "" ||
+    inboxLeaveTypeFilter !== "ALL" ||
+    inboxUnitKindFilter !== "ALL" ||
+    inboxFromDate.trim() !== "" ||
+    inboxToDate.trim() !== "";
+
   const loadInbox = useCallback(
-    async (statusFilter: LeaveRequestStatusFilter, page: number) => {
+    async (
+      statusFilter: LeaveRequestStatusFilter,
+      page: number,
+      filters?: {
+        search?: string;
+        leaveType?: LeaveType | "ALL";
+        unitKind?: LeaveUnitKind | "ALL";
+        fromDate?: string;
+        toDate?: string;
+      },
+    ) => {
       await Promise.resolve();
+      const search = (filters?.search ?? "").trim();
+      const leaveType = filters?.leaveType ?? "ALL";
+      const unitKind = filters?.unitKind ?? "ALL";
+      const fromDate = (filters?.fromDate ?? "").trim();
+      const toDate = (filters?.toDate ?? "").trim();
+      if (fromDate !== "" && toDate !== "" && fromDate > toDate) {
+        return;
+      }
+
+      const seq = inboxSeqRef.current + 1;
+      inboxSeqRef.current = seq;
       setInboxLoading(true);
       setInboxErrorCode(null);
       const offset = Math.max(0, (page - 1) * INBOX_PAGE_SIZE);
-      const qs = new URLSearchParams({
+      const queryString = buildApprovalInboxQuery({
         status: statusFilter,
-        limit: String(INBOX_PAGE_SIZE),
-        offset: String(offset),
+        limit: INBOX_PAGE_SIZE,
+        offset,
+        search,
+        leave_type: leaveType,
+        unit_kind: unitKind,
+        from_date: fromDate,
+        to_date: toDate,
       });
+      const isUnfilteredPending =
+        statusFilter === "PENDING" &&
+        search === "" &&
+        leaveType === "ALL" &&
+        unitKind === "ALL" &&
+        fromDate === "" &&
+        toDate === "";
       try {
-        const response = await fetch(`/api/leave/approvals?${qs.toString()}`, {
+        const response = await fetch(`/api/leave/approvals${queryString}`, {
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
         });
         const parsed = await parseJsonResponse<LeaveApprovalInboxProjection>(response);
+        if (inboxSeqRef.current !== seq) return;
         if (!parsed.ok || !parsed.data) {
           setInboxErrorCode(parsed.errorCode ?? "LEAVE_INTERNAL_ERROR");
         } else {
           setInboxData(parsed.data);
-          if (statusFilter === "PENDING") {
+          if (isUnfilteredPending) {
             setPendingApprovalCount(parsed.data.total);
             dispatchLeavePendingApprovalCount(parsed.data.total);
           }
         }
       } catch {
+        if (inboxSeqRef.current !== seq) return;
         setInboxErrorCode("LEAVE_INTERNAL_ERROR");
       } finally {
-        setInboxLoading(false);
+        if (inboxSeqRef.current === seq) {
+          setInboxLoading(false);
+        }
       }
     },
     [],
+  );
+
+  // Load Employee Leave History & Remaining Balance for Popup
+  const loadEmployeeHistory = useCallback(
+    async (
+      targetUserId: string,
+      year: number,
+      month: string,
+      status: LeaveRequestStatusFilter,
+      page: number,
+    ) => {
+      await Promise.resolve();
+      const seq = historySeqRef.current + 1;
+      historySeqRef.current = seq;
+      setHistoryLoading(true);
+      setHistoryErrorCode(null);
+      const offset = Math.max(0, (page - 1) * EMPLOYEE_HISTORY_PAGE_SIZE);
+      const queryString = buildEmployeeLeaveHistoryQuery({
+        year,
+        month,
+        status,
+        limit: EMPLOYEE_HISTORY_PAGE_SIZE,
+        offset,
+      });
+      try {
+        const response = await fetch(
+          `/api/leave/employees/${encodeURIComponent(targetUserId)}/history${queryString}`,
+          {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+          },
+        );
+        const parsed = await parseJsonResponse<LeaveEmployeeHistoryProjection>(response);
+        if (historySeqRef.current !== seq) return;
+        if (!parsed.ok || !parsed.data) {
+          setHistoryErrorCode(parsed.errorCode ?? "LEAVE_INTERNAL_ERROR");
+        } else {
+          setHistoryData(parsed.data);
+        }
+      } catch {
+        if (historySeqRef.current !== seq) return;
+        setHistoryErrorCode("LEAVE_INTERNAL_ERROR");
+      } finally {
+        if (historySeqRef.current === seq) {
+          setHistoryLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const openEmployeeHistoryModal = useCallback(
+    (item: LeaveRequestProjection) => {
+      setHistoryTarget({
+        app_user_id: item.app_user_id,
+        display_name:
+          item.requester?.display_name ?? item.requester?.login_id ?? "Nhân sự",
+        personnel_code: item.requester?.personnel_code ?? null,
+        unit_kind: item.unit_kind_snapshot,
+        team_name: item.routed_team_name,
+      });
+      setHistoryYear(leaveYear);
+      setHistoryMonth("ALL");
+      setHistoryStatusFilter("ALL");
+      setHistoryPage(1);
+      setHistoryErrorCode(null);
+      setHistoryData(null);
+    },
+    [leaveYear],
   );
 
   const refreshPendingApprovalCount = useCallback(async () => {
@@ -655,12 +820,56 @@ export function LeaveManagementWorkspace({
   };
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setInboxAppliedSearch(inboxSearchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [inboxSearchInput]);
+
+  useEffect(() => {
     if (viewMode === "personal" && authority?.can_approve_requests) {
       queueMicrotask(() => {
-        void loadInbox(inboxStatusFilter, inboxPage);
+        void loadInbox(inboxStatusFilter, inboxPage, {
+          search: inboxAppliedSearch,
+          leaveType: inboxLeaveTypeFilter,
+          unitKind: inboxUnitKindFilter,
+          fromDate: inboxFromDate,
+          toDate: inboxToDate,
+        });
       });
     }
-  }, [viewMode, authority?.can_approve_requests, inboxStatusFilter, inboxPage, loadInbox]);
+  }, [
+    viewMode,
+    authority?.can_approve_requests,
+    inboxStatusFilter,
+    inboxPage,
+    inboxAppliedSearch,
+    inboxLeaveTypeFilter,
+    inboxUnitKindFilter,
+    inboxFromDate,
+    inboxToDate,
+    loadInbox,
+  ]);
+
+  useEffect(() => {
+    if (!historyTarget) return;
+    queueMicrotask(() => {
+      void loadEmployeeHistory(
+        historyTarget.app_user_id,
+        historyYear,
+        historyMonth,
+        historyStatusFilter,
+        historyPage,
+      );
+    });
+  }, [
+    historyTarget,
+    historyYear,
+    historyMonth,
+    historyStatusFilter,
+    historyPage,
+    loadEmployeeHistory,
+  ]);
 
   useEffect(() => {
     if (effectiveTab === "admin" && authority?.can_manage_config) {
@@ -792,16 +1001,28 @@ export function LeaveManagementWorkspace({
 
   const syncApproverInboxAfterMutation = useCallback(async () => {
     if (authority?.can_approve_requests) {
-      await loadInbox(inboxStatusFilter, inboxPage);
-      if (inboxStatusFilter !== "PENDING") {
+      await loadInbox(inboxStatusFilter, inboxPage, {
+        search: inboxAppliedSearch,
+        leaveType: inboxLeaveTypeFilter,
+        unitKind: inboxUnitKindFilter,
+        fromDate: inboxFromDate,
+        toDate: inboxToDate,
+      });
+      if (inboxStatusFilter !== "PENDING" || hasActiveInboxExtraFilters) {
         await refreshPendingApprovalCount();
       }
     }
     router?.refresh();
   }, [
     authority?.can_approve_requests,
+    hasActiveInboxExtraFilters,
+    inboxAppliedSearch,
+    inboxFromDate,
+    inboxLeaveTypeFilter,
     inboxPage,
     inboxStatusFilter,
+    inboxToDate,
+    inboxUnitKindFilter,
     loadInbox,
     refreshPendingApprovalCount,
     router,
@@ -1394,7 +1615,13 @@ export function LeaveManagementWorkspace({
               onClick={() => {
                 void loadMySummary(leaveYear);
                 if (authority?.can_approve_requests) {
-                  void loadInbox(inboxStatusFilter, inboxPage);
+                  void loadInbox(inboxStatusFilter, inboxPage, {
+                    search: inboxAppliedSearch,
+                    leaveType: inboxLeaveTypeFilter,
+                    unitKind: inboxUnitKindFilter,
+                    fromDate: inboxFromDate,
+                    toDate: inboxToDate,
+                  });
                 }
                 if (effectiveTab === "admin" && authority?.can_manage_config) {
                   void loadAdminConfig(adminAppliedSearch, adminPage, adminAccountStatus);
@@ -2143,39 +2370,185 @@ export function LeaveManagementWorkspace({
           <FilterToolbar
             dataTestId="leave-approvals-filter-toolbar"
             actions={
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={() => void loadInbox(inboxStatusFilter, inboxPage)}
-              >
-                Tải lại hộp thư
-              </Button>
-            }
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-muted mr-1">Trạng thái đơn:</span>
-              {LEAVE_REQUEST_STATUS_FILTERS.map((st) => {
-                const active = inboxStatusFilter === st;
-                const label = st === "ALL" ? "Tất cả" : leaveRequestStatusBadge(st).label;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    data-testid={`leave-inbox-filter-${st}`}
+              <div className="flex flex-wrap items-center gap-2">
+                {hasActiveInboxExtraFilters || inboxSearchInput.trim() !== "" ? (
+                  <Button
+                    variant="ghost"
+                    size="md"
+                    data-testid="leave-inbox-clear-filters-btn"
                     onClick={() => {
-                      setInboxStatusFilter(st);
+                      setInboxSearchInput("");
+                      setInboxAppliedSearch("");
+                      setInboxLeaveTypeFilter("ALL");
+                      setInboxUnitKindFilter("ALL");
+                      setInboxFromDate("");
+                      setInboxToDate("");
                       setInboxPage(1);
                     }}
-                    className={`inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                      active
-                        ? "bg-primary text-on-primary"
-                        : "border border-border bg-surface text-foreground hover:bg-muted/10"
-                    }`}
                   >
-                    {label}
-                  </button>
-                );
-              })}
+                    Xóa bộ lọc
+                  </Button>
+                ) : null}
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() =>
+                    void loadInbox(inboxStatusFilter, inboxPage, {
+                      search: inboxAppliedSearch,
+                      leaveType: inboxLeaveTypeFilter,
+                      unitKind: inboxUnitKindFilter,
+                      fromDate: inboxFromDate,
+                      toDate: inboxToDate,
+                    })
+                  }
+                >
+                  Tải lại hộp thư
+                </Button>
+              </div>
+            }
+          >
+            <div className="w-full space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-muted mr-1">Trạng thái đơn:</span>
+                {LEAVE_REQUEST_STATUS_FILTERS.map((st) => {
+                  const active = inboxStatusFilter === st;
+                  const label = st === "ALL" ? "Tất cả" : leaveRequestStatusBadge(st).label;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      data-testid={`leave-inbox-filter-${st}`}
+                      onClick={() => {
+                        setInboxStatusFilter(st);
+                        setInboxPage(1);
+                      }}
+                      className={`inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? "bg-primary text-on-primary"
+                          : "border border-border bg-surface text-foreground hover:bg-muted/10"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                data-testid="leave-inbox-advanced-filters"
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
+              >
+                <div className="lg:col-span-4">
+                  <label
+                    htmlFor="leave-inbox-search-input"
+                    className="block text-xs font-medium text-muted mb-1"
+                  >
+                    Tìm nhân sự / Mã NV / Team
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="leave-inbox-search-input"
+                      data-testid="leave-inbox-search-input"
+                      type="search"
+                      value={inboxSearchInput}
+                      onChange={(e) => {
+                        setInboxSearchInput(e.target.value);
+                        setInboxPage(1);
+                      }}
+                      placeholder="Gõ nhanh tên nhân sự, mã NV, team..."
+                      className="w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    />
+                  </div>
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label
+                    htmlFor="leave-inbox-leave-type-select"
+                    className="block text-xs font-medium text-muted mb-1"
+                  >
+                    Loại phép
+                  </label>
+                  <select
+                    id="leave-inbox-leave-type-select"
+                    data-testid="leave-inbox-leave-type-select"
+                    value={inboxLeaveTypeFilter}
+                    onChange={(e) => {
+                      setInboxLeaveTypeFilter(e.target.value as LeaveType | "ALL");
+                      setInboxPage(1);
+                    }}
+                    className="w-full min-h-10 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <option value="ALL">Tất cả loại phép</option>
+                    {LEAVE_TYPES.map((lt) => (
+                      <option key={lt} value={lt}>
+                        {leaveTypeLabel(lt)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label
+                    htmlFor="leave-inbox-unit-kind-select"
+                    className="block text-xs font-medium text-muted mb-1"
+                  >
+                    Bộ phận
+                  </label>
+                  <select
+                    id="leave-inbox-unit-kind-select"
+                    data-testid="leave-inbox-unit-kind-select"
+                    value={inboxUnitKindFilter}
+                    onChange={(e) => {
+                      setInboxUnitKindFilter(e.target.value as LeaveUnitKind | "ALL");
+                      setInboxPage(1);
+                    }}
+                    className="w-full min-h-10 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <option value="ALL">Tất cả bộ phận</option>
+                    {LEAVE_UNIT_KINDS.map((uk) => (
+                      <option key={uk} value={uk}>
+                        {leaveUnitKindLabel(uk)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Từ ngày nghỉ
+                  </label>
+                  <VnDateField
+                    value={inboxFromDate}
+                    onChange={(iso) => {
+                      setInboxFromDate(iso);
+                      setInboxPage(1);
+                    }}
+                    data-testid="leave-inbox-from-date"
+                    className="w-full min-h-10 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground"
+                  />
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Đến ngày nghỉ
+                  </label>
+                  <VnDateField
+                    value={inboxToDate}
+                    onChange={(iso) => {
+                      setInboxToDate(iso);
+                      setInboxPage(1);
+                    }}
+                    data-testid="leave-inbox-to-date"
+                    className="w-full min-h-10 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-foreground"
+                  />
+                </div>
+              </div>
+
+              {inboxDateRangeInvalid ? (
+                <StatusBanner tone="warning">
+                  «Từ ngày nghỉ» không được lớn hơn «Đến ngày nghỉ». Vui lòng chọn lại khoảng ngày hợp lệ.
+                </StatusBanner>
+              ) : null}
             </div>
           </FilterToolbar>
 
@@ -2230,9 +2603,15 @@ export function LeaveManagementWorkspace({
                     return (
                       <tr key={item.request_id} className={DATA_TABLE_ROW_CLASS}>
                         <td className={DATA_TABLE_TD_CLASS} data-label="Nhân sự">
-                          <div className="font-medium text-foreground">
+                          <button
+                            type="button"
+                            data-testid={`leave-inbox-employee-btn-${item.request_id}`}
+                            onClick={() => openEmployeeHistoryModal(item)}
+                            title="Xem lịch sử nghỉ phép và số ngày phép còn dư"
+                            className="text-left font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded cursor-pointer"
+                          >
                             {item.requester?.display_name ?? item.requester?.login_id ?? "—"}
-                          </div>
+                          </button>
                           <div className="text-xs text-muted">
                             {item.requester?.personnel_code
                               ? `${item.requester.personnel_code} · `
@@ -3870,6 +4249,308 @@ export function LeaveManagementWorkspace({
               </Button>
             </div>
           </form>
+        ) : null}
+      </FormDialog>
+
+      {/* =====================================================================
+          DIALOG 4: EMPLOYEE LEAVE HISTORY & REMAINING BALANCE POPUP
+         ===================================================================== */}
+      <FormDialog
+        open={historyTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setHistoryTarget(null);
+          }
+        }}
+        dataTestId="leave-employee-history-dialog"
+        contentClassName="sm:w-[min(58rem,calc(100vw-2rem))]"
+        title={
+          historyTarget
+            ? `Lịch sử nghỉ phép — ${historyTarget.display_name}`
+            : "Lịch sử nghỉ phép nhân sự"
+        }
+        description={
+          historyTarget
+            ? [
+                historyTarget.personnel_code,
+                leaveUnitKindLabel(historyTarget.unit_kind),
+                historyTarget.team_name,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
+      >
+        {historyTarget ? (
+          <div className="space-y-4">
+            {/* Remaining Leave Balance Summary (4 compact cards in 1 row) */}
+            {historyData ? (
+              <div
+                data-testid="leave-employee-history-balance-cards"
+                className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+              >
+                <div className="rounded-xl border border-primary/35 bg-primary/5 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Phép năm còn dư ({historyData.leave_year})
+                  </div>
+                  <div
+                    data-testid="leave-employee-history-available-days"
+                    className="mt-1 text-xl font-bold tabular-nums text-primary"
+                  >
+                    {formatHalfDayUnits(historyData.balance.available_units)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    {leaveEmploymentStatusBadge(historyData.balance.employment_status).label}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Đang chờ duyệt (giữ chỗ)
+                  </div>
+                  <div className="mt-1 text-xl font-bold tabular-nums text-foreground">
+                    {formatHalfDayUnits(historyData.balance.reserved_units)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    Tồn năm trước còn: {formatHalfDayUnits(historyData.balance.carry_over_available_units)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Đã dùng phép năm
+                  </div>
+                  <div className="mt-1 text-xl font-bold tabular-nums text-foreground">
+                    {formatHalfDayUnits(historyData.balance.consumed_units)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    Không lương: {formatHalfDayUnits(historyData.balance.approved_unpaid_units ?? 0)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Tổng quỹ phép năm
+                  </div>
+                  <div className="mt-1 text-xl font-bold tabular-nums text-foreground">
+                    {formatHalfDayUnits(historyData.balance.total_granted_units)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    Tích lũy {formatHalfDayUnits(historyData.balance.monthly_accrued_units)} · Thâm niên{" "}
+                    {formatHalfDayUnits(historyData.balance.seniority_granted_units)}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Filter controls inside history popup */}
+            <div className="flex flex-wrap items-end justify-between gap-2.5 rounded-xl border border-border bg-surface-muted/30 p-3">
+              <div className="flex flex-wrap items-end gap-2.5">
+                <div>
+                  <label
+                    htmlFor="leave-history-year-select"
+                    className="block text-[11px] font-medium text-muted mb-1"
+                  >
+                    Năm phép
+                  </label>
+                  <select
+                    id="leave-history-year-select"
+                    data-testid="leave-history-year-select"
+                    value={historyYear}
+                    onChange={(e) => {
+                      setHistoryYear(Number(e.target.value));
+                      setHistoryPage(1);
+                    }}
+                    className="min-h-9 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground"
+                  >
+                    {[
+                      currentVietnamLeaveYear() - 2,
+                      currentVietnamLeaveYear() - 1,
+                      currentVietnamLeaveYear(),
+                      currentVietnamLeaveYear() + 1,
+                    ].map((yr) => (
+                      <option key={yr} value={yr}>
+                        Năm {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="leave-history-month-select"
+                    className="block text-[11px] font-medium text-muted mb-1"
+                  >
+                    Lọc theo tháng
+                  </label>
+                  <select
+                    id="leave-history-month-select"
+                    data-testid="leave-history-month-select"
+                    value={historyMonth}
+                    onChange={(e) => {
+                      setHistoryMonth(e.target.value);
+                      setHistoryPage(1);
+                    }}
+                    className="min-h-9 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground"
+                  >
+                    {LEAVE_MONTH_OPTIONS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="leave-history-status-select"
+                    className="block text-[11px] font-medium text-muted mb-1"
+                  >
+                    Trạng thái
+                  </label>
+                  <select
+                    id="leave-history-status-select"
+                    data-testid="leave-history-status-select"
+                    value={historyStatusFilter}
+                    onChange={(e) => {
+                      setHistoryStatusFilter(e.target.value as LeaveRequestStatusFilter);
+                      setHistoryPage(1);
+                    }}
+                    className="min-h-9 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground"
+                  >
+                    {LEAVE_REQUEST_STATUS_FILTERS.map((st) => (
+                      <option key={st} value={st}>
+                        {st === "ALL" ? "Tất cả trạng thái" : leaveRequestStatusBadge(st).label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {historyData ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <StatusBadge tone="neutral">{historyData.total} đơn</StatusBadge>
+                  <StatusBadge tone="success">
+                    Đã duyệt: {formatHalfDayUnits(historyData.total_approved_units)}
+                  </StatusBadge>
+                </div>
+              ) : null}
+            </div>
+
+            {historyLoading ? (
+              <div className="rounded-xl border border-border bg-surface p-6 text-center text-sm text-muted">
+                Đang tải lịch sử nghỉ phép và số ngày phép còn dư…
+              </div>
+            ) : historyErrorCode ? (
+              <ErrorState
+                title="Không tải được lịch sử nghỉ phép nhân sự"
+                detail={leaveErrorMessage(historyErrorCode)}
+              />
+            ) : !historyData || historyData.items.length === 0 ? (
+              <EmptyState
+                title="Không có đơn nghỉ phép nào trong kỳ đã chọn"
+                description={
+                  historyMonth === "ALL"
+                    ? `Nhân sự chưa phát sinh đơn nghỉ phép nào khớp bộ lọc trong năm ${historyYear}.`
+                    : `Nhân sự chưa phát sinh đơn nghỉ phép nào khớp bộ lọc trong Tháng ${historyMonth}/${historyYear}.`
+                }
+              />
+            ) : (
+              <DataTableContainer
+                dataTestId="leave-employee-history-table"
+                footer={
+                  <OffsetPager
+                    page={historyPage}
+                    pageCount={Math.max(
+                      1,
+                      Math.ceil(historyData.total / EMPLOYEE_HISTORY_PAGE_SIZE),
+                    )}
+                    total={historyData.total}
+                    ariaLabel="Phân trang lịch sử nghỉ phép nhân sự"
+                    onPageChange={(next) => setHistoryPage(next)}
+                  />
+                }
+              >
+                <table className={DATA_TABLE_CLASS}>
+                  <thead className={DATA_TABLE_HEAD_CLASS}>
+                    <tr>
+                      <th className={DATA_TABLE_TH_CLASS}>Ngày, Buổi & Loại nghỉ</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Tổng ngày</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Phân bổ</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Trạng thái</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Lý do / Phản hồi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyData.items.map((req) => {
+                      const stBadge = leaveRequestStatusBadge(req.status);
+                      const breakdown = resolveRequestTypeBreakdown(req);
+                      return (
+                        <tr key={req.request_id} className={DATA_TABLE_ROW_CLASS}>
+                          <td className={DATA_TABLE_TD_CLASS} data-label="Ngày, Buổi & Loại nghỉ">
+                            <div className="flex flex-wrap gap-1">
+                              {req.days.map((d) => (
+                                <span
+                                  key={d.request_day_id}
+                                  className="inline-flex rounded border border-border bg-surface-muted px-1.5 py-0.5 text-[11px] font-mono"
+                                >
+                                  {formatIsoDateVi(d.leave_date)}:{" "}
+                                  {leaveSessionShortLabel(d.session_code)} ·{" "}
+                                  {leaveTypeShortLabel(d.leave_type)}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className={DATA_TABLE_TD_CLASS} data-label="Tổng ngày">
+                            <strong>{formatHalfDayUnits(req.requested_units)}</strong>
+                          </td>
+                          <td className={DATA_TABLE_TD_CLASS} data-label="Phân bổ">
+                            <div className="flex flex-wrap gap-1">
+                              {breakdown.map((tb) => {
+                                const badge = leaveTypeBadge(tb.leave_type);
+                                return (
+                                  <StatusBadge key={tb.leave_type} tone={badge.tone}>
+                                    {badge.label}: {formatHalfDayUnits(tb.half_day_units)}
+                                  </StatusBadge>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className={DATA_TABLE_TD_CLASS} data-label="Trạng thái">
+                            <StatusBadge tone={stBadge.tone} dot>
+                              {stBadge.label}
+                            </StatusBadge>
+                          </td>
+                          <td className={DATA_TABLE_TD_CLASS} data-label="Lý do / Phản hồi">
+                            <div className="max-w-xs space-y-0.5 text-xs">
+                              <p>{req.reason || "—"}</p>
+                              {req.decision_reason ? (
+                                <p className="text-muted">Phản hồi: {req.decision_reason}</p>
+                              ) : null}
+                              {req.cancellation_reason ? (
+                                <p className="text-rose-700 dark:text-rose-300">
+                                  Hủy/Rút: {req.cancellation_reason}
+                                </p>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </DataTableContainer>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <Button
+                variant="secondary"
+                onClick={() => setHistoryTarget(null)}
+              >
+                Đóng
+              </Button>
+            </div>
+          </div>
         ) : null}
       </FormDialog>
     </PageShell>

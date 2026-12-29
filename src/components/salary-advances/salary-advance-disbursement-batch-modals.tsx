@@ -591,6 +591,7 @@ export function DisbursementBatchesManagerModal({
         const available = json.data.requests.filter(
           (r) =>
             r.can_add_to_disbursement_batch === true &&
+            !r.disbursed_at &&
             !currentIds.has(r.request_id),
         );
         setEditCandidateRequests(available);

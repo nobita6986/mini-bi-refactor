@@ -149,9 +149,128 @@ export function salaryAdvanceFinalObjectKey(
   return `${environment}/final/${storageKey}`;
 }
 
+const ACTIVE_SCRIPT_NEEDLES = ["<script", "<?php"] as const;
+
 function containsEmbeddedMarkup(bytes: Uint8Array): boolean {
   const lowered = Buffer.from(bytes).toString("latin1").toLowerCase();
   return EMBEDDED_MARKUP_NEEDLES.some((needle) => lowered.includes(needle));
+}
+
+function containsActiveScript(bytes: Uint8Array): boolean {
+  const lowered = Buffer.from(bytes).toString("latin1").toLowerCase();
+  return ACTIVE_SCRIPT_NEEDLES.some((needle) => lowered.includes(needle));
+}
+
+function isAsciiLetter(byte: number): boolean {
+  return (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
+}
+
+/**
+ * Walks a real PNG container chunk-by-chunk (`IHDR` .. `IEND`) to verify structural
+ * integrity without false-positiving on legitimate compressed/binary/metadata chunks
+ * (`IDAT`, `iCCP`, `zTXt`, `iTXt` XMP, `eXIf`, `caBX` C2PA Content Credentials).
+ * Only rejects active script injection (`<script`, `<?php`) in plain `tEXt` chunks or
+ * unexpected trailing bytes after `IEND`.
+ * Returns `null` if chunk framing is synthetic (caller falls back to full-buffer scan).
+ */
+function inspectPngChunksForMarkup(
+  bytes: Uint8Array,
+  effectiveEnd: number,
+): boolean | null {
+  if (effectiveEnd < PNG_MAGIC.length + 12) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, effectiveEnd);
+  const firstType = String.fromCharCode(
+    bytes[12],
+    bytes[13],
+    bytes[14],
+    bytes[15],
+  );
+  if (firstType !== "IHDR") return null;
+
+  let offset: number = PNG_MAGIC.length;
+  let sawIend = false;
+  while (offset + 12 <= effectiveEnd) {
+    const chunkLen = view.getUint32(offset, false);
+    const t0 = bytes[offset + 4];
+    const t1 = bytes[offset + 5];
+    const t2 = bytes[offset + 6];
+    const t3 = bytes[offset + 7];
+    if (
+      !isAsciiLetter(t0) ||
+      !isAsciiLetter(t1) ||
+      !isAsciiLetter(t2) ||
+      !isAsciiLetter(t3)
+    ) {
+      return null;
+    }
+    const chunkType = String.fromCharCode(t0, t1, t2, t3);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + chunkLen;
+    const nextOffset = dataEnd + 4; // + 4-byte CRC
+    if (nextOffset > effectiveEnd) {
+      return null;
+    }
+    if (chunkType === "tEXt" && chunkLen > 0) {
+      if (containsActiveScript(bytes.subarray(dataStart, dataEnd))) {
+        return true;
+      }
+    }
+    offset = nextOffset;
+    if (chunkType === "IEND") {
+      sawIend = chunkLen === 0;
+      break;
+    }
+  }
+  if (!sawIend) return null;
+  if (offset < effectiveEnd) {
+    if (containsEmbeddedMarkup(bytes.subarray(offset, effectiveEnd))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Walks real JPEG markers up to `SOS` (`0xFF 0xDA`) and inspects only plain `COM` (`0xFF 0xFE`)
+ * comments for active script payloads (`<script`, `<?php`), avoiding false positives on
+ * standard `APP` EXIF/XMP/C2PA/ICC metadata and compressed Huffman scan bytes.
+ * Returns `null` for synthetic JPEGs without a `SOS` marker (caller falls back to full scan).
+ */
+function inspectJpegSegmentsForMarkup(
+  bytes: Uint8Array,
+  eoiOffset: number,
+): boolean | null {
+  let offset = 2; // right after SOI (FF D8)
+  while (offset + 2 <= eoiOffset) {
+    if (bytes[offset] !== 0xff) return null;
+    while (offset < eoiOffset && bytes[offset] === 0xff) {
+      offset += 1;
+    }
+    if (offset >= eoiOffset) return null;
+    const marker = bytes[offset];
+    offset += 1;
+    if (
+      marker === 0x00 ||
+      marker === 0x01 ||
+      (marker >= 0xd0 && marker <= 0xd9)
+    ) {
+      if (marker === 0xd9) return null;
+      continue;
+    }
+    if (offset + 2 > eoiOffset) return null;
+    const segLen = (bytes[offset] << 8) | bytes[offset + 1];
+    if (segLen < 2 || offset + segLen > eoiOffset) return null;
+    if (marker === 0xfe && segLen > 2) {
+      if (containsActiveScript(bytes.subarray(offset + 2, offset + segLen))) {
+        return true;
+      }
+    }
+    offset += segLen;
+    if (marker === 0xda) {
+      return containsActiveScript(bytes.subarray(offset, eoiOffset));
+    }
+  }
+  return null;
 }
 
 export type SalaryAdvanceEvidenceInspectionResult =
@@ -163,14 +282,16 @@ export type SalaryAdvanceEvidenceInspectionResult =
         | "SALARY_ADVANCE_EVIDENCE_SIZE_INVALID"
         | "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID"
         | "SALARY_ADVANCE_EVIDENCE_CHECKSUM_INVALID";
+      reason?: string;
     };
 
 /**
  * Inspects salary advance evidence or portrait bytes:
  *  - Only JPEG (`image/jpeg`) and PNG (`image/png`) allowed.
  *  - Exact byte length match (`1..10_485_760`).
- *  - Magic header + structural trailer (`FFD9` for JPEG, `IEND`+CRC for PNG).
- *  - Rejects polyglot files containing HTML/SVG/script/PHP markup.
+ *  - Magic header + structural trailer (`FFD9` for JPEG, `IEND`+CRC for PNG, allowing trailing 0x00 padding).
+ *  - Rejects polyglot files containing HTML/SVG/script/PHP markup in headers/metadata without
+ *    false-positiving on random compressed image pixel streams (`IDAT` / JPEG entropy scan).
  *  - Exact lowercase SHA-256 hex match against expected `checksum_sha256`.
  */
 export function inspectSalaryAdvanceEvidenceContent(input: {
@@ -195,20 +316,42 @@ export function inspectSalaryAdvanceEvidenceContent(input: {
   }
 
   const { bytes } = input;
-  if (containsEmbeddedMarkup(bytes)) {
-    return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" };
-  }
 
   if (input.mime_type === "image/png") {
     if (
       bytes.byteLength < PNG_MAGIC.length + PNG_IEND_TRAILER.length ||
       !PNG_MAGIC.every((b, idx) => bytes[idx] === b)
     ) {
-      return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" };
+      return {
+        ok: false,
+        code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID",
+        reason: "png_magic_mismatch",
+      };
     }
-    const trailerOffset = bytes.byteLength - PNG_IEND_TRAILER.length;
+    let effectiveEnd = bytes.byteLength;
+    while (
+      effectiveEnd > PNG_MAGIC.length + PNG_IEND_TRAILER.length &&
+      bytes[effectiveEnd - 1] === 0x00
+    ) {
+      effectiveEnd -= 1;
+    }
+    const trailerOffset = effectiveEnd - PNG_IEND_TRAILER.length;
     if (!PNG_IEND_TRAILER.every((b, idx) => bytes[trailerOffset + idx] === b)) {
-      return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" };
+      return {
+        ok: false,
+        code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID",
+        reason: "png_iend_missing",
+      };
+    }
+    const chunkMarkup = inspectPngChunksForMarkup(bytes, effectiveEnd);
+    const hasMarkup =
+      chunkMarkup !== null ? chunkMarkup : containsEmbeddedMarkup(bytes);
+    if (hasMarkup) {
+      return {
+        ok: false,
+        code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID",
+        reason: "png_embedded_markup",
+      };
     }
   } else {
     if (
@@ -217,14 +360,33 @@ export function inspectSalaryAdvanceEvidenceContent(input: {
       bytes[1] !== 0xd8 ||
       bytes[2] !== 0xff
     ) {
-      return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" };
+      return {
+        ok: false,
+        code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID",
+        reason: "jpeg_magic_mismatch",
+      };
     }
     let last = bytes.byteLength - 1;
     while (last > 0 && bytes[last] === 0x00) {
       last -= 1;
     }
     if (last < 3 || bytes[last - 1] !== 0xff || bytes[last] !== 0xd9) {
-      return { ok: false, code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID" };
+      return {
+        ok: false,
+        code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID",
+        reason: "jpeg_eoi_missing",
+      };
+    }
+    const eoiOffset = last - 1;
+    const segMarkup = inspectJpegSegmentsForMarkup(bytes, eoiOffset);
+    const hasMarkup =
+      segMarkup !== null ? segMarkup : containsEmbeddedMarkup(bytes);
+    if (hasMarkup) {
+      return {
+        ok: false,
+        code: "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID",
+        reason: "jpeg_embedded_markup",
+      };
     }
   }
 

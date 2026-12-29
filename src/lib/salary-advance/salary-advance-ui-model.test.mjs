@@ -27,6 +27,7 @@ import {
   describeWorkerEligibility,
   evaluateEvidenceComparisonPanel,
   evaluateRequestAttentionForTab,
+  extractSingleDisbursementAccountantBills,
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
   filterAndPaginateSalaryAdvanceRequests,
@@ -63,6 +64,7 @@ import {
   resolveActiveRequestDetail,
   resolveAvailableRequestActions,
   resolveSalaryAdvanceActorDisplayName,
+  resolveTransitionDisbursementUiState,
   resolveSalaryAdvanceVoucherAccountantName,
   resolveScopedMutationFailureOutcome,
   resolveVisibleSalaryAdvanceTabs,
@@ -548,11 +550,24 @@ test("VND formatting, create request validation, transition input validation, an
     assert.equal(validCreate.payload.requested_amount_vnd, "2000000");
   }
 
-  // Transition validation
+  // Blank initialContent is allowed when creating a salary advance
+  const validBlankContentCreate = validateCreateSalaryAdvanceDraft({
+    projectId: "22222222-2222-4222-8222-222222222222",
+    hasActiveAccountant: true,
+    workerEntryId: "33333333-3333-4333-8333-333333333333",
+    requestedAmountRaw: "2.000.000",
+    initialContent: "   ",
+  });
+  assert.equal(validBlankContentCreate.ok, true);
+  if (validBlankContentCreate.ok) {
+    assert.equal(validBlankContentCreate.payload.initial_content, "");
+  }
+
+  // Transition validation: notes/reasons are optional across all actions
   assert.equal(
     validateTransitionActionInput({ action: "REJECT", messageText: "   " }).ok,
-    false,
-    "REJECT requires mandatory reason"
+    true,
+    "REJECT allows optional reason"
   );
   assert.equal(
     validateTransitionActionInput({
@@ -566,7 +581,14 @@ test("VND formatting, create request validation, transition input validation, an
       action: "REQUEST_INFO",
       messageText: "",
     }).ok,
-    false
+    true
+  );
+  assert.equal(
+    validateTransitionActionInput({
+      action: "PROVIDE_INFO",
+      messageText: "",
+    }).ok,
+    true
   );
   assert.equal(
     validateTransitionActionInput({
@@ -2885,4 +2907,192 @@ test("QR-only worker (BANK_QR uploaded without text bank fields) is eligible for
     initialContent: "Ứng lương chuyển khoản qua QR ZaloPay",
   });
   assert.equal(draft.ok, true);
+});
+
+test("resolveTransitionDisbursementUiState gates Bill CK / Phiếu chi upload behind the 'Xác nhận đã chi tiền' checkbox on APPROVE and CONFIRM_DISBURSED", () => {
+  // 1. Non-disbursement actions (REJECT / REQUEST_INFO / WITHDRAW) hide the disbursement section
+  for (const action of ["REJECT", "REQUEST_INFO", "PROVIDE_INFO", "WITHDRAW", "MARK_HANDLED_EXTERNALLY"]) {
+    const state = resolveTransitionDisbursementUiState({
+      action,
+      paymentMethod: "BANK_TRANSFER",
+      confirmDisbursedChecked: false,
+      selectedFileCount: 0,
+      remainingEvidenceSlots: 5,
+      defaultSubmitLabel: "Xác nhận",
+    });
+    assert.equal(state.showDisbursementSection, false);
+    assert.equal(state.uploadButtonEnabled, false);
+    assert.equal(state.submitBlockedByCheckbox, false);
+    assert.equal(state.submitLabel, "Xác nhận");
+  }
+
+  // 1b. APPROVE for a Project Accountant who is NOT a Disbursing Accountant hides disbursement & upload completely
+  const approveProjectAccountantOnly = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "CASH",
+    canDisburse: false,
+    confirmDisbursedChecked: false,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveProjectAccountantOnly.showDisbursementSection, false);
+  assert.equal(approveProjectAccountantOnly.uploadButtonEnabled, false);
+  assert.equal(approveProjectAccountantOnly.submitBlockedByCheckbox, false);
+  assert.equal(approveProjectAccountantOnly.submitLabel, "Xác nhận chấp thuận");
+
+  // 2. APPROVE unchecked (dual-role Disbursing Accountant): upload disabled, submit NOT blocked
+  const approveUnchecked = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "BANK_TRANSFER",
+    canDisburse: true,
+    confirmDisbursedChecked: false,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveUnchecked.showDisbursementSection, true);
+  assert.equal(approveUnchecked.requireDisbursedCheckboxToSubmit, false);
+  assert.equal(approveUnchecked.uploadButtonEnabled, false);
+  assert.equal(approveUnchecked.submitBlockedByCheckbox, false);
+  assert.equal(approveUnchecked.submitLabel, "Xác nhận chấp thuận");
+
+  // 3. APPROVE checked (dual-role Disbursing Accountant, no files): upload enabled, label reflects chained disburse
+  const approveCheckedNoFile = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "BANK_TRANSFER",
+    canDisburse: true,
+    confirmDisbursedChecked: true,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveCheckedNoFile.uploadButtonEnabled, true);
+  assert.equal(approveCheckedNoFile.submitBlockedByCheckbox, false);
+  assert.equal(approveCheckedNoFile.uploadButtonLabel, "Tải lên Bill CK / Phiếu chi");
+  assert.equal(approveCheckedNoFile.submitLabel, "Chấp thuận & Xác nhận đã chi tiền");
+
+  // 4. APPROVE checked (dual-role Disbursing Accountant, CASH + 1 file): upload enabled with CASH label & dynamic submit label
+  const approveCheckedWithFile = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "CASH",
+    canDisburse: true,
+    confirmDisbursedChecked: true,
+    selectedFileCount: 1,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveCheckedWithFile.uploadButtonEnabled, true);
+  assert.equal(approveCheckedWithFile.uploadButtonLabel, "Chọn thêm ảnh Bill CK / Phiếu chi");
+  assert.equal(approveCheckedWithFile.submitLabel, "Chấp thuận, Xác nhận chi & Tải chứng từ");
+
+  // 5. CONFIRM_DISBURSED unchecked: both upload AND submit are blocked until checkbox ticked
+  const confirmUnchecked = resolveTransitionDisbursementUiState({
+    action: "CONFIRM_DISBURSED",
+    paymentMethod: "CASH",
+    confirmDisbursedChecked: false,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận đã chi tiền",
+  });
+  assert.equal(confirmUnchecked.showDisbursementSection, true);
+  assert.equal(confirmUnchecked.requireDisbursedCheckboxToSubmit, true);
+  assert.equal(confirmUnchecked.uploadButtonEnabled, false);
+  assert.equal(confirmUnchecked.submitBlockedByCheckbox, true);
+  assert.equal(confirmUnchecked.uploadButtonLabel, "Tải lên Phiếu chi / Bill CK");
+
+  // 6. CONFIRM_DISBURSED checked (optional upload, 0 files): upload & submit both enabled
+  const confirmCheckedNoFile = resolveTransitionDisbursementUiState({
+    action: "CONFIRM_DISBURSED",
+    paymentMethod: "BANK_TRANSFER",
+    confirmDisbursedChecked: true,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận đã chi tiền",
+  });
+  assert.equal(confirmCheckedNoFile.uploadButtonEnabled, true);
+  assert.equal(confirmCheckedNoFile.submitBlockedByCheckbox, false);
+  assert.equal(confirmCheckedNoFile.submitLabel, "Xác nhận đã chi tiền");
+
+  // 7. CONFIRM_DISBURSED checked with file attached & quota exhausted: upload disabled, submit enabled
+  const confirmQuotaFull = resolveTransitionDisbursementUiState({
+    action: "CONFIRM_DISBURSED",
+    paymentMethod: "BANK_TRANSFER",
+    confirmDisbursedChecked: true,
+    selectedFileCount: 5,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận đã chi tiền",
+  });
+  assert.equal(confirmQuotaFull.uploadButtonEnabled, false);
+  assert.equal(confirmQuotaFull.submitBlockedByCheckbox, false);
+  assert.equal(confirmQuotaFull.submitLabel, "Xác nhận đã chi & Tải chứng từ");
+});
+
+test("extractSingleDisbursementAccountantBills surfaces disbursing accountant single bills to all stakeholders while separating PM cash photos", () => {
+  const detail = {
+    request: {
+      request_id: "req-single-bill-1",
+      payment_method: "CASH",
+    },
+    events: [
+      {
+        event_id: "ev-1",
+        event_seq: 1,
+        event_type: "EVIDENCE_UPLOADED",
+        actor_user_id: "u-quynh",
+        actor_display_name: "Nguyễn Thị Thúy Quỳnh",
+        actor_role: "PROJECT_ACCOUNTANT",
+        from_request_state: "APPROVED",
+        to_request_state: "APPROVED",
+        from_evidence_review_state: "NOT_UPLOADED",
+        to_evidence_review_state: "PENDING_REVIEW",
+        message_text: "Phiếu chi tiền mặt",
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        evidence_version: 1,
+        created_at: "2026-12-29T03:35:00Z",
+      },
+      {
+        event_id: "ev-2",
+        event_seq: 2,
+        event_type: "EVIDENCE_UPLOADED",
+        actor_user_id: "u-qlda",
+        actor_display_name: "Đỗ Đức Thuận",
+        actor_role: "PROJECT_MANAGER",
+        from_request_state: "APPROVED",
+        to_request_state: "APPROVED",
+        from_evidence_review_state: "PENDING_REVIEW",
+        to_evidence_review_state: "PENDING_REVIEW",
+        message_text: "Ảnh NLĐ nhận tiền",
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        evidence_version: 2,
+        created_at: "2026-12-29T03:40:00Z",
+      },
+      {
+        event_id: "ev-3",
+        event_seq: 3,
+        event_type: "EVIDENCE_UPLOADED",
+        actor_user_id: "u-quynh",
+        actor_display_name: "Nguyễn Thị Thúy Quỳnh",
+        actor_role: "PROJECT_ACCOUNTANT",
+        from_request_state: "APPROVED",
+        to_request_state: "APPROVED",
+        from_evidence_review_state: "PENDING_REVIEW",
+        to_evidence_review_state: "PENDING_REVIEW",
+        message_text: "Bill CK bổ sung",
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        evidence_version: 3,
+        created_at: "2026-12-29T03:45:00Z",
+      },
+    ],
+  };
+
+  const bills = extractSingleDisbursementAccountantBills(detail);
+  assert.equal(bills.length, 2);
+  assert.equal(bills[0].evidenceVersion, 3);
+  assert.equal(bills[1].evidenceVersion, 1);
+  assert.equal(
+    bills[0].previewUrl,
+    "/api/salary-advance/requests/req-single-bill-1/evidence/3/preview"
+  );
+  assert.equal(bills[0].uploadedByDisplayName, "Nguyễn Thị Thúy Quỳnh");
 });

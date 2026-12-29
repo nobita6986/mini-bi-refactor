@@ -325,6 +325,8 @@ import {
   WORKER_PORTAL_SALARY_ADVANCES_RPC_SIGNATURES,
   CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME,
   CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES,
+  LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_MIGRATION_NAME,
+  LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1540,6 +1542,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME)
           ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
           : []),
+        ...(names.includes(LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_MIGRATION_NAME)
+          ? LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1837,6 +1842,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME)
             ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
+            : []),
+          ...(names.includes(LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_MIGRATION_NAME)
+            ? LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

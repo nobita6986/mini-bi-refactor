@@ -1480,6 +1480,15 @@ export const CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES = Object.freeze(
 export const CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_INTERNAL_SIGNATURES = Object.freeze([
   "public.crm__internal_close_open_cycles_for_returned_worker(uuid, text, boolean)",
 ]);
+export const LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_MIGRATION_NAME =
+  "20261229100000_leave_approval_inbox_filters_and_employee_history.sql";
+export const LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES = Object.freeze([
+  "public.leave_management_list_approval_inbox_v2(uuid, uuid, text, integer, integer, text, text, text, date, date)",
+  "public.leave_management_get_employee_history(uuid, uuid, uuid, integer, text, text, integer, integer)",
+]);
+export const LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_INTERNAL_SIGNATURES = Object.freeze([
+  "public.leave_management__internal_normalize_search(text)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2151,6 +2160,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmReturnedToWorkSyncAndAuditApplied: has(
       CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_MIGRATION_NAME,
     ),
+    leaveApprovalInboxFiltersAndHistoryApplied: has(
+      LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2295,6 +2307,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     salaryAdvanceDisbursementBatchesApplied = false,
     workerPortalSalaryAdvancesApplied = false,
     crmReturnedToWorkSyncAndAuditApplied = false,
+    leaveApprovalInboxFiltersAndHistoryApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2589,6 +2602,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(crmReturnedToWorkSyncAndAuditApplied
       ? CRM_RETURNED_TO_WORK_SYNC_AND_AUDIT_RPC_SIGNATURES
+      : []),
+    ...(leaveApprovalInboxFiltersAndHistoryApplied
+      ? LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

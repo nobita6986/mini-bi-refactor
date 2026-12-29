@@ -1501,6 +1501,12 @@ export async function handlePostFinalizeSalaryAdvanceEvidence(
   });
 
   if (!inspection.ok) {
+    console.warn("[salary-advance] evidence inspection rejected", {
+      code: inspection.code,
+      reason: inspection.reason ?? "unknown",
+      mime_type: readyInfo.mime_type,
+      size_bytes: readyInfo.size_bytes,
+    });
     await safeDeleteStagedObject(dependencies.storage, readyInfo.storage_key);
     return salAdvError(inspection.code);
   }

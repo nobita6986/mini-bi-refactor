@@ -501,14 +501,23 @@ describe("Approval Hub Phase 1 UI Model", () => {
       });
     }
 
-    // 3. SALARY_ADVANCE (reject requires note; empty quick_actions blocks inline action)
+    // 3. SALARY_ADVANCE (reject note is optional; empty quick_actions blocks inline action)
     const salItem = makeSampleItem({
       source_kind: "SALARY_ADVANCE",
       source_id: "33333333-3333-4333-8333-333333333333",
       version: 5,
       amount_vnd: "2000000",
     });
-    assert.equal(buildQuickActionRequest(salItem, "REJECT", "   ", "idem-3").ok, false);
+    const salRejectBlank = buildQuickActionRequest(salItem, "REJECT", "   ", "idem-3");
+    assert.equal(salRejectBlank.ok, true);
+    if (salRejectBlank.ok) {
+      assert.deepEqual(salRejectBlank.body, {
+        action: "REJECT",
+        expected_version: 5,
+        message_text: null,
+        idempotency_key: "idem-3",
+      });
+    }
     const salApprove = buildQuickActionRequest(salItem, "APPROVE", "", "idem-3");
     assert.equal(salApprove.ok, true);
     if (salApprove.ok) {

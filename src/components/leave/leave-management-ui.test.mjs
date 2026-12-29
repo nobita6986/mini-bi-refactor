@@ -245,3 +245,33 @@ test("Leave Management unifies internal staff start-date labels to 'Ngày vào l
   assert.doesNotMatch(workspaceSource, /Ngày bắt đầu làm việc|ngày bắt đầu làm việc/);
   assert.match(workspaceSource, /Ngày vào làm/);
 });
+
+test("Approvals tab supports quick search, leave type, unit kind, date range filters, and clickable employee history + remaining balance popup", () => {
+  const historyRoute = readFileSync(
+    new URL("../../app/api/leave/employees/[appUserId]/history/route.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(historyRoute, /export const runtime = "nodejs"/);
+  assert.match(historyRoute, /export const dynamic = "force-dynamic"/);
+  assert.match(historyRoute, /handleGetEmployeeLeaveHistory/);
+
+  // Approval inbox filter controls
+  assert.match(workspaceSource, /data-testid="leave-inbox-advanced-filters"/);
+  assert.match(workspaceSource, /data-testid="leave-inbox-search-input"/);
+  assert.match(workspaceSource, /data-testid="leave-inbox-leave-type-select"/);
+  assert.match(workspaceSource, /data-testid="leave-inbox-unit-kind-select"/);
+  assert.match(workspaceSource, /data-testid="leave-inbox-from-date"/);
+  assert.match(workspaceSource, /data-testid="leave-inbox-to-date"/);
+  assert.match(workspaceSource, /data-testid="leave-inbox-clear-filters-btn"/);
+
+  // Clickable employee name opens history & remaining balance popup
+  assert.match(workspaceSource, /data-testid=\{`leave-inbox-employee-btn-\$\{item\.request_id\}`\}/);
+  assert.match(workspaceSource, /dataTestId="leave-employee-history-dialog"/);
+  assert.match(workspaceSource, /data-testid="leave-employee-history-balance-cards"/);
+  assert.match(workspaceSource, /data-testid="leave-employee-history-available-days"/);
+  assert.match(workspaceSource, /data-testid="leave-history-year-select"/);
+  assert.match(workspaceSource, /data-testid="leave-history-month-select"/);
+  assert.match(workspaceSource, /data-testid="leave-history-status-select"/);
+  assert.match(workspaceSource, /dataTestId="leave-employee-history-table"/);
+  assert.match(workspaceSource, /\/api\/leave\/employees\/\$\{encodeURIComponent\(targetUserId\)\}\/history/);
+});

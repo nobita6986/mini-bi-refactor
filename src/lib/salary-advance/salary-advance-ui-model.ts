@@ -2230,7 +2230,7 @@ export function formatVndAmount(
 }
 
 export const SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE =
-  "Chỉ tính các yêu cầu ứng lương đã được Kế toán chấp thuận và đã xác nhận đối chiếu chứng từ nhận tiền (APPROVED + REVIEWED), tính theo ngày hoàn tất đối chiếu chứng từ (múi giờ Asia/Ho_Chi_Minh). Không tính yêu cầu đang mở, chờ bổ sung, từ chối, đã rút, xử lý ngoài BI hoặc chưa đối chiếu nhận tiền.";
+  "Tính tất cả các yêu cầu ứng lương đã được Kế toán chấp thuận (APPROVED), tính theo ngày duyệt ứng (múi giờ Asia/Ho_Chi_Minh). Không tính yêu cầu đang mở, chờ bổ sung, từ chối hoặc đã rút.";
 
 const ISO_CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -2316,7 +2316,10 @@ export function sanitizeWorker30dSummary(
       typeof raw.timezone === "string" && raw.timezone.trim()
         ? raw.timezone.trim()
         : "Asia/Ho_Chi_Minh",
-    qualifying_rule: "APPROVED_AND_EVIDENCE_REVIEWED",
+    qualifying_rule:
+      raw.qualifying_rule === "APPROVED_AND_EVIDENCE_REVIEWED"
+        ? "APPROVED_AND_EVIDENCE_REVIEWED"
+        : "APPROVED",
     total_count: raw.total_count,
     total_amount_vnd: raw.total_amount_vnd,
   };
@@ -2474,7 +2477,10 @@ export function parseSalaryAdvanceWorkerHistoryPayload(raw: unknown):
         typeof raw.timezone === "string" && raw.timezone.trim()
           ? raw.timezone.trim()
           : "Asia/Ho_Chi_Minh",
-      qualifying_rule: "APPROVED_AND_EVIDENCE_REVIEWED",
+      qualifying_rule:
+        raw.qualifying_rule === "APPROVED_AND_EVIDENCE_REVIEWED"
+          ? "APPROVED_AND_EVIDENCE_REVIEWED"
+          : "APPROVED",
       total_count: raw.total_count,
       total_amount_vnd: raw.total_amount_vnd,
       items: raw.items,
@@ -2758,9 +2764,7 @@ export function validateCreateSalaryAdvanceDraft(
   }
 
   const initialContent = draft.initialContent.trim();
-  if (!initialContent) {
-    fieldErrors.initialContent = "Vui lòng nhập nội dung đề nghị ứng lương.";
-  } else if (initialContent.length > 2000) {
+  if (initialContent.length > 2000) {
     fieldErrors.initialContent =
       "Nội dung đề nghị ứng lương không được vượt quá 2.000 ký tự.";
   }
@@ -2801,38 +2805,23 @@ export function validateTransitionActionInput(params: {
   const trimmed = params.messageText.trim();
 
   if (params.action === "REQUEST_INFO" || params.action === "PROVIDE_INFO") {
-    if (!trimmed) {
-      return {
-        ok: false,
-        message:
-          params.action === "REQUEST_INFO"
-            ? "Vui lòng nhập nội dung câu hỏi/thông tin cần QLDA bổ sung."
-            : "Vui lòng nhập nội dung phản hồi bổ sung thông tin.",
-      };
-    }
     if (trimmed.length > 2000) {
       return {
         ok: false,
         message: "Nội dung trao đổi không được vượt quá 2.000 ký tự.",
       };
     }
-    return { ok: true, normalizedMessage: trimmed };
+    return { ok: true, normalizedMessage: trimmed.length > 0 ? trimmed : null };
   }
 
   if (params.action === "REJECT") {
-    if (!trimmed) {
-      return {
-        ok: false,
-        message: "Vui lòng nhập lý do từ chối yêu cầu ứng lương.",
-      };
-    }
     if (trimmed.length > 1000) {
       return {
         ok: false,
         message: "Lý do từ chối không được vượt quá 1.000 ký tự.",
       };
     }
-    return { ok: true, normalizedMessage: trimmed };
+    return { ok: true, normalizedMessage: trimmed.length > 0 ? trimmed : null };
   }
 
   if (trimmed.length > 1000) {
@@ -2987,6 +2976,84 @@ export function isSalaryAdvanceConflictError(
   return CONFLICT_ERROR_CODES.has(code);
 }
 
+/**
+ * Sniffs actual JPEG/PNG magic bytes from a browser Blob so mislabeled files
+ * (e.g. a JPEG saved with `.png` extension from Zalo/banking apps) declare their
+ * true MIME type, and transcodes browser-decodable non-JPEG/PNG images (like WebP
+ * renamed to `.png`) to clean JPEG before uploading.
+ */
+async function normalizeBrowserEvidenceBlob(
+  file: Blob & { type: string; size: number; name?: string },
+  fallbackMimeType: SalaryAdvanceEvidenceMimeType,
+): Promise<{
+  blob: Blob;
+  mimeType: SalaryAdvanceEvidenceMimeType;
+  sizeBytes: number;
+}> {
+  if (typeof file.slice !== "function" || typeof file.arrayBuffer !== "function") {
+    return { blob: file, mimeType: fallbackMimeType, sizeBytes: file.size };
+  }
+  try {
+    const headerBuf = await file.slice(0, 12).arrayBuffer();
+    const h = new Uint8Array(headerBuf);
+    const isPng =
+      h.byteLength >= 8 &&
+      h[0] === 0x89 &&
+      h[1] === 0x50 &&
+      h[2] === 0x4e &&
+      h[3] === 0x47 &&
+      h[4] === 0x0d &&
+      h[5] === 0x0a &&
+      h[6] === 0x1a &&
+      h[7] === 0x0a;
+    if (isPng) {
+      return { blob: file, mimeType: "image/png", sizeBytes: file.size };
+    }
+    const isJpeg =
+      h.byteLength >= 3 && h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff;
+    if (isJpeg) {
+      return { blob: file, mimeType: "image/jpeg", sizeBytes: file.size };
+    }
+    // Browser-only fallback: if a WebP/HEIC/other image was saved with `.png`/`.jpg`
+    // extension, normalize it via canvas into clean JPEG so server inspection succeeds.
+    if (
+      typeof window !== "undefined" &&
+      typeof document !== "undefined" &&
+      typeof createImageBitmap === "function"
+    ) {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0);
+          const converted = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob((b) => resolve(b), "image/jpeg", 0.92),
+          );
+          if (
+            converted &&
+            converted.size > 0 &&
+            converted.size <= SALARY_ADVANCE_EVIDENCE_MAX_BYTES
+          ) {
+            return {
+              blob: converted,
+              mimeType: "image/jpeg",
+              sizeBytes: converted.size,
+            };
+          }
+        }
+      } finally {
+        bitmap.close();
+      }
+    }
+  } catch {
+    // Fall back to preflight metadata if header sniff or canvas conversion fails
+  }
+  return { blob: file, mimeType: fallbackMimeType, sizeBytes: file.size };
+}
+
 export async function uploadSalaryAdvanceEvidence(params: {
   requestId: string;
   expectedVersion: number;
@@ -3031,7 +3098,11 @@ export async function uploadSalaryAdvanceEvidence(params: {
     };
   }
 
-  const checksumSha256 = await sha256Fn(params.file);
+  const normalized = await normalizeBrowserEvidenceBlob(
+    params.file,
+    preflight.mimeType,
+  );
+  const checksumSha256 = await sha256Fn(normalized.blob);
   const reserveKey =
     params.reserveIdempotencyKey ?? newSalaryAdvanceIdempotencyKey("sa-ev-res");
   const finalizeKey =
@@ -3049,8 +3120,8 @@ export async function uploadSalaryAdvanceEvidence(params: {
       },
       body: JSON.stringify({
         expected_version: params.expectedVersion,
-        mime_type: preflight.mimeType,
-        size_bytes: preflight.sizeBytes,
+        mime_type: normalized.mimeType,
+        size_bytes: normalized.sizeBytes,
         checksum_sha256: checksumSha256,
         caption_note: trimmedCaption.length > 0 ? trimmedCaption : null,
         idempotency_key: reserveKey,
@@ -3081,13 +3152,13 @@ export async function uploadSalaryAdvanceEvidence(params: {
     ...(reservation.upload.headers ?? {}),
   };
   if (!putHeaders["Content-Type"] && !putHeaders["content-type"]) {
-    putHeaders["Content-Type"] = preflight.mimeType;
+    putHeaders["Content-Type"] = normalized.mimeType;
   }
 
   const putResponse = await fetchFn(reservation.upload.url, {
     method: reservation.upload.method || "PUT",
     headers: putHeaders,
-    body: params.file,
+    body: normalized.blob,
   });
 
   if (!putResponse.ok) {
@@ -3206,8 +3277,9 @@ export function salaryAdvanceErrorMessage(
     case "SALARY_ADVANCE_EVIDENCE_CHECKSUM_INVALID":
       return "Mã kiểm tra toàn vẹn ảnh (SHA-256) không khớp. Vui lòng chọn lại ảnh và tải lên lại.";
     case "SALARY_ADVANCE_EVIDENCE_UPLOAD_MISSING":
+      return "Tệp ảnh chưa được tải lên kho lưu trữ. Vui lòng thử tải lên lại.";
     case "SALARY_ADVANCE_EVIDENCE_CONTENT_INVALID":
-      return "Tệp ảnh tải lên kho lưu trữ không hợp lệ hoặc chưa hoàn tất.";
+      return "Nội dung tệp ảnh không đúng định dạng JPEG/PNG hợp lệ (hoặc tệp bị lỗi). Vui lòng chọn ảnh JPEG/PNG khác.";
     case "SALARY_ADVANCE_UPLOAD_SUPERSEDED":
     case "SALARY_ADVANCE_UPLOAD_EXPIRED":
       return "Phiên tải ảnh lên đã hết hạn hoặc bị thay thế. Vui lòng thực hiện tải ảnh lại.";
@@ -3963,4 +4035,160 @@ export function filterSalaryAdvanceBatchPrintRows<
     truncated,
     totalAmountVnd: total.toString(),
   };
+}
+
+export type TransitionDisbursementUiState = {
+  /** Whether the popup displays the "Xác nhận đã chi tiền" checkbox & bill/voucher upload section */
+  showDisbursementSection: boolean;
+  /** Whether checking "Xác nhận đã chi tiền" is required to submit (true on CONFIRM_DISBURSED) */
+  requireDisbursedCheckboxToSubmit: boolean;
+  /** Whether the Bill CK / Phiếu chi upload button is enabled */
+  uploadButtonEnabled: boolean;
+  /** Whether the submit button is blocked because the checkbox is not ticked yet */
+  submitBlockedByCheckbox: boolean;
+  /** Contextual button label for uploading Bill CK / Phiếu chi */
+  uploadButtonLabel: string;
+  /** Contextual label for the upload area */
+  uploadSectionLabel: string;
+  /** Helper text explaining the upload state */
+  uploadHelperText: string;
+  /** Dynamic submit button label */
+  submitLabel: string;
+};
+
+export function resolveTransitionDisbursementUiState(params: {
+  action: SalaryAdvanceTransitionAction;
+  paymentMethod: SalaryAdvancePaymentMethod | null | undefined;
+  /** True only when the current user is a Disbursing Accountant (`is_disbursing_accountant`). Project Accountants who are NOT Disbursing Accountants must NOT see the inline disburse/upload controls inside APPROVE. */
+  canDisburse?: boolean;
+  confirmDisbursedChecked: boolean;
+  selectedFileCount: number;
+  remainingEvidenceSlots: number;
+  defaultSubmitLabel: string;
+}): TransitionDisbursementUiState {
+  const showDisbursementSection =
+    params.action === "CONFIRM_DISBURSED" ||
+    (params.action === "APPROVE" && params.canDisburse === true);
+  const isBankTransfer = params.paymentMethod === "BANK_TRANSFER";
+  const uploadSectionLabel = isBankTransfer
+    ? "Bill chuyển khoản hoặc Phiếu chi (tùy chọn)"
+    : "Phiếu chi hoặc Bill chuyển khoản (tùy chọn)";
+
+  if (!showDisbursementSection) {
+    return {
+      showDisbursementSection: false,
+      requireDisbursedCheckboxToSubmit: false,
+      uploadButtonEnabled: false,
+      submitBlockedByCheckbox: false,
+      uploadButtonLabel: "Tải lên Bill CK / Phiếu chi",
+      uploadSectionLabel,
+      uploadHelperText: "",
+      submitLabel: params.defaultSubmitLabel,
+    };
+  }
+
+  const requireDisbursedCheckboxToSubmit =
+    params.action === "CONFIRM_DISBURSED";
+  const submitBlockedByCheckbox =
+    requireDisbursedCheckboxToSubmit && !params.confirmDisbursedChecked;
+  const hasRemainingSlots =
+    params.remainingEvidenceSlots - params.selectedFileCount > 0;
+  const uploadButtonEnabled =
+    params.confirmDisbursedChecked && hasRemainingSlots;
+
+  const uploadButtonLabel =
+    params.selectedFileCount > 0
+      ? "Chọn thêm ảnh Bill CK / Phiếu chi"
+      : isBankTransfer
+        ? "Tải lên Bill CK / Phiếu chi"
+        : "Tải lên Phiếu chi / Bill CK";
+
+  const uploadHelperText = !params.confirmDisbursedChecked
+    ? "Tick «Xác nhận đã chi tiền» ở trên để bật nút tải lên Bill chuyển khoản hoặc Phiếu chi."
+    : !hasRemainingSlots
+      ? `Đã đạt giới hạn tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh chứng từ cho đợt hiện tại.`
+      : "Đính kèm ảnh Bill chuyển khoản hoặc Phiếu chi (JPEG/PNG, tối đa 10 MB · không bắt buộc).";
+
+  let submitLabel = params.defaultSubmitLabel;
+  if (params.action === "APPROVE") {
+    if (params.confirmDisbursedChecked) {
+      submitLabel =
+        params.selectedFileCount > 0
+          ? "Chấp thuận, Xác nhận chi & Tải chứng từ"
+          : "Chấp thuận & Xác nhận đã chi tiền";
+    }
+  } else if (params.action === "CONFIRM_DISBURSED") {
+    submitLabel =
+      params.selectedFileCount > 0
+        ? "Xác nhận đã chi & Tải chứng từ"
+        : params.defaultSubmitLabel;
+  }
+
+  return {
+    showDisbursementSection: true,
+    requireDisbursedCheckboxToSubmit,
+    uploadButtonEnabled,
+    uploadButtonLabel,
+    submitBlockedByCheckbox,
+    uploadSectionLabel,
+    uploadHelperText,
+    submitLabel,
+  };
+}
+
+export type SalaryAdvanceSingleDisbursementBill = {
+  evidenceVersion: number;
+  previewUrl: string;
+  uploadedByDisplayName: string;
+  uploadedAt: string;
+  captionNote: string | null;
+  evidenceKind: SalaryAdvanceEvidenceKind;
+  actorRole: string;
+};
+
+/**
+ * Extracts individual payment bills / cash vouchers uploaded by the Disbursing Accountant
+ * (or any BANK_TRANSFER receipt) so ALL stakeholders (QLDA, Project Accountant, Disbursing
+ * Accountant, Admin/BoD) can immediately see and inspect the single-disbursement bill right
+ * inside the disbursement banner at the top of the request detail.
+ */
+export function extractSingleDisbursementAccountantBills(
+  detail: Pick<SalaryAdvanceRequestDetail, "request" | "events"> | null | undefined
+): SalaryAdvanceSingleDisbursementBill[] {
+  if (!detail) return [];
+  const requestId = detail.request.request_id;
+  const isBankTransfer = detail.request.payment_method === "BANK_TRANSFER";
+  const items: SalaryAdvanceSingleDisbursementBill[] = [];
+
+  for (const ev of detail.events) {
+    if (
+      ev.event_type !== "EVIDENCE_UPLOADED" ||
+      typeof ev.evidence_version !== "number" ||
+      ev.evidence_version < 1
+    ) {
+      continue;
+    }
+    const isAccountantUpload = ev.actor_role === "PROJECT_ACCOUNTANT";
+    const isBankReceipt =
+      isBankTransfer || ev.evidence_kind === "BANK_TRANSFER_RECEIPT";
+    if (!isAccountantUpload && !isBankReceipt) {
+      continue;
+    }
+    items.push({
+      evidenceVersion: ev.evidence_version,
+      previewUrl: `/api/salary-advance/requests/${encodeURIComponent(requestId)}/evidence/${ev.evidence_version}/preview`,
+      uploadedByDisplayName: resolveSalaryAdvanceActorDisplayName(
+        ev.actor_display_name
+      ),
+      uploadedAt: ev.created_at,
+      captionNote: ev.message_text ?? null,
+      evidenceKind:
+        ev.evidence_kind === "BANK_TRANSFER_RECEIPT"
+          ? "BANK_TRANSFER_RECEIPT"
+          : "CASH_HANDOVER_PHOTO",
+      actorRole: ev.actor_role,
+    });
+  }
+
+  return items.sort((a, b) => b.evidenceVersion - a.evidenceVersion);
 }
