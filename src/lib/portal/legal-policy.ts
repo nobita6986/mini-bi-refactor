@@ -46,6 +46,60 @@ export const LEGAL_PRIVACY_CONTACT = {
   emails: ["hr.partnervn@gmail.com", HRP_COMPANY_PROFILE.email] as const,
   hotlines: HRP_COMPANY_PROFILE.hotlines,
   canonicalOrigin: "https://hrpartner.vn",
+  canonicalDomain: "hrpartner.vn",
+  mobileAppName: "Việc làm HRPartner",
+  mobileAppPackageId: "vn.com.vieclammienbac.app",
+  internalSystemName: "HRP BI",
+  crmBotName: "HRP BI CRM Bot",
+  ecosystemName: "HRPartner",
+} as const;
+
+export const PRIVACY_PAGE_COPY = {
+  metaDescription:
+    "Chính sách bảo vệ dữ liệu cá nhân áp dụng cho Cổng việc làm hrpartner.vn, ứng dụng Việc làm HRPartner (vn.com.vieclammienbac.app) và kênh tư vấn HRP BI CRM Bot (Facebook/Zalo) theo Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP.",
+  heroLead:
+    "Công bố minh bạch về việc thu thập, xử lý, lưu trữ và bảo vệ dữ liệu cá nhân trên Cổng việc làm hrpartner.vn, ứng dụng Việc làm HRPartner (vn.com.vieclammienbac.app), hệ thống HRP BI và các kênh tư vấn tuyển dụng chính thức (HRP BI CRM Bot trên Facebook & Zalo OA) theo Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP.",
+  scopeIntro:
+    "Chính sách bảo mật này áp dụng cho toàn bộ người tìm việc, ứng viên, người lao động, cộng tác viên tuyển dụng và đối tác nhân sự khi truy cập hoặc sử dụng các nền tảng thuộc hệ sinh thái tuyển dụng của HRPartner:",
+  scopeItems: [
+    "Cổng thông tin việc làm trực tuyến https://hrpartner.vn/ (xem tin tuyển dụng, gửi đơn ứng tuyển nhanh, đăng nhập Cổng NLĐ và Cổng Đối tác).",
+    "Ứng dụng di động Android / iOS Việc làm HRPartner (mã gói vn.com.vieclammienbac.app).",
+    "Hệ thống quản trị nhân sự nội bộ HRP BI phục vụ quản lý hồ sơ lao động, chấm công, bảng công/lương và hỗ trợ người lao động.",
+    "Các kênh tư vấn tuyển dụng chính thức trên Facebook (Messenger, bình luận, Lead Ads — HRP BI CRM Bot) và Zalo OA.",
+  ] as const,
+  nonEcommerceNote:
+    "Cổng hrpartner.vn là nền tảng thông tin việc làm và kết nối tuyển dụng nhân sự miễn phí cho người lao động, không thực hiện hoạt động mua bán hàng hóa trực tuyến.",
+  operatorsIntro:
+    "Hệ sinh thái tuyển dụng HRPartner được đồng vận hành bởi 02 pháp nhân tại Việt Nam dưới đây:",
+  englishHeading:
+    "8. Privacy Policy Summary (English — Meta / Facebook & App Stores)",
+  englishParagraphs: [
+    "Scope & Operators: This Privacy Policy governs personal data processed across the hrpartner.vn job portal, the Việc làm HRPartner mobile application (vn.com.vieclammienbac.app), the internal HRP BI workforce system, and official recruitment messaging channels including HRP BI CRM Bot on Facebook (Messenger, page comments, Lead Ads) and Zalo OA. The service is jointly operated by HR PARTNER VIETNAM COMPANY LIMITED (Tax ID: 0901113506) and HRP VIET NAM COMPANY LIMITED (Tax ID: 2500754513) in compliance with Vietnam's Personal Data Protection Law No. 91/2025/QH15 and Decree 356/2025/ND-CP.",
+    "Data Collected & Use: We collect only data necessary for recruitment counseling, job placement, attendance verification, and payroll administration: basic contact details (full name, phone number, Messenger PSID / Zalo User ID, job inquiry details) and, only when required for employment onboarding or attendance, sensitive data (national ID, payroll bank details, foreground-only location during clock-in, and clock-in camera photos retained for up to 60 days for worker lookup). We never sell personal data and do not share data with third parties for advertising.",
+  ] as const,
+  englishDeletionNote:
+    "User Data Deletion & Contact: Users may request access, correction, consent withdrawal, or deletion of their account and personal data at any time via the data deletion guide below or by emailing hr.partnervn@gmail.com / nhanluchrp@gmail.com. Verified deletion requests are fulfilled within 7–15 business days (or shorter where mandated by law), excluding records legally required to be retained under Vietnam labor, tax, and accounting regulations.",
+} as const;
+
+export const DATA_DELETION_PAGE_COPY = {
+  metaDescription:
+    "Hướng dẫn gửi yêu cầu xóa tài khoản và dữ liệu cá nhân trên Cổng việc làm hrpartner.vn, ứng dụng Việc làm HRPartner và các kênh Facebook/Zalo.",
+  heroLead:
+    "Bạn có thể gửi yêu cầu xóa tài khoản và dữ liệu cá nhân bất cứ lúc nào — kể cả khi đã gỡ ứng dụng Việc làm HRPartner (vn.com.vieclammienbac.app) hoặc không còn đăng nhập được.",
+  scopeItems: [
+    "Tài khoản đăng nhập Cổng người lao động, Cổng Đối tác và ứng dụng di động Việc làm HRPartner.",
+    "Thông tin hồ sơ Ứng tuyển nhanh đã gửi trên hrpartner.vn.",
+    "Lịch sử tương tác tư vấn tuyển dụng qua Facebook Messenger / Lead Ads (HRP BI CRM Bot) và Zalo OA.",
+  ] as const,
+  englishHeading:
+    "5. User Data Deletion Instructions (English — Meta / Facebook & App Stores)",
+  englishIntro:
+    "If you interacted with hrpartner.vn, the Việc làm HRPartner mobile app (vn.com.vieclammienbac.app), or our HRP BI CRM Bot on Facebook Messenger / Lead Ads and wish to delete your account or personal data, you can submit a deletion request at any time — even if you have uninstalled the app or can no longer sign in:",
+  englishSteps: [
+    "Send an email with subject \"Data Deletion Request\" to hr.partnervn@gmail.com or nhanluchrp@gmail.com (or call +84 964 984 866).",
+    "Include your full name, phone number or Facebook display name used to contact our page, and specify whether you want to delete your mobile account, job application data, or Messenger/CRM conversation records. Do not send passwords, OTP codes, or full national ID numbers by email.",
+    "After verifying ownership, we will delete or anonymize all eligible personal data within 7–15 business days (or shorter where required by law) and send confirmation. Payroll, attendance, and accounting records required by Vietnam statutory law are restricted and retained only for the legally mandated period.",
+  ] as const,
 } as const;
 
 export type LegalTocItem = {

@@ -196,6 +196,8 @@ function QuickApplyModalInner({
   const titleId = useId();
   const nameInputId = useId();
   const phoneInputId = useId();
+  const branding = useOptionalOrgBranding();
+  const consentBrandName = branding?.brandName?.trim() || DEFAULT_BI_BRAND_NAME;
   const [applicantName, setApplicantName] = useState("");
   const [applicantPhone, setApplicantPhone] = useState("");
   const [useGuestFallback, setUseGuestFallback] = useState(false);
@@ -527,8 +529,8 @@ function QuickApplyModalInner({
                 <strong>
                   {isSignedInWorker ? "Xác nhận gửi đơn" : "Gửi đơn ứng tuyển"}
                 </strong>
-                , bạn đồng ý cho HRP thu thập và sử dụng thông tin trên để liên
-                hệ tư vấn việc làm theo{" "}
+                , bạn đồng ý cho {consentBrandName} thu thập và sử dụng thông tin
+                trên để liên hệ tư vấn việc làm theo{" "}
                 <a
                   href={PORTAL_PRIVACY_PATH}
                   target="_blank"

@@ -2908,8 +2908,8 @@ test("Portal privacy & data deletion routes, passive quick-apply consent notice,
   assert.match(combinedLegal, /2500754513/);
   assert.match(combinedLegal, /91\/2025\/QH15/);
   assert.match(combinedLegal, /356\/2025\/NĐ-CP/);
-  assert.match(privacySrc, /Privacy Policy Summary/);
-  assert.match(deletionSrc, /User Data Deletion Instructions/);
+  assert.match(combinedLegal, /Privacy Policy Summary/);
+  assert.match(combinedLegal, /User Data Deletion Instructions/);
   for (const forbiddenEcommerce of ["giỏ hàng", "vận chuyển", "đổi trả"]) {
     assert.equal(
       combinedLegal.toLowerCase().includes(forbiddenEcommerce),
