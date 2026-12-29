@@ -4107,7 +4107,7 @@ export function resolveTransitionDisbursementUiState(params: {
     ? "Tick «Xác nhận đã chi tiền» ở trên để bật nút tải lên Bill chuyển khoản hoặc Phiếu chi."
     : !hasRemainingSlots
       ? `Đã đạt giới hạn tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh chứng từ cho đợt hiện tại.`
-      : "Đính kèm ảnh Bill chuyển khoản hoặc Phiếu chi (JPEG/PNG, tối đa 10 MB · không bắt buộc).";
+      : `Có thể chọn nhiều ảnh Bill CK / Phiếu chi cùng lúc (tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh, JPEG/PNG ≤ 10 MB · tùy chọn).`;
 
   let submitLabel = params.defaultSubmitLabel;
   if (params.action === "APPROVE") {
@@ -4147,17 +4147,15 @@ export type SalaryAdvanceSingleDisbursementBill = {
 };
 
 /**
- * Extracts individual payment bills / cash vouchers uploaded by the Disbursing Accountant
- * (or any BANK_TRANSFER receipt) so ALL stakeholders (QLDA, Project Accountant, Disbursing
- * Accountant, Admin/BoD) can immediately see and inspect the single-disbursement bill right
- * inside the disbursement banner at the top of the request detail.
+ * Extracts ONLY payment bills / cash vouchers uploaded by the Disbursing Accountant
+ * (`PROJECT_ACCOUNTANT` / `ADMIN_BOD` — Step: KT chi tiền → QLDA/NLĐ), strictly
+ * separated from QLDA handover photos (`PROJECT_MANAGER` — Step: QLDA giao/chuyển → NLĐ).
  */
 export function extractSingleDisbursementAccountantBills(
   detail: Pick<SalaryAdvanceRequestDetail, "request" | "events"> | null | undefined
 ): SalaryAdvanceSingleDisbursementBill[] {
   if (!detail) return [];
   const requestId = detail.request.request_id;
-  const isBankTransfer = detail.request.payment_method === "BANK_TRANSFER";
   const items: SalaryAdvanceSingleDisbursementBill[] = [];
 
   for (const ev of detail.events) {
@@ -4168,10 +4166,9 @@ export function extractSingleDisbursementAccountantBills(
     ) {
       continue;
     }
-    const isAccountantUpload = ev.actor_role === "PROJECT_ACCOUNTANT";
-    const isBankReceipt =
-      isBankTransfer || ev.evidence_kind === "BANK_TRANSFER_RECEIPT";
-    if (!isAccountantUpload && !isBankReceipt) {
+    const isAccountantUpload =
+      ev.actor_role === "PROJECT_ACCOUNTANT" || ev.actor_role === "ADMIN_BOD";
+    if (!isAccountantUpload) {
       continue;
     }
     items.push({
@@ -4191,4 +4188,46 @@ export function extractSingleDisbursementAccountantBills(
   }
 
   return items.sort((a, b) => b.evidenceVersion - a.evidenceVersion);
+}
+
+/**
+ * Extracts ONLY worker handover / payout evidence uploaded by QLDA (`PROJECT_MANAGER` —
+ * Step: QLDA giao/chuyển tiền → NLĐ), strictly separated from Disbursing Accountant bills.
+ * Ordered oldest-to-newest so UI can label them naturally (`Ảnh 1`, `Ảnh 2`, ...).
+ */
+export function extractQldaHandoverEvidenceItems(
+  detail: Pick<SalaryAdvanceRequestDetail, "request" | "events"> | null | undefined
+): SalaryAdvanceSingleDisbursementBill[] {
+  if (!detail) return [];
+  const requestId = detail.request.request_id;
+  const items: SalaryAdvanceSingleDisbursementBill[] = [];
+
+  for (const ev of detail.events) {
+    if (
+      ev.event_type !== "EVIDENCE_UPLOADED" ||
+      typeof ev.evidence_version !== "number" ||
+      ev.evidence_version < 1
+    ) {
+      continue;
+    }
+    if (ev.actor_role !== "PROJECT_MANAGER") {
+      continue;
+    }
+    items.push({
+      evidenceVersion: ev.evidence_version,
+      previewUrl: `/api/salary-advance/requests/${encodeURIComponent(requestId)}/evidence/${ev.evidence_version}/preview`,
+      uploadedByDisplayName: resolveSalaryAdvanceActorDisplayName(
+        ev.actor_display_name
+      ),
+      uploadedAt: ev.created_at,
+      captionNote: ev.message_text ?? null,
+      evidenceKind:
+        ev.evidence_kind === "BANK_TRANSFER_RECEIPT"
+          ? "BANK_TRANSFER_RECEIPT"
+          : "CASH_HANDOVER_PHOTO",
+      actorRole: ev.actor_role,
+    });
+  }
+
+  return items.sort((a, b) => a.evidenceVersion - b.evidenceVersion);
 }

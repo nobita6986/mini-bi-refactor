@@ -27,6 +27,7 @@ import {
   describeWorkerEligibility,
   evaluateEvidenceComparisonPanel,
   evaluateRequestAttentionForTab,
+  extractQldaHandoverEvidenceItems,
   extractSingleDisbursementAccountantBills,
   fetchSalaryAdvanceRequestListPage,
   fetchSalaryAdvanceWorkerHistoryPage,
@@ -3095,4 +3096,23 @@ test("extractSingleDisbursementAccountantBills surfaces disbursing accountant si
     "/api/salary-advance/requests/req-single-bill-1/evidence/3/preview"
   );
   assert.equal(bills[0].uploadedByDisplayName, "Nguyễn Thị Thúy Quỳnh");
+
+  // Also strictly separates KT (PROJECT_ACCOUNTANT) vs QLDA (PROJECT_MANAGER) on BANK_TRANSFER
+  const bankDetail = {
+    ...detail,
+    request: {
+      request_id: "req-single-bill-bank",
+      payment_method: "BANK_TRANSFER",
+    },
+  };
+  const bankAcctBills = extractSingleDisbursementAccountantBills(bankDetail);
+  const bankQldaPhotos = extractQldaHandoverEvidenceItems(bankDetail);
+  assert.equal(bankAcctBills.length, 2);
+  assert.deepEqual(
+    bankAcctBills.map((b) => b.evidenceVersion),
+    [3, 1]
+  );
+  assert.equal(bankQldaPhotos.length, 1);
+  assert.equal(bankQldaPhotos[0].evidenceVersion, 2);
+  assert.equal(bankQldaPhotos[0].uploadedByDisplayName, "Đỗ Đức Thuận");
 });

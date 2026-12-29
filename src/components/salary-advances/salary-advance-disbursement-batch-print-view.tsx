@@ -79,9 +79,30 @@ export function SalaryAdvanceDisbursementBatchPrintView({
     };
   }, [batchId, reloadNonce]);
 
-  const billUrl = batch?.has_bill
-    ? buildDisbursementBatchBillUrl(batch.batch_id, batch.bill_uploaded_at)
-    : null;
+  const batchBillUrls = batch?.has_bill
+    ? batch.bills && batch.bills.length > 0
+      ? batch.bills.map((b, idx) => ({
+          key: b.bill_id,
+          label: `Bill #${idx + 1}`,
+          uploadedAt: b.uploaded_at,
+          url: buildDisbursementBatchBillUrl(
+            batch.batch_id,
+            b.uploaded_at,
+            b.bill_id,
+          ),
+        }))
+      : [
+          {
+            key: "legacy",
+            label: "Bill #1",
+            uploadedAt: batch.bill_uploaded_at,
+            url: buildDisbursementBatchBillUrl(
+              batch.batch_id,
+              batch.bill_uploaded_at,
+            ),
+          },
+        ]
+    : [];
 
   return (
     <PageShell className={styles.printContainer}>
@@ -299,23 +320,41 @@ export function SalaryAdvanceDisbursementBatchPrintView({
             </table>
           </section>
 
-          {/* Optional Embedded Bank Transfer Bill Image */}
-          {includeBillImage && billUrl ? (
+          {/* Optional Embedded Bank Transfer Bill Image(s) */}
+          {includeBillImage && batchBillUrls.length > 0 ? (
             <section
-              className={`${styles.avoidBreak} rounded-lg border border-border p-2.5 text-center space-y-1.5`}
+              className={`${styles.avoidBreak} rounded-lg border border-border p-2.5 text-center space-y-2`}
             >
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                Chứng từ chuyển tiền chung (Bill ngân hàng)
-                {batch.bill_uploaded_at
-                  ? ` · Tải lên lúc ${formatDateTimeVi(batch.bill_uploaded_at)}`
-                  : ""}
+                Chứng từ chuyển tiền chung ({batchBillUrls.length} ảnh bill)
               </p>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={billUrl}
-                alt={`Bill chuyển tiền chung ${batch.batch_code}`}
-                className="mx-auto max-h-[115mm] w-auto object-contain rounded border border-border"
-              />
+              <div
+                className={`grid gap-2.5 ${
+                  batchBillUrls.length > 1 ? "grid-cols-2" : "grid-cols-1"
+                }`}
+              >
+                {batchBillUrls.map((entry) => (
+                  <div
+                    key={entry.key}
+                    className="space-y-1 rounded border border-border/70 p-1.5"
+                  >
+                    {batchBillUrls.length > 1 ? (
+                      <p className="text-[10px] font-medium text-muted">
+                        {entry.label}
+                        {entry.uploadedAt
+                          ? ` · ${formatDateTimeVi(entry.uploadedAt)}`
+                          : ""}
+                      </p>
+                    ) : null}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={entry.url}
+                      alt={`Bill chuyển tiền chung ${batch.batch_code} ${entry.label}`}
+                      className="mx-auto max-h-[115mm] w-auto object-contain rounded border border-border"
+                    />
+                  </div>
+                ))}
+              </div>
             </section>
           ) : null}
 
