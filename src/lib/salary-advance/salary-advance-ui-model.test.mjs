@@ -2591,13 +2591,33 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
       evidence_review_state: "REVIEWED",
       payment_method: "CASH",
       disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: {
+        evidence_version: 1,
+        evidence_kind: "CASH_HANDOVER_PHOTO",
+        mime_type: "image/jpeg",
+        size_bytes: 1024,
+        checksum_sha256: "a".repeat(64),
+        uploaded_by_user_id: "u1",
+        uploaded_by_display_name: "PM",
+        uploaded_at: "2026-12-25T10:05:00Z",
+      },
     },
     {
       id: "5",
       request_state: "APPROVED",
-      evidence_review_state: "NOT_UPLOADED",
+      evidence_review_state: "PENDING_REVIEW",
       payment_method: "BANK_TRANSFER",
-      disbursed_at: "2026-12-25T10:00:00Z", // BANK_TRANSFER disbursed = completed (optional bill)
+      disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: {
+        evidence_version: 1,
+        evidence_kind: "BANK_TRANSFER_RECEIPT",
+        mime_type: "image/jpeg",
+        size_bytes: 1024,
+        checksum_sha256: "b".repeat(64),
+        uploaded_by_user_id: "u2",
+        uploaded_by_display_name: "KT",
+        uploaded_at: "2026-12-25T10:01:00Z",
+      },
     },
     {
       id: "6",
@@ -2614,6 +2634,19 @@ test("Salary advance queue auto-hides completed items by default, bypasses when 
       disbursed_at: null,
     },
   ];
+
+  // Disbursed BANK_TRANSFER without any bill stays visible so disburser can upload forgotten bill
+  assert.equal(
+    isSalaryAdvanceRequestCompleted({
+      request_state: "APPROVED",
+      evidence_review_state: "NOT_UPLOADED",
+      payment_method: "BANK_TRANSFER",
+      disbursed_at: "2026-12-25T10:00:00Z",
+      current_evidence: null,
+      disbursement_batch: null,
+    }),
+    false
+  );
 
   assert.equal(isSalaryAdvanceRequestCompleted(sample[0]), false);
   assert.equal(isSalaryAdvanceRequestCompleted(sample[1]), false);

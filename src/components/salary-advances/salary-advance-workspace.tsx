@@ -3004,6 +3004,11 @@ export function SalaryAdvanceWorkspace() {
     [activeDetail]
   );
 
+  const remainingSingleBillSlots = Math.max(
+    0,
+    SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS - singleDisbursementBills.length
+  );
+
   const qldaHandoverEvidence = useMemo(
     () => extractQldaHandoverEvidenceItems(activeDetail),
     [activeDetail]
@@ -3046,7 +3051,7 @@ export function SalaryAdvanceWorkspace() {
     const targetRequest = activeDetail.request;
     const preflight = validateEvidenceFilesPreflight(
       chosenList,
-      currentCycleEvidenceCount
+      singleDisbursementBills.length
     );
     if (!preflight.ok) {
       notify.error({
@@ -3062,7 +3067,7 @@ export function SalaryAdvanceWorkspace() {
         requestId: targetRequest.request_id,
         expectedVersion: targetRequest.version,
         files: chosenList,
-        existingCountInCycle: currentCycleEvidenceCount,
+        existingCountInCycle: singleDisbursementBills.length,
         captionNote: "Chứng từ chi tiền lẻ (Bill CK / Phiếu chi)",
       });
 
@@ -4081,6 +4086,17 @@ export function SalaryAdvanceWorkspace() {
                                       Đã chi tiền
                                     </StatusBadge>
                                   ) : null}
+                                  {item.disbursed_at &&
+                                  !item.disbursement_batch?.has_bill &&
+                                  !item.current_evidence ? (
+                                    <StatusBadge
+                                      tone="warning"
+                                      dot
+                                      dataTestId={`salary-advance-row-missing-bill-badge-${item.request_id}`}
+                                    >
+                                      Chưa up bill
+                                    </StatusBadge>
+                                  ) : null}
                                   {item.disbursement_batch ? (
                                     <StatusBadge tone="info">
                                       {item.disbursement_batch.has_bill
@@ -4976,7 +4992,7 @@ export function SalaryAdvanceWorkspace() {
                               ) : null}
 
                               {comparisonModel?.canUploadEvidence &&
-                              remainingEvidenceSlots > 0 &&
+                              remainingSingleBillSlots > 0 &&
                               Boolean(context?.is_disbursing_accountant) ? (
                                 <>
                                   <input

@@ -3505,11 +3505,30 @@ export function resolveSalaryAdvanceVoucherAccountantName(
 
 export const SALARY_ADVANCE_LIST_PAGE_SIZE = 10;
 
+export function hasSalaryAdvanceDisbursementBill(
+  request: Partial<
+    Pick<
+      SalaryAdvanceRequestSummary,
+      "current_evidence" | "disbursement_batch"
+    >
+  >
+): boolean {
+  return Boolean(
+    request.disbursement_batch?.has_bill || request.current_evidence
+  );
+}
+
 export function isSalaryAdvanceRequestCompleted(
   request: Pick<
     SalaryAdvanceRequestSummary,
     "request_state" | "evidence_review_state" | "payment_method" | "disbursed_at"
-  >
+  > &
+    Partial<
+      Pick<
+        SalaryAdvanceRequestSummary,
+        "current_evidence" | "disbursement_batch"
+      >
+    >
 ): boolean {
   if (
     request.request_state === "REJECTED" ||
@@ -3519,6 +3538,11 @@ export function isSalaryAdvanceRequestCompleted(
     return true;
   }
   if (request.request_state === "APPROVED") {
+    // Disbursed requests without any attached bill (single or batch) stay visible
+    // so Disbursing Accountant never forgets to upload the bill.
+    if (Boolean(request.disbursed_at) && !hasSalaryAdvanceDisbursementBill(request)) {
+      return false;
+    }
     if (request.evidence_review_state === "REVIEWED") {
       return true;
     }
