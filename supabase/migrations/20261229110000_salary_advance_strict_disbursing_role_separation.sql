@@ -46,7 +46,7 @@ declare
   select exists (
     select 1
       from public.salary_advance_disbursing_accountants da
-     where da.is_active = true
+     where da.revoked_at is null
   ) into v_has_active_disbursers;
   v_can_disburse := v_can_act_as_disburser or (not v_has_active_disbursers and v_can_act_as_accountant);$new$;
   v_old_confirm text := $old$    'can_confirm_disbursed', (
@@ -133,7 +133,7 @@ declare
            and not exists (
              select 1
                from public.salary_advance_disbursing_accountants da
-              where da.is_active = true
+              where da.revoked_at is null
            )
          )
        )
@@ -194,7 +194,7 @@ declare
              and not exists (
                select 1
                  from public.salary_advance_disbursing_accountants da
-                where da.is_active = true
+                where da.revoked_at is null
              )
            )
          )
@@ -261,7 +261,7 @@ declare
           and not exists (
             select 1
               from public.salary_advance_disbursing_accountants da
-             where da.is_active = true
+             where da.revoked_at is null
           )
         )
       )
@@ -317,7 +317,7 @@ declare
     and not exists (
       select 1
         from public.salary_advance_disbursing_accountants da
-       where da.is_active = true
+       where da.revoked_at is null
     )
   );
   v_can_view_all_items := v_can_manage or v_has_acct_project;
@@ -374,7 +374,7 @@ declare
          and not exists (
            select 1
              from public.salary_advance_disbursing_accountants da
-            where da.is_active = true
+            where da.revoked_at is null
          )
        )
      ) then
