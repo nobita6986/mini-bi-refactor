@@ -46,6 +46,7 @@ import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typeahead";
+import { uploadDirectEditDocument } from "@/lib/direct-entry/worker-operations-model";
 import { formatVnDate } from "@/lib/vn-date-format";
 import type {
   SalaryAdvanceActorContext,
@@ -1593,85 +1594,16 @@ export function SalaryAdvanceWorkspace() {
         return;
       }
 
-      const reserveKey = newSalaryAdvanceIdempotencyKey("qr-res");
-      const reserveRes = await fetch(
-        `/api/direct-entry/entries/${encodeURIComponent(entryId)}/documents`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": reserveKey,
-          },
-          body: JSON.stringify({
-            document_type: "BANK_QR",
-            expected_entry_version: entryVersion,
-            size_bytes: file.size,
-            mime_type: mime,
-            reason: "QLDA tải ảnh mã QR tài khoản nhận tiền",
-          }),
-        }
-      );
-      const reserveJson = (await reserveRes.json().catch(() => null)) as
-        | {
-            ok?: boolean;
-            code?: string;
-            document?: { document_id?: string; entry_version?: number };
-            upload?: { url?: string; headers?: Record<string, string> };
-          }
-        | null;
-
-      if (
-        !reserveRes.ok ||
-        !reserveJson?.ok ||
-        !reserveJson.document?.document_id ||
-        !reserveJson.upload?.url
-      ) {
-        setBankQrUploadError(
-          "Không thể khởi tạo phiên tải ảnh mã QR. Vui lòng thử lại hoặc tải trong Hồ sơ NLĐ."
-        );
-        return;
-      }
-
-      const putHeaders: Record<string, string> = {
-        ...(reserveJson.upload.headers ?? {}),
-        "Content-Type": mime,
-      };
-      const putRes = await fetch(reserveJson.upload.url, {
-        method: "PUT",
-        headers: putHeaders,
-        body: file,
+      const uploadRes = await uploadDirectEditDocument({
+        entryId,
+        expectedEntryVersion: entryVersion,
+        docType: "BANK_QR",
+        file,
+        reason: "QLDA tải ảnh mã QR tài khoản nhận tiền",
+        idempotencyKey: newSalaryAdvanceIdempotencyKey("qr-up"),
       });
-      if (!putRes.ok) {
-        setBankQrUploadError("Tải tệp ảnh mã QR lên máy chủ lưu trữ thất bại.");
-        return;
-      }
-
-      const finalizeKey = newSalaryAdvanceIdempotencyKey("qr-fin");
-      const finalizeRes = await fetch(
-        `/api/direct-entry/entries/${encodeURIComponent(
-          entryId
-        )}/documents/${encodeURIComponent(
-          reserveJson.document.document_id
-        )}/finalize`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": finalizeKey,
-          },
-          body: JSON.stringify({
-            expected_entry_version:
-              reserveJson.document.entry_version ?? entryVersion,
-          }),
-        }
-      );
-      const finalizeJson = (await finalizeRes.json().catch(() => null)) as
-        | { ok?: boolean }
-        | null;
-      if (!finalizeRes.ok || !finalizeJson?.ok) {
-        setBankQrUploadError(
-          "Không thể xác nhận ảnh mã QR đã tải lên. Vui lòng thử lại."
-        );
+      if (!uploadRes.ok) {
+        setBankQrUploadError(uploadRes.message);
         return;
       }
 
@@ -1897,79 +1829,16 @@ export function SalaryAdvanceWorkspace() {
         return;
       }
 
-      const reserveRes = await fetch(
-        `/api/direct-entry/entries/${encodeURIComponent(entryId)}/documents`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": newSalaryAdvanceIdempotencyKey("sa-qqr-res"),
-          },
-          body: JSON.stringify({
-            document_type: "BANK_QR",
-            expected_entry_version: entryVersion,
-            size_bytes: file.size,
-            mime_type: mime,
-            reason: "Cập nhật nhanh ảnh mã QR nhận tiền từ màn hình ứng lương",
-          }),
-        }
-      );
-      const reserveJson = (await reserveRes.json().catch(() => null)) as {
-        ok?: boolean;
-        document?: { document_id?: string; entry_version?: number };
-        upload?: { url?: string; headers?: Record<string, string> };
-      } | null;
-
-      if (
-        !reserveRes.ok ||
-        !reserveJson?.ok ||
-        !reserveJson.document?.document_id ||
-        !reserveJson.upload?.url
-      ) {
-        setQuickQrError(
-          "Không thể khởi tạo phiên tải ảnh mã QR. Vui lòng thử lại hoặc tải trong Hồ sơ NLĐ."
-        );
-        return;
-      }
-
-      const putRes = await fetch(reserveJson.upload.url, {
-        method: "PUT",
-        headers: {
-          ...(reserveJson.upload.headers ?? {}),
-          "Content-Type": mime,
-        },
-        body: file,
+      const uploadRes = await uploadDirectEditDocument({
+        entryId,
+        expectedEntryVersion: entryVersion,
+        docType: "BANK_QR",
+        file,
+        reason: "Cập nhật nhanh ảnh mã QR nhận tiền từ màn hình ứng lương",
+        idempotencyKey: newSalaryAdvanceIdempotencyKey("sa-qqr"),
       });
-      if (!putRes.ok) {
-        setQuickQrError("Tải tệp ảnh mã QR lên máy chủ lưu trữ thất bại.");
-        return;
-      }
-
-      const finalizeRes = await fetch(
-        `/api/direct-entry/entries/${encodeURIComponent(
-          entryId
-        )}/documents/${encodeURIComponent(
-          reserveJson.document.document_id
-        )}/finalize`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": newSalaryAdvanceIdempotencyKey("sa-qqr-fin"),
-          },
-          body: JSON.stringify({
-            expected_entry_version:
-              reserveJson.document.entry_version ?? entryVersion,
-          }),
-        }
-      );
-      const finalizeJson = (await finalizeRes.json().catch(() => null)) as {
-        ok?: boolean;
-      } | null;
-      if (!finalizeRes.ok || !finalizeJson?.ok) {
-        setQuickQrError(
-          "Không thể xác nhận ảnh mã QR đã tải lên. Vui lòng thử lại."
-        );
+      if (!uploadRes.ok) {
+        setQuickQrError(uploadRes.message);
         return;
       }
 
