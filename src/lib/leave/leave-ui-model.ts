@@ -341,7 +341,27 @@ export type LeaveMeSummaryProjection = {
 export type LeaveApprovalInboxProjection = {
   as_of_date: string;
   status_filter: LeaveRequestStatusFilter;
+  search?: string | null;
+  leave_type?: LeaveType | null;
+  unit_kind?: LeaveUnitKind | null;
+  from_date?: string | null;
+  to_date?: string | null;
   total: number;
+  limit: number;
+  offset: number;
+  items: readonly LeaveRequestProjection[];
+};
+
+export type LeaveEmployeeHistoryProjection = {
+  as_of_date: string;
+  leave_year: number;
+  year_month: string | null;
+  status_filter: LeaveRequestStatusFilter;
+  account: LeaveAccountProjection | null;
+  routing: LeaveRoutingProjection | null;
+  balance: LeaveBalanceProjection;
+  total: number;
+  total_approved_units: number;
   limit: number;
   offset: number;
   items: readonly LeaveRequestProjection[];
@@ -1904,6 +1924,63 @@ export function buildMonthlyLeaveReportExportUrl(input: {
     search: input.search,
   });
   return `/api/leave/reports/monthly/export${query}`;
+}
+
+export function buildApprovalInboxQuery(input: {
+  status: LeaveRequestStatusFilter;
+  limit: number;
+  offset: number;
+  search?: string | null;
+  leave_type?: LeaveType | "ALL" | null;
+  unit_kind?: LeaveUnitKind | "ALL" | null;
+  from_date?: string | null;
+  to_date?: string | null;
+}): string {
+  const qs = new URLSearchParams({
+    status: input.status,
+    limit: String(input.limit),
+    offset: String(input.offset),
+  });
+  const trimmedSearch = (input.search ?? "").trim();
+  if (trimmedSearch) {
+    qs.set("search", trimmedSearch);
+  }
+  if (input.leave_type && input.leave_type !== "ALL") {
+    qs.set("leave_type", input.leave_type);
+  }
+  if (input.unit_kind && input.unit_kind !== "ALL") {
+    qs.set("unit_kind", input.unit_kind);
+  }
+  const trimmedFrom = (input.from_date ?? "").trim();
+  if (trimmedFrom) {
+    qs.set("from_date", trimmedFrom);
+  }
+  const trimmedTo = (input.to_date ?? "").trim();
+  if (trimmedTo) {
+    qs.set("to_date", trimmedTo);
+  }
+  return `?${qs.toString()}`;
+}
+
+export function buildEmployeeLeaveHistoryQuery(input: {
+  year: number;
+  month?: string | null;
+  status?: LeaveRequestStatusFilter;
+  limit: number;
+  offset: number;
+}): string {
+  const qs = new URLSearchParams({
+    status: input.status ?? "ALL",
+    limit: String(input.limit),
+    offset: String(input.offset),
+  });
+  const monthToken = (input.month ?? "").trim();
+  if (monthToken && monthToken !== "ALL" && /^(0[1-9]|1[0-2])$/.test(monthToken)) {
+    qs.set("year_month", `${input.year}-${monthToken}`);
+  } else {
+    qs.set("year", String(input.year));
+  }
+  return `?${qs.toString()}`;
 }
 
 export function newClientIdempotencyKey(prefix: string): string {

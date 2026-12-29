@@ -14,6 +14,8 @@ import {
   Pencil,
   Printer,
   Receipt,
+  Upload,
+  X,
 } from "lucide-react";
 
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -87,6 +89,7 @@ import {
   formatSalaryAdvanceBorrowedIdBadge,
   formatSalaryAdvanceBorrowedIdReminder,
   formatVndAmount,
+  formatVndAmountInWordsVi,
   formatWorkDateVi,
   formatWorkerRecruiterLabel,
   getEvidenceReviewStateMeta,
@@ -104,6 +107,7 @@ import {
   resolveAvailableRequestActions,
   resolveSalaryAdvanceActorDisplayName,
   resolveScopedMutationFailureOutcome,
+  resolveTransitionDisbursementUiState,
   resolveVisibleSalaryAdvanceTabs,
   salaryAdvanceErrorMessage,
   sanitizeWorker30dSummary,
@@ -364,6 +368,17 @@ export function SalaryAdvanceWorkspace() {
     useState<TransitionDialogState | null>(null);
   const [transitionMessageText, setTransitionMessageText] =
     useState<string>("");
+  const [transitionConfirmDisbursed, setTransitionConfirmDisbursed] =
+    useState<boolean>(false);
+  const [transitionReceiptItems, setTransitionReceiptItems] = useState<
+    Array<{ file: File; previewUrl: string }>
+  >([]);
+  const [transitionReceiptUploadProgress, setTransitionReceiptUploadProgress] =
+    useState<{ current: number; total: number } | null>(null);
+  const transitionReceiptInputRef = useRef<HTMLInputElement | null>(null);
+  const transitionReceiptItemsRef = useRef<
+    Array<{ file: File; previewUrl: string }>
+  >([]);
   const [transitionError, setTransitionError] = useState<string | null>(null);
   const [transitionSubmitting, setTransitionSubmitting] = useState(false);
 
@@ -455,6 +470,9 @@ export function SalaryAdvanceWorkspace() {
   const transitionIdempotencyKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-act")
   );
+  const transitionDisburseIdempotencyKeyRef = useRef<string>(
+    newSalaryAdvanceIdempotencyKey("sa-disb")
+  );
   const adminEditIdempotencyKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-admin-edit")
   );
@@ -475,6 +493,27 @@ export function SalaryAdvanceWorkspace() {
     [activeDetail?.worker_advance_30d_summary]
   );
 
+  const clearTransitionReceiptItems = useCallback(() => {
+    for (const item of transitionReceiptItemsRef.current) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+    transitionReceiptItemsRef.current = [];
+    setTransitionReceiptItems([]);
+    setTransitionReceiptUploadProgress(null);
+    if (transitionReceiptInputRef.current) {
+      transitionReceiptInputRef.current.value = "";
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const item of transitionReceiptItemsRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      transitionReceiptItemsRef.current = [];
+    };
+  }, []);
+
   const selectRequest = useCallback((nextRequestId: string | null) => {
     const previousRequestId = selectedRequestIdRef.current;
     selectedRequestIdRef.current = nextRequestId;
@@ -493,6 +532,8 @@ export function SalaryAdvanceWorkspace() {
       setDetailError(null);
       setConflictBannerMessage(null);
       setTransitionDialog(null);
+      setTransitionConfirmDisbursed(false);
+      clearTransitionReceiptItems();
       setTransitionError(null);
       setAdminEditOpen(false);
       setAdminEditError(null);
@@ -522,7 +563,7 @@ export function SalaryAdvanceWorkspace() {
       setHistoryLoading(false);
       setHistoryLoadingMore(false);
     }
-  }, []);
+  }, [clearTransitionReceiptItems]);
 
   useEffect(() => {
     const requestsTracker = getRequestTracker(requestsTrackerRef);
@@ -2020,9 +2061,13 @@ export function SalaryAdvanceWorkspace() {
 
   const openTransitionActionDialog = (action: SalaryAdvanceTransitionAction) => {
     setTransitionMessageText("");
+    setTransitionConfirmDisbursed(false);
+    clearTransitionReceiptItems();
     setTransitionError(null);
     transitionIdempotencyKeyRef.current =
       newSalaryAdvanceIdempotencyKey("sa-act");
+    transitionDisburseIdempotencyKeyRef.current =
+      newSalaryAdvanceIdempotencyKey("sa-disb");
 
     switch (action) {
       case "APPROVE":
@@ -2031,13 +2076,13 @@ export function SalaryAdvanceWorkspace() {
           action: "APPROVE",
           title: "Chấp thuận yêu cầu ứng lương",
           description:
-            "Xác nhận chấp thuận đề nghị ứng lương này. Sau khi chấp thuận, QLDA có thể tải lên ảnh NLĐ nhận tiền mặt để đối chiếu.",
+            "Kiểm tra đúng số tiền và người đề nghị bên dưới trước khi chấp thuận. Nếu đã chi tiền ngay, tick «Xác nhận đã chi tiền» để tải lên Bill chuyển khoản hoặc Phiếu chi.",
           submitLabel: "Xác nhận chấp thuận",
           submitVariant: "primary",
           requireMessage: false,
           messageLabel: "Ghi chú phê duyệt (không bắt buộc)",
           messagePlaceholder:
-            "Nhập hướng dẫn chi trả tiền mặt hoặc ghi chú cho QLDA...",
+            "Nhập ghi chú duyệt chi, mã giao dịch (FT) hoặc hướng dẫn cho QLDA...",
         });
         break;
       case "REJECT":
@@ -2119,7 +2164,7 @@ export function SalaryAdvanceWorkspace() {
           action: "CONFIRM_DISBURSED",
           title: "Xác nhận đã chi tiền ứng lương",
           description:
-            "Xác nhận Kế toán đã thực hiện chi tiền cho NLĐ (tải ảnh Bill/phiếu chi là tùy chọn, không bắt buộc).",
+            "Đối chiếu đúng số tiền và người đề nghị bên dưới, sau đó tick «Xác nhận đã chi tiền» để mở nút tải lên Bill chuyển khoản hoặc Phiếu chi (tùy chọn).",
           submitLabel: "Xác nhận đã chi tiền",
           submitVariant: "primary",
           requireMessage: false,
@@ -2129,6 +2174,69 @@ export function SalaryAdvanceWorkspace() {
         });
         break;
     }
+  };
+
+  const closeTransitionDialog = () => {
+    if (transitionSubmitting) return;
+    setTransitionDialog(null);
+    setTransitionConfirmDisbursed(false);
+    clearTransitionReceiptItems();
+    setTransitionError(null);
+  };
+
+  const handleToggleTransitionConfirmDisbursed = (checked: boolean) => {
+    setTransitionConfirmDisbursed(checked);
+    setTransitionError(null);
+    if (!checked) {
+      clearTransitionReceiptItems();
+    }
+  };
+
+  const handleTransitionReceiptSelection = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    setTransitionError(null);
+    const chosenList = Array.from(event.target.files ?? []);
+    if (transitionReceiptInputRef.current) {
+      transitionReceiptInputRef.current.value = "";
+    }
+    if (chosenList.length === 0) return;
+
+    const existingCount =
+      transitionDialog?.action === "APPROVE" ? 0 : currentCycleEvidenceCount;
+    const mergedFiles = [
+      ...transitionReceiptItemsRef.current.map((item) => item.file),
+      ...chosenList,
+    ];
+    const preflight = validateEvidenceFilesPreflight(
+      mergedFiles,
+      existingCount
+    );
+    if (!preflight.ok) {
+      setTransitionError(preflight.message);
+      return;
+    }
+
+    const appended = chosenList.map((file) => ({
+      file,
+      previewUrl: URL.createObjectURL(file),
+    }));
+    const nextItems = [...transitionReceiptItemsRef.current, ...appended];
+    transitionReceiptItemsRef.current = nextItems;
+    setTransitionReceiptItems(nextItems);
+  };
+
+  const handleRemoveTransitionReceiptItem = (indexToRemove: number) => {
+    setTransitionError(null);
+    const target = transitionReceiptItemsRef.current[indexToRemove];
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl);
+    }
+    const nextItems = transitionReceiptItemsRef.current.filter(
+      (_, idx) => idx !== indexToRemove
+    );
+    transitionReceiptItemsRef.current = nextItems;
+    setTransitionReceiptItems(nextItems);
   };
 
   const handleSubmitTransitionAction = async () => {
@@ -2146,7 +2254,29 @@ export function SalaryAdvanceWorkspace() {
       return;
     }
 
+    if (
+      transitionDialog.action === "CONFIRM_DISBURSED" &&
+      !transitionConfirmDisbursed
+    ) {
+      setTransitionError(
+        "Vui lòng tick «Xác nhận đã chi tiền» sau khi đối chiếu số tiền và người đề nghị."
+      );
+      return;
+    }
+
+    const shouldChainConfirmDisbursed =
+      transitionDialog.action === "APPROVE" && transitionConfirmDisbursed;
+    const receiptFilesToUpload =
+      (transitionDialog.action === "APPROVE" ||
+        transitionDialog.action === "CONFIRM_DISBURSED") &&
+      transitionConfirmDisbursed
+        ? transitionReceiptItemsRef.current.map((item) => item.file)
+        : [];
+    const existingCountForUpload =
+      transitionDialog.action === "APPROVE" ? 0 : currentCycleEvidenceCount;
+
     setTransitionSubmitting(true);
+    setTransitionReceiptUploadProgress(null);
     try {
       const idempotencyKey = transitionIdempotencyKeyRef.current;
       const response = await fetch(
@@ -2199,6 +2329,8 @@ export function SalaryAdvanceWorkspace() {
         }
         if (failureOutcome.shouldReloadSelectedDetail) {
           setTransitionDialog(null);
+          setTransitionConfirmDisbursed(false);
+          clearTransitionReceiptItems();
           await handleConflictReload(targetRequest.request_id, code);
           return;
         }
@@ -2208,15 +2340,140 @@ export function SalaryAdvanceWorkspace() {
 
       transitionIdempotencyKeyRef.current =
         newSalaryAdvanceIdempotencyKey("sa-act");
+      let latestMutationData: SalaryAdvanceMutationDetailResponse = json.data;
+      applyMutationDetailResponse(latestMutationData);
+
+      // Step 2 (when APPROVE + checkbox "Xác nhận đã chi tiền" is ticked):
+      // Chain CONFIRM_DISBURSED using the updated request version.
+      if (shouldChainConfirmDisbursed) {
+        const disburseKey = transitionDisburseIdempotencyKeyRef.current;
+        const disburseRes = await fetch(
+          `/api/salary-advance/requests/${encodeURIComponent(
+            targetRequest.request_id
+          )}/actions`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": disburseKey,
+            },
+            body: JSON.stringify({
+              action: "CONFIRM_DISBURSED",
+              expected_version: latestMutationData.request.version,
+              message_text: validation.normalizedMessage,
+              idempotency_key: disburseKey,
+            }),
+          }
+        );
+
+        const disburseJson = (await disburseRes.json().catch(() => null)) as
+          | {
+              ok?: boolean;
+              data?: SalaryAdvanceMutationDetailResponse;
+              code?: string;
+            }
+          | null;
+
+        if (!disburseRes.ok || !disburseJson?.ok || !disburseJson.data) {
+          transitionDisburseIdempotencyKeyRef.current =
+            newSalaryAdvanceIdempotencyKey("sa-disb");
+          if (selectedRequestIdRef.current === targetRequest.request_id) {
+            setTransitionDialog(null);
+            setTransitionMessageText("");
+            setTransitionConfirmDisbursed(false);
+            clearTransitionReceiptItems();
+          }
+          notify.warning({
+            title: "Đã chấp thuận ứng lương, chưa hoàn tất xác nhận chi tiền",
+            description:
+              "Phiếu đã chuyển sang trạng thái Đã chấp thuận. Vui lòng bấm «Xác nhận đã chi tiền» để hoàn tất bước chi và tải chứng từ.",
+          });
+          await loadRequests({ includeBadge: true });
+          return;
+        }
+
+        transitionDisburseIdempotencyKeyRef.current =
+          newSalaryAdvanceIdempotencyKey("sa-disb");
+        latestMutationData = disburseJson.data;
+        applyMutationDetailResponse(latestMutationData);
+      }
+
+      // Step 3 (optional): Upload attached Bill CK / Phiếu chi images
+      if (receiptFilesToUpload.length > 0) {
+        if (selectedRequestIdRef.current === targetRequest.request_id) {
+          setTransitionReceiptUploadProgress({
+            current: 1,
+            total: receiptFilesToUpload.length,
+          });
+        }
+        const uploadResult = await uploadSalaryAdvanceEvidenceBatch({
+          requestId: targetRequest.request_id,
+          expectedVersion: latestMutationData.request.version,
+          files: receiptFilesToUpload,
+          existingCountInCycle: existingCountForUpload,
+          captionNote: validation.normalizedMessage,
+          onProgress: (current, total) => {
+            if (selectedRequestIdRef.current === targetRequest.request_id) {
+              setTransitionReceiptUploadProgress({ current, total });
+            }
+          },
+        });
+
+        if (!uploadResult.ok) {
+          if (uploadResult.latestData) {
+            applyMutationDetailResponse(uploadResult.latestData);
+          }
+          if (selectedRequestIdRef.current === targetRequest.request_id) {
+            setTransitionDialog(null);
+            setTransitionMessageText("");
+            setTransitionConfirmDisbursed(false);
+            clearTransitionReceiptItems();
+          }
+          notify.warning({
+            title: shouldChainConfirmDisbursed
+              ? "Đã chấp thuận & xác nhận chi tiền, nhưng chưa tải được ảnh chứng từ"
+              : "Đã xác nhận chi tiền, nhưng chưa tải được ảnh chứng từ",
+            description: `${uploadResult.message} Bạn có thể tải lại Bill CK / Phiếu chi ở khung chứng từ bên dưới.`,
+          });
+          await loadRequests({ includeBadge: true });
+          return;
+        }
+
+        latestMutationData = uploadResult.data;
+        applyMutationDetailResponse(latestMutationData);
+      }
+
       if (selectedRequestIdRef.current === targetRequest.request_id) {
         setTransitionDialog(null);
         setTransitionMessageText("");
+        setTransitionConfirmDisbursed(false);
+        clearTransitionReceiptItems();
       }
-      applyMutationDetailResponse(json.data);
-      notify.success({
-        title: "Đã cập nhật trạng thái yêu cầu",
-        description: getRequestStateMeta(json.data.request.request_state).label,
-      });
+
+      if (shouldChainConfirmDisbursed) {
+        notify.success({
+          title:
+            receiptFilesToUpload.length > 0
+              ? "Đã chấp thuận, xác nhận chi tiền & tải chứng từ"
+              : "Đã chấp thuận & xác nhận đã chi tiền",
+          description: `${formatVndAmount(targetRequest.requested_amount_vnd)} · ${targetRequest.worker_display_name}`,
+        });
+      } else if (transitionDialog.action === "CONFIRM_DISBURSED") {
+        notify.success({
+          title:
+            receiptFilesToUpload.length > 0
+              ? "Đã xác nhận chi tiền & tải chứng từ"
+              : "Đã xác nhận đã chi tiền ứng lương",
+          description: `${formatVndAmount(targetRequest.requested_amount_vnd)} · ${targetRequest.worker_display_name}`,
+        });
+      } else {
+        notify.success({
+          title: "Đã cập nhật trạng thái yêu cầu",
+          description: getRequestStateMeta(
+            latestMutationData.request.request_state
+          ).label,
+        });
+      }
       await loadRequests({ includeBadge: true });
     } catch {
       if (selectedRequestIdRef.current === targetRequest.request_id) {
@@ -2226,6 +2483,7 @@ export function SalaryAdvanceWorkspace() {
       }
     } finally {
       setTransitionSubmitting(false);
+      setTransitionReceiptUploadProgress(null);
     }
   };
 
@@ -5266,7 +5524,7 @@ export function SalaryAdvanceWorkspace() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-sm font-semibold text-[var(--color-text-primary)]">
                             {comparisonModel.requiresWorkerPortraitComparison
-                              ? "Tải lên ảnh NLĐ nhận tiền mặt (QLDA)"
+                              ? "Tải lên ảnh NLĐ nhận tiền mặt / Phiếu chi"
                               : "Tải lên chứng từ chuyển khoản / Bill (tùy chọn, không bắt buộc)"}
                           </div>
                           <StatusBadge
@@ -6382,61 +6640,341 @@ export function SalaryAdvanceWorkspace() {
       </FormDialog>
 
       {/* Transition Action Dialog */}
-      <FormDialog
-        open={Boolean(transitionDialog?.open)}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !transitionSubmitting) {
-            setTransitionDialog(null);
-          }
-        }}
-        closeDisabled={transitionSubmitting}
-        title={transitionDialog?.title ?? "Thực hiện thao tác"}
-        description={transitionDialog?.description}
-      >
-        <div className="flex flex-col gap-3">
-          {transitionError ? (
-            <StatusBanner tone="error">{transitionError}</StatusBanner>
-          ) : null}
+      {(() => {
+        const transitionRemainingSlots =
+          transitionDialog?.action === "APPROVE"
+            ? SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS
+            : remainingEvidenceSlots;
+        const transitionDisbursementUi = transitionDialog
+          ? resolveTransitionDisbursementUiState({
+              action: transitionDialog.action,
+              paymentMethod: activeDetail?.request.payment_method,
+              confirmDisbursedChecked: transitionConfirmDisbursed,
+              selectedFileCount: transitionReceiptItems.length,
+              remainingEvidenceSlots: transitionRemainingSlots,
+              defaultSubmitLabel: transitionDialog.submitLabel,
+            })
+          : null;
+        const transitionReq = activeDetail?.request ?? null;
+        const transitionPayMeta = transitionReq
+          ? getPaymentMethodMeta(transitionReq.payment_method)
+          : null;
+        const transitionBankSnap =
+          transitionReq?.payment_method === "BANK_TRANSFER"
+            ? transitionReq.payment_destination_snapshot ?? null
+            : null;
 
-          <div className="flex flex-col gap-1">
-            <label
-              htmlFor="salary-advance-transition-message"
-              className="text-xs font-medium text-[var(--color-text-secondary)]"
-            >
-              {transitionDialog?.messageLabel}
-            </label>
-            <textarea
-              id="salary-advance-transition-message"
-              data-testid="salary-advance-transition-message"
-              rows={3}
-              value={transitionMessageText}
-              onChange={(event) => setTransitionMessageText(event.target.value)}
-              disabled={transitionSubmitting}
-              placeholder={transitionDialog?.messagePlaceholder}
-              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 text-sm text-[var(--color-text-primary)]"
-            />
-          </div>
+        return (
+          <FormDialog
+            open={Boolean(transitionDialog?.open)}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen && !transitionSubmitting) {
+                closeTransitionDialog();
+              }
+            }}
+            closeDisabled={transitionSubmitting}
+            contentClassName={
+              transitionDisbursementUi?.showDisbursementSection
+                ? "sm:w-[min(36rem,calc(100vw-2rem))]"
+                : undefined
+            }
+            dataTestId="salary-advance-transition-dialog"
+            title={transitionDialog?.title ?? "Thực hiện thao tác"}
+            description={transitionDialog?.description}
+          >
+            <div className="flex flex-col gap-3.5">
+              {transitionError ? (
+                <StatusBanner tone="error">{transitionError}</StatusBanner>
+              ) : null}
 
-          <div className="mt-2 flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
-            <Button
-              variant="ghost"
-              onClick={() => setTransitionDialog(null)}
-              disabled={transitionSubmitting}
-            >
-              Hủy
-            </Button>
-            <Button
-              variant={transitionDialog?.submitVariant ?? "primary"}
-              loading={transitionSubmitting}
-              disabled={transitionSubmitting}
-              onClick={() => void handleSubmitTransitionAction()}
-              data-testid="salary-advance-confirm-transition-btn"
-            >
-              {transitionDialog?.submitLabel ?? "Xác nhận"}
-            </Button>
-          </div>
-        </div>
-      </FormDialog>
+              {/* Prominent disbursement context card to prevent disbursing wrong request */}
+              {transitionReq ? (
+                <div
+                  data-testid="salary-advance-transition-summary"
+                  className="rounded-xl border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/5 p-3.5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                        Số tiền đợt chi
+                      </p>
+                      <p
+                        data-testid="salary-advance-transition-amount"
+                        className="mt-0.5 font-mono text-xl font-bold tabular-nums text-[var(--color-primary)]"
+                      >
+                        {formatVndAmount(transitionReq.requested_amount_vnd)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] italic text-[var(--color-text-secondary)]">
+                        Bằng chữ:{" "}
+                        {formatVndAmountInWordsVi(
+                          transitionReq.requested_amount_vnd
+                        )}
+                      </p>
+                    </div>
+                    {transitionPayMeta ? (
+                      <StatusBadge tone={transitionPayMeta.tone}>
+                        {transitionPayMeta.label}
+                      </StatusBadge>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 border-t border-[var(--color-primary)]/15 pt-2.5 text-xs sm:grid-cols-2">
+                    <div className="min-w-0">
+                      <span className="block text-[11px] text-[var(--color-text-secondary)]">
+                        Người đề nghị (QLDA)
+                      </span>
+                      <span
+                        data-testid="salary-advance-transition-requester"
+                        className="block truncate font-semibold text-[var(--color-text-primary)]"
+                      >
+                        {resolveSalaryAdvanceActorDisplayName(
+                          transitionReq.created_by_display_name
+                        )}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-[11px] text-[var(--color-text-secondary)]">
+                        Người lao động
+                      </span>
+                      <span className="block truncate font-medium text-[var(--color-text-primary)]">
+                        {transitionReq.worker_display_name} (
+                        {transitionReq.worker_employee_code})
+                      </span>
+                    </div>
+                    <div className="min-w-0 sm:col-span-2">
+                      <span className="block text-[11px] text-[var(--color-text-secondary)]">
+                        Dự án
+                      </span>
+                      <span className="block truncate font-medium text-[var(--color-text-primary)]">
+                        {transitionReq.project_display_name}
+                      </span>
+                    </div>
+                    {transitionBankSnap &&
+                    (transitionBankSnap.institution_name ||
+                      transitionBankSnap.account_number) ? (
+                      <div className="min-w-0 sm:col-span-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5">
+                        <span className="block text-[11px] text-[var(--color-text-secondary)]">
+                          Tài khoản nhận chuyển khoản
+                        </span>
+                        <span className="block font-medium text-[var(--color-text-primary)]">
+                          {transitionBankSnap.institution_name ?? "—"} ·{" "}
+                          <span className="font-mono font-semibold">
+                            {transitionBankSnap.account_number ?? "—"}
+                          </span>
+                          {transitionBankSnap.account_holder_name
+                            ? ` · ${transitionBankSnap.account_holder_name}`
+                            : ""}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="salary-advance-transition-message"
+                  className="text-xs font-medium text-[var(--color-text-secondary)]"
+                >
+                  {transitionDialog?.messageLabel}
+                </label>
+                <textarea
+                  id="salary-advance-transition-message"
+                  data-testid="salary-advance-transition-message"
+                  rows={3}
+                  value={transitionMessageText}
+                  onChange={(event) =>
+                    setTransitionMessageText(event.target.value)
+                  }
+                  disabled={transitionSubmitting}
+                  placeholder={transitionDialog?.messagePlaceholder}
+                  className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 text-sm text-[var(--color-text-primary)]"
+                />
+              </div>
+
+              {/* Disbursement confirmation checkbox + gated Bill CK / Phiếu chi upload */}
+              {transitionDisbursementUi?.showDisbursementSection ? (
+                <div
+                  data-testid="salary-advance-transition-disbursement-section"
+                  className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5 space-y-3"
+                >
+                  <label
+                    htmlFor="salary-advance-transition-confirm-disbursed"
+                    className="flex cursor-pointer items-start gap-2.5 select-none"
+                  >
+                    <input
+                      id="salary-advance-transition-confirm-disbursed"
+                      data-testid="salary-advance-transition-confirm-disbursed-checkbox"
+                      type="checkbox"
+                      checked={transitionConfirmDisbursed}
+                      disabled={transitionSubmitting}
+                      onChange={(event) =>
+                        handleToggleTransitionConfirmDisbursed(
+                          event.target.checked
+                        )
+                      }
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--color-border)] accent-[var(--color-primary)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[var(--color-text-primary)]">
+                        Xác nhận đã chi tiền
+                      </span>
+                      <span className="block text-xs text-[var(--color-text-secondary)]">
+                        {transitionDialog?.action === "APPROVE"
+                          ? "Tick nếu đã chuyển khoản / chi tiền mặt ngay lúc duyệt để mở nút tải lên Bill CK hoặc Phiếu chi."
+                          : "Tick sau khi đã đối chiếu đúng số tiền & người đề nghị để mở nút tải lên Bill CK hoặc Phiếu chi."}
+                      </span>
+                    </span>
+                  </label>
+
+                  <div
+                    className={`rounded-lg border border-dashed p-3 space-y-2 transition-colors ${
+                      transitionDisbursementUi.uploadButtonEnabled
+                        ? "border-[var(--color-primary)]/45 bg-[var(--color-surface)]"
+                        : "border-[var(--color-border)] bg-[var(--color-surface)]/50 opacity-75"
+                    }`}
+                    data-testid="salary-advance-transition-receipt-upload-box"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                        {transitionDisbursementUi.uploadSectionLabel}
+                      </span>
+                      {transitionReceiptItems.length > 0 ? (
+                        <StatusBadge tone="info">
+                          {transitionReceiptItems.length} tệp đã chọn
+                        </StatusBadge>
+                      ) : null}
+                    </div>
+
+                    <input
+                      ref={transitionReceiptInputRef}
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png"
+                      className="sr-only"
+                      data-testid="salary-advance-transition-receipt-input"
+                      disabled={
+                        !transitionDisbursementUi.uploadButtonEnabled ||
+                        transitionSubmitting
+                      }
+                      onChange={handleTransitionReceiptSelection}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Button
+                        type="button"
+                        variant={
+                          transitionDisbursementUi.uploadButtonEnabled
+                            ? "secondary"
+                            : "outline"
+                        }
+                        size="sm"
+                        disabled={
+                          !transitionDisbursementUi.uploadButtonEnabled ||
+                          transitionSubmitting
+                        }
+                        data-testid="salary-advance-transition-receipt-upload-btn"
+                        onClick={() =>
+                          transitionReceiptInputRef.current?.click()
+                        }
+                      >
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        {transitionDisbursementUi.uploadButtonLabel}
+                      </Button>
+                      <span className="text-[11px] text-[var(--color-text-secondary)]">
+                        {transitionDisbursementUi.uploadHelperText}
+                      </span>
+                    </div>
+
+                    {transitionReceiptItems.length > 0 ? (
+                      <ul
+                        data-testid="salary-advance-transition-receipt-list"
+                        className="mt-2 flex flex-col gap-1.5"
+                      >
+                        {transitionReceiptItems.map((item, idx) => (
+                          <li
+                            key={`${item.file.name}-${item.file.size}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxImage({
+                                    src: item.previewUrl,
+                                    alt: item.file.name,
+                                    title: `Xem trước chứng từ · ${item.file.name}`,
+                                    subtitle: transitionReq
+                                      ? `${formatVndAmount(transitionReq.requested_amount_vnd)} · ${transitionReq.worker_display_name}`
+                                      : undefined,
+                                  })
+                                }
+                                title="Bấm để phóng to ảnh"
+                                className="shrink-0 overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-surface)] cursor-zoom-in"
+                              >
+                                <img
+                                  src={item.previewUrl}
+                                  alt={item.file.name}
+                                  className="h-9 w-9 object-cover"
+                                />
+                              </button>
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-[var(--color-text-primary)]">
+                                  {item.file.name}
+                                </p>
+                                <p className="text-[11px] text-[var(--color-text-secondary)]">
+                                  {formatFileSizeBytes(item.file.size)}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={transitionSubmitting}
+                              onClick={() =>
+                                handleRemoveTransitionReceiptItem(idx)
+                              }
+                              aria-label={`Bỏ ảnh ${item.file.name}`}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-rose-500/10 hover:text-rose-600 disabled:opacity-50"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="mt-1 flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+                <Button
+                  variant="ghost"
+                  onClick={closeTransitionDialog}
+                  disabled={transitionSubmitting}
+                >
+                  Hủy
+                </Button>
+                <Button
+                  variant={transitionDialog?.submitVariant ?? "primary"}
+                  loading={transitionSubmitting}
+                  disabled={
+                    transitionSubmitting ||
+                    Boolean(transitionDisbursementUi?.submitBlockedByCheckbox)
+                  }
+                  onClick={() => void handleSubmitTransitionAction()}
+                  data-testid="salary-advance-confirm-transition-btn"
+                >
+                  {transitionReceiptUploadProgress
+                    ? `Đang tải chứng từ ${transitionReceiptUploadProgress.current}/${transitionReceiptUploadProgress.total}…`
+                    : (transitionDisbursementUi?.submitLabel ??
+                      transitionDialog?.submitLabel ??
+                      "Xác nhận")}
+                </Button>
+              </div>
+            </div>
+          </FormDialog>
+        );
+      })()}
 
       {/* Worker Salary Advance History Dialog (PM / Accountant / Supervisory) */}
       <FormDialog

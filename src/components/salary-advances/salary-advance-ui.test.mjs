@@ -766,3 +766,38 @@ test("SalaryAdvanceWorkspace supports date filters, multi-select Gom chi & Gom b
   assert.match(printViewSource, /PHIẾU CHI GỘP/);
   assert.match(printViewSource, /In kèm ảnh bill chuyển tiền/);
 });
+
+test("SalaryAdvanceWorkspace transition action popup displays disbursement amount & requester and gates Bill CK / Phiếu chi upload behind 'Xác nhận đã chi tiền' checkbox", () => {
+  // Prominent context card inside transition dialog
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-summary"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-amount"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-requester"/);
+  assert.match(workspaceSource, /Số tiền đợt chi/);
+  assert.match(workspaceSource, /Người đề nghị \(QLDA\)/);
+
+  // Checkbox & gated Bill CK / Phiếu chi upload control
+  assert.match(workspaceSource, /resolveTransitionDisbursementUiState/);
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-disbursement-section"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-confirm-disbursed-checkbox"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-receipt-upload-btn"/);
+  assert.match(workspaceSource, /data-testid="salary-advance-transition-receipt-input"/);
+  assert.match(workspaceSource, /!transitionDisbursementUi\.uploadButtonEnabled/);
+  assert.match(workspaceSource, /transitionDisbursementUi\?\.submitBlockedByCheckbox/);
+
+  // Chains CONFIRM_DISBURSED and optional uploadSalaryAdvanceEvidenceBatch cleanly
+  assert.match(workspaceSource, /shouldChainConfirmDisbursed/);
+  assert.match(workspaceSource, /transitionDisburseIdempotencyKeyRef/);
+  assert.match(workspaceSource, /URL\.revokeObjectURL/);
+
+  // Migration #402 allows accountants to upload Phiếu chi on CASH requests too
+  const migrationSource = readFileSync(
+    new URL(
+      "../../../supabase/migrations/20261229093000_salary_advance_accountant_upload_cash_voucher.sql",
+      import.meta.url
+    ),
+    "utf8"
+  );
+  assert.match(migrationSource, /salary_advance__internal_request_access/);
+  assert.match(migrationSource, /salary_advance_reserve_evidence/);
+  assert.match(migrationSource, /salary_advance_finalize_evidence/);
+});

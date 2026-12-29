@@ -63,6 +63,7 @@ import {
   resolveActiveRequestDetail,
   resolveAvailableRequestActions,
   resolveSalaryAdvanceActorDisplayName,
+  resolveTransitionDisbursementUiState,
   resolveSalaryAdvanceVoucherAccountantName,
   resolveScopedMutationFailureOutcome,
   resolveVisibleSalaryAdvanceTabs,
@@ -2885,4 +2886,105 @@ test("QR-only worker (BANK_QR uploaded without text bank fields) is eligible for
     initialContent: "Ứng lương chuyển khoản qua QR ZaloPay",
   });
   assert.equal(draft.ok, true);
+});
+
+test("resolveTransitionDisbursementUiState gates Bill CK / Phiếu chi upload behind the 'Xác nhận đã chi tiền' checkbox on APPROVE and CONFIRM_DISBURSED", () => {
+  // 1. Non-disbursement actions (REJECT / REQUEST_INFO / WITHDRAW) hide the disbursement section
+  for (const action of ["REJECT", "REQUEST_INFO", "PROVIDE_INFO", "WITHDRAW", "MARK_HANDLED_EXTERNALLY"]) {
+    const state = resolveTransitionDisbursementUiState({
+      action,
+      paymentMethod: "BANK_TRANSFER",
+      confirmDisbursedChecked: false,
+      selectedFileCount: 0,
+      remainingEvidenceSlots: 5,
+      defaultSubmitLabel: "Xác nhận",
+    });
+    assert.equal(state.showDisbursementSection, false);
+    assert.equal(state.uploadButtonEnabled, false);
+    assert.equal(state.submitBlockedByCheckbox, false);
+    assert.equal(state.submitLabel, "Xác nhận");
+  }
+
+  // 2. APPROVE unchecked: upload disabled, submit NOT blocked (approval-only still allowed)
+  const approveUnchecked = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "BANK_TRANSFER",
+    confirmDisbursedChecked: false,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveUnchecked.showDisbursementSection, true);
+  assert.equal(approveUnchecked.requireDisbursedCheckboxToSubmit, false);
+  assert.equal(approveUnchecked.uploadButtonEnabled, false);
+  assert.equal(approveUnchecked.submitBlockedByCheckbox, false);
+  assert.equal(approveUnchecked.submitLabel, "Xác nhận chấp thuận");
+
+  // 3. APPROVE checked (no files): upload enabled, label reflects chained disburse
+  const approveCheckedNoFile = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "BANK_TRANSFER",
+    confirmDisbursedChecked: true,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveCheckedNoFile.uploadButtonEnabled, true);
+  assert.equal(approveCheckedNoFile.submitBlockedByCheckbox, false);
+  assert.equal(approveCheckedNoFile.uploadButtonLabel, "Tải lên Bill CK / Phiếu chi");
+  assert.equal(approveCheckedNoFile.submitLabel, "Chấp thuận & Xác nhận đã chi tiền");
+
+  // 4. APPROVE checked (CASH + 1 file): upload enabled with CASH label & dynamic submit label
+  const approveCheckedWithFile = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "CASH",
+    confirmDisbursedChecked: true,
+    selectedFileCount: 1,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveCheckedWithFile.uploadButtonEnabled, true);
+  assert.equal(approveCheckedWithFile.uploadButtonLabel, "Chọn thêm ảnh Bill CK / Phiếu chi");
+  assert.equal(approveCheckedWithFile.submitLabel, "Chấp thuận, Xác nhận chi & Tải chứng từ");
+
+  // 5. CONFIRM_DISBURSED unchecked: both upload AND submit are blocked until checkbox ticked
+  const confirmUnchecked = resolveTransitionDisbursementUiState({
+    action: "CONFIRM_DISBURSED",
+    paymentMethod: "CASH",
+    confirmDisbursedChecked: false,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận đã chi tiền",
+  });
+  assert.equal(confirmUnchecked.showDisbursementSection, true);
+  assert.equal(confirmUnchecked.requireDisbursedCheckboxToSubmit, true);
+  assert.equal(confirmUnchecked.uploadButtonEnabled, false);
+  assert.equal(confirmUnchecked.submitBlockedByCheckbox, true);
+  assert.equal(confirmUnchecked.uploadButtonLabel, "Tải lên Phiếu chi / Bill CK");
+
+  // 6. CONFIRM_DISBURSED checked (optional upload, 0 files): upload & submit both enabled
+  const confirmCheckedNoFile = resolveTransitionDisbursementUiState({
+    action: "CONFIRM_DISBURSED",
+    paymentMethod: "BANK_TRANSFER",
+    confirmDisbursedChecked: true,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận đã chi tiền",
+  });
+  assert.equal(confirmCheckedNoFile.uploadButtonEnabled, true);
+  assert.equal(confirmCheckedNoFile.submitBlockedByCheckbox, false);
+  assert.equal(confirmCheckedNoFile.submitLabel, "Xác nhận đã chi tiền");
+
+  // 7. CONFIRM_DISBURSED checked with file attached & quota exhausted: upload disabled, submit enabled
+  const confirmQuotaFull = resolveTransitionDisbursementUiState({
+    action: "CONFIRM_DISBURSED",
+    paymentMethod: "BANK_TRANSFER",
+    confirmDisbursedChecked: true,
+    selectedFileCount: 5,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận đã chi tiền",
+  });
+  assert.equal(confirmQuotaFull.uploadButtonEnabled, false);
+  assert.equal(confirmQuotaFull.submitBlockedByCheckbox, false);
+  assert.equal(confirmQuotaFull.submitLabel, "Xác nhận đã chi & Tải chứng từ");
 });

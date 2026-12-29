@@ -8,6 +8,8 @@ import type {
   LeaveAdminAccountStatusFilter,
   LeaveErrorCode,
   LeaveRequestStatusFilter,
+  LeaveType,
+  LeaveUnitKind,
   PatchAdminConfigInput,
   PreviewOpeningBatchInput,
   WithdrawLeaveRequestInput,
@@ -188,6 +190,22 @@ export type LeaveRepository = {
       status_filter: LeaveRequestStatusFilter;
       limit: number;
       offset: number;
+      search?: string | null;
+      leave_type?: LeaveType | null;
+      unit_kind?: LeaveUnitKind | null;
+      from_date?: string | null;
+      to_date?: string | null;
+    },
+  ): Promise<LeaveRepoResult>;
+
+  getEmployeeHistory(
+    input: LeaveActorRef & {
+      target_app_user_id: string;
+      leave_year: number | null;
+      year_month: string | null;
+      status_filter: LeaveRequestStatusFilter;
+      limit: number;
+      offset: number;
     },
   ): Promise<LeaveRepoResult>;
 
@@ -296,9 +314,27 @@ export function createLeaveRepository(
     },
 
     listApprovalInbox(input) {
-      return invoke("leave_management_list_approval_inbox", {
+      return invoke("leave_management_list_approval_inbox_v2", {
         p_actor_auth_subject: input.auth_subject,
         p_actor_app_user_id: input.app_user_id,
+        p_status_filter: input.status_filter,
+        p_limit: input.limit,
+        p_offset: input.offset,
+        p_search: input.search ?? null,
+        p_leave_type: input.leave_type ?? null,
+        p_unit_kind: input.unit_kind ?? null,
+        p_from_date: input.from_date ?? null,
+        p_to_date: input.to_date ?? null,
+      });
+    },
+
+    getEmployeeHistory(input) {
+      return invoke("leave_management_get_employee_history", {
+        p_actor_auth_subject: input.auth_subject,
+        p_actor_app_user_id: input.app_user_id,
+        p_target_app_user_id: input.target_app_user_id,
+        p_leave_year: input.leave_year,
+        p_year_month: input.year_month,
         p_status_filter: input.status_filter,
         p_limit: input.limit,
         p_offset: input.offset,

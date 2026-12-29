@@ -726,10 +726,25 @@ export function parseListApprovalInboxQuery(
       status_filter: LeaveRequestStatusFilter;
       limit: number;
       offset: number;
+      search: string | null;
+      leave_type: LeaveType | null;
+      unit_kind: LeaveUnitKind | null;
+      from_date: string | null;
+      to_date: string | null;
     }
   | { ok: false; code: LeaveErrorCode } {
+  const allowedKeys = new Set([
+    "status",
+    "limit",
+    "offset",
+    "search",
+    "leave_type",
+    "unit_kind",
+    "from_date",
+    "to_date",
+  ]);
   for (const key of url.searchParams.keys()) {
-    if (key !== "status" && key !== "limit" && key !== "offset") {
+    if (!allowedKeys.has(key)) {
       return { ok: false, code: "INVALID_QUERY" };
     }
   }
@@ -754,8 +769,148 @@ export function parseListApprovalInboxQuery(
   ) {
     return { ok: false, code: "INVALID_QUERY" };
   }
+
+  const rawSearch = url.searchParams.get("search");
+  let search: string | null = null;
+  if (rawSearch !== null && rawSearch.trim().length > 0) {
+    const trimmed = rawSearch.trim();
+    if (trimmed.length > 120 || CONTROL_CHAR_PATTERN.test(trimmed)) {
+      return { ok: false, code: "LEAVE_FILTER_INVALID" };
+    }
+    search = trimmed;
+  }
+
+  const rawLeaveType = (url.searchParams.get("leave_type") ?? "")
+    .trim()
+    .toUpperCase();
+  let leave_type: LeaveType | null = null;
+  if (rawLeaveType !== "" && rawLeaveType !== "ALL") {
+    if (!LEAVE_TYPES.includes(rawLeaveType as LeaveType)) {
+      return { ok: false, code: "LEAVE_TYPE_INVALID" };
+    }
+    leave_type = rawLeaveType as LeaveType;
+  }
+
+  const rawUnitKind = (url.searchParams.get("unit_kind") ?? "")
+    .trim()
+    .toUpperCase();
+  let unit_kind: LeaveUnitKind | null = null;
+  if (rawUnitKind !== "" && rawUnitKind !== "ALL") {
+    if (!LEAVE_UNIT_KINDS.includes(rawUnitKind as LeaveUnitKind)) {
+      return { ok: false, code: "LEAVE_UNIT_KIND_INVALID" };
+    }
+    unit_kind = rawUnitKind as LeaveUnitKind;
+  }
+
+  const rawFromDate = (url.searchParams.get("from_date") ?? "").trim();
+  let from_date: string | null = null;
+  if (rawFromDate !== "") {
+    if (!isValidIsoDate(rawFromDate)) {
+      return { ok: false, code: "LEAVE_FILTER_INVALID" };
+    }
+    from_date = rawFromDate;
+  }
+
+  const rawToDate = (url.searchParams.get("to_date") ?? "").trim();
+  let to_date: string | null = null;
+  if (rawToDate !== "") {
+    if (!isValidIsoDate(rawToDate)) {
+      return { ok: false, code: "LEAVE_FILTER_INVALID" };
+    }
+    to_date = rawToDate;
+  }
+
+  if (from_date !== null && to_date !== null && from_date > to_date) {
+    return { ok: false, code: "LEAVE_FILTER_INVALID" };
+  }
+
   return {
     ok: true,
+    status_filter: rawStatus as LeaveRequestStatusFilter,
+    limit,
+    offset,
+    search,
+    leave_type,
+    unit_kind,
+    from_date,
+    to_date,
+  };
+}
+
+export function parseEmployeeLeaveHistoryQuery(
+  url: URL,
+):
+  | {
+      ok: true;
+      leave_year: number | null;
+      year_month: string | null;
+      status_filter: LeaveRequestStatusFilter;
+      limit: number;
+      offset: number;
+    }
+  | { ok: false; code: LeaveErrorCode } {
+  const allowedKeys = new Set([
+    "year",
+    "year_month",
+    "status",
+    "limit",
+    "offset",
+  ]);
+  for (const key of url.searchParams.keys()) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, code: "INVALID_QUERY" };
+    }
+  }
+
+  const rawYear = (url.searchParams.get("year") ?? "").trim();
+  let leave_year: number | null = null;
+  if (rawYear !== "") {
+    if (!/^\d{4}$/.test(rawYear)) {
+      return { ok: false, code: "LEAVE_YEAR_INVALID" };
+    }
+    const parsedYear = Number(rawYear);
+    if (!Number.isInteger(parsedYear) || parsedYear < 2020 || parsedYear > 2100) {
+      return { ok: false, code: "LEAVE_YEAR_INVALID" };
+    }
+    leave_year = parsedYear;
+  }
+
+  const rawYearMonth = (url.searchParams.get("year_month") ?? "").trim();
+  let year_month: string | null = null;
+  if (rawYearMonth !== "") {
+    if (!YEAR_MONTH_PATTERN.test(rawYearMonth)) {
+      return { ok: false, code: "LEAVE_REPORT_YEAR_MONTH_INVALID" };
+    }
+    year_month = rawYearMonth;
+  }
+
+  const rawStatus = (url.searchParams.get("status") ?? "ALL")
+    .trim()
+    .toUpperCase();
+  if (
+    !LEAVE_REQUEST_STATUS_FILTERS.includes(rawStatus as LeaveRequestStatusFilter)
+  ) {
+    return { ok: false, code: "LEAVE_FILTER_INVALID" };
+  }
+
+  const rawLimit = url.searchParams.get("limit");
+  const rawOffset = url.searchParams.get("offset");
+  const limit = rawLimit ? Number(rawLimit) : 10;
+  const offset = rawOffset ? Number(rawOffset) : 0;
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isInteger(offset) ||
+    offset < 0
+  ) {
+    return { ok: false, code: "INVALID_QUERY" };
+  }
+
+  return {
+    ok: true,
+    leave_year,
+    year_month,
     status_filter: rawStatus as LeaveRequestStatusFilter,
     limit,
     offset,

@@ -10,6 +10,8 @@ import {
 
 import {
   autoAllocateDraftDaysByBalance,
+  buildApprovalInboxQuery,
+  buildEmployeeLeaveHistoryQuery,
   buildMonthlyLeaveReportExportUrl,
   buildMonthlyLeaveReportQuery,
   buildOpeningBatchApplyRows,
@@ -1296,7 +1298,7 @@ test("Leave pending approval count sync: 1 -> 0 dispatches event cleanly and Lea
   );
   assert.match(
     workspaceSource,
-    /if\s*\(statusFilter === "PENDING"\)\s*\{[\s\S]*?setPendingApprovalCount\(parsed\.data\.total\);[\s\S]*?dispatchLeavePendingApprovalCount\(parsed\.data\.total\);/,
+    /if\s*\(isUnfilteredPending\)\s*\{[\s\S]*?setPendingApprovalCount\(parsed\.data\.total\);[\s\S]*?dispatchLeavePendingApprovalCount\(parsed\.data\.total\);/,
   );
   assert.match(
     workspaceSource,
@@ -1304,7 +1306,7 @@ test("Leave pending approval count sync: 1 -> 0 dispatches event cleanly and Lea
   );
   assert.match(
     workspaceSource,
-    /syncApproverInboxAfterMutation[\s\S]*?if\s*\(inboxStatusFilter !== "PENDING"\)\s*\{\s*await refreshPendingApprovalCount\(\);[\s\S]*?router\?\.refresh\(\)/,
+    /syncApproverInboxAfterMutation[\s\S]*?if\s*\(inboxStatusFilter !== "PENDING" \|\| hasActiveInboxExtraFilters\)\s*\{\s*await refreshPendingApprovalCount\(\);[\s\S]*?router\?\.refresh\(\)/,
   );
   for (const handlerName of [
     "handleSubmitLeaveRequest",
@@ -1327,5 +1329,57 @@ test("leaveErrorMessage uses unified 'Ngày vào làm' wording for internal staf
   assert.match(leaveErrorMessage("LEAVE_PROFILE_OFFICIAL_DATE_INVALID"), /ngày vào làm/);
   assert.doesNotMatch(leaveErrorMessage("LEAVE_PROFILE_WORK_START_DATE_REQUIRED"), /bắt đầu làm việc/i);
   assert.doesNotMatch(leaveErrorMessage("LEAVE_PROFILE_OFFICIAL_DATE_INVALID"), /bắt đầu làm việc/i);
+});
+
+test("buildApprovalInboxQuery and buildEmployeeLeaveHistoryQuery serialize active filters cleanly", () => {
+  assert.equal(
+    buildApprovalInboxQuery({
+      status: "PENDING",
+      limit: 20,
+      offset: 0,
+      search: "  ",
+      leave_type: "ALL",
+      unit_kind: "ALL",
+      from_date: "",
+      to_date: "",
+    }),
+    "?status=PENDING&limit=20&offset=0",
+  );
+
+  assert.equal(
+    buildApprovalInboxQuery({
+      status: "APPROVED",
+      limit: 20,
+      offset: 20,
+      search: "Hải Yến",
+      leave_type: "UNPAID",
+      unit_kind: "RECRUITMENT",
+      from_date: "2026-12-01",
+      to_date: "2026-12-31",
+    }),
+    "?status=APPROVED&limit=20&offset=20&search=H%E1%BA%A3i+Y%E1%BA%BFn&leave_type=UNPAID&unit_kind=RECRUITMENT&from_date=2026-12-01&to_date=2026-12-31",
+  );
+
+  assert.equal(
+    buildEmployeeLeaveHistoryQuery({
+      year: 2026,
+      month: "ALL",
+      status: "ALL",
+      limit: 10,
+      offset: 0,
+    }),
+    "?status=ALL&limit=10&offset=0&year=2026",
+  );
+
+  assert.equal(
+    buildEmployeeLeaveHistoryQuery({
+      year: 2026,
+      month: "12",
+      status: "APPROVED",
+      limit: 10,
+      offset: 10,
+    }),
+    "?status=APPROVED&limit=10&offset=10&year_month=2026-12",
+  );
 });
 

@@ -11,6 +11,7 @@ import {
   parseApplyOpeningBatchBody,
   parseCreateLeaveRequestBody,
   parseDecideLeaveRequestBody,
+  parseEmployeeLeaveHistoryQuery,
   parseGetAdminOverviewQuery,
   parseListApprovalInboxQuery,
   parseMonthlyReportQuery,
@@ -280,6 +281,47 @@ export async function handleGetApprovalInbox(
   const outcome = await dependencies.repository.listApprovalInbox({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    status_filter: parsed.status_filter,
+    limit: parsed.limit,
+    offset: parsed.offset,
+    search: parsed.search,
+    leave_type: parsed.leave_type,
+    unit_kind: parsed.unit_kind,
+    from_date: parsed.from_date,
+    to_date: parsed.to_date,
+  });
+  if (!outcome.ok) return leaveError(outcome.code);
+  return leaveOk(outcome.data);
+}
+
+export async function handleGetEmployeeLeaveHistory(
+  request: Request,
+  targetAppUserId: string,
+  enabledFlag: string | undefined,
+  dependencies: LeaveApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return leaveError("DISALLOWED_AUTHORITY_HEADER");
+  }
+  if (!isValidUuid(targetAppUserId)) {
+    return leaveError("INVALID_REQUEST");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return leaveError("INVALID_QUERY");
+  const parsed = parseEmployeeLeaveHistoryQuery(url);
+  if (!parsed.ok) return leaveError(parsed.code);
+
+  const actor = await resolveLeaveSessionActor(dependencies);
+  if (!actor.ok) return actor.response;
+
+  const outcome = await dependencies.repository.getEmployeeHistory({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    target_app_user_id: targetAppUserId.trim().toLowerCase(),
+    leave_year: parsed.leave_year,
+    year_month: parsed.year_month,
     status_filter: parsed.status_filter,
     limit: parsed.limit,
     offset: parsed.offset,

@@ -3964,3 +3964,99 @@ export function filterSalaryAdvanceBatchPrintRows<
     totalAmountVnd: total.toString(),
   };
 }
+
+export type TransitionDisbursementUiState = {
+  /** Whether the popup displays the "Xác nhận đã chi tiền" checkbox & bill/voucher upload section */
+  showDisbursementSection: boolean;
+  /** Whether checking "Xác nhận đã chi tiền" is required to submit (true on CONFIRM_DISBURSED) */
+  requireDisbursedCheckboxToSubmit: boolean;
+  /** Whether the Bill CK / Phiếu chi upload button is enabled */
+  uploadButtonEnabled: boolean;
+  /** Whether the submit button is blocked because the checkbox is not ticked yet */
+  submitBlockedByCheckbox: boolean;
+  /** Contextual button label for uploading Bill CK / Phiếu chi */
+  uploadButtonLabel: string;
+  /** Contextual label for the upload area */
+  uploadSectionLabel: string;
+  /** Helper text explaining the upload state */
+  uploadHelperText: string;
+  /** Dynamic submit button label */
+  submitLabel: string;
+};
+
+export function resolveTransitionDisbursementUiState(params: {
+  action: SalaryAdvanceTransitionAction;
+  paymentMethod: SalaryAdvancePaymentMethod | null | undefined;
+  confirmDisbursedChecked: boolean;
+  selectedFileCount: number;
+  remainingEvidenceSlots: number;
+  defaultSubmitLabel: string;
+}): TransitionDisbursementUiState {
+  const showDisbursementSection =
+    params.action === "APPROVE" || params.action === "CONFIRM_DISBURSED";
+  const isBankTransfer = params.paymentMethod === "BANK_TRANSFER";
+  const uploadSectionLabel = isBankTransfer
+    ? "Bill chuyển khoản hoặc Phiếu chi (tùy chọn)"
+    : "Phiếu chi hoặc Bill chuyển khoản (tùy chọn)";
+
+  if (!showDisbursementSection) {
+    return {
+      showDisbursementSection: false,
+      requireDisbursedCheckboxToSubmit: false,
+      uploadButtonEnabled: false,
+      submitBlockedByCheckbox: false,
+      uploadButtonLabel: "Tải lên Bill CK / Phiếu chi",
+      uploadSectionLabel,
+      uploadHelperText: "",
+      submitLabel: params.defaultSubmitLabel,
+    };
+  }
+
+  const requireDisbursedCheckboxToSubmit =
+    params.action === "CONFIRM_DISBURSED";
+  const submitBlockedByCheckbox =
+    requireDisbursedCheckboxToSubmit && !params.confirmDisbursedChecked;
+  const hasRemainingSlots =
+    params.remainingEvidenceSlots - params.selectedFileCount > 0;
+  const uploadButtonEnabled =
+    params.confirmDisbursedChecked && hasRemainingSlots;
+
+  const uploadButtonLabel =
+    params.selectedFileCount > 0
+      ? "Chọn thêm ảnh Bill CK / Phiếu chi"
+      : isBankTransfer
+        ? "Tải lên Bill CK / Phiếu chi"
+        : "Tải lên Phiếu chi / Bill CK";
+
+  const uploadHelperText = !params.confirmDisbursedChecked
+    ? "Tick «Xác nhận đã chi tiền» ở trên để bật nút tải lên Bill chuyển khoản hoặc Phiếu chi."
+    : !hasRemainingSlots
+      ? `Đã đạt giới hạn tối đa ${SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh chứng từ cho đợt hiện tại.`
+      : "Đính kèm ảnh Bill chuyển khoản hoặc Phiếu chi (JPEG/PNG, tối đa 10 MB · không bắt buộc).";
+
+  let submitLabel = params.defaultSubmitLabel;
+  if (params.action === "APPROVE") {
+    if (params.confirmDisbursedChecked) {
+      submitLabel =
+        params.selectedFileCount > 0
+          ? "Chấp thuận, Xác nhận chi & Tải chứng từ"
+          : "Chấp thuận & Xác nhận đã chi tiền";
+    }
+  } else if (params.action === "CONFIRM_DISBURSED") {
+    submitLabel =
+      params.selectedFileCount > 0
+        ? "Xác nhận đã chi & Tải chứng từ"
+        : params.defaultSubmitLabel;
+  }
+
+  return {
+    showDisbursementSection: true,
+    requireDisbursedCheckboxToSubmit,
+    uploadButtonEnabled,
+    submitBlockedByCheckbox,
+    uploadButtonLabel,
+    uploadSectionLabel,
+    uploadHelperText,
+    submitLabel,
+  };
+}
