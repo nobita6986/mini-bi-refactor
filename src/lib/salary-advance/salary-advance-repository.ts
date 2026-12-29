@@ -189,7 +189,7 @@ export type SalaryAdvanceRepository = {
       payment_method: SalaryAdvancePaymentMethod;
       requested_amount_vnd: string;
       initial_content: string;
-      edit_reason: string;
+      edit_reason: string | null;
       bank_institution_name: string | null;
       bank_account_number: string | null;
       bank_account_holder_name: string | null;

@@ -344,8 +344,7 @@ export function resolveAvailableQuickActions(
 
   const canApprove = hasValidVersion && actions.has("APPROVE");
   const canReject = hasValidVersion && actions.has("REJECT");
-  const rejectRequiresNote =
-    item.source_kind === "WORK_REPORT" || item.source_kind === "SALARY_ADVANCE";
+  const rejectRequiresNote = item.source_kind === "WORK_REPORT";
 
   return {
     canApprove,

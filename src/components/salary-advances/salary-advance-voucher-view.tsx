@@ -268,7 +268,7 @@ export function SalaryAdvanceVoucherSheet({
           <div>
             <span className="font-semibold text-muted">Nội dung đề nghị: </span>
             <span className="whitespace-pre-wrap break-words text-foreground">
-              {request.initial_content}
+              {request.initial_content || "Ứng lương người lao động"}
             </span>
           </div>
           {request.decision_note ? (

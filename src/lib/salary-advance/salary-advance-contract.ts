@@ -1539,10 +1539,10 @@ export function parseCreateSalaryAdvanceRequestBody(
     body.initial_content,
     1,
     2000,
-    false,
+    true,
     "SALARY_ADVANCE_CONTENT_INVALID",
   );
-  if (!content.ok || content.value === null) {
+  if (!content.ok) {
     return { ok: false, code: "SALARY_ADVANCE_CONTENT_INVALID" };
   }
 
@@ -1553,7 +1553,7 @@ export function parseCreateSalaryAdvanceRequestBody(
       worker_entry_id: worker.id,
       requested_amount_vnd: amount.value,
       payment_method: paymentMethod,
-      initial_content: content.value,
+      initial_content: content.value ?? "",
       idempotency_key: idem.key,
     },
   };
@@ -1664,11 +1664,11 @@ export function parseTransitionSalaryAdvanceRequestBody(
       body.message_text,
       1,
       2000,
-      false,
-      "SALARY_ADVANCE_MESSAGE_REQUIRED",
+      true,
+      "SALARY_ADVANCE_NOTE_INVALID",
     );
-    if (!msg.ok || msg.value === null) {
-      return { ok: false, code: "SALARY_ADVANCE_MESSAGE_REQUIRED" };
+    if (!msg.ok) {
+      return { ok: false, code: "SALARY_ADVANCE_NOTE_INVALID" };
     }
     return {
       ok: true,
@@ -1686,11 +1686,11 @@ export function parseTransitionSalaryAdvanceRequestBody(
       body.message_text,
       1,
       1000,
-      false,
-      "SALARY_ADVANCE_REASON_REQUIRED",
+      true,
+      "SALARY_ADVANCE_NOTE_INVALID",
     );
-    if (!reason.ok || reason.value === null) {
-      return { ok: false, code: "SALARY_ADVANCE_REASON_REQUIRED" };
+    if (!reason.ok) {
+      return { ok: false, code: "SALARY_ADVANCE_NOTE_INVALID" };
     }
     return {
       ok: true,
@@ -2098,7 +2098,7 @@ export function parseAdminEditSalaryAdvanceRequestBody(
         payment_method: SalaryAdvancePaymentMethod;
         requested_amount_vnd: string;
         initial_content: string;
-        edit_reason: string;
+        edit_reason: string | null;
         bank_institution_name: string | null;
         bank_account_number: string | null;
         bank_account_holder_name: string | null;
@@ -2152,10 +2152,10 @@ export function parseAdminEditSalaryAdvanceRequestBody(
     body.initial_content,
     1,
     2000,
-    false,
+    true,
     "SALARY_ADVANCE_CONTENT_INVALID",
   );
-  if (!content.ok || content.value === null) {
+  if (!content.ok) {
     return { ok: false, code: "SALARY_ADVANCE_CONTENT_INVALID" };
   }
 
@@ -2163,11 +2163,11 @@ export function parseAdminEditSalaryAdvanceRequestBody(
     body.edit_reason,
     1,
     1000,
-    false,
-    "SALARY_ADVANCE_REASON_REQUIRED",
+    true,
+    "SALARY_ADVANCE_NOTE_INVALID",
   );
-  if (!reason.ok || reason.value === null) {
-    return { ok: false, code: "SALARY_ADVANCE_REASON_REQUIRED" };
+  if (!reason.ok) {
+    return { ok: false, code: "SALARY_ADVANCE_NOTE_INVALID" };
   }
 
   const bankInstitution = validateTextField(
@@ -2216,7 +2216,7 @@ export function parseAdminEditSalaryAdvanceRequestBody(
       expected_version: ver.value,
       payment_method: paymentMethod,
       requested_amount_vnd: amount.value,
-      initial_content: content.value,
+      initial_content: content.value ?? "",
       edit_reason: reason.value,
       bank_institution_name:
         paymentMethod === "BANK_TRANSFER" ? bankInstitution.value : null,
@@ -2235,7 +2235,7 @@ export function computeAdminEditRequestFingerprint(input: {
   payment_method: SalaryAdvancePaymentMethod;
   requested_amount_vnd: string;
   initial_content: string;
-  edit_reason: string;
+  edit_reason: string | null;
   bank_institution_name: string | null;
   bank_account_number: string | null;
   bank_account_holder_name: string | null;

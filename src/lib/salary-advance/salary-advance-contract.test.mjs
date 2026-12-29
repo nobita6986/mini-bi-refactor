@@ -179,41 +179,37 @@ test("parseCreateSalaryAdvanceRequestBody and parseTransitionSalaryAdvanceReques
   );
   assert.equal(unknownField.ok, false);
 
-  // REJECT requires reason
-  const rejectMissingReason = parseTransitionSalaryAdvanceRequestBody(
+  // Blank initial_content is allowed (optional)
+  const createdBlankContent = parseCreateSalaryAdvanceRequestBody(
     {
-      action: "REJECT",
-      expected_version: 1,
-      message_text: "   ",
+      project_id: "PRJ_ALPHA",
+      worker_entry_id: WORKER_ID,
+      requested_amount_vnd: "1500000",
+      payment_method: "CASH",
+      initial_content: "   ",
     },
     IDEM_KEY,
   );
-  assert.deepEqual(rejectMissingReason, {
-    ok: false,
-    code: "SALARY_ADVANCE_REASON_REQUIRED",
-  });
-
-  // REQUEST_INFO and PROVIDE_INFO require message
-  for (const action of ["REQUEST_INFO", "PROVIDE_INFO"]) {
-    const missingMsg = parseTransitionSalaryAdvanceRequestBody(
-      {
-        action,
-        expected_version: 1,
-      },
-      IDEM_KEY,
-    );
-    assert.deepEqual(missingMsg, {
-      ok: false,
-      code: "SALARY_ADVANCE_MESSAGE_REQUIRED",
-    });
+  assert.equal(createdBlankContent.ok, true);
+  if (createdBlankContent.ok) {
+    assert.equal(createdBlankContent.value.initial_content, "");
   }
 
-  // APPROVE, WITHDRAW, MARK_HANDLED_EXTERNALLY allow optional note
-  for (const action of ["APPROVE", "WITHDRAW", "MARK_HANDLED_EXTERNALLY"]) {
+  // All transition actions allow optional note/reason (including REJECT, REQUEST_INFO, PROVIDE_INFO)
+  for (const action of [
+    "APPROVE",
+    "REJECT",
+    "REQUEST_INFO",
+    "PROVIDE_INFO",
+    "WITHDRAW",
+    "MARK_HANDLED_EXTERNALLY",
+    "CONFIRM_DISBURSED",
+  ]) {
     const okNoNote = parseTransitionSalaryAdvanceRequestBody(
       {
         action,
         expected_version: 2,
+        message_text: "   ",
       },
       IDEM_KEY,
     );
@@ -791,21 +787,22 @@ test("parseAdminEditSalaryAdvanceRequestBody validates CASH <-> BANK_TRANSFER sw
     code: "SALARY_ADVANCE_BANK_ACCOUNT_MISSING",
   });
 
-  // Missing edit_reason fails closed
-  const missingReason = parseAdminEditSalaryAdvanceRequestBody(
+  // Blank edit_reason and blank initial_content are both allowed (optional)
+  const optionalReasonAndContent = parseAdminEditSalaryAdvanceRequestBody(
     {
       expected_version: 2,
       payment_method: "CASH",
       requested_amount_vnd: "1000000",
-      initial_content: "Ứng lương",
+      initial_content: "   ",
       edit_reason: "   ",
     },
     IDEM_KEY,
   );
-  assert.deepEqual(missingReason, {
-    ok: false,
-    code: "SALARY_ADVANCE_REASON_REQUIRED",
-  });
+  assert.equal(optionalReasonAndContent.ok, true);
+  if (optionalReasonAndContent.ok) {
+    assert.equal(optionalReasonAndContent.value.initial_content, "");
+    assert.equal(optionalReasonAndContent.value.edit_reason, null);
+  }
 });
 
 test("parseManageDisbursingAccountantBody validates ASSIGN and REVOKE actions strictly", () => {

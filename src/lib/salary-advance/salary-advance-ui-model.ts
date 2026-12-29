@@ -2758,9 +2758,7 @@ export function validateCreateSalaryAdvanceDraft(
   }
 
   const initialContent = draft.initialContent.trim();
-  if (!initialContent) {
-    fieldErrors.initialContent = "Vui lòng nhập nội dung đề nghị ứng lương.";
-  } else if (initialContent.length > 2000) {
+  if (initialContent.length > 2000) {
     fieldErrors.initialContent =
       "Nội dung đề nghị ứng lương không được vượt quá 2.000 ký tự.";
   }
@@ -2801,38 +2799,23 @@ export function validateTransitionActionInput(params: {
   const trimmed = params.messageText.trim();
 
   if (params.action === "REQUEST_INFO" || params.action === "PROVIDE_INFO") {
-    if (!trimmed) {
-      return {
-        ok: false,
-        message:
-          params.action === "REQUEST_INFO"
-            ? "Vui lòng nhập nội dung câu hỏi/thông tin cần QLDA bổ sung."
-            : "Vui lòng nhập nội dung phản hồi bổ sung thông tin.",
-      };
-    }
     if (trimmed.length > 2000) {
       return {
         ok: false,
         message: "Nội dung trao đổi không được vượt quá 2.000 ký tự.",
       };
     }
-    return { ok: true, normalizedMessage: trimmed };
+    return { ok: true, normalizedMessage: trimmed.length > 0 ? trimmed : null };
   }
 
   if (params.action === "REJECT") {
-    if (!trimmed) {
-      return {
-        ok: false,
-        message: "Vui lòng nhập lý do từ chối yêu cầu ứng lương.",
-      };
-    }
     if (trimmed.length > 1000) {
       return {
         ok: false,
         message: "Lý do từ chối không được vượt quá 1.000 ký tự.",
       };
     }
-    return { ok: true, normalizedMessage: trimmed };
+    return { ok: true, normalizedMessage: trimmed.length > 0 ? trimmed : null };
   }
 
   if (trimmed.length > 1000) {
@@ -3987,13 +3970,16 @@ export type TransitionDisbursementUiState = {
 export function resolveTransitionDisbursementUiState(params: {
   action: SalaryAdvanceTransitionAction;
   paymentMethod: SalaryAdvancePaymentMethod | null | undefined;
+  /** True only when the current user is a Disbursing Accountant (`is_disbursing_accountant`). Project Accountants who are NOT Disbursing Accountants must NOT see the inline disburse/upload controls inside APPROVE. */
+  canDisburse?: boolean;
   confirmDisbursedChecked: boolean;
   selectedFileCount: number;
   remainingEvidenceSlots: number;
   defaultSubmitLabel: string;
 }): TransitionDisbursementUiState {
   const showDisbursementSection =
-    params.action === "APPROVE" || params.action === "CONFIRM_DISBURSED";
+    params.action === "CONFIRM_DISBURSED" ||
+    (params.action === "APPROVE" && params.canDisburse === true);
   const isBankTransfer = params.paymentMethod === "BANK_TRANSFER";
   const uploadSectionLabel = isBankTransfer
     ? "Bill chuyển khoản hoặc Phiếu chi (tùy chọn)"

@@ -460,6 +460,22 @@ export function SalaryAdvanceWorkspace() {
   const [adminEditSubmitting, setAdminEditSubmitting] = useState(false);
   const [adminEditError, setAdminEditError] = useState<string | null>(null);
 
+  // Quick bank account (STK) & QR update inside Create Salary Advance dialog
+  const [quickBankOpen, setQuickBankOpen] = useState(false);
+  const [quickBankCatalog, setQuickBankCatalog] = useState<
+    Array<{ bank_id: string; display_name: string }>
+  >([]);
+  const [quickBankCatalogLoading, setQuickBankCatalogLoading] = useState(false);
+  const [quickBankId, setQuickBankId] = useState("");
+  const [quickBankCustomName, setQuickBankCustomName] = useState("");
+  const [quickBankAccountNumber, setQuickBankAccountNumber] = useState("");
+  const [quickBankAccountHolder, setQuickBankAccountHolder] = useState("");
+  const [quickBankSaving, setQuickBankSaving] = useState(false);
+  const [quickBankError, setQuickBankError] = useState<string | null>(null);
+  const [quickQrUploading, setQuickQrUploading] = useState(false);
+  const [quickQrError, setQuickQrError] = useState<string | null>(null);
+  const quickQrInputRef = useRef<HTMLInputElement | null>(null);
+
   // Idempotency key refs per user intent
   const createIdempotencyKeyRef = useRef<string>(
     newSalaryAdvanceIdempotencyKey("sa-create")
@@ -1481,10 +1497,24 @@ export function SalaryAdvanceWorkspace() {
     loadWorkerHistory,
   ]);
 
+  const resetQuickBankState = () => {
+    setQuickBankOpen(false);
+    setQuickBankId("");
+    setQuickBankCustomName("");
+    setQuickBankAccountNumber("");
+    setQuickBankAccountHolder("");
+    setQuickBankError(null);
+    setQuickQrError(null);
+    if (quickQrInputRef.current) {
+      quickQrInputRef.current.value = "";
+    }
+  };
+
   const handleSelectCreateWorker = (workerEntryId: string) => {
     if (historyDialogTarget?.kind === "project_worker") {
       resetHistoryDialogState();
     }
+    resetQuickBankState();
     setCreateWorkerEntryId(workerEntryId);
     setWorkerPickerOpen(false);
     setWorkerPickerActiveIndex(-1);
@@ -1662,6 +1692,302 @@ export function SalaryAdvanceWorkspace() {
     }
   };
 
+  const loadQuickBankCatalogIfNeeded = async () => {
+    if (quickBankCatalog.length > 0 || quickBankCatalogLoading) return;
+    setQuickBankCatalogLoading(true);
+    try {
+      const todayIso =
+        context?.authorization_date &&
+        /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(context.authorization_date)
+          ? context.authorization_date
+          : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const res = await fetch(
+        `/api/direct-entry/catalog?effective_date=${encodeURIComponent(todayIso)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        catalog?: { banks?: Array<{ bank_id: string; display_name: string }> };
+      } | null;
+      if (res.ok && json?.ok && Array.isArray(json.catalog?.banks)) {
+        setQuickBankCatalog(json.catalog.banks);
+      }
+    } catch {
+      // Fallback to manual bank name entry if catalog fetch fails
+    } finally {
+      setQuickBankCatalogLoading(false);
+    }
+  };
+
+  const handleToggleQuickBankPanel = () => {
+    if (quickBankOpen) {
+      setQuickBankOpen(false);
+      setQuickBankError(null);
+      setQuickQrError(null);
+      return;
+    }
+    if (!selectedCreateWorker) return;
+    const existingBank = selectedCreateWorker.bank_account ?? null;
+    setQuickBankId("");
+    setQuickBankCustomName(existingBank?.institution_name ?? "");
+    setQuickBankAccountNumber(existingBank?.account_number ?? "");
+    setQuickBankAccountHolder(
+      existingBank?.account_holder_name || selectedCreateWorker.display_name || ""
+    );
+    setQuickBankError(null);
+    setQuickQrError(null);
+    setQuickBankOpen(true);
+    void loadQuickBankCatalogIfNeeded();
+  };
+
+  const handleSaveQuickBankAccount = async () => {
+    if (!selectedCreateWorker || !createProjectId || quickBankSaving) return;
+    setQuickBankError(null);
+
+    const trimmedAcc = quickBankAccountNumber.replace(/\s+/g, "");
+    if (!/^[0-9]{1,64}$/.test(trimmedAcc)) {
+      setQuickBankError(
+        "Số tài khoản ngân hàng chỉ gồm chữ số (1–64 ký tự). Nếu là ví điện tử/STK có chữ cái, vui lòng tải ảnh mã QR nhận tiền bên dưới."
+      );
+      return;
+    }
+    const trimmedHolder = quickBankAccountHolder.trim();
+    if (!trimmedHolder) {
+      setQuickBankError(
+        "Vui lòng nhập tên chủ tài khoản ngân hàng (chính chủ NLĐ)."
+      );
+      return;
+    }
+    const useCatalogBank =
+      quickBankId.trim().length > 0 && quickBankId !== "__OTHER__";
+    const trimmedCustomName = quickBankCustomName.trim();
+    if (!useCatalogBank && !trimmedCustomName) {
+      setQuickBankError(
+        "Vui lòng chọn ngân hàng trong danh sách hoặc nhập tên ngân hàng / ví."
+      );
+      return;
+    }
+
+    const entryId = selectedCreateWorker.worker_entry_id;
+    const refreshSearch =
+      workerSearchInput.trim() || selectedCreateWorker.employee_code || "";
+    setQuickBankSaving(true);
+    try {
+      const entryRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const entryJson = (await entryRes.json().catch(() => null)) as {
+        ok?: boolean;
+        entry?: { version?: number };
+      } | null;
+      const entryVersion = entryJson?.entry?.version;
+      if (!entryRes.ok || !entryJson?.ok || typeof entryVersion !== "number") {
+        setQuickBankError(
+          "Không đọc được phiên bản hồ sơ NLĐ để cập nhật STK. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      const editRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}/privileged-edit`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": newSalaryAdvanceIdempotencyKey("sa-qbank"),
+          },
+          body: JSON.stringify({
+            expected_entry_version: entryVersion,
+            reason: "Cập nhật nhanh STK nhận tiền từ màn hình ứng lương",
+            patch: {
+              payment: {
+                state: "provided",
+                bank_id: useCatalogBank ? quickBankId.trim() : null,
+                bank_name: useCatalogBank ? null : trimmedCustomName,
+                account_number: trimmedAcc,
+                account_holder_name: trimmedHolder,
+              },
+            },
+          }),
+        }
+      );
+      const editJson = (await editRes.json().catch(() => null)) as {
+        ok?: boolean;
+        code?: string;
+        message?: string;
+      } | null;
+
+      if (!editRes.ok || !editJson?.ok) {
+        const code = editJson?.code ?? "";
+        if (code === "FORBIDDEN" || editRes.status === 403) {
+          setQuickBankError(
+            "Tài khoản hiện tại không có quyền cập nhật trực tiếp hồ sơ NLĐ này."
+          );
+        } else if (
+          code === "ENTRY_VERSION_CONFLICT" ||
+          editRes.status === 409
+        ) {
+          setQuickBankError(
+            "Hồ sơ NLĐ vừa có thay đổi mới, vui lòng bấm «Lưu STK vào hồ sơ NLĐ» lại."
+          );
+        } else {
+          setQuickBankError(
+            editJson?.message ||
+              "Không thể cập nhật STK vào hồ sơ NLĐ. Vui lòng kiểm tra lại thông tin."
+          );
+        }
+        return;
+      }
+
+      notify.success({
+        title: "Đã cập nhật STK vào hồ sơ NLĐ",
+        description: `${selectedCreateWorker.display_name} · STK ${trimmedAcc}`,
+      });
+      setQuickBankOpen(false);
+      await loadProjectWorkers(createProjectId, refreshSearch);
+    } catch {
+      setQuickBankError(
+        "Mất kết nối mạng khi cập nhật STK. Vui lòng thử lại."
+      );
+    } finally {
+      setQuickBankSaving(false);
+    }
+  };
+
+  const handleUploadQuickBankQr = async (file: File | null) => {
+    if (!selectedCreateWorker || !createProjectId || !file || quickQrUploading) {
+      return;
+    }
+    setQuickQrError(null);
+
+    const mime = (file.type || "").trim().toLowerCase();
+    if (mime !== "image/jpeg" && mime !== "image/png") {
+      setQuickQrError("Ảnh mã QR chỉ chấp nhận định dạng JPEG hoặc PNG.");
+      return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      setQuickQrError("Ảnh mã QR phải lớn hơn 0 và không vượt quá 10 MB.");
+      return;
+    }
+
+    const entryId = selectedCreateWorker.worker_entry_id;
+    const refreshSearch =
+      workerSearchInput.trim() || selectedCreateWorker.employee_code || "";
+    setQuickQrUploading(true);
+
+    try {
+      const entryRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}`,
+        { method: "GET", cache: "no-store", credentials: "same-origin" }
+      );
+      const entryJson = (await entryRes.json().catch(() => null)) as {
+        ok?: boolean;
+        entry?: { version?: number };
+      } | null;
+      const entryVersion = entryJson?.entry?.version;
+      if (!entryRes.ok || !entryJson?.ok || typeof entryVersion !== "number") {
+        setQuickQrError(
+          "Không đọc được phiên bản hồ sơ NLĐ để tải ảnh mã QR. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      const reserveRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(entryId)}/documents`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": newSalaryAdvanceIdempotencyKey("sa-qqr-res"),
+          },
+          body: JSON.stringify({
+            document_type: "BANK_QR",
+            expected_entry_version: entryVersion,
+            size_bytes: file.size,
+            mime_type: mime,
+            reason: "Cập nhật nhanh ảnh mã QR nhận tiền từ màn hình ứng lương",
+          }),
+        }
+      );
+      const reserveJson = (await reserveRes.json().catch(() => null)) as {
+        ok?: boolean;
+        document?: { document_id?: string; entry_version?: number };
+        upload?: { url?: string; headers?: Record<string, string> };
+      } | null;
+
+      if (
+        !reserveRes.ok ||
+        !reserveJson?.ok ||
+        !reserveJson.document?.document_id ||
+        !reserveJson.upload?.url
+      ) {
+        setQuickQrError(
+          "Không thể khởi tạo phiên tải ảnh mã QR. Vui lòng thử lại hoặc tải trong Hồ sơ NLĐ."
+        );
+        return;
+      }
+
+      const putRes = await fetch(reserveJson.upload.url, {
+        method: "PUT",
+        headers: {
+          ...(reserveJson.upload.headers ?? {}),
+          "Content-Type": mime,
+        },
+        body: file,
+      });
+      if (!putRes.ok) {
+        setQuickQrError("Tải tệp ảnh mã QR lên máy chủ lưu trữ thất bại.");
+        return;
+      }
+
+      const finalizeRes = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(
+          entryId
+        )}/documents/${encodeURIComponent(
+          reserveJson.document.document_id
+        )}/finalize`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": newSalaryAdvanceIdempotencyKey("sa-qqr-fin"),
+          },
+          body: JSON.stringify({
+            expected_entry_version:
+              reserveJson.document.entry_version ?? entryVersion,
+          }),
+        }
+      );
+      const finalizeJson = (await finalizeRes.json().catch(() => null)) as {
+        ok?: boolean;
+      } | null;
+      if (!finalizeRes.ok || !finalizeJson?.ok) {
+        setQuickQrError(
+          "Không thể xác nhận ảnh mã QR đã tải lên. Vui lòng thử lại."
+        );
+        return;
+      }
+
+      notify.success({
+        title: "Đã tải ảnh mã QR nhận tiền",
+        description:
+          "Hồ sơ NLĐ đã đủ điều kiện tạo đơn ứng lương Chuyển khoản bằng mã QR.",
+      });
+      setQuickBankOpen(false);
+      await loadProjectWorkers(createProjectId, refreshSearch);
+    } catch {
+      setQuickQrError(
+        "Mất kết nối mạng khi tải ảnh mã QR. Vui lòng thử lại."
+      );
+    } finally {
+      setQuickQrUploading(false);
+      if (quickQrInputRef.current) {
+        quickQrInputRef.current.value = "";
+      }
+    }
+  };
+
   const handleOpenCreateDialog = () => {
     const defaultProject =
       activeManagedProjects.find((p) => p.has_active_accountant) ??
@@ -1676,6 +2002,7 @@ export function SalaryAdvanceWorkspace() {
     setCreateAmountRaw("");
     setCreateInitialContent("");
     setCreateError(null);
+    resetQuickBankState();
     createIdempotencyKeyRef.current =
       newSalaryAdvanceIdempotencyKey("sa-create");
     setCreateDialogOpen(true);
@@ -2075,14 +2402,15 @@ export function SalaryAdvanceWorkspace() {
           open: true,
           action: "APPROVE",
           title: "Chấp thuận yêu cầu ứng lương",
-          description:
-            "Kiểm tra đúng số tiền và người đề nghị bên dưới trước khi chấp thuận. Nếu đã chi tiền ngay, tick «Xác nhận đã chi tiền» để tải lên Bill chuyển khoản hoặc Phiếu chi.",
+          description: context?.is_disbursing_accountant
+            ? "Kiểm tra đúng số tiền và người đề nghị bên dưới trước khi chấp thuận. Nếu đã chi tiền ngay, tick «Xác nhận đã chi tiền» để tải lên Bill chuyển khoản hoặc Phiếu chi."
+            : "Kiểm tra đúng số tiền và người đề nghị bên dưới trước khi chấp thuận. Sau khi chấp thuận, đơn sẽ chuyển sang Kế toán chi tiền thực hiện chi trả.",
           submitLabel: "Xác nhận chấp thuận",
           submitVariant: "primary",
           requireMessage: false,
           messageLabel: "Ghi chú phê duyệt (không bắt buộc)",
           messagePlaceholder:
-            "Nhập ghi chú duyệt chi, mã giao dịch (FT) hoặc hướng dẫn cho QLDA...",
+            "Nhập ghi chú phê duyệt hoặc hướng dẫn cho QLDA (nếu cần)...",
         });
         break;
       case "REJECT":
@@ -2091,12 +2419,13 @@ export function SalaryAdvanceWorkspace() {
           action: "REJECT",
           title: "Từ chối yêu cầu ứng lương",
           description:
-            "Vui lòng nêu rõ lý do từ chối để Quản lý dự án nắm được thông tin.",
+            "Từ chối yêu cầu ứng lương này. Bạn có thể ghi thêm lý do (không bắt buộc) để QLDA nắm được thông tin.",
           submitLabel: "Xác nhận từ chối",
           submitVariant: "danger",
-          requireMessage: true,
-          messageLabel: "Lý do từ chối (*)",
-          messagePlaceholder: "Nhập lý do từ chối yêu cầu ứng lương...",
+          requireMessage: false,
+          messageLabel: "Lý do từ chối (không bắt buộc)",
+          messagePlaceholder:
+            "Nhập lý do từ chối yêu cầu ứng lương nếu cần...",
         });
         break;
       case "REQUEST_INFO":
@@ -2105,13 +2434,13 @@ export function SalaryAdvanceWorkspace() {
           action: "REQUEST_INFO",
           title: "Yêu cầu QLDA bổ sung thông tin",
           description:
-            "Chuyển trạng thái sang «Cần bổ sung thông tin» và gửi câu hỏi cho Quản lý dự án.",
+            "Chuyển trạng thái sang «Cần bổ sung thông tin» để Quản lý dự án cập nhật lại.",
           submitLabel: "Gửi yêu cầu bổ sung",
           submitVariant: "secondary",
-          requireMessage: true,
-          messageLabel: "Nội dung cần QLDA làm rõ (*)",
+          requireMessage: false,
+          messageLabel: "Nội dung cần QLDA làm rõ (không bắt buộc)",
           messagePlaceholder:
-            "Nhập câu hỏi hoặc thông tin cần QLDA cung cấp thêm...",
+            "Nhập câu hỏi hoặc thông tin cần QLDA cung cấp thêm nếu cần...",
         });
         break;
       case "PROVIDE_INFO":
@@ -2120,13 +2449,13 @@ export function SalaryAdvanceWorkspace() {
           action: "PROVIDE_INFO",
           title: "Phản hồi bổ sung thông tin cho Kế toán",
           description:
-            "Gửi thông tin giải trình và chuyển yêu cầu trở lại hàng đợi «Đang chờ xử lý» của Kế toán dự án.",
+            "Chuyển yêu cầu trở lại hàng đợi «Đang chờ xử lý» của Kế toán dự án.",
           submitLabel: "Gửi thông tin bổ sung",
           submitVariant: "primary",
-          requireMessage: true,
-          messageLabel: "Nội dung bổ sung thông tin (*)",
+          requireMessage: false,
+          messageLabel: "Nội dung bổ sung thông tin (không bắt buộc)",
           messagePlaceholder:
-            "Nhập thông tin giải trình theo yêu cầu của Kế toán dự án...",
+            "Nhập thông tin giải trình theo yêu cầu của Kế toán dự án nếu cần...",
         });
         break;
       case "WITHDRAW":
@@ -2264,10 +2593,15 @@ export function SalaryAdvanceWorkspace() {
       return;
     }
 
+    const canInlineDisburseOnApprove = Boolean(
+      context?.is_disbursing_accountant
+    );
     const shouldChainConfirmDisbursed =
-      transitionDialog.action === "APPROVE" && transitionConfirmDisbursed;
+      transitionDialog.action === "APPROVE" &&
+      canInlineDisburseOnApprove &&
+      transitionConfirmDisbursed;
     const receiptFilesToUpload =
-      (transitionDialog.action === "APPROVE" ||
+      ((transitionDialog.action === "APPROVE" && canInlineDisburseOnApprove) ||
         transitionDialog.action === "CONFIRM_DISBURSED") &&
       transitionConfirmDisbursed
         ? transitionReceiptItemsRef.current.map((item) => item.file)
@@ -2515,15 +2849,15 @@ export function SalaryAdvanceWorkspace() {
       return;
     }
     const trimmedContent = adminEditInitialContent.trim();
-    if (!trimmedContent) {
-      setAdminEditError("Vui lòng nhập nội dung đề nghị ứng lương.");
+    if (trimmedContent.length > 2000) {
+      setAdminEditError(
+        "Nội dung đề nghị ứng lương không được vượt quá 2000 ký tự."
+      );
       return;
     }
     const trimmedReason = adminEditReason.trim();
-    if (!trimmedReason) {
-      setAdminEditError(
-        "Vui lòng nhập lý do chỉnh sửa để lưu nhật ký kiểm toán."
-      );
+    if (trimmedReason.length > 500) {
+      setAdminEditError("Lý do chỉnh sửa không được vượt quá 500 ký tự.");
       return;
     }
 
@@ -2558,7 +2892,7 @@ export function SalaryAdvanceWorkspace() {
             payment_method: adminEditPaymentMethod,
             requested_amount_vnd: trimmedAmount,
             initial_content: trimmedContent,
-            edit_reason: trimmedReason,
+            edit_reason: trimmedReason || null,
             bank_institution_name:
               adminEditPaymentMethod === "BANK_TRANSFER" && bankInst
                 ? bankInst
@@ -3386,7 +3720,10 @@ export function SalaryAdvanceWorkspace() {
                   currentTabConfig?.id === "pm"
                     ? "Yêu cầu tôi tạo"
                     : currentTabConfig?.id === "accountant"
-                      ? "Hàng đợi Cần xử lý"
+                      ? context?.is_disbursing_accountant &&
+                        !context?.is_project_accountant
+                        ? "Hàng đợi Chi tiền & Up bill"
+                        : "Hàng đợi Cần xử lý"
                       : "Giám sát toàn miền"
                 }
                 description={
@@ -4375,7 +4712,7 @@ export function SalaryAdvanceWorkspace() {
                       Nội dung đề nghị của QLDA
                     </div>
                     <p className="mt-1 whitespace-pre-wrap text-sm font-medium text-[var(--color-text-primary)]">
-                      {activeDetail.request.initial_content}
+                      {activeDetail.request.initial_content || "—"}
                     </p>
                   </div>
 
@@ -6510,20 +6847,40 @@ export function SalaryAdvanceWorkspace() {
             selectedCreateWorker &&
             selectedCreateWorkerBankEligibility ? (
               <div
-                className="mt-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-xs"
+                className="mt-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-xs space-y-2.5"
                 data-testid="salary-advance-worker-bank-info"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--color-text-primary)]">
                     Tài khoản ngân hàng trong hồ sơ NLĐ
                   </span>
-                  <StatusBadge
-                    tone={selectedCreateWorkerBankEligibility.tone}
-                  >
-                    {selectedCreateWorkerBankEligibility.statusLabel}
-                  </StatusBadge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge
+                      tone={selectedCreateWorkerBankEligibility.tone}
+                    >
+                      {selectedCreateWorkerBankEligibility.statusLabel}
+                    </StatusBadge>
+                    <Button
+                      type="button"
+                      variant={
+                        selectedCreateWorkerBankEligibility.canUseBankTransfer
+                          ? "ghost"
+                          : "secondary"
+                      }
+                      size="sm"
+                      disabled={
+                        createSubmitting || quickBankSaving || quickQrUploading
+                      }
+                      onClick={handleToggleQuickBankPanel}
+                      data-testid="salary-advance-create-toggle-quick-bank-btn"
+                    >
+                      {quickBankOpen
+                        ? "Đóng cập nhật nhanh"
+                        : "Cập nhật nhanh STK / Mã QR"}
+                    </Button>
+                  </div>
                 </div>
-                <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[var(--color-text-secondary)]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[var(--color-text-secondary)]">
                   <div>
                     Ngân hàng:{" "}
                     <strong className="text-[var(--color-text-primary)]">
@@ -6548,9 +6905,212 @@ export function SalaryAdvanceWorkspace() {
                 </div>
                 {!selectedCreateWorkerBankEligibility.canUseBankTransfer &&
                 selectedCreateWorkerBankEligibility.blockingMessage ? (
-                  <p className="mt-2 text-[var(--color-danger)]">
+                  <p className="text-[var(--color-danger)]">
                     {selectedCreateWorkerBankEligibility.blockingMessage}
                   </p>
+                ) : null}
+
+                {quickBankOpen ? (
+                  <div
+                    data-testid="salary-advance-create-quick-bank-panel"
+                    className="rounded-lg border border-[var(--color-primary)]/30 bg-[var(--color-surface)] p-3 space-y-3"
+                  >
+                    <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+                      Cập nhật nhanh vào hồ sơ NLĐ ({selectedCreateWorker.display_name})
+                    </div>
+
+                    {/* Method 1: Quick Bank Account (STK) */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">
+                        Cách 1: Nhập số tài khoản ngân hàng chính chủ
+                      </div>
+                      {quickBankError ? (
+                        <StatusBanner tone="error">{quickBankError}</StatusBanner>
+                      ) : null}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor="salary-advance-quick-bank-select"
+                            className="text-[11px] font-medium text-[var(--color-text-secondary)]"
+                          >
+                            Ngân hàng
+                          </label>
+                          {quickBankCatalog.length > 0 ? (
+                            <select
+                              id="salary-advance-quick-bank-select"
+                              data-testid="salary-advance-quick-bank-select"
+                              value={quickBankId}
+                              disabled={quickBankSaving || quickQrUploading}
+                              onChange={(event) => {
+                                const val = event.target.value;
+                                setQuickBankId(val);
+                                if (val && val !== "__OTHER__") {
+                                  const match = quickBankCatalog.find(
+                                    (b) => b.bank_id === val
+                                  );
+                                  if (match) {
+                                    setQuickBankCustomName(match.display_name);
+                                  }
+                                }
+                              }}
+                              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)]"
+                            >
+                              <option value="">
+                                -- Chọn ngân hàng (hoặc nhập tay bên dưới) --
+                              </option>
+                              {quickBankCatalog.map((bank) => (
+                                <option key={bank.bank_id} value={bank.bank_id}>
+                                  {bank.display_name} ({bank.bank_id})
+                                </option>
+                              ))}
+                              <option value="__OTHER__">
+                                Ngân hàng / Ví khác (nhập tay)
+                              </option>
+                            </select>
+                          ) : (
+                            <input
+                              id="salary-advance-quick-bank-select"
+                              data-testid="salary-advance-quick-bank-name"
+                              type="text"
+                              value={quickBankCustomName}
+                              disabled={quickBankSaving || quickQrUploading}
+                              onChange={(event) =>
+                                setQuickBankCustomName(event.target.value)
+                              }
+                              placeholder={
+                                quickBankCatalogLoading
+                                  ? "Đang tải danh sách ngân hàng..."
+                                  : "VD: Vietcombank, MBBank, Techcombank..."
+                              }
+                              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)]"
+                            />
+                          )}
+                        </div>
+
+                        {quickBankCatalog.length > 0 &&
+                        (!quickBankId || quickBankId === "__OTHER__") ? (
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="salary-advance-quick-bank-custom"
+                              className="text-[11px] font-medium text-[var(--color-text-secondary)]"
+                            >
+                              Tên ngân hàng / Ví (nhập tay)
+                            </label>
+                            <input
+                              id="salary-advance-quick-bank-custom"
+                              data-testid="salary-advance-quick-bank-name"
+                              type="text"
+                              value={quickBankCustomName}
+                              disabled={quickBankSaving || quickQrUploading}
+                              onChange={(event) =>
+                                setQuickBankCustomName(event.target.value)
+                              }
+                              placeholder="VD: Vietcombank, MBBank, ZaloPay..."
+                              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)]"
+                            />
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor="salary-advance-quick-bank-account"
+                            className="text-[11px] font-medium text-[var(--color-text-secondary)]"
+                          >
+                            Số tài khoản (chữ số)
+                          </label>
+                          <input
+                            id="salary-advance-quick-bank-account"
+                            data-testid="salary-advance-quick-bank-account"
+                            type="text"
+                            inputMode="numeric"
+                            value={quickBankAccountNumber}
+                            disabled={quickBankSaving || quickQrUploading}
+                            onChange={(event) =>
+                              setQuickBankAccountNumber(event.target.value)
+                            }
+                            placeholder="VD: 19031234567890"
+                            className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text-primary)]"
+                          />
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor="salary-advance-quick-bank-holder"
+                            className="text-[11px] font-medium text-[var(--color-text-secondary)]"
+                          >
+                            Tên chủ tài khoản (chính chủ NLĐ)
+                          </label>
+                          <input
+                            id="salary-advance-quick-bank-holder"
+                            data-testid="salary-advance-quick-bank-holder"
+                            type="text"
+                            value={quickBankAccountHolder}
+                            disabled={quickBankSaving || quickQrUploading}
+                            onChange={(event) =>
+                              setQuickBankAccountHolder(event.target.value)
+                            }
+                            placeholder="Trùng họ tên NLĐ"
+                            className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          loading={quickBankSaving}
+                          disabled={quickBankSaving || quickQrUploading}
+                          onClick={() => void handleSaveQuickBankAccount()}
+                          data-testid="salary-advance-create-save-bank-btn"
+                        >
+                          Lưu STK vào hồ sơ NLĐ
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Method 2: Quick Bank QR Image Upload */}
+                    <div className="border-t border-[var(--color-border)] pt-2.5 space-y-2">
+                      <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">
+                        Cách 2: Tải ảnh mã QR nhận tiền (Ngân hàng / MoMo / ZaloPay)
+                      </div>
+                      {quickQrError ? (
+                        <StatusBanner tone="error">{quickQrError}</StatusBanner>
+                      ) : null}
+                      <input
+                        ref={quickQrInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png"
+                        className="sr-only"
+                        data-testid="salary-advance-create-upload-qr-input"
+                        disabled={quickQrUploading || quickBankSaving}
+                        onChange={(event) => {
+                          const chosen = event.target.files?.[0] ?? null;
+                          void handleUploadQuickBankQr(chosen);
+                        }}
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          loading={quickQrUploading}
+                          disabled={quickQrUploading || quickBankSaving}
+                          onClick={() => quickQrInputRef.current?.click()}
+                          data-testid="salary-advance-create-upload-qr-btn"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          {quickQrUploading
+                            ? "Đang tải ảnh mã QR..."
+                            : "Tải ảnh mã QR nhận tiền"}
+                        </Button>
+                        <span className="text-[11px] text-[var(--color-text-secondary)]">
+                          Chấp nhận JPEG/PNG (tối đa 10 MB). Có mã QR sẽ đủ điều
+                          kiện tạo đơn chuyển khoản ngay.
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -6587,7 +7147,7 @@ export function SalaryAdvanceWorkspace() {
               htmlFor="salary-advance-create-content"
               className="text-xs font-medium text-[var(--color-text-secondary)]"
             >
-              Nội dung đề nghị ứng lương (*)
+              Nội dung / Ghi chú đề nghị ứng lương (không bắt buộc)
             </label>
             <textarea
               id="salary-advance-create-content"
@@ -6596,7 +7156,7 @@ export function SalaryAdvanceWorkspace() {
               value={createInitialContent}
               onChange={(event) => setCreateInitialContent(event.target.value)}
               disabled={createSubmitting}
-              placeholder="Nêu rõ lý do ứng lương, số ngày công đã làm hoặc đề xuất chi trả..."
+              placeholder="Ghi chú thêm nếu cần (không bắt buộc)..."
               className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 text-sm text-[var(--color-text-primary)]"
             />
           </div>
@@ -6649,6 +7209,7 @@ export function SalaryAdvanceWorkspace() {
           ? resolveTransitionDisbursementUiState({
               action: transitionDialog.action,
               paymentMethod: activeDetail?.request.payment_method,
+              canDisburse: Boolean(context?.is_disbursing_accountant),
               confirmDisbursedChecked: transitionConfirmDisbursed,
               selectedFileCount: transitionReceiptItems.length,
               remainingEvidenceSlots: transitionRemainingSlots,
@@ -8201,7 +8762,7 @@ export function SalaryAdvanceWorkspace() {
               htmlFor="salary-advance-admin-edit-content"
               className="block text-xs font-semibold text-[var(--color-text-primary)]"
             >
-              Nội dung đề nghị ứng lương (*)
+              Nội dung đề nghị ứng lương (không bắt buộc)
             </label>
             <textarea
               id="salary-advance-admin-edit-content"
@@ -8218,14 +8779,14 @@ export function SalaryAdvanceWorkspace() {
               htmlFor="salary-advance-admin-edit-reason"
               className="block text-xs font-semibold text-[var(--color-text-primary)]"
             >
-              Lý do chỉnh sửa (bắt buộc lưu lịch sử) (*)
+              Lý do chỉnh sửa (không bắt buộc)
             </label>
             <textarea
               id="salary-advance-admin-edit-reason"
               rows={2}
               value={adminEditReason}
               onChange={(e) => setAdminEditReason(e.target.value)}
-              placeholder="VD: Đổi luồng từ Tiền mặt sang Chuyển khoản theo chứng từ chuyển tiền thực tế"
+              placeholder="VD: Đổi luồng từ Tiền mặt sang Chuyển khoản theo chứng từ thực tế (không bắt buộc)"
               data-testid="salary-advance-admin-edit-reason"
               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)]"
             />

@@ -549,11 +549,24 @@ test("VND formatting, create request validation, transition input validation, an
     assert.equal(validCreate.payload.requested_amount_vnd, "2000000");
   }
 
-  // Transition validation
+  // Blank initialContent is allowed when creating a salary advance
+  const validBlankContentCreate = validateCreateSalaryAdvanceDraft({
+    projectId: "22222222-2222-4222-8222-222222222222",
+    hasActiveAccountant: true,
+    workerEntryId: "33333333-3333-4333-8333-333333333333",
+    requestedAmountRaw: "2.000.000",
+    initialContent: "   ",
+  });
+  assert.equal(validBlankContentCreate.ok, true);
+  if (validBlankContentCreate.ok) {
+    assert.equal(validBlankContentCreate.payload.initial_content, "");
+  }
+
+  // Transition validation: notes/reasons are optional across all actions
   assert.equal(
     validateTransitionActionInput({ action: "REJECT", messageText: "   " }).ok,
-    false,
-    "REJECT requires mandatory reason"
+    true,
+    "REJECT allows optional reason"
   );
   assert.equal(
     validateTransitionActionInput({
@@ -567,7 +580,14 @@ test("VND formatting, create request validation, transition input validation, an
       action: "REQUEST_INFO",
       messageText: "",
     }).ok,
-    false
+    true
+  );
+  assert.equal(
+    validateTransitionActionInput({
+      action: "PROVIDE_INFO",
+      messageText: "",
+    }).ok,
+    true
   );
   assert.equal(
     validateTransitionActionInput({
@@ -2905,10 +2925,26 @@ test("resolveTransitionDisbursementUiState gates Bill CK / Phiếu chi upload be
     assert.equal(state.submitLabel, "Xác nhận");
   }
 
-  // 2. APPROVE unchecked: upload disabled, submit NOT blocked (approval-only still allowed)
+  // 1b. APPROVE for a Project Accountant who is NOT a Disbursing Accountant hides disbursement & upload completely
+  const approveProjectAccountantOnly = resolveTransitionDisbursementUiState({
+    action: "APPROVE",
+    paymentMethod: "CASH",
+    canDisburse: false,
+    confirmDisbursedChecked: false,
+    selectedFileCount: 0,
+    remainingEvidenceSlots: 5,
+    defaultSubmitLabel: "Xác nhận chấp thuận",
+  });
+  assert.equal(approveProjectAccountantOnly.showDisbursementSection, false);
+  assert.equal(approveProjectAccountantOnly.uploadButtonEnabled, false);
+  assert.equal(approveProjectAccountantOnly.submitBlockedByCheckbox, false);
+  assert.equal(approveProjectAccountantOnly.submitLabel, "Xác nhận chấp thuận");
+
+  // 2. APPROVE unchecked (dual-role Disbursing Accountant): upload disabled, submit NOT blocked
   const approveUnchecked = resolveTransitionDisbursementUiState({
     action: "APPROVE",
     paymentMethod: "BANK_TRANSFER",
+    canDisburse: true,
     confirmDisbursedChecked: false,
     selectedFileCount: 0,
     remainingEvidenceSlots: 5,
@@ -2920,10 +2956,11 @@ test("resolveTransitionDisbursementUiState gates Bill CK / Phiếu chi upload be
   assert.equal(approveUnchecked.submitBlockedByCheckbox, false);
   assert.equal(approveUnchecked.submitLabel, "Xác nhận chấp thuận");
 
-  // 3. APPROVE checked (no files): upload enabled, label reflects chained disburse
+  // 3. APPROVE checked (dual-role Disbursing Accountant, no files): upload enabled, label reflects chained disburse
   const approveCheckedNoFile = resolveTransitionDisbursementUiState({
     action: "APPROVE",
     paymentMethod: "BANK_TRANSFER",
+    canDisburse: true,
     confirmDisbursedChecked: true,
     selectedFileCount: 0,
     remainingEvidenceSlots: 5,
@@ -2934,10 +2971,11 @@ test("resolveTransitionDisbursementUiState gates Bill CK / Phiếu chi upload be
   assert.equal(approveCheckedNoFile.uploadButtonLabel, "Tải lên Bill CK / Phiếu chi");
   assert.equal(approveCheckedNoFile.submitLabel, "Chấp thuận & Xác nhận đã chi tiền");
 
-  // 4. APPROVE checked (CASH + 1 file): upload enabled with CASH label & dynamic submit label
+  // 4. APPROVE checked (dual-role Disbursing Accountant, CASH + 1 file): upload enabled with CASH label & dynamic submit label
   const approveCheckedWithFile = resolveTransitionDisbursementUiState({
     action: "APPROVE",
     paymentMethod: "CASH",
+    canDisburse: true,
     confirmDisbursedChecked: true,
     selectedFileCount: 1,
     remainingEvidenceSlots: 5,
