@@ -12,17 +12,21 @@ import {
   type WorkdayActorAccess,
   type WorkdayBatchStatus,
   type WorkdayBatchSummary,
+  type WorkdayCycleStatus,
   type WorkdayImportBatch,
   type WorkdayImportRowRecord,
   type WorkdayLaborType,
   type WorkdayMatchTier,
+  type WorkdayMilestoneStatus,
   type WorkdayParseIssue,
   type WorkdayPolicyMetricKey,
   type WorkdayPolicyOperator,
+  type WorkdayProjectCycleMatrixItem,
 } from "../../lib/workday-payroll/contract.ts";
 
 export type WorkdayPayrollTabId =
   | "upload"
+  | "project-cycles"
   | "rows"
   | "kpi-snapshots"
   | "periods"
@@ -34,11 +38,22 @@ export type WorkdayPayrollTabDef = {
   id: WorkdayPayrollTabId;
   label: string;
   requiresManage: boolean;
+  allowsScopedUpload?: boolean;
   requiresKpiAccess?: boolean;
 };
 
 export const WORKDAY_PAYROLL_TABS: readonly WorkdayPayrollTabDef[] = [
-  { id: "upload", label: "Upload & Preview Bảng công", requiresManage: true },
+  {
+    id: "upload",
+    label: "Upload & Preview Bảng công",
+    requiresManage: true,
+    allowsScopedUpload: true,
+  },
+  {
+    id: "project-cycles",
+    label: "Tiến độ Công–Lương theo Dự án",
+    requiresManage: false,
+  },
   { id: "rows", label: "Tra cứu Bảng công gốc", requiresManage: false },
   {
     id: "kpi-snapshots",
@@ -51,6 +66,18 @@ export const WORKDAY_PAYROLL_TABS: readonly WorkdayPayrollTabDef[] = [
   { id: "recruiter-aliases", label: "Ánh xạ Nhân viên", requiresManage: true },
   { id: "policies", label: "Chính sách Dự án", requiresManage: true },
 ];
+
+export function canUploadWorkdayBatch(
+  accessOrCanManage: boolean | WorkdayActorAccess,
+): boolean {
+  if (typeof accessOrCanManage === "boolean") return accessOrCanManage;
+  return (
+    accessOrCanManage.can_manage_payroll === true ||
+    accessOrCanManage.can_manage_scoped_payroll === true ||
+    (accessOrCanManage.manageable_project_ids?.length ?? 0) > 0 ||
+    accessOrCanManage.accountant_project_ids.length > 0
+  );
+}
 
 export function canViewWorkdayKpiTab(
   accessOrCanManage: boolean | WorkdayActorAccess,
@@ -69,8 +96,10 @@ export function getVisibleWorkdayTabs(
     typeof accessOrCanManage === "boolean"
       ? accessOrCanManage
       : accessOrCanManage.can_manage_payroll === true;
+  const canUpload = canUploadWorkdayBatch(accessOrCanManage);
   const canSeeKpi = canViewWorkdayKpiTab(accessOrCanManage);
   return WORKDAY_PAYROLL_TABS.filter((tab) => {
+    if (tab.allowsScopedUpload) return canUpload;
     if (tab.requiresManage && !canManagePayroll) return false;
     if (tab.requiresKpiAccess && !canSeeKpi) return false;
     return true;
@@ -86,11 +115,7 @@ export function parseWorkdayTabParam(
   const visible = getVisibleWorkdayTabs(accessOrCanManage);
   const found = visible.find((t) => t.id === trimmed);
   if (found) return found.id;
-  const canManagePayroll =
-    typeof accessOrCanManage === "boolean"
-      ? accessOrCanManage
-      : accessOrCanManage.can_manage_payroll === true;
-  return canManagePayroll ? "upload" : "rows";
+  return canUploadWorkdayBatch(accessOrCanManage) ? "upload" : "rows";
 }
 
 export type WorkdayProjectOption = {
@@ -245,6 +270,113 @@ export function filterProjectOptionsForActor(
     }
   }
   return filtered;
+}
+
+export function getManageableProjectOptionsForActor(
+  projects: readonly WorkdayProjectOption[],
+  access: WorkdayActorAccess,
+): WorkdayProjectOption[] {
+  if (access.can_manage_payroll) {
+    return [...projects];
+  }
+  const manageableIds =
+    access.manageable_project_ids && access.manageable_project_ids.length > 0
+      ? access.manageable_project_ids
+      : access.accountant_project_ids;
+  const allowed = new Set(manageableIds);
+  const filtered = projects.filter((p) => allowed.has(p.project_id));
+  for (const id of manageableIds) {
+    if (!filtered.some((p) => p.project_id === id)) {
+      filtered.push({ project_id: id, project_name: id });
+    }
+  }
+  return filtered;
+}
+
+export function cycleStatusBadgeMeta(status: WorkdayCycleStatus): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (status) {
+    case "WORKDAY_CHECKING":
+      return { label: "Đang check công", tone: "warning" };
+    case "WORKDAY_FINALIZED":
+      return { label: "Đã chốt công", tone: "info" };
+    case "PAYSLIP_PUBLISHED":
+      return { label: "Đã có bảng lương", tone: "primary" };
+    case "PAID":
+      return { label: "Đã thanh toán", tone: "success" };
+    case "NOT_STARTED":
+    default:
+      return { label: "Chưa bắt đầu", tone: "neutral" };
+  }
+}
+
+export function milestoneStatusBadgeMeta(status: WorkdayMilestoneStatus): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (status) {
+    case "DONE_ON_TIME":
+      return { label: "Đúng hạn", tone: "success" };
+    case "DONE":
+      return { label: "Hoàn tất", tone: "success" };
+    case "DUE_SOON":
+      return { label: "Sắp đến hạn", tone: "warning" };
+    case "OVERDUE":
+      return { label: "Trễ hạn", tone: "danger" };
+    case "DONE_LATE":
+      return { label: "Trễ hạn (đã xong)", tone: "danger" };
+    case "UPCOMING":
+      return { label: "Chưa đến hạn", tone: "neutral" };
+    case "UNCONFIGURED":
+    default:
+      return { label: "Chưa cấu hình", tone: "neutral" };
+  }
+}
+
+export function hasOverdueMilestone(item: WorkdayProjectCycleMatrixItem): boolean {
+  const vals = Object.values(item.milestone_statuses);
+  return vals.some((s) => s === "OVERDUE" || s === "DONE_LATE");
+}
+
+export function hasDueSoonMilestone(item: WorkdayProjectCycleMatrixItem): boolean {
+  const vals = Object.values(item.milestone_statuses);
+  return vals.some((s) => s === "DUE_SOON");
+}
+
+export function summarizeProjectCyclesMatrix(
+  cycles: readonly WorkdayProjectCycleMatrixItem[],
+): {
+  totalProjects: number;
+  overdueCount: number;
+  dueSoonCount: number;
+  finalizedOrLaterCount: number;
+  totalDisputedRows: number;
+} {
+  let overdueCount = 0;
+  let dueSoonCount = 0;
+  let finalizedOrLaterCount = 0;
+  let totalDisputedRows = 0;
+  for (const c of cycles) {
+    if (hasOverdueMilestone(c)) overdueCount += 1;
+    else if (hasDueSoonMilestone(c)) dueSoonCount += 1;
+    if (
+      c.cycle_status === "WORKDAY_FINALIZED" ||
+      c.cycle_status === "PAYSLIP_PUBLISHED" ||
+      c.cycle_status === "PAID"
+    ) {
+      finalizedOrLaterCount += 1;
+    }
+    totalDisputedRows += Number(c.confirmation_stats?.disputed_count ?? 0);
+  }
+  return {
+    totalProjects: cycles.length,
+    overdueCount,
+    dueSoonCount,
+    finalizedOrLaterCount,
+    totalDisputedRows,
+  };
 }
 
 export function formatWorkdayNumeric(

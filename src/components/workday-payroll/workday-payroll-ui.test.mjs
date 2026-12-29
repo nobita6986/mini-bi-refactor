@@ -245,17 +245,22 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
+  canUploadWorkdayBatch,
   canViewWorkdayKpiTab,
+  cycleStatusBadgeMeta,
   extractAiMatchSuggestions,
   extractRowBorrowedIdInfo,
   filterProjectOptionsForActor,
   formatKpiRecruiterLabel,
+  getManageableProjectOptionsForActor,
   getVisibleWorkdayTabs,
   hasHoursAnomalyWarning,
   matchTierBadgeMeta,
+  milestoneStatusBadgeMeta,
   parseWorkdayTabParam,
   sanitizeRowForDisplay,
   summarizeBatchHighlights,
+  summarizeProjectCyclesMatrix,
 } = await import("@/components/workday-payroll/workday-payroll-ui-model");
 const { WorkdayPayrollWorkspace } = await import(
   "@/components/workday-payroll/workday-payroll-workspace"
@@ -421,11 +426,15 @@ function makeSampleRow(overrides = {}) {
 describe("Workday Payroll Phase 3 UI Model", () => {
   it("gates tabs & scoped project lists cleanly between managers and read-only Recruiter/QLDA", () => {
     const managerTabs = getVisibleWorkdayTabs(true);
-    assert.equal(managerTabs.length, 7);
+    assert.equal(managerTabs.length, 8);
     assert.equal(parseWorkdayTabParam("policies", true), "policies");
+    assert.equal(parseWorkdayTabParam("project-cycles", true), "project-cycles");
 
     const readonlyTabs = getVisibleWorkdayTabs(false);
-    assert.deepEqual(readonlyTabs.map((t) => t.id), ["rows"]);
+    assert.deepEqual(
+      readonlyTabs.map((t) => t.id),
+      ["project-cycles", "rows"],
+    );
     assert.equal(parseWorkdayTabParam("upload", false), "rows");
     assert.equal(parseWorkdayTabParam("periods", false), "rows");
 
@@ -693,6 +702,7 @@ describe("Workday Payroll Phase 3 SSR, Read-only RBAC, Nav & Project 360", () =>
       "./workday-payroll-ui-model.ts",
       "./workday-payroll-workspace.tsx",
       "./workday-payroll-upload-panel.tsx",
+      "./workday-payroll-cycles-tab.tsx",
       "./workday-payroll-admin-tabs.tsx",
       "./workday-payroll-kpi-tab.tsx",
       "./workday-payroll.module.css",
@@ -925,5 +935,209 @@ describe("Workday Payroll Phase 5 AI Match & KPI Đạt công Tab", () => {
     assert.ok(rowsHtml.includes("Mượn CCCD: Nguyễn Văn A (***1111)"));
     assert.ok(rowsHtml.includes('data-testid="wp-row-borrowed-id-badge-7"'));
     assert.equal(rowsHtml.includes("borrowed_reason"), false);
+  });
+});
+
+describe("PR 1 Project-Scoped Accountant Upload & Project Cycles Matrix", () => {
+  it("opens Upload & Preview strictly locked to manageable_project_ids for PROJECT_ACCOUNTANT and allows company-wide for Admin/Finance", () => {
+    const accountantAccess = makeSampleManagerAccess({
+      can_manage_payroll: false,
+      can_manage_scoped_payroll: true,
+      can_read_all_projects: false,
+      is_project_scoped_readonly: false,
+      accountant_project_ids: ["PRJ_ALPHA"],
+      manageable_project_ids: ["PRJ_ALPHA"],
+      allowed_project_ids: ["PRJ_ALPHA"],
+    });
+    assert.equal(canUploadWorkdayBatch(accountantAccess), true);
+    assert.deepEqual(
+      getVisibleWorkdayTabs(accountantAccess).map((t) => t.id),
+      ["upload", "project-cycles", "rows"],
+    );
+    assert.equal(parseWorkdayTabParam(undefined, accountantAccess), "upload");
+    assert.deepEqual(
+      getManageableProjectOptionsForActor(
+        [
+          { project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" },
+          { project_id: "PRJ_BETA", project_name: "Dự án Beta" },
+        ],
+        accountantAccess,
+      ),
+      [{ project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" }],
+    );
+
+    const accountantHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: accountantAccess,
+        initialTab: "upload",
+        initialPeriods: makeSamplePeriods(),
+        initialBatches: [
+          makeSampleBatch({
+            scope_project_id: "PRJ_ALPHA",
+            scope_project_name: "Dự án Alpha",
+          }),
+        ],
+        projects: [
+          { project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" },
+          { project_id: "PRJ_BETA", project_name: "Dự án Beta" },
+        ],
+      }),
+    );
+    assert.ok(accountantHtml.includes('data-testid="wp-project-accountant-badge"'));
+    assert.ok(accountantHtml.includes('data-testid="wp-upload-scope-project-select"'));
+    assert.ok(accountantHtml.includes("Dự án Alpha (PRJ_ALPHA)"));
+    assert.equal(accountantHtml.includes("Dự án Beta"), false);
+    assert.equal(accountantHtml.includes("Tổng hợp toàn công ty"), false);
+    assert.equal(accountantHtml.includes("Quản trị Kỳ công"), false);
+
+    const globalHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: makeSampleManagerAccess(),
+        initialTab: "upload",
+        initialPeriods: makeSamplePeriods(),
+        initialBatches: [makeSampleBatch()],
+        projects: [
+          { project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" },
+          { project_id: "PRJ_BETA", project_name: "Dự án Beta" },
+        ],
+      }),
+    );
+    assert.ok(globalHtml.includes("Tổng hợp toàn công ty"));
+    assert.ok(globalHtml.includes("Dự án Alpha (PRJ_ALPHA)"));
+    assert.ok(globalHtml.includes("Dự án Beta (PRJ_BETA)"));
+  });
+
+  it("renders Tiến độ Công–Lương theo Dự án matrix with 4 deadline colors, confirmation stats, and Finalize button", () => {
+    assert.equal(milestoneStatusBadgeMeta("DONE_ON_TIME").tone, "success");
+    assert.equal(milestoneStatusBadgeMeta("DUE_SOON").tone, "warning");
+    assert.equal(milestoneStatusBadgeMeta("OVERDUE").tone, "danger");
+    assert.equal(cycleStatusBadgeMeta("WORKDAY_FINALIZED").tone, "info");
+
+    const sampleCycles = [
+      {
+        cycle_id: "c1111111-1111-4111-8111-111111111111",
+        period_id: "22222222-2222-4222-8222-222222222222",
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+        lifecycle_status: "ACTIVE",
+        schedule: {
+          workday_cutoff_day: 31,
+          workday_check_window_days: 3,
+          payroll_publish_day: 5,
+          payroll_publish_month_offset: 1,
+          payroll_payout_day: 10,
+          payroll_payout_month_offset: 1,
+        },
+        cutoff_due_date: "2026-10-31",
+        check_deadline_at: "2026-11-03T10:00:00.000Z",
+        payslip_due_date: "2026-11-05",
+        payout_due_date: "2026-11-10",
+        assigned_accountant_user_id: "11111111-1111-4111-8111-111111111111",
+        assigned_accountant_name: "Trần Kế Toán",
+        cycle_status: "WORKDAY_CHECKING",
+        workday_published_at: "2026-10-31T08:00:00.000Z",
+        workday_finalized_at: null,
+        payslip_published_at: null,
+        payroll_paid_at: null,
+        latest_workday_batch_id: "33333333-3333-4333-8333-333333333333",
+        latest_workday_batch_revision: 1,
+        latest_workday_batch_status: "PUBLISHED",
+        latest_payslip_batch_id: null,
+        confirmation_stats: {
+          total_verified_rows: 10,
+          confirmed_by_worker_count: 6,
+          auto_confirmed_count: 0,
+          disputed_count: 1,
+          pending_count: 3,
+        },
+        milestone_statuses: {
+          cutoff: "DONE_ON_TIME",
+          check: "DUE_SOON",
+          payslip: "UPCOMING",
+          payout: "UPCOMING",
+        },
+        can_manage_project: true,
+        can_finalize_workday: true,
+      },
+      {
+        cycle_id: "c2222222-2222-4222-8222-222222222222",
+        period_id: "22222222-2222-4222-8222-222222222222",
+        project_id: "PRJ_BETA",
+        project_name: "Dự án Beta",
+        lifecycle_status: "ACTIVE",
+        schedule: {
+          workday_cutoff_day: 25,
+          workday_check_window_days: 3,
+          payroll_publish_day: 5,
+          payroll_publish_month_offset: 1,
+          payroll_payout_day: 10,
+          payroll_payout_month_offset: 1,
+        },
+        cutoff_due_date: "2026-10-25",
+        check_deadline_at: "2026-10-28T10:00:00.000Z",
+        payslip_due_date: "2026-11-05",
+        payout_due_date: "2026-11-10",
+        assigned_accountant_user_id: null,
+        assigned_accountant_name: null,
+        cycle_status: "WORKDAY_FINALIZED",
+        workday_published_at: "2026-10-26T08:00:00.000Z",
+        workday_finalized_at: "2026-10-28T11:00:00.000Z",
+        payslip_published_at: null,
+        payroll_paid_at: null,
+        latest_workday_batch_id: "33333333-3333-4333-8333-333333333334",
+        latest_workday_batch_revision: 1,
+        latest_workday_batch_status: "PUBLISHED",
+        latest_payslip_batch_id: null,
+        confirmation_stats: {
+          total_verified_rows: 5,
+          confirmed_by_worker_count: 3,
+          auto_confirmed_count: 2,
+          disputed_count: 0,
+          pending_count: 0,
+        },
+        milestone_statuses: {
+          cutoff: "DONE_LATE",
+          check: "DONE_ON_TIME",
+          payslip: "OVERDUE",
+          payout: "UPCOMING",
+        },
+        can_manage_project: true,
+        can_finalize_workday: false,
+      },
+    ];
+
+    const summary = summarizeProjectCyclesMatrix(sampleCycles);
+    assert.equal(summary.totalProjects, 2);
+    assert.equal(summary.overdueCount, 1);
+    assert.equal(summary.dueSoonCount, 1);
+    assert.equal(summary.finalizedOrLaterCount, 1);
+    assert.equal(summary.totalDisputedRows, 1);
+
+    const cyclesHtml = renderToStaticMarkup(
+      React.createElement(WorkdayPayrollWorkspace, {
+        access: makeSampleManagerAccess(),
+        initialTab: "project-cycles",
+        initialPeriods: makeSamplePeriods(),
+        initialProjectCycles: sampleCycles,
+        projects: [
+          { project_id: "PRJ_ALPHA", project_name: "Dự án Alpha" },
+          { project_id: "PRJ_BETA", project_name: "Dự án Beta" },
+        ],
+      }),
+    );
+
+    assert.ok(cyclesHtml.includes('data-testid="workday-project-cycles-tab"'));
+    assert.ok(cyclesHtml.includes("Dự án Alpha"));
+    assert.ok(cyclesHtml.includes("Trần Kế Toán"));
+    assert.ok(cyclesHtml.includes("Đúng hạn"));
+    assert.ok(cyclesHtml.includes("Sắp đến hạn"));
+    assert.ok(cyclesHtml.includes("Trễ hạn"));
+    assert.ok(cyclesHtml.includes("Đã xác nhận: 6/10"));
+    assert.ok(cyclesHtml.includes("Đang khiếu nại: 1"));
+    assert.ok(cyclesHtml.includes("Chưa bấm: 3"));
+    assert.ok(cyclesHtml.includes('data-testid="wp-finalize-cycle-PRJ_ALPHA"'));
+    assert.ok(cyclesHtml.includes("Chốt công sang làm lương"));
+    assert.ok(cyclesHtml.includes('data-testid="wp-cycle-finalized-badge-PRJ_BETA"'));
+    assert.ok(cyclesHtml.includes("Đã xác nhận: 5/5 (TĐ: 2)"));
   });
 });

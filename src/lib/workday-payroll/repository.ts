@@ -6,9 +6,12 @@ import type {
   PayrollRecruiterAlias,
   WorkdayActorAccess,
   WorkdayErrorCode,
+  WorkdayFinalizeBatchResult,
   WorkdayImportBatch,
   WorkdayImportRowRecord,
   WorkdayMatchingContext,
+  WorkdayProjectCycleSummary,
+  WorkdayProjectCyclesResult,
   WorkdayReconPeriod,
   WorkdayReconPolicy,
   WorkdayReconPolicyRule,
@@ -140,10 +143,24 @@ export type WorkdayPayrollRepository = {
   ): Promise<WorkdayOutcome<WorkdayImportBatch>>;
   publishBatch(
     input: WorkdayActorRef & { batch_id: string },
-  ): Promise<WorkdayOutcome<{ batch: WorkdayImportBatch; stale_batch_count: number }>>;
+  ): Promise<
+    WorkdayOutcome<{
+      batch: WorkdayImportBatch;
+      stale_batch_count: number;
+      stale_item_count?: number;
+      stale_kpi_snapshot_count?: number;
+      cycle?: WorkdayProjectCycleSummary | null;
+    }>
+  >;
   rejectBatch(
     input: WorkdayActorRef & { batch_id: string; reason: string },
   ): Promise<WorkdayOutcome<WorkdayImportBatch>>;
+  finalizeWorkdayBatch(
+    input: WorkdayActorRef & { batch_id: string; force_before_deadline?: boolean },
+  ): Promise<WorkdayOutcome<WorkdayFinalizeBatchResult>>;
+  listProjectCycles(
+    input: WorkdayActorRef & { period_id: string; project_id?: string | null },
+  ): Promise<WorkdayOutcome<WorkdayProjectCyclesResult>>;
   getMatchingContext(
     input: WorkdayActorRef & { period_id: string; project_ids?: string[] | null },
   ): Promise<WorkdayOutcome<WorkdayMatchingContext>>;
@@ -159,6 +176,7 @@ export type WorkdayPayrollRepository = {
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
+  ["WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN", "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN"],
   ["WORKDAY_FORBIDDEN", "WORKDAY_FORBIDDEN"],
   ["APPROVAL_FORBIDDEN", "WORKDAY_FORBIDDEN"],
   ["Direct entry actor mapping", "ACTOR_NOT_AVAILABLE"],
@@ -171,9 +189,15 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
   ["WORKDAY_PROJECT_NOT_FOUND", "WORKDAY_PROJECT_NOT_FOUND"],
   ["WORKDAY_ALIAS_NOT_FOUND", "WORKDAY_ALIAS_NOT_FOUND"],
   ["WORKDAY_BATCH_NOT_FOUND", "WORKDAY_BATCH_NOT_FOUND"],
+  ["WORKDAY_BATCH_NOT_PUBLISHED", "WORKDAY_BATCH_NOT_PUBLISHED"],
+  ["WORKDAY_BATCH_STALE", "WORKDAY_BATCH_STALE"],
   ["WORKDAY_BATCH_REJECTED", "WORKDAY_BATCH_REJECTED"],
   ["WORKDAY_BATCH_ALREADY_PUBLISHED", "WORKDAY_BATCH_ALREADY_PUBLISHED"],
+  ["WORKDAY_BATCH_ALREADY_FINALIZED", "WORKDAY_BATCH_ALREADY_FINALIZED"],
+  ["WORKDAY_CHECK_WINDOW_ACTIVE", "WORKDAY_CHECK_WINDOW_ACTIVE"],
   ["WORKDAY_ROW_NOT_FOUND", "WORKDAY_ROW_NOT_FOUND"],
+  ["WORKDAY_ROW_DISPUTED", "WORKDAY_ROW_DISPUTED"],
+  ["WORKDAY_CHECK_FINALIZED", "WORKDAY_CHECK_FINALIZED"],
   ["WORKDAY_WORKER_NOT_FOUND", "WORKDAY_WORKER_NOT_FOUND"],
   ["WORKDAY_INVALID_INPUT", "WORKDAY_INVALID_INPUT"],
 ];
@@ -454,7 +478,14 @@ export function createWorkdayPayrollRepository(
           p_app_user_id: input.app_user_id,
           p_batch_id: input.batch_id,
         },
-        (d) => d as { batch: WorkdayImportBatch; stale_batch_count: number },
+        (d) =>
+          d as {
+            batch: WorkdayImportBatch;
+            stale_batch_count: number;
+            stale_item_count?: number;
+            stale_kpi_snapshot_count?: number;
+            cycle?: WorkdayProjectCycleSummary | null;
+          },
       );
     },
 
@@ -468,6 +499,32 @@ export function createWorkdayPayrollRepository(
           p_reason: input.reason,
         },
         (d) => asObject(d).batch as WorkdayImportBatch,
+      );
+    },
+
+    finalizeWorkdayBatch(input) {
+      return invoke(
+        "workday_payroll_finalize_workday_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_force_before_deadline: Boolean(input.force_before_deadline),
+        },
+        (d) => d as WorkdayFinalizeBatchResult,
+      );
+    },
+
+    listProjectCycles(input) {
+      return invoke(
+        "workday_payroll_list_project_cycles_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_project_id: input.project_id ?? null,
+        },
+        (d) => d as WorkdayProjectCyclesResult,
       );
     },
 

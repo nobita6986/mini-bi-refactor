@@ -78,6 +78,7 @@ export const PROJECT_HUB_ERROR_CODES = [
   "PROJECT_ADMIN_DENIED",
   "PROJECT_GPS_DENIED",
   "PROJECT_TEAM_SCOPE_DENIED",
+  "PROJECT_PAYROLL_SCHEDULE_DENIED",
   "PROJECT_NOT_FOUND",
   "PROVINCE_NOT_FOUND",
   "INDUSTRIAL_PARK_NOT_FOUND",
@@ -91,6 +92,8 @@ export const PROJECT_HUB_ERROR_CODES = [
   "PROJECT_REHIRE_COOLDOWN_INVALID",
   "PROJECT_PROFILE_UNCHANGED",
   "PROJECT_LOCATION_INVALID",
+  "PROJECT_PAYROLL_SCHEDULE_INVALID",
+  "PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID",
   "PROJECT_HUB_FILTER_INVALID",
   "PROJECT_INPUT_INVALID",
   "PROJECT_UNAVAILABLE",
@@ -110,6 +113,8 @@ export const PROJECT_HUB_ERROR_MESSAGES: Readonly<Record<ProjectHubErrorCode, st
     PROJECT_ADMIN_DENIED: "Bạn không có quyền quản trị hồ sơ dự án.",
     PROJECT_GPS_DENIED: "Bạn không có quyền cập nhật vị trí GPS chấm công của dự án này.",
     PROJECT_TEAM_SCOPE_DENIED: "Bạn không có quyền gán phạm vi tổ đội cho dự án.",
+    PROJECT_PAYROLL_SCHEDULE_DENIED:
+      "Bạn không có quyền cập nhật lịch chốt công & thanh toán lương của dự án này.",
     PROJECT_NOT_FOUND: "Không tìm thấy dự án yêu cầu.",
     PROVINCE_NOT_FOUND: "Không tìm thấy tỉnh/thành phố đã chọn.",
     INDUSTRIAL_PARK_NOT_FOUND: "Không tìm thấy khu công nghiệp đã chọn.",
@@ -127,6 +132,10 @@ export const PROJECT_HUB_ERROR_MESSAGES: Readonly<Record<ProjectHubErrorCode, st
     PROJECT_PROFILE_UNCHANGED: "Hồ sơ dự án chưa có thay đổi nào cần lưu.",
     PROJECT_LOCATION_INVALID:
       "Tọa độ GPS hoặc bán kính chấm công không hợp lệ (bán kính 50–2000m).",
+    PROJECT_PAYROLL_SCHEDULE_INVALID:
+      "Thông tin lịch chốt công & thanh toán lương không hợp lệ (ngày 1–31, cửa sổ check 1–15 ngày, tháng T hoặc T+1).",
+    PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID:
+      "Ngày thanh toán lương phải bằng hoặc sau ngày có bảng lương.",
     PROJECT_HUB_FILTER_INVALID: "Tham số lọc danh sách dự án không hợp lệ.",
     PROJECT_INPUT_INVALID: "Thông tin dự án nhập vào không hợp lệ.",
     PROJECT_UNAVAILABLE: "Hệ thống Trung tâm Dự án tạm thời gián đoạn. Vui lòng thử lại sau.",
@@ -146,6 +155,7 @@ export function projectHubHttpStatusForError(code: ProjectHubErrorCode): number 
     case "PROJECT_ADMIN_DENIED":
     case "PROJECT_GPS_DENIED":
     case "PROJECT_TEAM_SCOPE_DENIED":
+    case "PROJECT_PAYROLL_SCHEDULE_DENIED":
       return 403;
     case "PROJECT_NOT_FOUND":
     case "PROVINCE_NOT_FOUND":
@@ -166,6 +176,8 @@ export function projectHubHttpStatusForError(code: ProjectHubErrorCode): number 
     case "PROJECT_REHIRE_COOLDOWN_INVALID":
     case "PROJECT_PROFILE_UNCHANGED":
     case "PROJECT_LOCATION_INVALID":
+    case "PROJECT_PAYROLL_SCHEDULE_INVALID":
+    case "PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID":
     case "PROJECT_HUB_FILTER_INVALID":
     case "PROJECT_INPUT_INVALID":
       return 400;
@@ -179,6 +191,43 @@ export function projectHubHttpStatusForError(code: ProjectHubErrorCode): number 
 // Response Types
 // ---------------------------------------------------------------------------
 
+export const PROJECT_HUB_PAYROLL_CYCLE_STATUSES = [
+  "NOT_STARTED",
+  "WORKDAY_CHECKING",
+  "WORKDAY_FINALIZED",
+  "PAYSLIP_PUBLISHED",
+  "PAID",
+] as const;
+export type ProjectHubPayrollCycleStatus =
+  (typeof PROJECT_HUB_PAYROLL_CYCLE_STATUSES)[number];
+
+export type ProjectHubPayrollSchedule = {
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
+};
+
+export type ProjectHubLatestPayrollCycle = {
+  cycle_id: string;
+  period_id: string;
+  period_code: string;
+  period_label: string;
+  cycle_status: ProjectHubPayrollCycleStatus;
+  cutoff_due_date: string | null;
+  check_deadline_at: string | null;
+  payslip_due_date: string | null;
+  payout_due_date: string | null;
+  workday_published_at: string | null;
+  workday_finalized_at: string | null;
+  payslip_published_at: string | null;
+  payroll_paid_at: string | null;
+  latest_workday_batch_id: string | null;
+  latest_payslip_batch_id: string | null;
+};
+
 export type ProjectHubPermissions = {
   can_create_project: boolean;
   can_edit_master: boolean;
@@ -190,6 +239,7 @@ export type ProjectHubPermissions = {
   can_view_finance_summary: boolean;
   can_create_recruitment_brief: boolean;
   can_manage_media: boolean;
+  can_edit_payroll_schedule: boolean;
 };
 
 export type ProjectHubCatalogProvince = {
@@ -277,6 +327,12 @@ export type ProjectHubListItem = {
   default_industrial_park_name: string | null;
   rehire_policy: ProjectHubRehirePolicy;
   rehire_cooldown_days: number | null;
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
   has_gps: boolean;
   location_address: string | null;
   location_radius_meters: number | null;
@@ -324,6 +380,13 @@ export type ProjectHubProfile = {
   rehire_policy: ProjectHubRehirePolicy;
   rehire_cooldown_days: number | null;
   operational_notes: string | null;
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
+  latest_payroll_cycle: ProjectHubLatestPayrollCycle | null;
   location: ProjectHubLocation | null;
   created_at: string | null;
   updated_at: string | null;
@@ -483,6 +546,7 @@ export type ProjectHubFinanceSummary = {
   due_today_payable_minor: string;
   due_today_entry_count: number;
   open_periods: readonly ProjectHubFinanceOpenPeriod[];
+  latest_payroll_cycle: ProjectHubLatestPayrollCycle | null;
   salary_advance_summary: ProjectHubSalaryAdvanceSummary;
 };
 
@@ -510,6 +574,25 @@ export type ProjectHubProfileMutationResult = {
   rehire_policy: ProjectHubRehirePolicy;
   rehire_cooldown_days: number | null;
   operational_notes: string | null;
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
+};
+
+export type ProjectHubPayrollScheduleMutationResult = {
+  project_id: string;
+  version: number;
+  revision_id: string;
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
+  updated_at: string | null;
 };
 
 export type ProjectHubCreateResult = ProjectHubProfileMutationResult & {
@@ -936,6 +1019,12 @@ export type ProjectHubProfilePatch = {
   rehire_policy?: ProjectHubRehirePolicy;
   rehire_cooldown_days?: number | null;
   operational_notes?: string | null;
+  workday_cutoff_day?: number | null;
+  workday_check_window_days?: number | null;
+  payroll_publish_day?: number | null;
+  payroll_publish_month_offset?: 0 | 1;
+  payroll_payout_day?: number | null;
+  payroll_payout_month_offset?: 0 | 1;
 };
 
 export type UpdateProjectProfileBody = {
@@ -956,6 +1045,12 @@ const PATCH_ALLOWED_KEYS = new Set([
   "rehire_policy",
   "rehire_cooldown_days",
   "operational_notes",
+  "workday_cutoff_day",
+  "workday_check_window_days",
+  "payroll_publish_day",
+  "payroll_publish_month_offset",
+  "payroll_payout_day",
+  "payroll_payout_month_offset",
 ]);
 
 const UPDATE_ENVELOPE_KEYS = new Set([
@@ -1065,10 +1160,160 @@ export function parseUpdateProjectProfileBody(
     if (v === undefined) return fail("PROJECT_INPUT_INVALID");
     patch.operational_notes = v;
   }
+  if ("workday_cutoff_day" in rawPatch) {
+    const v = parseNullableIntInRange(rawPatch.workday_cutoff_day, 1, 31);
+    if (v === undefined) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+    patch.workday_cutoff_day = v;
+  }
+  if ("workday_check_window_days" in rawPatch) {
+    const v = parseNullableIntInRange(rawPatch.workday_check_window_days, 1, 15);
+    if (v === undefined) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+    patch.workday_check_window_days = v;
+  }
+  if ("payroll_publish_day" in rawPatch) {
+    const v = parseNullableIntInRange(rawPatch.payroll_publish_day, 1, 31);
+    if (v === undefined) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+    patch.payroll_publish_day = v;
+  }
+  if ("payroll_publish_month_offset" in rawPatch) {
+    const v = parseMonthOffset(rawPatch.payroll_publish_month_offset);
+    if (v === null) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+    patch.payroll_publish_month_offset = v;
+  }
+  if ("payroll_payout_day" in rawPatch) {
+    const v = parseNullableIntInRange(rawPatch.payroll_payout_day, 1, 31);
+    if (v === undefined) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+    patch.payroll_payout_day = v;
+  }
+  if ("payroll_payout_month_offset" in rawPatch) {
+    const v = parseMonthOffset(rawPatch.payroll_payout_month_offset);
+    if (v === null) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+    patch.payroll_payout_month_offset = v;
+  }
+  const publishDay = patch.payroll_publish_day;
+  const payoutDay = patch.payroll_payout_day;
+  if (
+    publishDay !== undefined &&
+    publishDay !== null &&
+    payoutDay !== undefined &&
+    payoutDay !== null
+  ) {
+    const publishOffset = patch.payroll_publish_month_offset ?? 1;
+    const payoutOffset = patch.payroll_payout_month_offset ?? 1;
+    if (payoutOffset * 31 + payoutDay < publishOffset * 31 + publishDay) {
+      return fail("PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID");
+    }
+  }
 
   return {
     ok: true,
     value: { expected_version, patch, reason, idempotency_key },
+  };
+}
+
+function parseNullableIntInRange(
+  raw: unknown,
+  min: number,
+  max: number,
+): number | null | undefined {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < min || raw > max) {
+    return undefined;
+  }
+  return raw;
+}
+
+function parseMonthOffset(raw: unknown): 0 | 1 | null {
+  if (raw === 0 || raw === 1) return raw;
+  return null;
+}
+
+export type UpdateProjectPayrollScheduleBody = {
+  expected_version: number;
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
+  reason: string;
+  idempotency_key: string;
+};
+
+const PAYROLL_SCHEDULE_ALLOWED_KEYS = new Set([
+  "expected_version",
+  "workday_cutoff_day",
+  "workday_check_window_days",
+  "payroll_publish_day",
+  "payroll_publish_month_offset",
+  "payroll_payout_day",
+  "payroll_payout_month_offset",
+  "reason",
+  "idempotency_key",
+]);
+
+export function parseUpdateProjectPayrollScheduleBody(
+  body: unknown,
+): ProjectHubParsed<UpdateProjectPayrollScheduleBody> {
+  if (!isRecord(body)) return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+  if (Object.keys(body).some((k) => !PAYROLL_SCHEDULE_ALLOWED_KEYS.has(k))) {
+    return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+  }
+
+  const expected_version = parseVersion(body.expected_version);
+  const reason = parseRequiredReason(body.reason);
+  const idempotency_key = isUuid(body.idempotency_key) ? body.idempotency_key : null;
+  if (expected_version === null || expected_version < 1 || !reason || !idempotency_key) {
+    return fail("PROJECT_INPUT_INVALID");
+  }
+
+  const workday_cutoff_day = parseNullableIntInRange(body.workday_cutoff_day, 1, 31);
+  const workday_check_window_days = parseNullableIntInRange(body.workday_check_window_days, 1, 15);
+  const payroll_publish_day = parseNullableIntInRange(body.payroll_publish_day, 1, 31);
+  const payroll_payout_day = parseNullableIntInRange(body.payroll_payout_day, 1, 31);
+
+  const payroll_publish_month_offset =
+    body.payroll_publish_month_offset === undefined || body.payroll_publish_month_offset === null
+      ? 1
+      : parseMonthOffset(body.payroll_publish_month_offset);
+  const payroll_payout_month_offset =
+    body.payroll_payout_month_offset === undefined || body.payroll_payout_month_offset === null
+      ? 1
+      : parseMonthOffset(body.payroll_payout_month_offset);
+
+  if (
+    workday_cutoff_day === undefined ||
+    workday_check_window_days === undefined ||
+    payroll_publish_day === undefined ||
+    payroll_payout_day === undefined ||
+    payroll_publish_month_offset === null ||
+    payroll_payout_month_offset === null
+  ) {
+    return fail("PROJECT_PAYROLL_SCHEDULE_INVALID");
+  }
+
+  if (
+    payroll_publish_day !== null &&
+    payroll_payout_day !== null &&
+    payroll_payout_month_offset * 31 + payroll_payout_day <
+      payroll_publish_month_offset * 31 + payroll_publish_day
+  ) {
+    return fail("PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID");
+  }
+
+  return {
+    ok: true,
+    value: {
+      expected_version,
+      workday_cutoff_day,
+      workday_check_window_days,
+      payroll_publish_day,
+      payroll_publish_month_offset,
+      payroll_payout_day,
+      payroll_payout_month_offset,
+      reason,
+      idempotency_key,
+    },
   };
 }
 
@@ -1337,7 +1582,7 @@ function projectArray<T>(
   return out;
 }
 
-const PERMISSION_KEYS = [
+const PERMISSION_REQUIRED_KEYS = [
   "can_create_project",
   "can_edit_master",
   "can_edit_gps",
@@ -1350,13 +1595,189 @@ const PERMISSION_KEYS = [
   "can_manage_media",
 ] as const;
 
+const PERMISSION_ALL_KEYS = new Set<string>([
+  ...PERMISSION_REQUIRED_KEYS,
+  "can_edit_payroll_schedule",
+]);
+
+function hasOnlyAllowedKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  allowed: ReadonlySet<string>,
+): boolean {
+  for (const k of required) {
+    if (!(k in value)) return false;
+  }
+  for (const k of Object.keys(value)) {
+    if (!allowed.has(k)) return false;
+  }
+  return true;
+}
+
+const SCHEDULE_KEYS = [
+  "workday_cutoff_day",
+  "workday_check_window_days",
+  "payroll_publish_day",
+  "payroll_publish_month_offset",
+  "payroll_payout_day",
+  "payroll_payout_month_offset",
+] as const;
+
+function projectScheduleFields(
+  value: Record<string, unknown>,
+): ProjectHubPayrollSchedule | null {
+  const workday_cutoff_day =
+    "workday_cutoff_day" in value
+      ? parseNullableIntInRange(value.workday_cutoff_day, 1, 31)
+      : null;
+  const workday_check_window_days =
+    "workday_check_window_days" in value
+      ? parseNullableIntInRange(value.workday_check_window_days, 1, 15)
+      : null;
+  const payroll_publish_day =
+    "payroll_publish_day" in value
+      ? parseNullableIntInRange(value.payroll_publish_day, 1, 31)
+      : null;
+  const payroll_publish_month_offset =
+    "payroll_publish_month_offset" in value
+      ? parseMonthOffset(value.payroll_publish_month_offset)
+      : 1;
+  const payroll_payout_day =
+    "payroll_payout_day" in value
+      ? parseNullableIntInRange(value.payroll_payout_day, 1, 31)
+      : null;
+  const payroll_payout_month_offset =
+    "payroll_payout_month_offset" in value
+      ? parseMonthOffset(value.payroll_payout_month_offset)
+      : 1;
+
+  if (
+    workday_cutoff_day === undefined ||
+    workday_check_window_days === undefined ||
+    payroll_publish_day === undefined ||
+    payroll_publish_month_offset === null ||
+    payroll_payout_day === undefined ||
+    payroll_payout_month_offset === null
+  ) {
+    return null;
+  }
+
+  return {
+    workday_cutoff_day,
+    workday_check_window_days,
+    payroll_publish_day,
+    payroll_publish_month_offset,
+    payroll_payout_day,
+    payroll_payout_month_offset,
+  };
+}
+
+function projectLatestPayrollCycle(value: unknown): ProjectHubLatestPayrollCycle | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      "cycle_id",
+      "period_id",
+      "period_code",
+      "period_label",
+      "cycle_status",
+      "cutoff_due_date",
+      "check_deadline_at",
+      "payslip_due_date",
+      "payout_due_date",
+      "workday_published_at",
+      "workday_finalized_at",
+      "payslip_published_at",
+      "payroll_paid_at",
+      "latest_workday_batch_id",
+      "latest_payslip_batch_id",
+    ])
+  ) {
+    return null;
+  }
+  const cycle_id = isUuid(value.cycle_id) ? value.cycle_id : null;
+  const period_id = isUuid(value.period_id) ? value.period_id : null;
+  const period_code = str(value.period_code);
+  const period_label = str(value.period_label);
+  const cycle_status = isOneOf(value.cycle_status, PROJECT_HUB_PAYROLL_CYCLE_STATUSES)
+    ? value.cycle_status
+    : null;
+  const cutoff_due_date = nullableStr(value.cutoff_due_date);
+  const check_deadline_at = nullableStr(value.check_deadline_at);
+  const payslip_due_date = nullableStr(value.payslip_due_date);
+  const payout_due_date = nullableStr(value.payout_due_date);
+  const workday_published_at = nullableStr(value.workday_published_at);
+  const workday_finalized_at = nullableStr(value.workday_finalized_at);
+  const payslip_published_at = nullableStr(value.payslip_published_at);
+  const payroll_paid_at = nullableStr(value.payroll_paid_at);
+  const latest_workday_batch_id =
+    value.latest_workday_batch_id === null
+      ? null
+      : isUuid(value.latest_workday_batch_id)
+        ? value.latest_workday_batch_id
+        : undefined;
+  const latest_payslip_batch_id =
+    value.latest_payslip_batch_id === null
+      ? null
+      : isUuid(value.latest_payslip_batch_id)
+        ? value.latest_payslip_batch_id
+        : undefined;
+
+  if (
+    !cycle_id ||
+    !period_id ||
+    !period_code ||
+    !period_label ||
+    !cycle_status ||
+    cutoff_due_date === undefined ||
+    check_deadline_at === undefined ||
+    payslip_due_date === undefined ||
+    payout_due_date === undefined ||
+    workday_published_at === undefined ||
+    workday_finalized_at === undefined ||
+    payslip_published_at === undefined ||
+    payroll_paid_at === undefined ||
+    latest_workday_batch_id === undefined ||
+    latest_payslip_batch_id === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    cycle_id,
+    period_id,
+    period_code,
+    period_label,
+    cycle_status,
+    cutoff_due_date,
+    check_deadline_at,
+    payslip_due_date,
+    payout_due_date,
+    workday_published_at,
+    workday_finalized_at,
+    payslip_published_at,
+    payroll_paid_at,
+    latest_workday_batch_id,
+    latest_payslip_batch_id,
+  };
+}
+
 export function projectProjectHubPermissions(value: unknown): ProjectHubPermissions | null {
-  if (!isRecord(value) || !exactKeys(value, PERMISSION_KEYS)) return null;
+  if (!isRecord(value) || !hasOnlyAllowedKeys(value, PERMISSION_REQUIRED_KEYS, PERMISSION_ALL_KEYS)) {
+    return null;
+  }
   const out: Record<string, boolean> = {};
-  for (const key of PERMISSION_KEYS) {
+  for (const key of PERMISSION_REQUIRED_KEYS) {
     const b = bool(value[key]);
     if (b === null) return null;
     out[key] = b;
+  }
+  if ("can_edit_payroll_schedule" in value) {
+    const b = bool(value.can_edit_payroll_schedule);
+    if (b === null) return null;
+    out.can_edit_payroll_schedule = b;
+  } else {
+    out.can_edit_payroll_schedule = false;
   }
   return out as ProjectHubPermissions;
 }
@@ -1588,7 +2009,10 @@ function projectListItem(value: unknown): ProjectHubListItem | null {
     "is_my_project",
     "updated_at",
   ] as const;
-  if (!isRecord(value) || !exactKeys(value, keys)) return null;
+  const allowedKeys = new Set<string>([...keys, ...SCHEDULE_KEYS]);
+  if (!isRecord(value) || !hasOnlyAllowedKeys(value, keys, allowedKeys)) return null;
+  const schedule = projectScheduleFields(value);
+  if (!schedule) return null;
 
   const project_id = str(value.project_id);
   const display_name = str(value.display_name);
@@ -1694,6 +2118,7 @@ function projectListItem(value: unknown): ProjectHubListItem | null {
     default_industrial_park_name,
     rehire_policy,
     rehire_cooldown_days,
+    ...schedule,
     has_gps,
     location_address,
     location_radius_meters,
@@ -1797,7 +2222,21 @@ function projectProfile(value: unknown): ProjectHubProfile | null {
     "created_at",
     "updated_at",
   ] as const;
-  if (!isRecord(value) || !exactKeys(value, keys)) return null;
+  const allowedKeys = new Set<string>([...keys, ...SCHEDULE_KEYS, "latest_payroll_cycle"]);
+  if (!isRecord(value) || !hasOnlyAllowedKeys(value, keys, allowedKeys)) return null;
+  const schedule = projectScheduleFields(value);
+  if (!schedule) return null;
+  const latest_payroll_cycle =
+    !("latest_payroll_cycle" in value) || value.latest_payroll_cycle === null
+      ? null
+      : projectLatestPayrollCycle(value.latest_payroll_cycle);
+  if (
+    "latest_payroll_cycle" in value &&
+    value.latest_payroll_cycle !== null &&
+    latest_payroll_cycle === null
+  ) {
+    return null;
+  }
 
   const project_id = str(value.project_id);
   const display_name = str(value.display_name);
@@ -1879,6 +2318,8 @@ function projectProfile(value: unknown): ProjectHubProfile | null {
     rehire_policy,
     rehire_cooldown_days,
     operational_notes,
+    ...schedule,
+    latest_payroll_cycle,
     location,
     created_at,
     updated_at,
@@ -2367,19 +2808,29 @@ function projectRecruitmentCrmSummary(value: unknown): ProjectHubRecruitmentCrmS
 }
 
 function projectFinanceSummary(value: unknown): ProjectHubFinanceSummary | null {
+  const requiredKeys = [
+    "total_payable_minor",
+    "total_advance_minor",
+    "net_balance_minor",
+    "overdue_payable_minor",
+    "overdue_entry_count",
+    "due_today_payable_minor",
+    "due_today_entry_count",
+    "open_periods",
+    "salary_advance_summary",
+  ] as const;
+  const allowedKeys = new Set<string>([...requiredKeys, "latest_payroll_cycle"]);
+  if (!isRecord(value) || !hasOnlyAllowedKeys(value, requiredKeys, allowedKeys)) {
+    return null;
+  }
+  const latest_payroll_cycle =
+    !("latest_payroll_cycle" in value) || value.latest_payroll_cycle === null
+      ? null
+      : projectLatestPayrollCycle(value.latest_payroll_cycle);
   if (
-    !isRecord(value) ||
-    !exactKeys(value, [
-      "total_payable_minor",
-      "total_advance_minor",
-      "net_balance_minor",
-      "overdue_payable_minor",
-      "overdue_entry_count",
-      "due_today_payable_minor",
-      "due_today_entry_count",
-      "open_periods",
-      "salary_advance_summary",
-    ])
+    "latest_payroll_cycle" in value &&
+    value.latest_payroll_cycle !== null &&
+    latest_payroll_cycle === null
   ) {
     return null;
   }
@@ -2460,6 +2911,7 @@ function projectFinanceSummary(value: unknown): ProjectHubFinanceSummary | null 
     due_today_payable_minor,
     due_today_entry_count,
     open_periods,
+    latest_payroll_cycle,
     salary_advance_summary: {
       open_count,
       open_amount_vnd,
@@ -2587,6 +3039,9 @@ function projectProfileMutationBase(
     return null;
   }
 
+  const schedule = projectScheduleFields(value);
+  if (!schedule) return null;
+
   return {
     project_id,
     display_name,
@@ -2602,11 +3057,28 @@ function projectProfileMutationBase(
     rehire_policy,
     rehire_cooldown_days,
     operational_notes,
+    ...schedule,
   };
 }
 
+const CREATE_RESULT_ALLOWED_KEYS = new Set<string>([
+  ...PROFILE_MUTATION_KEYS,
+  ...SCHEDULE_KEYS,
+  "created",
+]);
+
+const UPDATE_PROFILE_RESULT_ALLOWED_KEYS = new Set<string>([
+  ...PROFILE_MUTATION_KEYS,
+  ...SCHEDULE_KEYS,
+]);
+
 export function projectProjectHubCreateResult(value: unknown): ProjectHubCreateResult | null {
-  if (!isRecord(value) || !exactKeys(value, [...PROFILE_MUTATION_KEYS, "created"])) return null;
+  if (
+    !isRecord(value) ||
+    !hasOnlyAllowedKeys(value, [...PROFILE_MUTATION_KEYS, "created"], CREATE_RESULT_ALLOWED_KEYS)
+  ) {
+    return null;
+  }
   const base = projectProfileMutationBase(value);
   const created = bool(value.created);
   if (!base || created === null) return null;
@@ -2616,8 +3088,50 @@ export function projectProjectHubCreateResult(value: unknown): ProjectHubCreateR
 export function projectProjectHubUpdateProfileResult(
   value: unknown,
 ): ProjectHubProfileMutationResult | null {
-  if (!isRecord(value) || !exactKeys(value, PROFILE_MUTATION_KEYS)) return null;
+  if (
+    !isRecord(value) ||
+    !hasOnlyAllowedKeys(value, PROFILE_MUTATION_KEYS, UPDATE_PROFILE_RESULT_ALLOWED_KEYS)
+  ) {
+    return null;
+  }
   return projectProfileMutationBase(value);
+}
+
+export function projectProjectHubPayrollScheduleResult(
+  value: unknown,
+): ProjectHubPayrollScheduleMutationResult | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      "project_id",
+      "version",
+      "revision_id",
+      "workday_cutoff_day",
+      "workday_check_window_days",
+      "payroll_publish_day",
+      "payroll_publish_month_offset",
+      "payroll_payout_day",
+      "payroll_payout_month_offset",
+      "updated_at",
+    ])
+  ) {
+    return null;
+  }
+  const project_id = str(value.project_id);
+  const version = nonNegInt(value.version);
+  const revision_id = isUuid(value.revision_id) ? value.revision_id : null;
+  const schedule = projectScheduleFields(value);
+  const updated_at = nullableStr(value.updated_at);
+  if (!project_id || version === null || !revision_id || !schedule || updated_at === undefined) {
+    return null;
+  }
+  return {
+    project_id,
+    version,
+    revision_id,
+    ...schedule,
+    updated_at,
+  };
 }
 
 export function projectProjectHubLocationResult(

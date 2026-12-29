@@ -164,6 +164,12 @@ const { PublicWorkerNav, getPublicPortalAccountMenuLinks, getPublicPortalWorkLin
 const { WorkerDisputesPanel, buildPayrollComplaintHref } = await import(
   "@/components/worker-portal/worker-disputes-panel"
 );
+const {
+  WorkerWorkdayCheckPanel,
+  formatWorkdayCheckCountdown,
+  workdayCheckWindowBadgeMeta,
+  workdayConfirmationBadgeMeta,
+} = await import("@/components/worker-portal/worker-workday-check-panel");
 
 const SAMPLE_JOB = {
   id: "11111111-2222-4333-8444-555555555555",
@@ -1002,10 +1008,146 @@ describe("Public Job ?ref= capture, QuickApply ref_code pass-through & Worker Sh
     for (const rel of [
       "src/components/worker-portal/worker-complaints-workspace.tsx",
       "src/components/worker-portal/worker-referrals-workspace.tsx",
+      "src/components/worker-portal/worker-workday-check-panel.tsx",
     ]) {
       const src = readRel(rel);
       assert.doesNotMatch(src, /localStorage|sessionStorage/);
       assert.doesNotMatch(src, /\b\d{12}\b/);
     }
+  });
+});
+
+describe("WorkerWorkdayCheckPanel (/worker/payroll check-window & confirm UI)", () => {
+  it("formats countdowns and status badges accurately across OPEN, EXPIRED, FINALIZED, and confirmation states", () => {
+    const baseNow = Date.parse("2027-01-01T08:00:00.000Z");
+    assert.deepEqual(
+      formatWorkdayCheckCountdown("2027-01-03T12:00:00.000Z", baseNow),
+      { expired: false, label: "Còn 2 ngày 4 giờ" },
+    );
+    assert.deepEqual(
+      formatWorkdayCheckCountdown("2027-01-01T10:30:00.000Z", baseNow),
+      { expired: false, label: "Còn 2 giờ 30 phút" },
+    );
+    assert.deepEqual(
+      formatWorkdayCheckCountdown("2026-12-31T23:00:00.000Z", baseNow),
+      { expired: true, label: "Đã hết thời gian check công" },
+    );
+
+    assert.equal(workdayCheckWindowBadgeMeta("OPEN").tone, "warning");
+    assert.equal(workdayCheckWindowBadgeMeta("FINALIZED").tone, "success");
+    assert.equal(workdayConfirmationBadgeMeta("CONFIRMED_BY_WORKER").tone, "success");
+    assert.equal(workdayConfirmationBadgeMeta("DISPUTED").tone, "danger");
+    assert.equal(workdayConfirmationBadgeMeta(null).label, "Chờ bạn xác nhận");
+  });
+
+  it("renders check-window countdown, Xác nhận công đúng, Báo sai công, confirmed/disputed badges, and wires /worker/payroll/page.tsx", () => {
+    const nowMs = Date.parse("2027-01-01T08:00:00.000Z");
+    const html = renderToStaticMarkup(
+      createElement(WorkerWorkdayCheckPanel, {
+        initialNowMs: nowMs,
+        initialData: {
+          worker: {
+            worker_account_id: "wa-1",
+            worker_id: "w-1",
+            worker_code: "NLD-001",
+            display_name: "Nguyễn Văn A",
+          },
+          periods: [
+            {
+              period_id: "p-1",
+              period_code: "2026-12",
+              label: "Tháng 12/2026",
+              status: "OPEN",
+            },
+          ],
+          items: [
+            {
+              row_id: "r-open",
+              batch_id: "b-1",
+              period_id: "p-1",
+              period_code: "2026-12",
+              period_label: "Tháng 12/2026",
+              project_id: "chflex",
+              project_name: "Cty TNHH CH FLEX VINA",
+              entry_id: "30000000-0000-4000-8000-000000000001",
+              employee_code: "NV-001",
+              total_workdays: 26,
+              hc_workdays: 24,
+              cn_workdays: 2,
+              holiday_workdays: 0,
+              prev_month_workdays: 0,
+              total_hours: 208,
+              match_tier: "AUTO_DETERMINISTIC",
+              published_at: "2026-12-31T08:00:00.000Z",
+              check_opened_at: "2026-12-31T08:00:00.000Z",
+              check_deadline_at: "2027-01-03T12:00:00.000Z",
+              workday_finalized_at: null,
+              check_window_days: 3,
+              check_window_status: "OPEN",
+              confirmation_state: null,
+              confirmed_at: null,
+              worker_note: null,
+              dispute_request_id: null,
+              dispute_request_code: null,
+              dispute_status: null,
+              can_confirm: true,
+              can_dispute: true,
+            },
+            {
+              row_id: "r-disputed",
+              batch_id: "b-2",
+              period_id: "p-1",
+              period_code: "2026-12",
+              period_label: "Tháng 12/2026",
+              project_id: "ja",
+              project_name: "JA Solar",
+              entry_id: "30000000-0000-4000-8000-000000000002",
+              employee_code: "NV-002",
+              total_workdays: 22,
+              hc_workdays: 20,
+              cn_workdays: 2,
+              holiday_workdays: 0,
+              prev_month_workdays: 0,
+              total_hours: 176,
+              match_tier: "CONFIRMED_MANUAL",
+              published_at: "2026-12-31T08:00:00.000Z",
+              check_opened_at: "2026-12-31T08:00:00.000Z",
+              check_deadline_at: "2027-01-03T12:00:00.000Z",
+              workday_finalized_at: null,
+              check_window_days: 3,
+              check_window_status: "OPEN",
+              confirmation_state: "DISPUTED",
+              confirmed_at: null,
+              worker_note: null,
+              dispute_request_id: "d-1",
+              dispute_request_code: "DX-2026-101",
+              dispute_status: "IN_PROGRESS",
+              can_confirm: false,
+              can_dispute: false,
+            },
+          ],
+        },
+      }),
+    );
+
+    assert.match(html, /data-testid="worker-workday-check-panel"/);
+    assert.match(html, /Đang mở check công/);
+    assert.match(html, /Còn 2 ngày 4 giờ/);
+    assert.match(html, /Chờ bạn xác nhận/);
+    assert.match(html, /data-testid="worker-workday-confirm-btn-r-open"/);
+    assert.match(html, /Xác nhận công đúng/);
+    assert.match(html, /data-testid="worker-workday-dispute-btn-r-open"/);
+    assert.match(html, /Báo sai công/);
+    assert.match(html, /Đang khiếu nại công/);
+    assert.match(html, /DX-2026-101/);
+    assert.doesNotMatch(html, /worker-workday-confirm-btn-r-disputed/);
+
+    const panelSrc = readRel("src/components/worker-portal/worker-workday-check-panel.tsx");
+    assert.match(panelSrc, /\/api\/worker\/workday-check\/confirm/);
+    assert.match(panelSrc, /\/api\/worker\/disputes/);
+
+    const pageSrc = readRel("src/app/worker/payroll/page.tsx");
+    assert.match(pageSrc, /WorkerWorkdayCheckPanel/);
+    assert.match(pageSrc, /hideHeader/);
   });
 });

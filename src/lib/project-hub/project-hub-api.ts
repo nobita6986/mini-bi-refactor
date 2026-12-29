@@ -12,6 +12,7 @@ import {
   parseProjectHubTimelineQuery,
   parseProjectIdParam,
   parseUpdateProjectLocationBody,
+  parseUpdateProjectPayrollScheduleBody,
   parseUpdateProjectProfileBody,
   projectHubErrorMessage,
   projectHubHttpStatusForError,
@@ -282,6 +283,33 @@ export async function handleUpdateProjectLocation(
 
   return executeWithActor(dependencies, (actor) =>
     dependencies.repository.updateLocation({
+      ...actor,
+      project_id: id.value,
+      ...parsed.value,
+    }),
+  );
+}
+
+export async function handleUpdateProjectPayrollSchedule(
+  request: Request,
+  projectId: string,
+  dependencies: ProjectHubApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return projectHubError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+  const id = parseProjectIdParam(projectId);
+  if (!id.ok) return projectHubError(id.code);
+
+  const raw = await parseMutationJson(request);
+  if (!raw.ok) return raw.response;
+  const parsed = parseUpdateProjectPayrollScheduleBody(raw.body);
+  if (!parsed.ok) return projectHubError(parsed.code);
+  const mismatch = checkIdempotencyHeader(request, parsed.value.idempotency_key);
+  if (mismatch) return mismatch;
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.updatePayrollSchedule({
       ...actor,
       project_id: id.value,
       ...parsed.value,

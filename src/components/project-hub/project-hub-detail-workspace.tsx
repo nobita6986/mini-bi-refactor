@@ -67,6 +67,7 @@ import { ProjectHubMediaTab } from "./project-hub-media-tab";
 import { ProjectHubOrganizationTab } from "./project-hub-organization-tab";
 import {
   buildUpdateLocationPayload,
+  buildUpdatePayrollSchedulePayload,
   buildUpdateProfilePayload,
   classifyProjectHubApiFailure,
   createClientIdempotencyKey,
@@ -75,12 +76,16 @@ import {
   lifecycleStatusBadgeMeta,
   priorityLevelBadgeMeta,
   profileToEditDraft,
+  profileToPayrollScheduleDraft,
   rehirePolicyBadgeMeta,
   resolveProjectHubDetailTab,
   type EditProfileFormDraft,
   type LocationFormDraft,
+  type PayrollScheduleFormDraft,
   type ProjectHubDetailTabId,
 } from "./project-hub-ui-model";
+
+const SCHEDULE_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => i + 1);
 
 const INPUT_CLASS =
   "h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground " +
@@ -120,6 +125,7 @@ export type ProjectHubDetailInitialTestState = {
   readonly conflictMessage?: string | null;
   readonly editDialogOpen?: boolean;
   readonly gpsDialogOpen?: boolean;
+  readonly payrollScheduleDialogOpen?: boolean;
 };
 
 export function ProjectHubDetailWorkspace({
@@ -204,6 +210,19 @@ export function ProjectHubDetailWorkspace({
   const [geoLocating, setGeoLocating] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsIdempotencyKey, setGpsIdempotencyKey] = useState(() =>
+    createClientIdempotencyKey(),
+  );
+
+  // Payroll Schedule dialog
+  const [scheduleOpen, setScheduleOpen] = useState(
+    initialTestState?.payrollScheduleDialogOpen ?? false,
+  );
+  const [scheduleDraft, setScheduleDraft] = useState<PayrollScheduleFormDraft>(() =>
+    profileToPayrollScheduleDraft(initialTestState?.detail?.profile ?? {}),
+  );
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleIdempotencyKey, setScheduleIdempotencyKey] = useState(() =>
     createClientIdempotencyKey(),
   );
 
@@ -405,6 +424,14 @@ export function ProjectHubDetailWorkspace({
     setGpsOpen(true);
   };
 
+  const openPayrollScheduleDialog = () => {
+    if (!detail) return;
+    setScheduleDraft(profileToPayrollScheduleDraft(detail.profile));
+    setScheduleError(null);
+    setScheduleIdempotencyKey(createClientIdempotencyKey());
+    setScheduleOpen(true);
+  };
+
   const handleEditSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!detail || !editDraft || editBusy) return;
@@ -502,6 +529,62 @@ export function ProjectHubDetailWorkspace({
     } catch {
       setGpsBusy(false);
       setGpsError("Mất kết nối mạng khi lưu tọa độ GPS. Bạn có thể bấm lưu lại an toàn.");
+    }
+  };
+
+  const handlePayrollScheduleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!detail || scheduleBusy) return;
+    setScheduleError(null);
+
+    const built = buildUpdatePayrollSchedulePayload({
+      profile: detail.profile,
+      draft: scheduleDraft,
+      idempotencyKey: scheduleIdempotencyKey,
+    });
+    if (!built.ok) {
+      setScheduleError(built.message);
+      return;
+    }
+
+    setScheduleBusy(true);
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/payroll-schedule`,
+        {
+          method: "PATCH",
+          cache: "no-store",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "Idempotency-Key": scheduleIdempotencyKey,
+          },
+          body: JSON.stringify(built.body),
+        },
+      );
+      const payload: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const failure = classifyProjectHubApiFailure(res.status, payload);
+        if (failure.rotateIdempotencyKey) {
+          setScheduleIdempotencyKey(createClientIdempotencyKey());
+        }
+        if (failure.isVersionConflict) {
+          setConflictMessage(failure.message);
+        }
+        setScheduleError(failure.message);
+        setScheduleBusy(false);
+        return;
+      }
+
+      setScheduleBusy(false);
+      setScheduleOpen(false);
+      notify.success({ title: "Đã cập nhật lịch chốt công & thanh toán lương" });
+      await reloadAfterConflictOrMutation();
+    } catch {
+      setScheduleBusy(false);
+      setScheduleError(
+        "Mất kết nối mạng khi lưu lịch công–lương. Bạn có thể bấm lưu lại an toàn.",
+      );
     }
   };
 
@@ -799,6 +882,7 @@ export function ProjectHubDetailWorkspace({
             permissions={permissions}
             actionsDisabled={actionsDisabled}
             onOpenGpsDialog={openGpsDialog}
+            onOpenPayrollScheduleDialog={openPayrollScheduleDialog}
           />
         ) : null}
 
@@ -850,6 +934,10 @@ export function ProjectHubDetailWorkspace({
           <ProjectHubFinanceTab
             projectId={profile.project_id}
             financeSummary={detail.finance_summary}
+            profile={profile}
+            permissions={permissions}
+            actionsDisabled={actionsDisabled}
+            onOpenPayrollScheduleDialog={openPayrollScheduleDialog}
           />
         ) : null}
 
@@ -1314,6 +1402,215 @@ export function ProjectHubDetailWorkspace({
               data-testid="gps-submit-btn"
             >
               {gpsBusy ? "Đang lưu…" : "Lưu tọa độ"}
+            </Button>
+          </div>
+        </form>
+      </FormDialog>
+
+      {/* Payroll Schedule Dialog */}
+      <FormDialog
+        open={scheduleOpen}
+        onOpenChange={(nextOpen) => {
+          if (!scheduleBusy) setScheduleOpen(nextOpen);
+        }}
+        closeDisabled={scheduleBusy}
+        dataTestId="project-hub-payroll-schedule-dialog"
+        title={`Lịch Chốt công & Thanh toán lương — ${profile.display_name}`}
+        description={`Mã dự án: ${profile.project_id} · Phiên bản OCC: v${profile.version}. Chọn 31 để áp dụng ngày cuối tháng lịch.`}
+        contentClassName="sm:w-[min(42rem,calc(100vw-2rem))]"
+      >
+        <form onSubmit={handlePayrollScheduleSubmit} className="space-y-4">
+          {scheduleError ? (
+            <StatusBanner
+              tone="error"
+              title="Không thể cập nhật lịch công–lương"
+              dataTestId="project-hub-payroll-schedule-error"
+            >
+              {scheduleError}
+            </StatusBanner>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="schedule-cutoff-day" className="text-sm font-medium text-foreground">
+                1. Ngày chốt công (Tháng T)
+              </label>
+              <select
+                id="schedule-cutoff-day"
+                className={INPUT_CLASS}
+                value={scheduleDraft.workdayCutoffDay}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  setScheduleDraft((prev) => ({ ...prev, workdayCutoffDay: e.target.value }))
+                }
+              >
+                <option value="">— Chưa thiết lập —</option>
+                {SCHEDULE_DAY_OPTIONS.map((d) => (
+                  <option key={d} value={String(d)}>
+                    {d === 31 ? "Ngày 31 / Cuối tháng (T)" : `Ngày ${String(d).padStart(2, "0")} (T)`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="schedule-check-window-days"
+                className="text-sm font-medium text-foreground"
+              >
+                2. Thời gian check công (ngày)
+              </label>
+              <input
+                id="schedule-check-window-days"
+                type="number"
+                min={1}
+                max={15}
+                step={1}
+                placeholder="Gợi ý: 3"
+                className={cn(INPUT_CLASS, "font-mono")}
+                value={scheduleDraft.workdayCheckWindowDays}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  setScheduleDraft((prev) => ({
+                    ...prev,
+                    workdayCheckWindowDays: e.target.value,
+                  }))
+                }
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="schedule-publish-day" className="text-sm font-medium text-foreground">
+                3. Ngày có bảng lương
+              </label>
+              <select
+                id="schedule-publish-day"
+                className={INPUT_CLASS}
+                value={scheduleDraft.payrollPublishDay}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  setScheduleDraft((prev) => ({ ...prev, payrollPublishDay: e.target.value }))
+                }
+              >
+                <option value="">— Chưa thiết lập —</option>
+                {SCHEDULE_DAY_OPTIONS.map((d) => (
+                  <option key={d} value={String(d)}>
+                    {d === 31 ? "Ngày 31 / Cuối tháng" : `Ngày ${String(d).padStart(2, "0")}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="schedule-publish-offset"
+                className="text-sm font-medium text-foreground"
+              >
+                Tháng có bảng lương
+              </label>
+              <select
+                id="schedule-publish-offset"
+                className={INPUT_CLASS}
+                value={String(scheduleDraft.payrollPublishMonthOffset)}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  setScheduleDraft((prev) => ({
+                    ...prev,
+                    payrollPublishMonthOffset: e.target.value === "0" ? 0 : 1,
+                  }))
+                }
+              >
+                <option value="0">Cùng tháng (T)</option>
+                <option value="1">Tháng sau (T+1)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="schedule-payout-day" className="text-sm font-medium text-foreground">
+                4. Ngày thanh toán lương
+              </label>
+              <select
+                id="schedule-payout-day"
+                className={INPUT_CLASS}
+                value={scheduleDraft.payrollPayoutDay}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  setScheduleDraft((prev) => ({ ...prev, payrollPayoutDay: e.target.value }))
+                }
+              >
+                <option value="">— Chưa thiết lập —</option>
+                {SCHEDULE_DAY_OPTIONS.map((d) => (
+                  <option key={d} value={String(d)}>
+                    {d === 31 ? "Ngày 31 / Cuối tháng" : `Ngày ${String(d).padStart(2, "0")}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="schedule-payout-offset"
+                className="text-sm font-medium text-foreground"
+              >
+                Tháng thanh toán lương
+              </label>
+              <select
+                id="schedule-payout-offset"
+                className={INPUT_CLASS}
+                value={String(scheduleDraft.payrollPayoutMonthOffset)}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  setScheduleDraft((prev) => ({
+                    ...prev,
+                    payrollPayoutMonthOffset: e.target.value === "0" ? 0 : 1,
+                  }))
+                }
+              >
+                <option value="0">Cùng tháng (T)</option>
+                <option value="1">Tháng sau (T+1)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="schedule-reason" className="text-sm font-medium text-foreground">
+              Lý do cập nhật lịch <span className="text-rose-600">*</span>
+            </label>
+            <textarea
+              id="schedule-reason"
+              required
+              rows={2}
+              maxLength={PROJECT_HUB_REASON_MAX_LENGTH}
+              className={TEXTAREA_CLASS}
+              placeholder="VD: Chốt lịch công–lương theo phụ lục hợp đồng mới với khách hàng..."
+              value={scheduleDraft.reason}
+              disabled={scheduleBusy}
+              onChange={(e) =>
+                setScheduleDraft((prev) => ({ ...prev, reason: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={scheduleBusy}
+              onClick={() => setScheduleOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={scheduleBusy}
+              data-testid="payroll-schedule-submit-btn"
+            >
+              {scheduleBusy ? "Đang lưu…" : "Lưu lịch công–lương"}
             </Button>
           </div>
         </form>

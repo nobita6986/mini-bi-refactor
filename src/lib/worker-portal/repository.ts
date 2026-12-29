@@ -8,11 +8,13 @@ import {
   projectWorkerCorrectCccd,
   projectWorkerPasswordResetBegin,
   projectWorkerPasswordResetFinalize,
+  projectWorkerPortalConfirmWorkdayResult,
   projectWorkerPortalEpisodeDetail,
   projectWorkerPortalEpisodeList,
   projectWorkerPortalProfile,
   projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
   projectWorkerPortalSalaryAdvanceList,
+  projectWorkerPortalWorkdayCheckList,
   projectWorkerProvisionBegin,
   projectWorkerProvisionFinalize,
   projectWorkerReconcileLink,
@@ -23,12 +25,14 @@ import {
   type WorkerErrorDetails,
   type WorkerPasswordResetBeginResult,
   type WorkerPasswordResetFinalizeResult,
+  type WorkerPortalConfirmWorkdayResult,
   type WorkerPortalEpisodeDetail,
   type WorkerPortalEpisodeList,
   type WorkerPortalErrorCode,
   type WorkerPortalProfile,
   type WorkerPortalSalaryAdvanceEvidencePreviewContext,
   type WorkerPortalSalaryAdvanceList,
+  type WorkerPortalWorkdayCheckList,
   type WorkerProfileAccountStatusDto,
   type WorkerProvisionBeginData,
   type WorkerProvisionFinalizeData,
@@ -178,6 +182,15 @@ export type WorkerPortalRepository = {
     request_id: string;
     evidence_version: number;
   }): Promise<WorkerPortalRepoOutcome<WorkerPortalSalaryAdvanceEvidencePreviewContext>>;
+  listPortalWorkdayChecks(input: {
+    auth_subject: string;
+    period_id: string | null;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalWorkdayCheckList>>;
+  confirmPortalWorkday(input: {
+    auth_subject: string;
+    row_id: string;
+    worker_note: string | null;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalConfirmWorkdayResult>>;
 };
 
 function createServiceRoleRpc(): WorkerPortalRpc {
@@ -348,6 +361,15 @@ export function classifyWorkerPortalRpcError(
     return { code: "WORKER_AUTH_CONFLICT" };
   }
   if (error.code === "22023" || error.code === "23514") {
+    if (msg.includes("WORKDAY_ROW_NOT_FOUND")) {
+      return { code: "WORKDAY_ROW_NOT_FOUND" };
+    }
+    if (msg.includes("WORKDAY_ROW_DISPUTED")) {
+      return { code: "WORKDAY_ROW_DISPUTED" };
+    }
+    if (msg.includes("WORKDAY_CHECK_FINALIZED")) {
+      return { code: "WORKDAY_CHECK_FINALIZED" };
+    }
     if (msg.includes("WORKER_CCCD_CONFIRMATION_REQUIRED")) {
       return { code: "WORKER_CCCD_CONFIRMATION_REQUIRED" };
     }
@@ -614,6 +636,29 @@ export function createWorkerPortalRepository(
           p_evidence_version: input.evidence_version,
         },
         projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
+        { portalContext: true },
+      );
+    },
+    listPortalWorkdayChecks(input) {
+      return call(
+        "worker_portal_list_workday_checks_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_period_id: input.period_id,
+        },
+        projectWorkerPortalWorkdayCheckList,
+        { portalContext: true },
+      );
+    },
+    confirmPortalWorkday(input) {
+      return call(
+        "worker_portal_confirm_workday_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_row_id: input.row_id,
+          p_worker_note: input.worker_note,
+        },
+        projectWorkerPortalConfirmWorkdayResult,
         { portalContext: true },
       );
     },

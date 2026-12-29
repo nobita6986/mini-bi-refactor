@@ -53,6 +53,9 @@ export function WorkdayPayrollUploadPanel({
   projects,
   users,
   onReloadBatchesAndAliases,
+  canManageGlobal = true,
+  manageableProjects,
+  initialScopeProjectId = null,
 }: {
   periods: readonly WorkdayReconPeriod[];
   selectedPeriodId: string;
@@ -63,10 +66,29 @@ export function WorkdayPayrollUploadPanel({
   projects: readonly WorkdayProjectOption[];
   users: readonly WorkdayUserOption[];
   onReloadBatchesAndAliases: (preferredBatchId?: string) => Promise<void>;
+  canManageGlobal?: boolean;
+  manageableProjects?: readonly WorkdayProjectOption[];
+  initialScopeProjectId?: string | null;
 }) {
   const notify = useNotify();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const effectiveManageableProjects = useMemo(
+    () => (manageableProjects && manageableProjects.length > 0 ? manageableProjects : projects),
+    [manageableProjects, projects],
+  );
 
+  const [scopeProjectId, setScopeProjectId] = useState<string>(() => {
+    if (
+      initialScopeProjectId &&
+      effectiveManageableProjects.some((p) => p.project_id === initialScopeProjectId)
+    ) {
+      return initialScopeProjectId;
+    }
+    if (!canManageGlobal) {
+      return effectiveManageableProjects[0]?.project_id ?? "";
+    }
+    return "";
+  });
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [busyUpload, setBusyUpload] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -156,6 +178,10 @@ export function WorkdayPayrollUploadPanel({
       setErrorMsg("Vui lòng chọn kỳ công trước khi tải tệp Excel.");
       return;
     }
+    if (!canManageGlobal && !scopeProjectId) {
+      setErrorMsg("Kế toán dự án bắt buộc chọn một dự án được phân công để tải bảng công.");
+      return;
+    }
     if (!selectedFile) {
       setErrorMsg("Vui lòng chọn tệp bảng công (.xlsx) theo mẫu chuẩn.");
       return;
@@ -166,6 +192,9 @@ export function WorkdayPayrollUploadPanel({
       const fd = new FormData();
       fd.append("file", selectedFile);
       fd.append("period_id", selectedPeriodId);
+      if (scopeProjectId) {
+        fd.append("scope_project_id", scopeProjectId);
+      }
       const res = await fetch("/api/workday-payroll/batches", {
         method: "POST",
         credentials: "same-origin",
@@ -505,7 +534,7 @@ export function WorkdayPayrollUploadPanel({
     <div className="space-y-4" data-testid="workday-upload-panel">
       {/* Upload Card */}
       <section className={styles.panelCard}>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto] md:items-end">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,13rem)_minmax(0,15rem)_minmax(0,1fr)_auto] lg:items-end">
           <div className={styles.field}>
             <label htmlFor="wp-upload-period" className={styles.fieldLabel}>
               Kỳ đối soát công *
@@ -533,6 +562,34 @@ export function WorkdayPayrollUploadPanel({
           </div>
 
           <div className={styles.field}>
+            <label htmlFor="wp-upload-scope-project" className={styles.fieldLabel}>
+              Phạm vi bảng công {!canManageGlobal ? "*" : ""}
+            </label>
+            <select
+              id="wp-upload-scope-project"
+              data-testid="wp-upload-scope-project-select"
+              className={styles.control}
+              value={scopeProjectId}
+              disabled={busyUpload || (!canManageGlobal && effectiveManageableProjects.length === 0)}
+              onChange={(e) => {
+                setScopeProjectId(e.target.value);
+                setErrorMsg(null);
+              }}
+            >
+              {canManageGlobal ? (
+                <option value="">Tổng hợp toàn công ty</option>
+              ) : effectiveManageableProjects.length === 0 ? (
+                <option value="">Chưa có dự án được phân công</option>
+              ) : null}
+              {effectiveManageableProjects.map((p) => (
+                <option key={p.project_id} value={p.project_id}>
+                  {p.project_name} ({p.project_id})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles.field}>
             <label htmlFor="wp-xlsx-input" className={styles.fieldLabel}>
               Tệp Excel bảng công (.xlsx chuẩn 13 cột A:M, tối đa 10MB)
             </label>
@@ -542,7 +599,11 @@ export function WorkdayPayrollUploadPanel({
               data-testid="wp-xlsx-file-input"
               type="file"
               accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              disabled={busyUpload || activePeriod?.status === "CLOSED"}
+              disabled={
+                busyUpload ||
+                activePeriod?.status === "CLOSED" ||
+                (!canManageGlobal && !scopeProjectId)
+              }
               className={styles.control}
               onChange={(e) => {
                 const file = e.target.files?.[0] ?? null;
@@ -556,7 +617,9 @@ export function WorkdayPayrollUploadPanel({
             type="button"
             variant="primary"
             loading={busyUpload}
-            disabled={activePeriod?.status === "CLOSED"}
+            disabled={
+              activePeriod?.status === "CLOSED" || (!canManageGlobal && !scopeProjectId)
+            }
             data-testid="wp-upload-submit-btn"
             onClick={() => void handleUpload()}
           >
@@ -612,6 +675,21 @@ export function WorkdayPayrollUploadPanel({
               </select>
               {batchStatusMeta ? (
                 <StatusBadge tone={batchStatusMeta.tone}>{batchStatusMeta.label}</StatusBadge>
+              ) : null}
+              {selectedBatch ? (
+                <StatusBadge
+                  tone={selectedBatch.scope_project_id ? "info" : "neutral"}
+                  dataTestId="wp-batch-scope-badge"
+                >
+                  {selectedBatch.scope_project_id
+                    ? `Dự án: ${selectedBatch.scope_project_name || selectedBatch.scope_project_id}`
+                    : "Tổng hợp toàn công ty"}
+                </StatusBadge>
+              ) : null}
+              {selectedBatch?.workday_finalized_at ? (
+                <StatusBadge tone="success" dataTestId="wp-batch-finalized-badge">
+                  Đã chốt công
+                </StatusBadge>
               ) : null}
               {selectedBatch?.created_at ? (
                 <span className="text-xs text-muted">

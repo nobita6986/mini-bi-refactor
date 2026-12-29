@@ -1515,6 +1515,21 @@ export const CRM_BRANCH_OFFBOARDING_RECALL_INTERNAL_SIGNATURES = Object.freeze([
   "public.crm__internal_user_primary_branch_id(uuid)",
   "public.crm__internal_branch_has_active_telesale(uuid)",
 ]);
+export const PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_MIGRATION_NAME =
+  "20261230010000_project_payroll_schedule_and_workday_check.sql";
+export const PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_RPC_SIGNATURES = Object.freeze([
+  "public.project_hub_update_payroll_schedule_v1(uuid, uuid, text, integer, smallint, smallint, smallint, smallint, smallint, smallint, text, text)",
+  "public.workday_payroll_finalize_workday_v1(text, uuid, uuid, boolean)",
+  "public.workday_payroll_list_project_cycles_v1(text, uuid, uuid, text)",
+  "public.worker_portal_list_workday_checks_v1(text, uuid)",
+  "public.worker_portal_confirm_workday_v1(text, uuid, text)",
+]);
+export const PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_INTERNAL_SIGNATURES = Object.freeze([
+  "public.project_hub__internal_payroll_schedule_authority(uuid, text)",
+  "public.workday_payroll__internal_resolve_calendar_date(date, smallint, smallint)",
+  "public.workday_payroll__internal_assert_project_manager_or_accountant(text, uuid, text)",
+  "public.workday_payroll__internal_upsert_project_cycle(uuid, text, uuid, timestamp with time zone, timestamp with time zone)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2198,6 +2213,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmBranchOffboardingRecallApplied: has(
       CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME,
     ),
+    projectPayrollScheduleAndWorkdayCheckApplied: has(
+      PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2346,6 +2364,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     directEntryPermanentOver90dAuditApplied = false,
     crmBranchLeaderHardScopingApplied = false,
     crmBranchOffboardingRecallApplied = false,
+    projectPayrollScheduleAndWorkdayCheckApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2652,6 +2671,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(crmBranchOffboardingRecallApplied
       ? CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES
+      : []),
+    ...(projectPayrollScheduleAndWorkdayCheckApplied
+      ? PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
