@@ -10,11 +10,14 @@ import {
   Copy,
   Eye,
   EyeOff,
+  History,
+  ImagePlus,
   Layers,
   Pencil,
   Printer,
   Receipt,
   Upload,
+  UserCheck,
   X,
 } from "lucide-react";
 
@@ -833,10 +836,17 @@ export function SalaryAdvanceWorkspace() {
             page: 1,
             pageSize: SALARY_ADVANCE_LIST_PAGE_SIZE,
           });
-          const nextSelectedId = reconcileSelectedRequestIdFromList(
-            selectedRequestIdRef.current,
-            filteredView.visibleRequests
-          );
+          const stillInLoadedList =
+            selectedRequestIdRef.current !== null &&
+            nextRows.some(
+              (item) => item.request_id === selectedRequestIdRef.current
+            );
+          const nextSelectedId = stillInLoadedList
+            ? selectedRequestIdRef.current
+            : reconcileSelectedRequestIdFromList(
+                selectedRequestIdRef.current,
+                filteredView.visibleRequests
+              );
           if (nextSelectedId !== selectedRequestIdRef.current) {
             selectRequest(nextSelectedId);
           } else if (nextSelectedId === null) {
@@ -4805,20 +4815,31 @@ export function SalaryAdvanceWorkspace() {
                       ) : (
                         <div
                           data-testid="salary-advance-detail-single-bill-card"
-                          className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 space-y-2 text-xs"
+                          className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-3 space-y-2.5 text-xs"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="min-w-0">
-                              <span className="font-semibold text-[var(--color-text-primary)]">
-                                Chứng từ chi tiền lẻ (Bill CK / Phiếu chi)
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-[var(--color-text-primary)]">
+                                  Chứng từ chi tiền lẻ (Bill CK / Phiếu chi)
+                                </span>
+                                {singleDisbursementBills.length > 0 ? (
+                                  <StatusBadge tone="success">
+                                    Đã đính kèm {singleDisbursementBills.length} ảnh
+                                  </StatusBadge>
+                                ) : (
+                                  <StatusBadge tone="neutral">
+                                    Chưa có bill
+                                  </StatusBadge>
+                                )}
+                              </div>
                               {singleDisbursementBills.length > 0 ? (
                                 <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
-                                  Đã tải {singleDisbursementBills.length} ảnh · Mới nhất bởi{" "}
+                                  Mới nhất bởi{" "}
                                   <strong className="text-[var(--color-text-primary)]">
                                     {singleDisbursementBills[0]!.uploadedByDisplayName}
                                   </strong>{" "}
-                                  ({formatDateTimeVi(singleDisbursementBills[0]!.uploadedAt)})
+                                  · {formatDateTimeVi(singleDisbursementBills[0]!.uploadedAt)}
                                 </p>
                               ) : (
                                 <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
@@ -4870,28 +4891,41 @@ export function SalaryAdvanceWorkspace() {
                                       }
                                     }}
                                   />
-                                  <Button
-                                    type="button"
-                                    variant={
-                                      singleDisbursementBills.length === 0
-                                        ? "primary"
-                                        : "ghost"
-                                    }
-                                    size="sm"
-                                    loading={singleBillUploading}
-                                    disabled={singleBillUploading}
-                                    data-testid="salary-advance-detail-upload-single-bill-btn"
-                                    onClick={() =>
-                                      singleBillInputRef.current?.click()
-                                    }
-                                  >
-                                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                                    {singleBillUploading
-                                      ? "Đang tải bill..."
-                                      : singleDisbursementBills.length > 0
-                                        ? "Tải thêm bill"
+                                  {singleDisbursementBills.length === 0 ? (
+                                    <Button
+                                      type="button"
+                                      variant="primary"
+                                      size="sm"
+                                      loading={singleBillUploading}
+                                      disabled={singleBillUploading}
+                                      data-testid="salary-advance-detail-upload-single-bill-btn"
+                                      onClick={() =>
+                                        singleBillInputRef.current?.click()
+                                      }
+                                    >
+                                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {singleBillUploading
+                                        ? "Đang tải bill..."
                                         : "Tải lên Bill CK / Phiếu chi"}
-                                  </Button>
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      loading={singleBillUploading}
+                                      disabled={singleBillUploading}
+                                      data-testid="salary-advance-detail-upload-single-bill-btn"
+                                      onClick={() =>
+                                        singleBillInputRef.current?.click()
+                                      }
+                                    >
+                                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {singleBillUploading
+                                        ? "Đang tải..."
+                                        : "Tải thêm ảnh"}
+                                    </Button>
+                                  )}
                                 </>
                               ) : null}
                             </div>
@@ -4899,7 +4933,7 @@ export function SalaryAdvanceWorkspace() {
 
                           {singleDisbursementBills.length > 0 ? (
                             <div
-                              className="flex flex-wrap items-center gap-2 pt-1"
+                              className="flex flex-wrap items-start gap-2.5 pt-1"
                               data-testid="salary-advance-detail-single-bill-thumbnails"
                             >
                               {singleDisbursementBills.map((bill) => (
@@ -4915,16 +4949,23 @@ export function SalaryAdvanceWorkspace() {
                                     })
                                   }
                                   title="Bấm để phóng to xem rõ chứng từ chi tiền"
-                                  className="group relative overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5 hover:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                  className="group relative flex flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-1 text-left transition-colors hover:border-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                                 >
-                                  <img
-                                    src={bill.previewUrl}
-                                    alt={`Bill chi tiền #${bill.evidenceVersion}`}
-                                    className="h-14 w-14 rounded object-cover"
-                                  />
-                                  <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 text-[10px] font-semibold text-white">
-                                    #{bill.evidenceVersion}
-                                  </span>
+                                  <div className="relative h-24 w-24 sm:h-28 sm:w-28 overflow-hidden rounded-lg bg-[var(--color-surface)]">
+                                    <img
+                                      src={bill.previewUrl}
+                                      alt={`Bill chi tiền #${bill.evidenceVersion}`}
+                                      className="h-full w-full object-cover"
+                                    />
+                                    <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                      #{bill.evidenceVersion} · Phóng to
+                                    </span>
+                                  </div>
+                                  {bill.captionNote ? (
+                                    <span className="mt-1 max-w-[7rem] truncate px-0.5 text-[10px] text-[var(--color-text-secondary)]">
+                                      {bill.captionNote}
+                                    </span>
+                                  ) : null}
                                 </button>
                               ))}
                             </div>
@@ -5028,19 +5069,6 @@ export function SalaryAdvanceWorkspace() {
                       </Button>
                     ) : null}
 
-                    {availableActions.canMarkHandledExternally ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="salary-advance-action-handled-externally"
-                        onClick={() =>
-                          openTransitionActionDialog("MARK_HANDLED_EXTERNALLY")
-                        }
-                      >
-                        Đánh dấu đã xử lý ngoài BI
-                      </Button>
-                    ) : null}
-
                     {availableActions.canProvideInfo ? (
                       <Button
                         variant="primary"
@@ -5110,13 +5138,13 @@ export function SalaryAdvanceWorkspace() {
                       <CardHeader
                         title={
                           comparisonModel.requiresWorkerPortraitComparison
-                            ? "Đối chiếu ảnh nhận tiền"
-                            : "Đối chiếu chứng từ chuyển khoản"
+                            ? "Chứng từ & Đối chiếu ảnh nhận tiền"
+                            : "Chứng từ & Đối chiếu chuyển khoản"
                         }
                         description={
                           comparisonModel.requiresWorkerPortraitComparison
-                            ? "Đặt cạnh nhau ảnh chân dung hồ sơ NLĐ trong hệ thống và ảnh NLĐ nhận tiền mặt do QLDA tải lên"
-                            : "Đối chiếu tài khoản ngân hàng chính chủ nhận tiền của NLĐ với chứng từ chuyển khoản (Bill) đã tải lên"
+                            ? "Tải ảnh NLĐ nhận tiền mặt, sau đó đối chiếu với ảnh chân dung hồ sơ gốc"
+                            : "Tải bill chuyển khoản (tùy chọn), sau đó đối chiếu với tài khoản ngân hàng của NLĐ"
                         }
                       />
                       {comparisonModel.evidenceVersions.length > 0 ? (
@@ -5156,6 +5184,246 @@ export function SalaryAdvanceWorkspace() {
                       ) : null}
                     </div>
 
+                    {/* Step 1 (Top): Upload Evidence Section — placed ABOVE comparison for logical workflow order */}
+                    {comparisonModel.canUploadEvidence ? (
+                      <form
+                        onSubmit={(event) =>
+                          void handleUploadEvidenceSubmit(event)
+                        }
+                        className={`mt-4 rounded-xl border p-4 ${
+                          comparisonModel.selectedEvidence
+                            ? "border-[var(--color-border)] bg-[var(--color-surface-subtle)]/40"
+                            : "border-[var(--color-primary)]/35 bg-[var(--color-primary-bg)]/20"
+                        }`}
+                        data-testid="salary-advance-evidence-upload-form"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                comparisonModel.selectedEvidence
+                                  ? "bg-[var(--color-surface-subtle)] text-[var(--color-text-secondary)] border border-[var(--color-border)]"
+                                  : "bg-[var(--color-primary)] text-white"
+                              }`}
+                            >
+                              Bước 1
+                            </span>
+                            <Upload
+                              className="h-4 w-4 text-[var(--color-primary)]"
+                              aria-hidden="true"
+                            />
+                            <div className="text-sm font-semibold text-[var(--color-text-primary)]">
+                              {comparisonModel.requiresWorkerPortraitComparison
+                                ? "Tải lên ảnh NLĐ nhận tiền mặt / Phiếu chi"
+                                : "Tải lên chứng từ chuyển khoản / Bill"}
+                            </div>
+                          </div>
+                          <StatusBadge
+                            tone={remainingEvidenceSlots > 0 ? "info" : "warning"}
+                            dataTestId="salary-advance-evidence-quota-badge"
+                          >
+                            {currentCycleEvidenceCount + evidenceFiles.length}/
+                            {SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh
+                          </StatusBadge>
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                          Chọn tối đa{" "}
+                          <strong>{SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh</strong>{" "}
+                          JPEG/PNG (mỗi ảnh ≤ 10 MB) để Kế toán đối chiếu.
+                        </p>
+
+                        {comparisonModel.borrowedIdReminder ? (
+                          <div
+                            className="mt-2.5"
+                            data-testid="salary-advance-upload-borrowed-id-banner"
+                          >
+                            <StatusBanner tone="warning" title="Lưu ý mượn CCCD (QLDA)">
+                              {comparisonModel.borrowedIdReminder}
+                            </StatusBanner>
+                          </div>
+                        ) : null}
+
+                        {remainingEvidenceSlots <= 0 ? (
+                          <div className="mt-2.5">
+                            <StatusBanner tone="warning">
+                              Đã đạt giới hạn tối đa{" "}
+                              {SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh cho đợt gửi
+                              hiện tại. Nếu cần thay ảnh mới, Kế toán cần bấm «Yêu
+                              cầu chụp/gửi lại ảnh».
+                            </StatusBanner>
+                          </div>
+                        ) : null}
+
+                        {evidenceUploadError ? (
+                          <div className="mt-2.5">
+                            <StatusBanner tone="error">
+                              {evidenceUploadError}
+                            </StatusBanner>
+                          </div>
+                        ) : null}
+
+                        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="flex flex-col gap-1.5">
+                            <label
+                              htmlFor="salary-advance-evidence-file-input"
+                              className="text-xs font-medium text-[var(--color-text-secondary)]"
+                            >
+                              Chọn tệp ảnh (tối đa {remainingEvidenceSlots} ảnh thêm) (*)
+                            </label>
+                            <input
+                              ref={fileInputRef}
+                              id="salary-advance-evidence-file-input"
+                              data-testid="salary-advance-evidence-file-input"
+                              type="file"
+                              multiple
+                              accept="image/jpeg,image/png"
+                              onChange={handleEvidenceFileSelection}
+                              disabled={
+                                evidenceUploading ||
+                                remainingEvidenceSlots - evidenceFiles.length <= 0
+                              }
+                              className="sr-only"
+                            />
+                            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2">
+                              <button
+                                type="button"
+                                data-testid="salary-advance-evidence-pick-btn"
+                                disabled={
+                                  evidenceUploading ||
+                                  remainingEvidenceSlots - evidenceFiles.length <= 0
+                                }
+                                onClick={() => fileInputRef.current?.click()}
+                                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-primary)] bg-[var(--color-primary)]/10 px-3 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/30 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                {evidenceFiles.length > 0
+                                  ? "Chọn thêm ảnh"
+                                  : "Chọn ảnh từ thiết bị"}
+                              </button>
+                              <span className="min-w-0 text-xs text-[var(--color-text-secondary)]">
+                                {evidenceFiles.length > 0
+                                  ? `Đã chọn ${evidenceFiles.length}/${remainingEvidenceSlots} ảnh`
+                                  : "Chưa chọn ảnh · JPEG/PNG ≤ 10 MB"}
+                              </span>
+                            </div>
+                            {evidenceFiles.length > 0 ? (
+                              <ul
+                                className="mt-1 flex flex-col gap-1"
+                                data-testid="salary-advance-evidence-selected-list"
+                              >
+                                {evidenceFiles.map((file, idx) => (
+                                  <li
+                                    key={`${file.name}-${file.size}-${idx}`}
+                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-xs"
+                                  >
+                                    <span className="truncate text-[var(--color-text-primary)]">
+                                      {idx + 1}. {file.name} (
+                                      {formatFileSizeBytes(file.size)})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={evidenceUploading}
+                                      onClick={() =>
+                                        handleRemoveSelectedEvidenceFile(idx)
+                                      }
+                                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-500/10 disabled:opacity-50"
+                                      aria-label={`Bỏ ảnh ${file.name}`}
+                                    >
+                                      Bỏ
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </div>
+
+                          <div className="flex flex-col justify-between gap-2">
+                            <div className="flex flex-col gap-1.5">
+                              <label
+                                htmlFor="salary-advance-evidence-caption-input"
+                                className="text-xs font-medium text-[var(--color-text-secondary)]"
+                              >
+                                {comparisonModel.requiresWorkerPortraitComparison
+                                  ? "Ghi chú ảnh nhận tiền (không bắt buộc)"
+                                  : "Ghi chú chứng từ chuyển khoản (không bắt buộc)"}
+                              </label>
+                              <input
+                                id="salary-advance-evidence-caption-input"
+                                data-testid="salary-advance-evidence-caption-input"
+                                type="text"
+                                value={evidenceCaptionNote}
+                                onChange={(event) =>
+                                  setEvidenceCaptionNote(event.target.value)
+                                }
+                                placeholder={
+                                  comparisonModel.requiresWorkerPortraitComparison
+                                    ? "VD: Đã trao tiền mặt tại công trường..."
+                                    : "VD: Mã giao dịch ngân hàng FT..."
+                                }
+                                disabled={evidenceUploading}
+                                className="h-[42px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-text-primary)]"
+                              />
+                            </div>
+                            <div className="flex justify-end">
+                              <Button
+                                type="submit"
+                                variant="primary"
+                                size="sm"
+                                loading={evidenceUploading}
+                                disabled={
+                                  evidenceFiles.length === 0 ||
+                                  evidenceUploading ||
+                                  remainingEvidenceSlots <= 0
+                                }
+                                data-testid="salary-advance-upload-evidence-btn"
+                              >
+                                {evidenceUploadProgress
+                                  ? `Đang tải ảnh ${evidenceUploadProgress.current}/${evidenceUploadProgress.total}…`
+                                  : comparisonModel.requiresWorkerPortraitComparison
+                                    ? evidenceFiles.length > 1
+                                      ? `Tải ${evidenceFiles.length} ảnh nhận tiền lên`
+                                      : "Tải ảnh nhận tiền lên"
+                                    : evidenceFiles.length > 1
+                                      ? `Tải ${evidenceFiles.length} chứng từ lên`
+                                      : "Tải chứng từ chuyển khoản lên"}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      </form>
+                    ) : null}
+
+                    {/* Step 2: Comparison Header + Missing Portrait Alert */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-4">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            comparisonModel.selectedEvidence
+                              ? "bg-[var(--color-primary)] text-white"
+                              : "bg-[var(--color-surface-subtle)] text-[var(--color-text-secondary)] border border-[var(--color-border)]"
+                          }`}
+                        >
+                          {comparisonModel.canUploadEvidence ? "Bước 2" : "Đối chiếu"}
+                        </span>
+                        {comparisonModel.requiresWorkerPortraitComparison ? (
+                          <UserCheck
+                            className="h-4 w-4 text-[var(--color-text-secondary)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Receipt
+                            className="h-4 w-4 text-[var(--color-text-secondary)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">
+                          {comparisonModel.requiresWorkerPortraitComparison
+                            ? "Đối chiếu ảnh chân dung & ảnh nhận tiền"
+                            : "Đối chiếu tài khoản thụ hưởng & bill chuyển khoản"}
+                        </h4>
+                      </div>
+                    </div>
+
                     {/* Warning if worker portrait is missing (CASH only) */}
                     {comparisonModel.missingPortraitWarning ? (
                       <div
@@ -5164,7 +5432,7 @@ export function SalaryAdvanceWorkspace() {
                       >
                         <StatusBanner
                           tone="warning"
-                          title="Thiếu ảnh hồ sơ chuẩn của người lao động — Khóa xác nhận «Đã đối chiếu»"
+                          title="Thiếu ảnh chân dung chuẩn — Khóa xác nhận «Đã đối chiếu»"
                         >
                           {comparisonModel.missingPortraitWarning}
                         </StatusBanner>
@@ -5172,28 +5440,29 @@ export function SalaryAdvanceWorkspace() {
                     ) : null}
 
                     {/* Side-by-Side Grid on wide screens, stacked vertically on narrow screens */}
-                    <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
                       {/* Column 1: System Worker Portrait (CASH) OR Self-Owned Bank Destination (BANK_TRANSFER) */}
                       {comparisonModel.requiresWorkerPortraitComparison ? (
                         <div
-                          className="flex flex-col justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5"
+                          className="flex flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]"
                           data-testid="salary-advance-worker-portrait-card"
                         >
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                                1. Ảnh chân dung hồ sơ NLĐ
-                              </span>
-                              {comparisonModel.workerPortrait ? (
-                                <StatusBadge tone="info">
-                                  Hồ sơ v{comparisonModel.workerPortrait.version}
-                                </StatusBadge>
-                              ) : (
-                                <StatusBadge tone="warning">
-                                  Chưa có ảnh hồ sơ
-                                </StatusBadge>
-                              )}
-                            </div>
+                          <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3.5 py-2.5">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-text-primary)]">
+                              <UserCheck className="h-3.5 w-3.5 text-[var(--color-text-secondary)]" aria-hidden="true" />
+                              1. Ảnh chân dung hồ sơ NLĐ
+                            </span>
+                            {comparisonModel.workerPortrait ? (
+                              <StatusBadge tone="info">
+                                Hồ sơ v{comparisonModel.workerPortrait.version}
+                              </StatusBadge>
+                            ) : (
+                              <StatusBadge tone="warning">
+                                Chưa có ảnh hồ sơ
+                              </StatusBadge>
+                            )}
+                          </div>
+                          <div className="flex flex-1 flex-col p-3.5">
 
                             {comparisonModel.workerPortrait ? (
                               <>
@@ -5257,17 +5526,19 @@ export function SalaryAdvanceWorkspace() {
                                 </div>
                               </>
                             ) : (
-                              <div className="mt-3 flex min-h-[240px] flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-center">
-                                <p className="text-sm font-medium text-[var(--color-text-primary)]">
-                                  Chưa có ảnh chân dung chuẩn trong hồ sơ NLĐ
+                              <div className="flex flex-1 min-h-[200px] flex-col items-center justify-center rounded-lg border border-dashed border-amber-300/80 bg-amber-50/40 dark:bg-amber-950/15 p-5 text-center">
+                                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                                  <UserCheck className="h-5 w-5" aria-hidden="true" />
+                                </div>
+                                <p className="mt-2.5 text-xs font-semibold text-[var(--color-text-primary)]">
+                                  Chưa có ảnh chân dung chuẩn
                                 </p>
-                                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                                  Vui lòng cập nhật ảnh chân dung của NLĐ{" "}
-                                  <strong>
-                                    {comparisonModel.workerDisplayName} (
-                                    {comparisonModel.workerEmployeeCode})
+                                <p className="mt-1 max-w-xs text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
+                                  Cập nhật ảnh chân dung hồ sơ của{" "}
+                                  <strong className="text-[var(--color-text-primary)]">
+                                    {comparisonModel.workerDisplayName}
                                   </strong>{" "}
-                                  trước khi Kế toán xác nhận «Đã đối chiếu».
+                                  ({comparisonModel.workerEmployeeCode}) để Kế toán mở khóa xác nhận «Đã đối chiếu».
                                 </p>
                               </div>
                             )}
@@ -5468,49 +5739,48 @@ export function SalaryAdvanceWorkspace() {
 
                       {/* Column 2: Cash-Handover Photo OR Bank Transfer Receipt */}
                       <div
-                        className="flex flex-col justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5"
+                        className="flex flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]"
                         data-testid="salary-advance-evidence-photo-card"
                       >
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                              {comparisonModel.requiresWorkerPortraitComparison
-                                ? "2. Ảnh NLĐ nhận tiền mặt"
-                                : "2. Chứng từ chuyển khoản (Bill)"}
-                            </span>
-                            {comparisonModel.selectedEvidence ? (
-                              <div className="flex items-center gap-1.5">
-                                <StatusBadge tone="primary">
-                                  Phiên bản #
-                                  {
-                                    comparisonModel.selectedEvidence
-                                      .evidenceVersion
-                                  }
-                                </StatusBadge>
-                                <StatusBadge
-                                  tone={
-                                    getEvidenceReviewStateMeta(
-                                      comparisonModel.selectedEvidence
-                                       .reviewState
-                                    ).tone
-                                  }
-                                >
-                                  {
-                                    getEvidenceReviewStateMeta(
-                                      comparisonModel.selectedEvidence
-                                        .reviewState
-                                    ).shortLabel
-                                  }
-                                </StatusBadge>
-                              </div>
+                        <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3.5 py-2.5">
+                          <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-text-primary)]">
+                            {comparisonModel.requiresWorkerPortraitComparison ? (
+                              <ImagePlus className="h-3.5 w-3.5 text-[var(--color-text-secondary)]" aria-hidden="true" />
                             ) : (
-                              <StatusBadge tone="neutral">
-                                {comparisonModel.requiresWorkerPortraitComparison
-                                  ? "Chưa tải ảnh"
-                                  : "Chưa tải chứng từ"}
-                              </StatusBadge>
+                              <Receipt className="h-3.5 w-3.5 text-[var(--color-text-secondary)]" aria-hidden="true" />
                             )}
-                          </div>
+                            {comparisonModel.requiresWorkerPortraitComparison
+                              ? "2. Ảnh NLĐ nhận tiền mặt"
+                              : "2. Chứng từ chuyển khoản (Bill)"}
+                          </span>
+                          {comparisonModel.selectedEvidence ? (
+                            <div className="flex items-center gap-1.5">
+                              <StatusBadge tone="primary">
+                                #{comparisonModel.selectedEvidence.evidenceVersion}
+                              </StatusBadge>
+                              <StatusBadge
+                                tone={
+                                  getEvidenceReviewStateMeta(
+                                    comparisonModel.selectedEvidence.reviewState
+                                  ).tone
+                                }
+                              >
+                                {
+                                  getEvidenceReviewStateMeta(
+                                    comparisonModel.selectedEvidence.reviewState
+                                  ).shortLabel
+                                }
+                              </StatusBadge>
+                            </div>
+                          ) : (
+                            <StatusBadge tone="neutral">
+                              {comparisonModel.requiresWorkerPortraitComparison
+                                ? "Chưa tải ảnh"
+                                : "Chưa tải chứng từ"}
+                            </StatusBadge>
+                          )}
+                        </div>
+                        <div className="flex flex-1 flex-col p-3.5">
 
                           {comparisonModel.selectedEvidence ? (
                             <>
@@ -5646,16 +5916,25 @@ export function SalaryAdvanceWorkspace() {
                                 ) : null}
                               </>
                           ) : (
-                            <div className="mt-3 flex min-h-[240px] flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-center">
-                              <p className="text-sm font-medium text-[var(--color-text-primary)]">
+                            <div className="flex flex-1 min-h-[200px] flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)]/40 p-5 text-center">
+                              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] text-[var(--color-text-secondary)]">
+                                {comparisonModel.requiresWorkerPortraitComparison ? (
+                                  <ImagePlus className="h-5 w-5" aria-hidden="true" />
+                                ) : (
+                                  <Receipt className="h-5 w-5" aria-hidden="true" />
+                                )}
+                              </div>
+                              <p className="mt-2.5 text-xs font-semibold text-[var(--color-text-primary)]">
                                 {comparisonModel.requiresWorkerPortraitComparison
                                   ? "Chưa có ảnh NLĐ nhận tiền mặt"
                                   : "Chưa có chứng từ chuyển khoản"}
                               </p>
-                              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                                {comparisonModel.requiresWorkerPortraitComparison
-                                  ? "Sau khi yêu cầu được chấp thuận và chi tiền mặt, QLDA tải ảnh NLĐ nhận tiền tại đây để Kế toán đối chiếu."
-                                  : "Sau khi yêu cầu được chấp thuận và chuyển khoản, tải chứng từ chuyển khoản (Bill) tại đây để Kế toán đối chiếu."}
+                              <p className="mt-1 max-w-xs text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
+                                {comparisonModel.canUploadEvidence
+                                  ? "Vui lòng chọn ảnh ở khung Bước 1 phía trên để tải lên cho Kế toán đối chiếu."
+                                  : comparisonModel.requiresWorkerPortraitComparison
+                                    ? "Chờ QLDA chụp và tải ảnh NLĐ nhận tiền mặt lên hệ thống."
+                                    : "Chờ tải chứng từ chuyển khoản (Bill) lên hệ thống."}
                               </p>
                             </div>
                           )}
@@ -5663,27 +5942,31 @@ export function SalaryAdvanceWorkspace() {
                       </div>
                     </div>
 
-                    {/* Anti-Fraud Prior Advance Photos Comparison Strip */}
+                    {/* Anti-Fraud Prior Advance Photos Comparison Strip (compact secondary footer) */}
                     <div
-                      className="mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3.5"
+                      className="mt-3.5 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)]/45 px-3.5 py-2.5"
                       data-testid="salary-advance-prior-photos-strip"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
-                            Đối chiếu ảnh các lần ứng lương trước của NLĐ này
+                          <History
+                            className="h-3.5 w-3.5 text-[var(--color-text-secondary)]"
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+                            Ảnh các lần ứng lương trước
                           </span>
                           <StatusBadge
                             tone={priorHistoryItems.length > 0 ? "info" : "neutral"}
                           >
                             {priorHistoryLoading
                               ? "Đang tải..."
-                              : `${priorHistoryItems.length} lần trước có ảnh`}
+                              : `${priorHistoryItems.length} lần có ảnh`}
                           </StatusBadge>
                         </div>
                         <Button
                           type="button"
-                          variant="secondary"
+                          variant="ghost"
                           size="sm"
                           data-testid="salary-advance-open-photo-grid-btn"
                           onClick={() =>
@@ -5698,14 +5981,10 @@ export function SalaryAdvanceWorkspace() {
                       </div>
 
                       {priorHistoryLoading ? (
-                        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
-                          Đang tải ảnh chứng từ các lần ứng lương trước để đối chiếu...
+                        <p className="mt-1.5 text-[11px] text-[var(--color-text-secondary)]">
+                          Đang tải ảnh chứng từ các lần ứng lương trước...
                         </p>
-                      ) : priorHistoryItems.length === 0 ? (
-                        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
-                          Chưa có ảnh chứng từ từ các lần ứng lương đã hoàn tất trước đó của NLĐ này trong phạm vi quyền xem.
-                        </p>
-                      ) : (
+                      ) : priorHistoryItems.length === 0 ? null : (
                         <>
                           <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
                             Chọn một ảnh bên dưới để đặt so sánh trực tiếp với ảnh phiếu hiện tại nhằm phát hiện bất thường/gian lận.
@@ -5934,210 +6213,6 @@ export function SalaryAdvanceWorkspace() {
                         </>
                       )}
                     </div>
-
-                    {/* Upload Evidence Section (strictly gated by allowed_actions.can_upload_evidence) */}
-                    {comparisonModel.canUploadEvidence ? (
-                      <form
-                        onSubmit={(event) =>
-                          void handleUploadEvidenceSubmit(event)
-                        }
-                        className="mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
-                        data-testid="salary-advance-evidence-upload-form"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-sm font-semibold text-[var(--color-text-primary)]">
-                            {comparisonModel.requiresWorkerPortraitComparison
-                              ? "Tải lên ảnh NLĐ nhận tiền mặt / Phiếu chi"
-                              : "Tải lên chứng từ chuyển khoản / Bill (tùy chọn, không bắt buộc)"}
-                          </div>
-                          <StatusBadge
-                            tone={remainingEvidenceSlots > 0 ? "info" : "warning"}
-                            dataTestId="salary-advance-evidence-quota-badge"
-                          >
-                            {currentCycleEvidenceCount + evidenceFiles.length}/
-                            {SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh
-                          </StatusBadge>
-                        </div>
-                        <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-                          Chọn tối đa{" "}
-                          <strong>{SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh</strong>{" "}
-                          (JPEG hoặc PNG, mỗi ảnh tối đa 10 MB) cho mỗi đợt gửi để
-                          Kế toán đối chiếu.
-                        </p>
-
-                        {comparisonModel.borrowedIdReminder ? (
-                          <div
-                            className="mt-2"
-                            data-testid="salary-advance-upload-borrowed-id-banner"
-                          >
-                            <StatusBanner tone="warning" title="Lưu ý mượn CCCD (QLDA)">
-                              {comparisonModel.borrowedIdReminder}
-                            </StatusBanner>
-                          </div>
-                        ) : null}
-
-                        {remainingEvidenceSlots <= 0 ? (
-                          <div className="mt-2">
-                            <StatusBanner tone="warning">
-                              Đã đạt giới hạn tối đa{" "}
-                              {SALARY_ADVANCE_MAX_EVIDENCE_PHOTOS} ảnh cho đợt gửi
-                              hiện tại. Nếu cần thay ảnh mới, Kế toán cần bấm «Yêu
-                              cầu chụp/gửi lại ảnh».
-                            </StatusBanner>
-                          </div>
-                        ) : null}
-
-                        {evidenceUploadError ? (
-                          <div className="mt-2">
-                            <StatusBanner tone="error">
-                              {evidenceUploadError}
-                            </StatusBanner>
-                          </div>
-                        ) : null}
-
-                        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="flex flex-col gap-1.5">
-                            <label
-                              htmlFor="salary-advance-evidence-file-input"
-                              className="text-xs font-medium text-[var(--color-text-secondary)]"
-                            >
-                              Chọn tệp ảnh (JPEG / PNG · tối đa{" "}
-                              {remainingEvidenceSlots} ảnh thêm) (*)
-                            </label>
-                            <input
-                              ref={fileInputRef}
-                              id="salary-advance-evidence-file-input"
-                              data-testid="salary-advance-evidence-file-input"
-                              type="file"
-                              multiple
-                              accept="image/jpeg,image/png"
-                              onChange={handleEvidenceFileSelection}
-                              disabled={
-                                evidenceUploading ||
-                                remainingEvidenceSlots - evidenceFiles.length <= 0
-                              }
-                              className="sr-only"
-                            />
-                            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)]/70 px-3 py-2.5">
-                              <button
-                                type="button"
-                                data-testid="salary-advance-evidence-pick-btn"
-                                disabled={
-                                  evidenceUploading ||
-                                  remainingEvidenceSlots - evidenceFiles.length <= 0
-                                }
-                                onClick={() => fileInputRef.current?.click()}
-                                className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-primary)] bg-[var(--color-primary)]/10 px-3.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/30 disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                <svg
-                                  viewBox="0 0 16 16"
-                                  fill="none"
-                                  aria-hidden="true"
-                                  className="h-4 w-4 shrink-0"
-                                >
-                                  <path
-                                    d="M8 10.5V3.5M8 3.5L5.25 6.25M8 3.5L10.75 6.25M2.75 11.25V12C2.75 12.69 3.31 13.25 4 13.25H12C12.69 13.25 13.25 12.69 13.25 12V11.25"
-                                    stroke="currentColor"
-                                    strokeWidth="1.5"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                  />
-                                </svg>
-                                {evidenceFiles.length > 0
-                                  ? "Chọn thêm ảnh"
-                                  : "Chọn ảnh từ thiết bị"}
-                              </button>
-                              <span className="min-w-0 text-xs text-[var(--color-text-secondary)]">
-                                {evidenceFiles.length > 0
-                                  ? `Đã chọn ${evidenceFiles.length}/${remainingEvidenceSlots} ảnh`
-                                  : "Chưa chọn ảnh nào · JPEG/PNG tối đa 10 MB"}
-                              </span>
-                            </div>
-                            {evidenceFiles.length > 0 ? (
-                              <ul
-                                className="mt-1.5 flex flex-col gap-1"
-                                data-testid="salary-advance-evidence-selected-list"
-                              >
-                                {evidenceFiles.map((file, idx) => (
-                                  <li
-                                    key={`${file.name}-${file.size}-${idx}`}
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-1 text-xs"
-                                  >
-                                    <span className="truncate text-[var(--color-text-primary)]">
-                                      {idx + 1}. {file.name} (
-                                      {formatFileSizeBytes(file.size)})
-                                    </span>
-                                    <button
-                                      type="button"
-                                      disabled={evidenceUploading}
-                                      onClick={() =>
-                                        handleRemoveSelectedEvidenceFile(idx)
-                                      }
-                                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-500/10 disabled:opacity-50"
-                                      aria-label={`Bỏ ảnh ${file.name}`}
-                                    >
-                                      Bỏ
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : null}
-                          </div>
-
-                          <div className="flex flex-col gap-1">
-                            <label
-                              htmlFor="salary-advance-evidence-caption-input"
-                              className="text-xs font-medium text-[var(--color-text-secondary)]"
-                            >
-                              {comparisonModel.requiresWorkerPortraitComparison
-                                ? "Ghi chú ảnh nhận tiền (không bắt buộc)"
-                                : "Ghi chú chứng từ chuyển khoản (không bắt buộc)"}
-                            </label>
-                            <input
-                              id="salary-advance-evidence-caption-input"
-                              data-testid="salary-advance-evidence-caption-input"
-                              type="text"
-                              value={evidenceCaptionNote}
-                              onChange={(event) =>
-                                setEvidenceCaptionNote(event.target.value)
-                              }
-                              placeholder={
-                                comparisonModel.requiresWorkerPortraitComparison
-                                  ? "VD: Đã trao tiền mặt tại công trường..."
-                                  : "VD: Mã giao dịch ngân hàng FT..."
-                              }
-                              disabled={evidenceUploading}
-                              className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text-primary)]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="mt-3 flex justify-end">
-                          <Button
-                            type="submit"
-                            variant="primary"
-                            size="sm"
-                            loading={evidenceUploading}
-                            disabled={
-                              evidenceFiles.length === 0 ||
-                              evidenceUploading ||
-                              remainingEvidenceSlots <= 0
-                            }
-                            data-testid="salary-advance-upload-evidence-btn"
-                          >
-                            {evidenceUploadProgress
-                              ? `Đang tải ảnh ${evidenceUploadProgress.current}/${evidenceUploadProgress.total}…`
-                              : comparisonModel.requiresWorkerPortraitComparison
-                                ? evidenceFiles.length > 1
-                                  ? `Tải ${evidenceFiles.length} ảnh nhận tiền lên`
-                                  : "Tải ảnh nhận tiền lên"
-                                : evidenceFiles.length > 1
-                                  ? `Tải ${evidenceFiles.length} chứng từ lên`
-                                  : "Tải chứng từ chuyển khoản lên"}
-                          </Button>
-                        </div>
-                      </form>
-                    ) : null}
 
                     {/* Accountant Review Evidence Section (strictly gated by allowed_actions.can_review_evidence) */}
                     {comparisonModel.canReviewEvidence ? (
@@ -7638,7 +7713,7 @@ export function SalaryAdvanceWorkspace() {
               ? `Lịch sử ứng lương — ${activeDetail.request.worker_display_name} (${activeDetail.request.worker_employee_code})`
               : "Lịch sử ứng lương của người lao động"
         }
-        description="Danh sách các lần đã ứng lương (Đã chấp thuận & Đã đối chiếu chứng từ nhận tiền) trong phạm vi dự án được phân quyền."
+        description="Danh sách các lần đã được Kế toán chấp thuận ứng lương trong phạm vi dự án được phân quyền."
       >
         <div
           className="flex flex-col gap-4"
@@ -7856,8 +7931,8 @@ export function SalaryAdvanceWorkspace() {
               className="rounded-lg border border-dashed border-[var(--color-border)] p-6 text-center text-sm text-[var(--color-text-secondary)]"
               data-testid="salary-advance-worker-history-empty"
             >
-              Chưa có lần ứng lương nào (đã duyệt &amp; đối chiếu nhận tiền) trong
-              khoảng thời gian đã chọn.
+              Chưa có lần ứng lương nào được chấp thuận trong khoảng thời gian đã
+              chọn.
             </div>
           ) : (
             <>
@@ -7978,7 +8053,7 @@ export function SalaryAdvanceWorkspace() {
                   >
                     <thead>
                       <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-secondary)]">
-                        <th className="py-2 px-3">Ngày đối chiếu chứng từ</th>
+                        <th className="py-2 px-3">Ngày duyệt ứng</th>
                         <th className="py-2 px-3">Ảnh chứng từ</th>
                         <th className="py-2 px-3">Số tiền ứng</th>
                         <th className="py-2 px-3">Hình thức</th>
@@ -8002,12 +8077,18 @@ export function SalaryAdvanceWorkspace() {
                           >
                             <td className="py-2.5 px-3 align-top whitespace-nowrap">
                               <div className="font-semibold text-[var(--color-text-primary)]">
-                                Hoàn tất đối chiếu:{" "}
+                                Ngày duyệt:{" "}
                                 {formatWorkDateVi(item.effective_date)}
                               </div>
+                              {item.decided_at ? (
+                                <div className="text-[11px] text-[var(--color-text-secondary)]">
+                                  Giờ duyệt:{" "}
+                                  {formatDateTimeVi(item.decided_at)}
+                                </div>
+                              ) : null}
                               {item.evidence_reviewed_at ? (
                                 <div className="text-[11px] text-[var(--color-text-secondary)]">
-                                  Giờ đối chiếu:{" "}
+                                  Đối chiếu:{" "}
                                   {formatDateTimeVi(item.evidence_reviewed_at)}
                                 </div>
                               ) : null}

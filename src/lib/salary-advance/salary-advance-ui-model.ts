@@ -2230,7 +2230,7 @@ export function formatVndAmount(
 }
 
 export const SALARY_ADVANCE_30D_SUMMARY_RULE_NOTICE =
-  "Chỉ tính các yêu cầu ứng lương đã được Kế toán chấp thuận và đã xác nhận đối chiếu chứng từ nhận tiền (APPROVED + REVIEWED), tính theo ngày hoàn tất đối chiếu chứng từ (múi giờ Asia/Ho_Chi_Minh). Không tính yêu cầu đang mở, chờ bổ sung, từ chối, đã rút, xử lý ngoài BI hoặc chưa đối chiếu nhận tiền.";
+  "Tính tất cả các yêu cầu ứng lương đã được Kế toán chấp thuận (APPROVED), tính theo ngày duyệt ứng (múi giờ Asia/Ho_Chi_Minh). Không tính yêu cầu đang mở, chờ bổ sung, từ chối hoặc đã rút.";
 
 const ISO_CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -2316,7 +2316,10 @@ export function sanitizeWorker30dSummary(
       typeof raw.timezone === "string" && raw.timezone.trim()
         ? raw.timezone.trim()
         : "Asia/Ho_Chi_Minh",
-    qualifying_rule: "APPROVED_AND_EVIDENCE_REVIEWED",
+    qualifying_rule:
+      raw.qualifying_rule === "APPROVED_AND_EVIDENCE_REVIEWED"
+        ? "APPROVED_AND_EVIDENCE_REVIEWED"
+        : "APPROVED",
     total_count: raw.total_count,
     total_amount_vnd: raw.total_amount_vnd,
   };
@@ -2474,7 +2477,10 @@ export function parseSalaryAdvanceWorkerHistoryPayload(raw: unknown):
         typeof raw.timezone === "string" && raw.timezone.trim()
           ? raw.timezone.trim()
           : "Asia/Ho_Chi_Minh",
-      qualifying_rule: "APPROVED_AND_EVIDENCE_REVIEWED",
+      qualifying_rule:
+        raw.qualifying_rule === "APPROVED_AND_EVIDENCE_REVIEWED"
+          ? "APPROVED_AND_EVIDENCE_REVIEWED"
+          : "APPROVED",
       total_count: raw.total_count,
       total_amount_vnd: raw.total_amount_vnd,
       items: raw.items,

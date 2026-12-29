@@ -114,7 +114,10 @@ test("SalaryAdvanceWorkspace covers 'Yêu cầu tôi tạo' (PM), 'Cần xử l�
   assert.match(workspaceSource, /availableActions\.canApprove/);
   assert.match(workspaceSource, /availableActions\.canRequestInfo/);
   assert.match(workspaceSource, /availableActions\.canReject/);
-  assert.match(workspaceSource, /availableActions\.canMarkHandledExternally/);
+  assert.doesNotMatch(
+    workspaceSource,
+    /salary-advance-action-handled-externally/
+  );
   assert.match(workspaceSource, /availableActions\.canProvideInfo/);
   assert.match(workspaceSource, /availableActions\.canWithdraw/);
   assert.match(workspaceSource, /availableActions\.canPostMessage/);
@@ -299,8 +302,18 @@ test("SalaryAdvanceWorkspace renders mandatory payment method selection, self-ow
     workspaceSource,
     /data-testid="salary-advance-bank-destination-card"/
   );
-  assert.match(workspaceSource, /Đối chiếu chứng từ chuyển khoản/);
+  assert.match(workspaceSource, /Chứng từ & Đối chiếu chuyển khoản/);
   assert.match(workspaceSource, /2\. Chứng từ chuyển khoản \(Bill\)/);
+  const uploadFormPos = workspaceSource.indexOf(
+    'data-testid="salary-advance-evidence-upload-form"'
+  );
+  const portraitCardPos = workspaceSource.indexOf(
+    'data-testid="salary-advance-worker-portrait-card"'
+  );
+  assert.ok(
+    uploadFormPos > 0 && portraitCardPos > uploadFormPos,
+    "Upload form must be positioned above the side-by-side comparison grid"
+  );
 });
 
 test("SalaryAdvanceWorkspace places PM and Accountant queue tabs/badges in compact PageHeader actions with role='tablist' strictly wrapping only tab buttons and CTA buttons outside tablist, removes redundant business notice banner clutter, exports filtered Excel for accountants, and hides OFF workers in picker", () => {
@@ -504,8 +517,8 @@ test("SalaryAdvanceWorkspace renders work information (first work date + recruit
     workspaceSource,
     /data-testid="salary-advance-worker-history-table"/
   );
-  assert.match(workspaceSource, /Ngày đối chiếu chứng từ/);
-  assert.match(workspaceSource, /Hoàn tất đối chiếu:/);
+  assert.match(workspaceSource, /Ngày duyệt ứng/);
+  assert.match(workspaceSource, /Ngày duyệt:/);
   assert.match(workspaceSource, /Tạo yêu cầu:/);
   assert.match(workspaceSource, /fetchSalaryAdvanceWorkerHistoryPage/);
   assert.match(workspaceSource, /historyTrackerRef/);

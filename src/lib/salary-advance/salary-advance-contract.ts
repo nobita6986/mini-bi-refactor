@@ -534,7 +534,7 @@ export type SalaryAdvanceWorker30dSummary = {
   window_from_date: string;
   window_to_date: string;
   timezone: string;
-  qualifying_rule: "APPROVED_AND_EVIDENCE_REVIEWED";
+  qualifying_rule: "APPROVED" | "APPROVED_AND_EVIDENCE_REVIEWED";
   total_count: number;
   total_amount_vnd: string;
 };
@@ -578,7 +578,7 @@ export type SalaryAdvanceWorkerHistoryResponse = {
   from_date: string | null;
   to_date: string | null;
   timezone: string;
-  qualifying_rule: "APPROVED_AND_EVIDENCE_REVIEWED";
+  qualifying_rule: "APPROVED" | "APPROVED_AND_EVIDENCE_REVIEWED";
   total_count: number;
   total_amount_vnd: string;
   items: SalaryAdvanceWorkerHistoryItem[];
