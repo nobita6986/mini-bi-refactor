@@ -145,7 +145,11 @@ function inspectJpegSegmentsForActiveScript(
       }
     }
     offset += segLen;
-    if (marker === 0xda) return false;
+    if (marker === 0xda) {
+      // Check entropy-coded scan tail up to EOI for active script polyglots (e.g. `<script>` before FFD9)
+      // without matching benign XML/XMP tags like `<svg` or `<!doctype`.
+      return containsAscii(bytes.subarray(offset, eoiOffset), ["<script", "<?php"], eoiOffset - offset);
+    }
   }
   return null;
 }

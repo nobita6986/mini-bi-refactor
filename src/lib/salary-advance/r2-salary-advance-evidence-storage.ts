@@ -267,7 +267,7 @@ function inspectJpegSegmentsForMarkup(
     }
     offset += segLen;
     if (marker === 0xda) {
-      return false;
+      return containsActiveScript(bytes.subarray(offset, eoiOffset));
     }
   }
   return null;
