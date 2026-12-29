@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   Briefcase,
   Cpu,
@@ -21,6 +22,10 @@ import {
   HRP_SERVICES,
   type HrpServiceId,
 } from "@/lib/portal/company-profile";
+import {
+  PORTAL_DATA_DELETION_PATH,
+  PORTAL_PRIVACY_PATH,
+} from "@/lib/portal/legal-policy";
 import {
   DEFAULT_PORTAL_BRAND_NAME,
   DEFAULT_PORTAL_SUPPORT_HOTLINE,
@@ -176,6 +181,19 @@ export function PortalInfoFooter() {
   const display = usePortalDisplayBranding();
   return (
     <footer className="portal-info-footer">
+      <nav aria-label="Thông tin pháp lý" className="portal-footer-legal-links">
+        <Link prefetch={false} href={PORTAL_PRIVACY_PATH}>
+          Chính sách bảo mật
+        </Link>
+        <span aria-hidden="true">·</span>
+        <Link prefetch={false} href={PORTAL_DATA_DELETION_PATH}>
+          Xóa tài khoản &amp; dữ liệu
+        </Link>
+        <span aria-hidden="true">·</span>
+        <Link prefetch={false} href="/lien-he">
+          Liên hệ
+        </Link>
+      </nav>
       <p>
         &copy; {year} {display.brandName}. {HRP_COMPANY_PROFILE.tagline}
       </p>

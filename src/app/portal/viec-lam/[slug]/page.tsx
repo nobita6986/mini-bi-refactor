@@ -8,6 +8,7 @@ import {
 } from "@/lib/portal/worker-nav";
 import { normalizeReferralCodeParam } from "@/lib/worker-referrals/ui-model";
 import { JobDetailStandalonePopup } from "@/components/portal/job-detail-modal";
+import { PortalInfoFooter } from "@/components/portal/hrp-info-sections";
 
 export const dynamic = "force-dynamic";
 const get = cache((slug: string) => getPublicJob(slug, { includeContact: true }));
@@ -101,6 +102,9 @@ export default async function JobDetail({
         initialRefCode={initialRefCode}
         initialMedia={initialMedia}
       />
+      <div className="jobs-detail-footer-wrap">
+        <PortalInfoFooter />
+      </div>
     </main>
   );
 }

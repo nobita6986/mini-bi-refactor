@@ -56,6 +56,10 @@ import {
   PortalNoelFooterSnowOverlay,
   PortalNoelLogoBadge,
 } from "./portal-noel-decor";
+import {
+  PORTAL_DATA_DELETION_PATH,
+  PORTAL_PRIVACY_PATH,
+} from "@/lib/portal/legal-policy";
 import { QuickApplyModal } from "./quick-apply-modal";
 import type {
   SpatialHoverNode,
@@ -1775,6 +1779,23 @@ export function SpatialExplorer({
                     </p>
                   </div>
                 ))}
+
+              <nav
+                aria-label="Thông tin pháp lý"
+                className="spatial-legal-footer"
+              >
+                <Link prefetch={false} href={PORTAL_PRIVACY_PATH}>
+                  Chính sách bảo mật
+                </Link>
+                <span aria-hidden="true">·</span>
+                <Link prefetch={false} href={PORTAL_DATA_DELETION_PATH}>
+                  Xóa dữ liệu
+                </Link>
+                <span aria-hidden="true">·</span>
+                <Link prefetch={false} href="/lien-he">
+                  Liên hệ
+                </Link>
+              </nav>
             </div>
           </div>
         </aside>
@@ -1942,6 +1963,23 @@ export function SpatialExplorer({
                 </button>
               </nav>
             )}
+
+            <nav
+              aria-label="Thông tin pháp lý"
+              className="spatial-legal-footer spatial-legal-footer-2d"
+            >
+              <Link prefetch={false} href={PORTAL_PRIVACY_PATH}>
+                Chính sách bảo mật
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link prefetch={false} href={PORTAL_DATA_DELETION_PATH}>
+                Xóa dữ liệu
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link prefetch={false} href="/lien-he">
+                Liên hệ
+              </Link>
+            </nav>
           </div>
         </main>
       )}

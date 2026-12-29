@@ -19,7 +19,16 @@ export async function jobSitemap(
       ? "<urlset" +
         base +
         ">" +
-        (page === 1 ? ["/", "/viec-lam", "/gioi-thieu", "/lien-he"] : [])
+        (page === 1
+          ? [
+              "/",
+              "/viec-lam",
+              "/gioi-thieu",
+              "/lien-he",
+              "/chinh-sach-bao-mat",
+              "/xoa-du-lieu",
+            ]
+          : [])
           .concat(data.items.map((j) => "/viec-lam/" + j.public_slug))
           .map((p) => "<url><loc>" + origin + p + "</loc></url>")
           .join("") +

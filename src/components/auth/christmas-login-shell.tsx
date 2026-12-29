@@ -15,6 +15,10 @@ import {
   DEFAULT_PORTAL_BRAND_NAME,
   DEFAULT_PORTAL_LOGO_SRC,
 } from "@/lib/portal/portal-branding-contract";
+import {
+  PORTAL_DATA_DELETION_PATH,
+  PORTAL_PRIVACY_PATH,
+} from "@/lib/portal/legal-policy";
 import "./christmas-2006.css";
 
 export function ChristmasLoginShell({
@@ -181,6 +185,22 @@ export function ChristmasLoginShell({
           <a href={hotlineHref} className="underline-offset-2 hover:underline">
             Hotline: {resolvedHotline}
           </a>
+        ) : null}
+        {isJobs ? (
+          <>
+            <a
+              href={PORTAL_PRIVACY_PATH}
+              className="underline-offset-2 hover:underline"
+            >
+              Chính sách bảo mật
+            </a>
+            <a
+              href={PORTAL_DATA_DELETION_PATH}
+              className="underline-offset-2 hover:underline"
+            >
+              Xóa dữ liệu
+            </a>
+          </>
         ) : null}
         <span>{isJobs ? resolvedBrandName : "Hệ thống điều hành"}</span>
       </footer>

@@ -2122,11 +2122,12 @@ test("spatial-explorer removes satellite map switcher and renders icon-only ligh
   assert.doesNotMatch(viecLamPageSrc, /satelliteUrlTemplate|World_Imagery/);
 });
 
-test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-click toggle without popover panel", async () => {
-  const { DEFAULT_PORTAL_NOEL_CONFIG } = await import("./noel-config.ts");
+test("Portal Noel off-season defaults keep calibrated hat & snow settings while staying OFF with hidden toggle button", async () => {
+  const { DEFAULT_PORTAL_NOEL_CONFIG, PORTAL_NOEL_SEASON_ACTIVE } = await import("./noel-config.ts");
 
+  assert.equal(PORTAL_NOEL_SEASON_ACTIVE, false);
   assert.deepEqual(DEFAULT_PORTAL_NOEL_CONFIG, {
-    enabled: true,
+    enabled: false,
     hat: {
       left: 24.3,
       top: 2.0,
@@ -2163,7 +2164,7 @@ test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-c
   );
   assert.doesNotMatch(outsideHtml, /portal-noel-santa-hat|noel-control-btn|portal-noel-footer-snow/);
 
-  // Inside PortalNoelProvider (Jobs Web): starts ON by default with tuned CSS vars, direct 1-click toggle button, and NO adjustment panel/sliders
+  // Inside PortalNoelProvider while off-season: stays OFF (data-noel="off"), hides toggle button, Santa hat, snowfall canvas, and footer snow
   const portalHtml = renderToStaticMarkup(
     createElement(
       PortalNoelProvider,
@@ -2173,16 +2174,16 @@ test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-c
       createElement(PortalNoelFooterSnowOverlay),
     ),
   );
-  assert.match(portalHtml, /class="jobs-portal" data-noel="on"/);
+  assert.match(portalHtml, /class="jobs-portal" data-noel="off"/);
   assert.match(portalHtml, /--noel-hat-left:24\.3%/);
   assert.match(portalHtml, /--noel-hat-top:2%/);
   assert.match(portalHtml, /--noel-hat-width:34%/);
   assert.match(portalHtml, /--noel-hat-rotate:-31deg/);
-  assert.match(portalHtml, /id="portal-noel-snow-canvas"/);
-  assert.match(portalHtml, /class="portal-noel-santa-hat"/);
-  assert.match(portalHtml, /id="noel-control-btn"/);
-  assert.match(portalHtml, /aria-label="Tắt hiệu ứng Noel"/);
-  assert.match(portalHtml, /class="portal-noel-footer-snow"/);
+  assert.doesNotMatch(portalHtml, /id="portal-noel-snow-canvas"/);
+  assert.doesNotMatch(portalHtml, /class="portal-noel-santa-hat"/);
+  assert.doesNotMatch(portalHtml, /id="noel-control-btn"/);
+  assert.doesNotMatch(portalHtml, /noel-trigger-btn/);
+  assert.doesNotMatch(portalHtml, /class="portal-noel-footer-snow"/);
   assert.doesNotMatch(portalHtml, /noel-panel-popover|type="range"|role="dialog"|hrp-noel-toggle-btn|Tắt tuyết rơi/);
 
   // Scope invariants: strictly mounted in portal layout, NOT root BI layout
@@ -2817,4 +2818,103 @@ test("Public jobs [slug] route and JobDetailModal support opt-in contact phone d
   assert.match(maskedHtml, /0912\*\*\*678/);
   assert.doesNotMatch(maskedHtml, /href="tel:/);
   assert.doesNotMatch(maskedHtml, /modal-call-contact-btn/);
+});
+
+test("Portal privacy & data deletion routes, passive quick-apply consent notice, legal footers, and BI login isolation", async () => {
+  // 1. Proxy / host routing for canonical legal routes & aliases
+  for (const legalPath of [
+    "/chinh-sach-bao-mat",
+    "/chinh-sach-bao-mat/",
+    "/xoa-du-lieu",
+    "/xoa-du-lieu/",
+    "/privacy",
+    "/privacy/",
+    "/account-deletion",
+    "/account-deletion/",
+  ]) {
+    assert.equal(portalRoute("hrpartner.vn", legalPath), "rewrite");
+    const getDecision = resolvePortalProxyDecision({
+      host: "hrpartner.vn",
+      path: legalPath,
+      method: "GET",
+      preview: undefined,
+    });
+    assert.equal(getDecision.kind, "rewrite");
+    assert.equal(getDecision.rewritePathname, `/portal${legalPath}`);
+
+    const headDecision = resolvePortalProxyDecision({
+      host: "hrpartner.vn",
+      path: legalPath,
+      method: "HEAD",
+      preview: undefined,
+    });
+    assert.equal(headDecision.kind, "rewrite");
+
+    const postDecision = resolvePortalProxyDecision({
+      host: "hrpartner.vn",
+      path: legalPath,
+      method: "POST",
+      preview: undefined,
+    });
+    assert.equal(postDecision.kind, "deny");
+    assert.equal(postDecision.status, 404);
+
+    const legacyDecision = resolvePortalProxyDecision({
+      host: "vieclammienbac.com.vn",
+      path: legalPath,
+      method: "GET",
+      preview: undefined,
+      redirectHosts: "vieclammienbac.com.vn",
+    });
+    assert.equal(legacyDecision.kind, "redirect");
+    assert.equal(legacyDecision.status, 308);
+    assert.equal(legacyDecision.location, `https://hrpartner.vn${legalPath}`);
+  }
+
+  // BI internal host still blocks /portal/*
+  assert.equal(portalRoute("bi.hrpartner.vn", "/portal/chinh-sach-bao-mat"), "deny");
+  assert.equal(portalRoute("bi.hrpartner.vn", "/portal/xoa-du-lieu"), "deny");
+
+  // 2. QuickApplyModal uses frictionless passive consent notice (no blocking checkbox)
+  const { QuickApplyModal } = await import("../../components/portal/quick-apply-modal.tsx");
+  const modalHtml = renderToStaticMarkup(
+    createElement(QuickApplyModal, {
+      job: makePublicJobRecord(),
+      onClose: () => {},
+    }),
+  );
+  assert.match(modalHtml, /data-testid="quick-apply-privacy-notice"/);
+  assert.match(modalHtml, /Bằng việc bấm/);
+  assert.match(modalHtml, /href="\/chinh-sach-bao-mat"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+  assert.doesNotMatch(modalHtml, /type="checkbox"/);
+
+  // 3. PortalInfoFooter exposes legal links
+  const { PortalInfoFooter } = await import("../../components/portal/hrp-info-sections.tsx");
+  const footerHtml = renderToStaticMarkup(createElement(PortalInfoFooter));
+  assert.match(footerHtml, /href="\/chinh-sach-bao-mat"/);
+  assert.match(footerHtml, /href="\/xoa-du-lieu"/);
+  assert.match(footerHtml, /href="\/lien-he"/);
+
+  // 4. ChristmasLoginShell renders legal links ONLY for portalKind="jobs", never for "bi"
+  const loginShellSrc = source("../../components/auth/christmas-login-shell.tsx");
+  assert.match(loginShellSrc, /\{isJobs \? \([\s\S]*?PORTAL_PRIVACY_PATH[\s\S]*?PORTAL_DATA_DELETION_PATH/);
+
+  // 5. Legal pages contain both entities, Law 91/2025/QH15 & Decree 356/2025/NĐ-CP, English sections, and zero e-commerce terms
+  const privacySrc = source("../../app/portal/chinh-sach-bao-mat/page.tsx");
+  const deletionSrc = source("../../app/portal/xoa-du-lieu/page.tsx");
+  const legalDataSrc = source("./legal-policy.ts");
+  const combinedLegal = `${privacySrc}\n${deletionSrc}\n${legalDataSrc}`;
+  assert.match(combinedLegal, /0901113506/);
+  assert.match(combinedLegal, /2500754513/);
+  assert.match(combinedLegal, /91\/2025\/QH15/);
+  assert.match(combinedLegal, /356\/2025\/NĐ-CP/);
+  assert.match(privacySrc, /Privacy Policy Summary/);
+  assert.match(deletionSrc, /User Data Deletion Instructions/);
+  for (const forbiddenEcommerce of ["giỏ hàng", "vận chuyển", "đổi trả"]) {
+    assert.equal(
+      combinedLegal.toLowerCase().includes(forbiddenEcommerce),
+      false,
+      `legal pages must not include e-commerce wording: ${forbiddenEcommerce}`,
+    );
+  }
 });

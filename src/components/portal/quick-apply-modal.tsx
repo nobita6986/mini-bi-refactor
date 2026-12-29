@@ -11,6 +11,7 @@ import {
   type SafeWorkerApplicant,
 } from "@/lib/portal/jobs-contract";
 import { readStoredReferralCode } from "@/lib/portal/referral-session";
+import { PORTAL_PRIVACY_PATH } from "@/lib/portal/legal-policy";
 import { normalizeReferralCodeParam } from "@/lib/worker-referrals/ui-model";
 
 function createClientIdempotencyKey(): string {
@@ -517,6 +518,26 @@ function QuickApplyModalInner({
                   )}
                 </div>
               )}
+
+              <p
+                data-testid="quick-apply-privacy-notice"
+                className="quick-apply-consent-notice"
+              >
+                Bằng việc bấm{" "}
+                <strong>
+                  {isSignedInWorker ? "Xác nhận gửi đơn" : "Gửi đơn ứng tuyển"}
+                </strong>
+                , bạn đồng ý cho HRP thu thập và sử dụng thông tin trên để liên
+                hệ tư vấn việc làm theo{" "}
+                <a
+                  href={PORTAL_PRIVACY_PATH}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Chính sách bảo mật
+                </a>
+                .
+              </p>
 
               <div className="quick-apply-actions">
                 <button

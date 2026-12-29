@@ -5253,3 +5253,321 @@ html[data-theme="executive-gold"],
     transition: none;
   }
 }
+
+/* ==========================================================================
+   LEGAL PAGES (/chinh-sach-bao-mat, /xoa-du-lieu), LEGAL FOOTERS & QUICK APPLY NOTICE
+   ========================================================================== */
+
+.portal-legal-page {
+  overflow-x: hidden;
+}
+
+.portal-legal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: var(--hud-muted);
+}
+
+.portal-legal-quick-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.portal-legal-quick-link:hover {
+  border-color: var(--accent-primary, #ea580c);
+  color: var(--accent-primary, #ea580c);
+}
+
+.portal-legal-toc {
+  margin-block: 1rem;
+}
+
+.portal-legal-toc-title {
+  margin: 0 0 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.portal-legal-toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.45rem 1rem;
+}
+
+.portal-legal-toc a {
+  color: var(--hud-text);
+  font-size: 0.88rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.portal-legal-toc a:hover {
+  text-decoration: underline;
+  color: var(--accent-primary, #ea580c);
+}
+
+.portal-legal-intro,
+.portal-legal-note {
+  margin: 0 0 0.85rem;
+  line-height: 1.65;
+  color: var(--hud-text);
+  font-size: 0.94rem;
+}
+
+.portal-legal-note {
+  margin-top: 0.85rem;
+  margin-bottom: 0;
+  font-size: 0.86rem;
+  color: var(--hud-muted);
+}
+
+.portal-legal-subheading {
+  margin: 1.15rem 0 0.55rem;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--hud-text);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.portal-legal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+.portal-legal-badge-warn {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+[data-lighting="night"] .portal-legal-badge {
+  background: rgba(96, 165, 250, 0.2);
+  color: #93c5fd;
+}
+
+[data-lighting="night"] .portal-legal-badge-warn {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fcd34d;
+}
+
+.portal-legal-list,
+.portal-legal-sublist,
+.portal-legal-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  color: var(--hud-text);
+  font-size: 0.93rem;
+  line-height: 1.62;
+}
+
+.portal-legal-sublist {
+  margin-top: 0.45rem;
+}
+
+.portal-legal-steps p {
+  margin: 0.25rem 0 0;
+  color: var(--hud-muted);
+}
+
+.portal-legal-entity-grid,
+.portal-legal-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.portal-legal-entity-box,
+.portal-legal-compare-box {
+  border: 1px solid var(--hud-border);
+  border-radius: 12px;
+  padding: 1rem;
+  background: var(--hud-surface);
+}
+
+.portal-legal-entity-box h3,
+.portal-legal-compare-box h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--hud-text);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.portal-legal-entity-en {
+  margin: 0 0 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--hud-muted);
+}
+
+.portal-legal-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.87rem;
+}
+
+.portal-legal-dl dt {
+  font-weight: 600;
+  color: var(--hud-muted);
+  font-size: 0.78rem;
+}
+
+.portal-legal-dl dd {
+  margin: 0.1rem 0 0;
+  color: var(--hud-text);
+  word-break: break-word;
+}
+
+.portal-legal-dl a,
+.portal-legal-callout a,
+.portal-legal-page section a {
+  color: var(--accent-primary, #c2410c);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+[data-lighting="night"] .portal-legal-dl a,
+[data-lighting="night"] .portal-legal-callout a,
+[data-lighting="night"] .portal-legal-page section a {
+  color: #fdba74;
+}
+
+.portal-legal-callout {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface);
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--hud-text);
+}
+
+.portal-legal-callout-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(254, 243, 199, 0.45);
+}
+
+[data-lighting="night"] .portal-legal-callout-warn {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(120, 53, 15, 0.35);
+}
+
+.portal-footer-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  margin-bottom: 0.55rem;
+  font-size: 0.84rem;
+}
+
+.portal-footer-legal-links a {
+  color: var(--hud-text);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.portal-footer-legal-links a:hover {
+  text-decoration: underline;
+  color: var(--accent-primary, #ea580c);
+}
+
+.spatial-legal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.55rem;
+  margin-top: 1rem;
+  padding: 0.75rem 0.5rem 0.25rem;
+  border-top: 1px solid var(--hud-border);
+  font-size: 0.78rem;
+  color: var(--hud-muted);
+}
+
+.spatial-legal-footer-2d {
+  margin-top: 1.5rem;
+  padding-bottom: 1.25rem;
+}
+
+.spatial-legal-footer a {
+  color: var(--hud-muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.spatial-legal-footer a:hover {
+  color: var(--hud-text);
+  text-decoration: underline;
+}
+
+.jobs-detail-footer-wrap {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+}
+
+.quick-apply-consent-notice {
+  margin: 0.15rem 0 0.35rem;
+  font-size: 0.8rem;
+  line-height: 1.48;
+  color: var(--hud-muted);
+}
+
+.quick-apply-consent-notice a {
+  color: var(--accent-primary, #c2410c);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+[data-lighting="night"] .quick-apply-consent-notice a {
+  color: #fdba74;
+}
+
+@media (max-width: 767px) {
+  .portal-legal-entity-grid,
+  .portal-legal-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
