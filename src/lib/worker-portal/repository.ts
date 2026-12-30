@@ -8,9 +8,11 @@ import {
   projectWorkerCorrectCccd,
   projectWorkerPasswordResetBegin,
   projectWorkerPasswordResetFinalize,
+  projectWorkerPortalConfirmPayslipResult,
   projectWorkerPortalConfirmWorkdayResult,
   projectWorkerPortalEpisodeDetail,
   projectWorkerPortalEpisodeList,
+  projectWorkerPortalPayslipList,
   projectWorkerPortalProfile,
   projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
   projectWorkerPortalSalaryAdvanceList,
@@ -25,10 +27,13 @@ import {
   type WorkerErrorDetails,
   type WorkerPasswordResetBeginResult,
   type WorkerPasswordResetFinalizeResult,
+  type WorkerPortalConfirmPayslipResult,
   type WorkerPortalConfirmWorkdayResult,
   type WorkerPortalEpisodeDetail,
   type WorkerPortalEpisodeList,
   type WorkerPortalErrorCode,
+  type WorkerPortalPayslipAction,
+  type WorkerPortalPayslipList,
   type WorkerPortalProfile,
   type WorkerPortalSalaryAdvanceEvidencePreviewContext,
   type WorkerPortalSalaryAdvanceList,
@@ -191,6 +196,18 @@ export type WorkerPortalRepository = {
     row_id: string;
     worker_note: string | null;
   }): Promise<WorkerPortalRepoOutcome<WorkerPortalConfirmWorkdayResult>>;
+  listPortalPayslips?(input: {
+    auth_subject: string;
+    period_id: string | null;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalPayslipList>>;
+  confirmPortalPayslip?(input: {
+    auth_subject: string;
+    payslip_row_id: string;
+    action: WorkerPortalPayslipAction;
+    worker_note: string | null;
+    reason_text: string | null;
+    idempotency_key: string | null;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalConfirmPayslipResult>>;
 };
 
 function createServiceRoleRpc(): WorkerPortalRpc {
@@ -361,6 +378,12 @@ export function classifyWorkerPortalRpcError(
     return { code: "WORKER_AUTH_CONFLICT" };
   }
   if (error.code === "22023" || error.code === "23514") {
+    if (msg.includes("WORKDAY_PAYSLIP_ROW_NOT_FOUND")) {
+      return { code: "WORKDAY_PAYSLIP_ROW_NOT_FOUND" };
+    }
+    if (msg.includes("WORKDAY_PAYSLIP_ROW_DISPUTED")) {
+      return { code: "WORKDAY_PAYSLIP_ROW_DISPUTED" };
+    }
     if (msg.includes("WORKDAY_ROW_NOT_FOUND")) {
       return { code: "WORKDAY_ROW_NOT_FOUND" };
     }
@@ -659,6 +682,32 @@ export function createWorkerPortalRepository(
           p_worker_note: input.worker_note,
         },
         projectWorkerPortalConfirmWorkdayResult,
+        { portalContext: true },
+      );
+    },
+    listPortalPayslips(input) {
+      return call(
+        "worker_portal_list_payslips_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_period_id: input.period_id,
+        },
+        projectWorkerPortalPayslipList,
+        { portalContext: true },
+      );
+    },
+    confirmPortalPayslip(input) {
+      return call(
+        "worker_portal_confirm_payslip_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_payslip_row_id: input.payslip_row_id,
+          p_action: input.action,
+          p_worker_note: input.worker_note,
+          p_reason_text: input.reason_text,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkerPortalConfirmPayslipResult,
         { portalContext: true },
       );
     },

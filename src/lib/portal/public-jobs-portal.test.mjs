@@ -684,6 +684,57 @@ test("public job host opens shared auth, worker portal, and partner portal per f
     }).kind,
     "deny",
   );
+  // PR 2 Worker Portal payslips routes
+  assert.deepEqual(decide("/api/worker/payslips", "GET"), {
+    kind: "next",
+    headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+  });
+  assert.equal(decide("/api/worker/payslips/", "HEAD").kind, "next");
+  assert.equal(decide("/api/worker/payslips", "POST").kind, "deny");
+  assert.equal(decide("/api/worker/payslips", "DELETE").kind, "deny");
+  assert.deepEqual(
+    decide("/api/worker/payslips/11111111-2222-4333-8444-555555555555/confirm", "POST"),
+    {
+      kind: "next",
+      headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+    },
+  );
+  assert.equal(
+    decide("/api/worker/payslips/11111111-2222-4333-8444-555555555555/confirm", "GET").kind,
+    "deny",
+  );
+  assert.equal(decide("/api/worker/payslips/not-a-uuid/confirm", "POST").kind, "deny");
+  assert.equal(
+    decide("/api/worker/payslips", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind,
+    "deny",
+  );
+  assert.equal(
+    decide("/api/worker/payslips/11111111-2222-4333-8444-555555555555/confirm", "POST", {
+      workerPortalEnabled: false,
+      partnerPortalEnabled: true,
+    }).kind,
+    "deny",
+  );
+  assert.equal(
+    resolvePortalProxyDecision({
+      host: "bi.hrpartner.vn",
+      path: "/api/worker/payslips",
+      method: "GET",
+      preview: undefined,
+      workerPortalEnabled: true,
+    }).kind,
+    "deny",
+  );
+  assert.equal(
+    resolvePortalProxyDecision({
+      host: "bi.hrpartner.vn",
+      path: "/api/worker/payslips/11111111-2222-4333-8444-555555555555/confirm",
+      method: "POST",
+      preview: undefined,
+      workerPortalEnabled: true,
+    }).kind,
+    "deny",
+  );
   assert.equal(decide("/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
   assert.equal(decide("/api/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
 

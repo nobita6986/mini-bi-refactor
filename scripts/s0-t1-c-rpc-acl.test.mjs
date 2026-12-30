@@ -336,6 +336,9 @@ import {
   PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_MIGRATION_NAME,
   PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_RPC_SIGNATURES,
   PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_INTERNAL_SIGNATURES,
+  PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME,
+  PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES,
+  PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1566,6 +1569,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_MIGRATION_NAME)
           ? PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_RPC_SIGNATURES
           : []),
+        ...(names.includes(PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME)
+          ? PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1878,6 +1884,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           : []),
           ...(names.includes(PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_MIGRATION_NAME)
             ? PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_RPC_SIGNATURES
+            : []),
+          ...(names.includes(PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME)
+            ? PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -7831,6 +7840,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 ]) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 411 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME)) {
+                for (const sig of [
+                  ...PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES,
+                  ...PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_INTERNAL_SIGNATURES,
+                ]) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 412 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

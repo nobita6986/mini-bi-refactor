@@ -1530,6 +1530,25 @@ export const PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_INTERNAL_SIGNATURES = Ob
   "public.workday_payroll__internal_assert_project_manager_or_accountant(text, uuid, text)",
   "public.workday_payroll__internal_upsert_project_cycle(uuid, text, uuid, timestamp with time zone, timestamp with time zone)",
 ]);
+export const PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME =
+  "20261230020000_project_payroll_payslips_and_advance_reconcile.sql";
+export const PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES = Object.freeze([
+  "public.workday_payroll_get_payslip_frame_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_create_payslip_batch_v1(text, uuid, uuid, text, uuid, text, text, text, bigint, jsonb)",
+  "public.workday_payroll_list_payslip_batches_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_get_payslip_batch_v1(text, uuid, uuid)",
+  "public.workday_payroll_publish_payslip_batch_v1(text, uuid, uuid)",
+  "public.workday_payroll_reject_payslip_batch_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_mark_payslip_batch_paid_v1(text, uuid, uuid, text, text, text, integer, text, text)",
+  "public.workday_payroll_get_payslip_evidence_context_v1(text, uuid, uuid)",
+  "public.worker_portal_list_payslips_v1(text, uuid)",
+  "public.worker_portal_confirm_payslip_v1(text, uuid, text, text, text, text)",
+]);
+export const PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_project_worker_advances(uuid, text)",
+  "public.workday_payroll__internal_assert_payslip_disburser(text, uuid, text)",
+  "public.workday_payroll__internal_payslip_batch_json(project_payroll_payslip_batches, boolean, boolean, boolean)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2216,6 +2235,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     projectPayrollScheduleAndWorkdayCheckApplied: has(
       PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_MIGRATION_NAME,
     ),
+    projectPayrollPayslipsAndAdvanceReconcileApplied: has(
+      PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2365,6 +2387,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmBranchLeaderHardScopingApplied = false,
     crmBranchOffboardingRecallApplied = false,
     projectPayrollScheduleAndWorkdayCheckApplied = false,
+    projectPayrollPayslipsAndAdvanceReconcileApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2674,6 +2697,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(projectPayrollScheduleAndWorkdayCheckApplied
       ? PROJECT_PAYROLL_SCHEDULE_AND_WORKDAY_CHECK_RPC_SIGNATURES
+      : []),
+    ...(projectPayrollPayslipsAndAdvanceReconcileApplied
+      ? PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

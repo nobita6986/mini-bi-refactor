@@ -19,6 +19,7 @@ import {
   type WorkdayMatchTier,
   type WorkdayMilestoneStatus,
   type WorkdayParseIssue,
+  type WorkdayPayslipBatchStatus,
   type WorkdayPolicyMetricKey,
   type WorkdayPolicyOperator,
   type WorkdayProjectCycleMatrixItem,
@@ -27,6 +28,7 @@ import {
 export type WorkdayPayrollTabId =
   | "upload"
   | "project-cycles"
+  | "payslips"
   | "rows"
   | "kpi-snapshots"
   | "periods"
@@ -39,6 +41,7 @@ export type WorkdayPayrollTabDef = {
   label: string;
   requiresManage: boolean;
   allowsScopedUpload?: boolean;
+  requiresPayslipAccess?: boolean;
   requiresKpiAccess?: boolean;
 };
 
@@ -53,6 +56,12 @@ export const WORKDAY_PAYROLL_TABS: readonly WorkdayPayrollTabDef[] = [
     id: "project-cycles",
     label: "Tiến độ Công–Lương theo Dự án",
     requiresManage: false,
+  },
+  {
+    id: "payslips",
+    label: "Bảng lương Dự án",
+    requiresManage: false,
+    requiresPayslipAccess: true,
   },
   { id: "rows", label: "Tra cứu Bảng công gốc", requiresManage: false },
   {
@@ -79,6 +88,18 @@ export function canUploadWorkdayBatch(
   );
 }
 
+export function canViewWorkdayPayslipsTab(
+  accessOrCanManage: boolean | WorkdayActorAccess,
+): boolean {
+  if (typeof accessOrCanManage === "boolean") return accessOrCanManage;
+  return (
+    canUploadWorkdayBatch(accessOrCanManage) ||
+    accessOrCanManage.is_disbursing_accountant === true ||
+    accessOrCanManage.can_disburse_payslip === true ||
+    accessOrCanManage.can_read_all_projects === true
+  );
+}
+
 export function canViewWorkdayKpiTab(
   accessOrCanManage: boolean | WorkdayActorAccess,
 ): boolean {
@@ -97,9 +118,11 @@ export function getVisibleWorkdayTabs(
       ? accessOrCanManage
       : accessOrCanManage.can_manage_payroll === true;
   const canUpload = canUploadWorkdayBatch(accessOrCanManage);
+  const canSeePayslips = canViewWorkdayPayslipsTab(accessOrCanManage);
   const canSeeKpi = canViewWorkdayKpiTab(accessOrCanManage);
   return WORKDAY_PAYROLL_TABS.filter((tab) => {
     if (tab.allowsScopedUpload) return canUpload;
+    if (tab.requiresPayslipAccess && !canSeePayslips) return false;
     if (tab.requiresManage && !canManagePayroll) return false;
     if (tab.requiresKpiAccess && !canSeeKpi) return false;
     return true;
@@ -115,7 +138,15 @@ export function parseWorkdayTabParam(
   const visible = getVisibleWorkdayTabs(accessOrCanManage);
   const found = visible.find((t) => t.id === trimmed);
   if (found) return found.id;
-  return canUploadWorkdayBatch(accessOrCanManage) ? "upload" : "rows";
+  if (canUploadWorkdayBatch(accessOrCanManage)) return "upload";
+  if (
+    typeof accessOrCanManage === "object" &&
+    (accessOrCanManage.is_disbursing_accountant === true ||
+      accessOrCanManage.can_disburse_payslip === true)
+  ) {
+    return "payslips";
+  }
+  return "rows";
 }
 
 export type WorkdayProjectOption = {
@@ -393,6 +424,60 @@ export function formatWorkdayNumeric(
 export function formatVndCompact(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return `${Math.round(value).toLocaleString("vi-VN")}\u00A0₫`;
+}
+
+export function formatVndDecimalText(raw: string | number | null | undefined): string {
+  if (raw === null || raw === undefined || raw === "") return "0\u00A0₫";
+  const str = String(raw).trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(str)) return str;
+  const neg = str.startsWith("-");
+  const unsigned = neg ? str.slice(1) : str;
+  const [intPart] = unsigned.split(".");
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${neg ? "-" : ""}${grouped}\u00A0₫`;
+}
+
+export function isAdvanceReconcileMismatch(
+  diffRaw: string | number | null | undefined,
+): boolean {
+  if (diffRaw === null || diffRaw === undefined || diffRaw === "") return false;
+  const num = Number(diffRaw);
+  return Number.isFinite(num) && num !== 0;
+}
+
+export function payslipBatchStatusBadgeMeta(
+  status: WorkdayPayslipBatchStatus,
+  isStale: boolean,
+): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  if (isStale) {
+    return { label: "Đã thay thế (Stale)", tone: "neutral" };
+  }
+  switch (status) {
+    case "PAID":
+      return { label: "Đã thanh toán (PAID)", tone: "success" };
+    case "PUBLISHED":
+      return { label: "Đã phát hành", tone: "primary" };
+    case "VALIDATED":
+      return { label: "Khớp ứng lương", tone: "info" };
+    case "REJECTED":
+      return { label: "Đã từ chối", tone: "danger" };
+    case "DRAFT":
+    default:
+      return { label: "Bản nháp (cần rà soát)", tone: "warning" };
+  }
+}
+
+export function buildPayslipTemplateDownloadUrl(
+  periodId: string,
+  projectId: string,
+): string {
+  const sp = new URLSearchParams();
+  sp.set("period_id", periodId);
+  sp.set("project_id", projectId);
+  return `/api/workday-payroll/payslips/template?${sp.toString()}`;
 }
 
 export type WorkdayRowBorrowedIdInfo = {

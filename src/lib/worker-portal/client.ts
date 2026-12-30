@@ -33,6 +33,15 @@ import type {
   WorkerPortalWorkdayConfirmation,
   WorkerPortalWorkdayConfirmationState,
   WorkerPortalConfirmWorkdayResult,
+  WorkerPortalConfirmPayslipBody,
+  WorkerPortalConfirmPayslipResult,
+  WorkerPortalPayslipAction,
+  WorkerPortalPayslipConfirmation,
+  WorkerPortalPayslipConfirmationState,
+  WorkerPortalPayslipDisputeSummary,
+  WorkerPortalPayslipItem,
+  WorkerPortalPayslipList,
+  WorkerPortalPayslipPaymentStatus,
   WorkerProfileAccountStatusDto,
 } from "./contract.ts";
 import {
@@ -67,6 +76,15 @@ export type {
   WorkerPortalWorkdayConfirmation,
   WorkerPortalWorkdayConfirmationState,
   WorkerPortalConfirmWorkdayResult,
+  WorkerPortalConfirmPayslipBody,
+  WorkerPortalConfirmPayslipResult,
+  WorkerPortalPayslipAction,
+  WorkerPortalPayslipConfirmation,
+  WorkerPortalPayslipConfirmationState,
+  WorkerPortalPayslipDisputeSummary,
+  WorkerPortalPayslipItem,
+  WorkerPortalPayslipList,
+  WorkerPortalPayslipPaymentStatus,
   WorkerProfileAccountStatusDto,
 };
 
