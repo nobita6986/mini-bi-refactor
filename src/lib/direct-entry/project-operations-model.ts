@@ -9,6 +9,7 @@
  *
  * Quyen KHONG duoc suy dien o day: server response/RPC la nguon duy nhat.
  */
+import { foldVietnameseSearchText } from "./catalog-search.ts";
 
 import { projectOptionalActionReason } from "./action-reason.ts";
 
@@ -711,13 +712,13 @@ export function filterProjects(
   query: string,
   status: ProjectStatusFilter,
 ): ProjectView[] {
-  const needle = query.trim().toLocaleLowerCase("vi");
+  const needle = foldVietnameseSearchText(query);
   return projects.filter((project) => {
     if (status === "active" && !project.active) return false;
     if (status === "inactive" && project.active) return false;
     if (needle === "") return true;
-    return project.project_id.toLocaleLowerCase("vi").includes(needle) ||
-      project.display_name.toLocaleLowerCase("vi").includes(needle);
+    return foldVietnameseSearchText(project.project_id).includes(needle) ||
+      foldVietnameseSearchText(project.display_name).includes(needle);
   });
 }
 

@@ -22,14 +22,27 @@ const options = [
   { id: "bank-north", label: "Công Thương Bắc", groupLabel: "Bank" },
 ];
 
-test("matches case-insensitively by Vietnamese NFC text and returns stable IDs only", () => {
+test("matches case- and diacritic-insensitively across Vietnamese text and returns stable IDs only", () => {
   assert.deepEqual(matchTypeaheadIds(options, "C"), [
     "rec-hrp-1", "rec-hrp-2", "rec-vendor-1", "team-north", "bank-north",
   ]);
-  assert.deepEqual(matchTypeaheadIds(options, "Co"), ["rec-hrp-1", "rec-hrp-2"]);
+  assert.deepEqual(matchTypeaheadIds(options, "Co"), [
+    "rec-hrp-1", "rec-hrp-2", "team-north", "bank-north",
+  ]);
   assert.deepEqual(matchTypeaheadIds(options, "cOnGhR1"), ["rec-hrp-1"]);
-  assert.deepEqual(matchTypeaheadIds(options, "Công"), ["team-north", "bank-north"]);
-  assert.deepEqual(matchTypeaheadIds(options, "Co\u0302ng"), ["team-north", "bank-north"]);
+  assert.deepEqual(matchTypeaheadIds(options, "Công"), [
+    "rec-hrp-1", "rec-hrp-2", "team-north", "bank-north",
+  ]);
+  assert.deepEqual(matchTypeaheadIds(options, "Co\u0302ng"), [
+    "rec-hrp-1", "rec-hrp-2", "team-north", "bank-north",
+  ]);
+  assert.deepEqual(matchTypeaheadIds(options, "cong ty"), ["team-north"]);
+  assert.deepEqual(matchTypeaheadIds(options, "bắc"), [
+    "rec-hrp-1", "rec-vendor-1", "team-north", "bank-north",
+  ]);
+  assert.deepEqual(matchTypeaheadIds(options, "BAC"), [
+    "rec-hrp-1", "rec-vendor-1", "team-north", "bank-north",
+  ]);
   assert.ok(matchTypeaheadIds(options, "Co").every((value) =>
     options.some(({ id }) => id === value),
   ));

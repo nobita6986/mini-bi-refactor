@@ -1,6 +1,7 @@
 /**
  * PRE-W2-HF Project↔Team authority (T1A) - Pure UI model for mapping admin.
  */
+import { foldVietnameseSearchText } from "../direct-entry/catalog-search.ts";
 import {
   parseGrant,
   parseRevoke,
@@ -79,10 +80,10 @@ export function filterActiveProjects<T extends {
   display_name: string;
   active: boolean;
 }>(projects: readonly T[], search: string): T[] {
-  const query = search.trim().toLocaleLowerCase();
+  const query = foldVietnameseSearchText(search);
   return projects.filter((project) => project.active && (
-    !query || project.project_id.toLocaleLowerCase().includes(query) ||
-      project.display_name.toLocaleLowerCase().includes(query)
+    !query || foldVietnameseSearchText(project.project_id).includes(query) ||
+      foldVietnameseSearchText(project.display_name).includes(query)
   ));
 }
 

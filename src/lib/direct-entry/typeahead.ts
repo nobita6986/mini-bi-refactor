@@ -1,3 +1,5 @@
+import { foldVietnameseSearchText } from "./catalog-search.ts";
+
 export interface TypeaheadOption {
   id: string;
   label: string;
@@ -8,12 +10,12 @@ export function matchTypeaheadIds(
   options: readonly TypeaheadOption[],
   query: string,
 ): string[] {
-  const normalizedQuery = query.trim().normalize("NFC").toLocaleLowerCase("vi");
+  const normalizedQuery = foldVietnameseSearchText(query);
   if (!normalizedQuery) return options.map(({ id }) => id);
 
   return options
     .filter(({ label, groupLabel }) =>
-      `${label} ${groupLabel}`.normalize("NFC").toLocaleLowerCase("vi").includes(normalizedQuery),
+      foldVietnameseSearchText(`${label} ${groupLabel}`).includes(normalizedQuery),
     )
     .map(({ id }) => id);
 }

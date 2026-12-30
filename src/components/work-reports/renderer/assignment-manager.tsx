@@ -8,6 +8,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { foldVietnameseSearchText } from "@/lib/direct-entry/catalog-search";
 import {
   resolveAssignmentCreateAttempt,
   type PendingAssignmentCreateAttempt,
@@ -301,13 +302,13 @@ export function AssignmentManager({
   );
 
   const filteredEligibleUsers = useMemo(() => {
-    const keyword = memberSearch.trim().toLocaleLowerCase("vi");
+    const keyword = foldVietnameseSearchText(memberSearch);
     return eligibleUsers.filter((user) => {
       if (memberTeamFilter === "__NO_TEAM__" && user.team_id !== null) return false;
       if (memberTeamFilter && memberTeamFilter !== "__NO_TEAM__" && user.team_id !== memberTeamFilter) return false;
       if (!keyword) return true;
-      const teamText = `${user.team_display_name ?? ""} ${user.team_code ?? ""}`.toLocaleLowerCase("vi");
-      return user.display_name.toLocaleLowerCase("vi").includes(keyword) || teamText.includes(keyword);
+      const teamText = foldVietnameseSearchText(`${user.team_display_name ?? ""} ${user.team_code ?? ""}`);
+      return foldVietnameseSearchText(user.display_name).includes(keyword) || teamText.includes(keyword);
     });
   }, [eligibleUsers, memberSearch, memberTeamFilter]);
 
