@@ -1533,6 +1533,14 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
           }),
         }),
       },
+      "@/lib/worker-notifications/repository": {
+        createWorkerNotificationsRepository: () => ({
+          adminListFilterOptions: async () => ({
+            ok: false,
+            code: "WORKER_NOTIF_FORBIDDEN",
+          }),
+        }),
+      },
       "@/lib/crm/crm-repository": {
         createCrmRepository: () => ({
           getActorAccess: async () => ({

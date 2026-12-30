@@ -239,6 +239,14 @@ function createHarness() {
         }),
       }),
     },
+    "@/lib/worker-notifications/repository": {
+      createWorkerNotificationsRepository: () => ({
+        adminListFilterOptions: async () => ({
+          ok: false,
+          code: "WORKER_NOTIF_FORBIDDEN",
+        }),
+      }),
+    },
     "@/lib/approvals/repository": {
       createApprovalRepository: () => ({
         getActorAccess: async (input) => state.approvalAccessImpl(input),
