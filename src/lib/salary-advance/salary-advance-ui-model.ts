@@ -2387,7 +2387,7 @@ export function buildSalaryAdvanceHistoryEvidencePreviewUrl(
   }
   return `/api/salary-advance/requests/${encodeURIComponent(
     item.request_id.trim()
-  )}/evidence/preview?version=${version}`;
+  )}/evidence/${encodeURIComponent(String(version))}/preview`;
 }
 
 export function buildSalaryAdvanceWorkerBankQrPreviewUrl(
