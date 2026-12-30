@@ -1506,6 +1506,15 @@ export const CRM_BRANCH_LEADER_HARD_SCOPING_INTERNAL_SIGNATURES = Object.freeze(
   "public.crm__internal_user_in_branches(uuid, uuid[])",
   "public.crm__internal_actor_managed_branch_ids(uuid)",
 ]);
+export const CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME =
+  "20261230170000_crm_branch_offboarding_recall_and_backfill.sql";
+export const CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES = Object.freeze([
+  "public.crm_transfer_cycles_to_branch_v1(uuid, uuid, uuid[], uuid, text, text)",
+]);
+export const CRM_BRANCH_OFFBOARDING_RECALL_INTERNAL_SIGNATURES = Object.freeze([
+  "public.crm__internal_user_primary_branch_id(uuid)",
+  "public.crm__internal_branch_has_active_telesale(uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2186,6 +2195,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmBranchLeaderHardScopingApplied: has(
       CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME,
     ),
+    crmBranchOffboardingRecallApplied: has(
+      CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2333,6 +2345,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     leaveApprovalInboxFiltersAndHistoryApplied = false,
     directEntryPermanentOver90dAuditApplied = false,
     crmBranchLeaderHardScopingApplied = false,
+    crmBranchOffboardingRecallApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2636,6 +2649,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(crmBranchLeaderHardScopingApplied
       ? CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES
+      : []),
+    ...(crmBranchOffboardingRecallApplied
+      ? CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

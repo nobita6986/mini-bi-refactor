@@ -673,4 +673,267 @@ describe("Migration #401: CRM Branch Leader Hard Branch Scoping & Telesale Contr
     assert.equal(accAfter.can_manage_crm, false);
     assert.deepEqual(accAfter.managed_branch_ids, []);
   });
+
+  it("Migration #402: reclaims expired priority cycles into branch pool, restricts auto-dispatch within branch, and preserves non-telesale branches", async () => {
+    // Re-grant leaderBN -> [branchBN] for visibility assertions
+    await rpcOn(
+      db,
+      "crm_set_branch_leader_scopes_v1",
+      [OWNER.auth, OWNER.app, leaderBN.app, [branchBN], nextIdem("regrant_bn")],
+      CASTS.setBranchLeader,
+    );
+
+    // Ensure teleBN is auto-dispatch enabled & weighted, teleVP is enabled in VP
+    await db.query(
+      `update public.crm_agent_dispatch_weights
+          set is_telesale = true, auto_dispatch_enabled = true, allocation_weight = 1.0
+        where app_user_id in ($1::uuid, $2::uuid)`,
+      [teleBN.app, teleVP.app],
+    );
+    await db.query(
+      `update public.crm_policy_settings set auto_weighted_dispatch_enabled = true where policy_key = 'DEFAULT'`,
+    );
+
+    // Create a second BN Telesale to verify auto-dispatch stays strictly inside BN
+    const teleBN2 = await seedUser("telebn2", "Telesale BN 2", { branchId: branchBN });
+    await db.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason)
+       select g.group_id, $1::uuid, 'ADMIN_ASSIGNMENT', 'Seed telebn2'
+         from public.authz_user_groups g where g.code = 'RECRUITER_OPERATIONS'`,
+      [teleBN2.app],
+    );
+    await db.query(
+      `insert into public.crm_agent_dispatch_weights (app_user_id, is_telesale, auto_dispatch_enabled, allocation_weight)
+       values ($1::uuid, true, true, 5.0)
+       on conflict (app_user_id) do update set is_telesale = true, auto_dispatch_enabled = true, allocation_weight = 5.0`,
+      [teleBN2.app],
+    );
+
+    // Seed an offboarding lead assigned to teleBN with source_branch_id = NULL & expired priority window
+    const cBN = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("off_bn"), "FACEBOOK", "NLĐ Nghỉ BN", "0988000101",
+        null, null, null, null, null, null, null, null, null,
+        JSON.stringify({ source: "test_off_bn" }),
+      ],
+      CASTS.ingestExternal,
+    );
+    await db.query(
+      `update public.crm_care_cycles
+          set latest_source_channel = 'OFFBOARDING',
+              offboarding_origin_kind = 'HRP_DIRECT',
+              source_branch_id = null,
+              queue_state = 'ASSIGNED',
+              assigned_app_user_id = $2::uuid,
+              assignment_origin = 'PRIORITY_OFFBOARDING_RECRUITER',
+              priority_reclaim_due_at = now() - interval '1 hour'
+        where care_cycle_id = $1::uuid`,
+      [cBN.care_cycle_id, teleBN.app],
+    );
+
+    // Run priority reclaim with teleBN2 turned OFF -> must stay QUEUED in BN pool (never jump to teleVP!)
+    await db.query(
+      `update public.crm_agent_dispatch_weights set auto_dispatch_enabled = false where app_user_id = $1::uuid`,
+      [teleBN2.app],
+    );
+    await rpcOn(db, "crm_reclaim_expired_priority_cycles_internal_v1", [50], ["integer"]);
+
+    const { rows: [bnAfter] } = await db.query(
+      `select queue_state, source_branch_id, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [cBN.care_cycle_id],
+    );
+    assert.equal(bnAfter.queue_state, "QUEUED", "BN lead must stay QUEUED in BN pool when no other BN auto-dispatch telesale exists");
+    assert.equal(bnAfter.source_branch_id, branchBN, "reclaimed BN lead must stamp source_branch_id = branchBN");
+    assert.equal(bnAfter.assigned_app_user_id, null, "must never cross-branch auto-dispatch to teleVP");
+
+    // Re-enable teleBN2 and reclaim a second expired BN lead -> must auto-dispatch strictly to teleBN2 (never teleVP!)
+    await db.query(
+      `update public.crm_agent_dispatch_weights set auto_dispatch_enabled = true where app_user_id = $1::uuid`,
+      [teleBN2.app],
+    );
+    const cBNAuto = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("off_bn_auto"), "FACEBOOK", "NLĐ Nghỉ BN Auto", "0988000105",
+        null, null, null, null, null, null, null, null, null,
+        JSON.stringify({ source: "test_off_bn_auto" }),
+      ],
+      CASTS.ingestExternal,
+    );
+    await db.query(
+      `update public.crm_care_cycles
+          set latest_source_channel = 'OFFBOARDING',
+              offboarding_origin_kind = 'HRP_DIRECT',
+              source_branch_id = null,
+              queue_state = 'ASSIGNED',
+              assigned_app_user_id = $2::uuid,
+              assignment_origin = 'PRIORITY_OFFBOARDING_RECRUITER',
+              priority_reclaim_due_at = now() - interval '1 hour'
+        where care_cycle_id = $1::uuid`,
+      [cBNAuto.care_cycle_id, teleBN.app],
+    );
+    await rpcOn(db, "crm_reclaim_expired_priority_cycles_internal_v1", [50], ["integer"]);
+    const { rows: [bnAutoAfter] } = await db.query(
+      `select queue_state, source_branch_id, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [cBNAuto.care_cycle_id],
+    );
+    assert.equal(bnAutoAfter.queue_state, "ASSIGNED");
+    assert.equal(bnAutoAfter.source_branch_id, branchBN);
+    assert.equal(bnAutoAfter.assigned_app_user_id, teleBN2.app, "must auto-dispatch strictly to same-branch Telesale teleBN2");
+
+    // Verify Branch Leader BN sees this reclaimed lead in Kho Lead chung
+    const poolBN = await rpcOn(
+      db,
+      "crm_list_care_cycles_v5",
+      [leaderBN.auth, leaderBN.app, "QUEUED", null, null, null, null, null, null, null, false, false, false, 1, 50, null, null, "ALL", "COMMON_POOL", null, null, false, false, null, null, null],
+      CASTS.listCyclesV5,
+    );
+    assert.ok(poolBN.items.some((i) => i.care_cycle_id === cBN.care_cycle_id), "leaderBN must see reclaimed BN lead in Kho Lead chung");
+
+    // Create a branch WITHOUT any Telesale (PHUHA) -> reclaim must NOT trap lead in branch-only pool
+    const { rows: [ph] } = await db.query(
+      `insert into public.attendance_branches (branch_code, display_name, branch_kind, active, updated_by_user_id)
+       values ('PHUHA_T', 'Chi nhánh Phú Hà Test', 'BRANCH', true, $1::uuid)
+       returning branch_id::text`,
+      [OWNER.app],
+    );
+    const branchPH = ph.branch_id;
+    const staffPH = await seedUser("staffph", "Staff PH", { branchId: branchPH });
+    await db.query(
+      `update public.crm_policy_settings set auto_weighted_dispatch_enabled = false where policy_key = 'DEFAULT'`,
+    );
+    const cPH = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("off_ph"), "FACEBOOK", "NLĐ Nghỉ PH", "0988000102",
+        null, null, null, null, null, null, null, null, null,
+        JSON.stringify({ source: "test_off_ph" }),
+      ],
+      CASTS.ingestExternal,
+    );
+    await db.query(
+      `update public.crm_care_cycles
+          set latest_source_channel = 'OFFBOARDING',
+              offboarding_origin_kind = 'HRP_DIRECT',
+              source_branch_id = null,
+              queue_state = 'ASSIGNED',
+              assigned_app_user_id = $2::uuid,
+              assignment_origin = 'PRIORITY_OFFBOARDING_RECRUITER',
+              priority_reclaim_due_at = now() - interval '1 hour'
+        where care_cycle_id = $1::uuid`,
+      [cPH.care_cycle_id, staffPH.app],
+    );
+    await rpcOn(db, "crm_reclaim_expired_priority_cycles_internal_v1", [50], ["integer"]);
+    const { rows: [phAfter] } = await db.query(
+      `select queue_state, source_branch_id from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [cPH.care_cycle_id],
+    );
+    assert.equal(phAfter.queue_state, "QUEUED");
+    assert.equal(phAfter.source_branch_id, null, "branch without Telesale must preserve existing global pool behavior");
+
+    // Verify RECALL_TO_POOL stamps source_branch_id from assigned owner's branch
+    const cRec = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("off_rec"), "FACEBOOK", "NLĐ Thu Hồi BN", "0988000103",
+        null, null, null, null, null, null, null, null, null,
+        JSON.stringify({ source: "test_recall_bn" }),
+      ],
+      CASTS.ingestExternal,
+    );
+    await db.query(
+      `update public.crm_care_cycles set latest_source_channel = 'OFFBOARDING', offboarding_origin_kind = 'HRP_DIRECT', source_branch_id = null, queue_state = 'ASSIGNED', assigned_app_user_id = $2::uuid where care_cycle_id = $1::uuid`,
+      [cRec.care_cycle_id, teleBN.app],
+    );
+    await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [OWNER.auth, OWNER.app, "RECALL_TO_POOL", [cRec.care_cycle_id], null, null, "Thu hồi về kho BN", nextIdem("rec_bn"), null, null, null, null, null, null, null, null],
+      CASTS.assignClaimV3,
+    );
+    const { rows: [recAfter] } = await db.query(
+      `select queue_state, source_branch_id from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [cRec.care_cycle_id],
+    );
+    assert.equal(recAfter.queue_state, "QUEUED");
+    assert.equal(recAfter.source_branch_id, branchBN, "RECALL_TO_POOL must stamp source_branch_id from previous owner branch");
+
+    // Verify crm_create_manual_lead_v1 stamps creator's branch
+    const createdManual = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [teleBN.auth, teleBN.app, "Lead Tay BN", "0988000104", "MANUAL", null, null, null, null, null, null, null, null, true, false, nextIdem("man_bn")],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid", "uuid", "text", "text", "integer", "text", "boolean", "boolean", "text"],
+    );
+    const { rows: [manRow] } = await db.query(
+      `select source_branch_id from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [createdManual.care_cycle_id],
+    );
+    assert.equal(manRow.source_branch_id, branchBN, "manual lead created by BN user must stamp source_branch_id = branchBN");
+
+    // Verify Admin/BoD manual transfer of NULL-branch QUEUED lead -> branchBN
+    const cTransfer = await rpcOn(
+      db,
+      "crm_ingest_external_lead_v1",
+      [
+        nextIdem("tb_null"), "FACEBOOK", "Lead Sót Kho Tổng", "0988000109",
+        null, null, null, null, null, null, null, null, null,
+        JSON.stringify({}),
+      ],
+      CASTS.ingestExternal,
+    );
+    await db.query(
+      `update public.crm_care_cycles
+          set source_branch_id = null,
+              queue_state = 'QUEUED',
+              assigned_app_user_id = null,
+              assigned_person_id = null,
+              assigned_at = null,
+              assignment_origin = null,
+              archived_to_stop_care = false
+        where care_cycle_id = $1::uuid`,
+      [cTransfer.care_cycle_id],
+    );
+    await expectRpcError(
+      db,
+      "crm_transfer_cycles_to_branch_v1",
+      [leaderBN.auth, leaderBN.app, [cTransfer.care_cycle_id], branchBN, "leader denied", nextIdem("tb_deny_ldr")],
+      ["uuid", "uuid", "uuid[]", "uuid", "text", "text"],
+      "PT403",
+    );
+    await expectRpcError(
+      db,
+      "crm_transfer_cycles_to_branch_v1",
+      [teleBN.auth, teleBN.app, [cTransfer.care_cycle_id], branchBN, "agent denied", nextIdem("tb_deny_agt")],
+      ["uuid", "uuid", "uuid[]", "uuid", "text", "text"],
+      "PT403",
+    );
+    const tbRes = await rpcOn(
+      db,
+      "crm_transfer_cycles_to_branch_v1",
+      [OWNER.auth, OWNER.app, [cTransfer.care_cycle_id], branchBN, "Chuyển lead sót về BN", nextIdem("tb_ok")],
+      ["uuid", "uuid", "uuid[]", "uuid", "text", "text"],
+    );
+    assert.equal(tbRes.affected_count, 1);
+    assert.equal(tbRes.target_branch_id, branchBN);
+
+    const { rows: [tbEv] } = await db.query(
+      `select event_kind from public.crm_assignment_events where care_cycle_id = $1::uuid order by created_at desc limit 1`,
+      [cTransfer.care_cycle_id],
+    );
+    assert.equal(tbEv.event_kind, "TRANSFER_BRANCH_POOL");
+
+    const poolBNAfterTb = await rpcOn(
+      db,
+      "crm_list_care_cycles_v5",
+      [leaderBN.auth, leaderBN.app, "QUEUED", null, null, null, null, null, null, null, false, false, false, 1, 50, null, null, "ALL", "COMMON_POOL", null, null, false, false, null, null, null],
+      CASTS.listCyclesV5,
+    );
+    assert.ok(poolBNAfterTb.items.some((i) => i.care_cycle_id === cTransfer.care_cycle_id), "leaderBN must see lead transferred by Admin into BN pool");
+  });
 });

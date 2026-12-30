@@ -3856,6 +3856,62 @@ export function parseSetBranchLeaderScopesBody(
   };
 }
 
+export type CrmTransferBranchInput = {
+  care_cycle_ids: string[];
+  target_branch_id: string;
+  reason: string | null;
+  idempotency_key: string | null;
+};
+
+export type CrmTransferBranchResult = {
+  affected_count: number;
+  affected_cycle_ids: string[];
+  skipped_cycle_ids: string[];
+  target_branch_id: string;
+  target_branch_code: string;
+  target_branch_name: string;
+};
+
+const transferBranchBodySchema = z
+  .object({
+    care_cycle_ids: z.array(crmUuidSchema).min(1).max(200),
+    target_branch_id: crmUuidSchema,
+    reason: z.string().max(300).nullable().optional(),
+    idempotency_key: z.string().optional(),
+  })
+  .strict();
+
+export function parseTransferBranchBody(
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<CrmTransferBranchInput> {
+  const parsed = transferBranchBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  let idempotencyKey: string | null = null;
+  if (headerIdempotencyKey?.trim() || parsed.data.idempotency_key?.trim()) {
+    const idem = resolveIdempotencyKey(
+      headerIdempotencyKey,
+      parsed.data.idempotency_key,
+    );
+    if (!idem.ok) return idem;
+    idempotencyKey = idem.data;
+  }
+  const reasonTrimmed = parsed.data.reason?.trim() ?? "";
+  if (reasonTrimmed && /[\x00-\x1F\x7F]/.test(reasonTrimmed)) {
+    return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  }
+  const uniqueCycleIds = Array.from(new Set(parsed.data.care_cycle_ids)).sort();
+  return {
+    ok: true,
+    data: {
+      care_cycle_ids: uniqueCycleIds,
+      target_branch_id: parsed.data.target_branch_id,
+      reason: reasonTrimmed || null,
+      idempotency_key: idempotencyKey,
+    },
+  };
+}
+
 export function canActorMutateCycleTags(input: {
   canManageCrm: boolean;
   queueState: CrmQueueState;

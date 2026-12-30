@@ -5110,5 +5110,11 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(adminHtml, /data-testid="crm-branch-leader-admin-card"/);
     assert.match(adminHtml, /Phân quyền CRM Leader theo Chi nhánh/);
     assert.match(adminHtml, /Leader BN/);
+
+    // Transfer branch pool action is Admin-only (hidden from branch-scoped leaders)
+    const mgmtSource = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSource, /canAdminCrm && !isBranchScopedManager/);
+    assert.match(mgmtSource, /data-testid="crm-pool-transfer-branch-btn"/);
+    assert.match(mgmtSource, /data-testid="crm-transfer-branch-dialog"/);
   });
 });

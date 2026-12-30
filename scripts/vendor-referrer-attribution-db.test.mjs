@@ -123,6 +123,7 @@ import {
   LEAVE_APPROVAL_INBOX_FILTERS_AND_HISTORY_RPC_SIGNATURES,
   DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_RPC_SIGNATURES,
   CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES,
+  CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1912,6 +1913,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmBranchLeaderHardScopingApplied
         ? CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.crmBranchOffboardingRecallApplied
+        ? CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

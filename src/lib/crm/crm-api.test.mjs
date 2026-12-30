@@ -10,6 +10,7 @@ import {
   handleGetCrmAnalytics,
   handleGetCrmBranchLeaders,
   handlePutCrmBranchLeaderScopes,
+  handleTransferCrmLeadsToBranch,
   handleGetCrmCampaigns,
   handleGetCrmCatalogs,
   handleGetCrmDispatchWeights,
@@ -1698,6 +1699,68 @@ test("handleGetCrmBranchLeaders & handlePutCrmBranchLeaderScopes validate payloa
       method: "PUT",
       headers: { origin: "https://evil.example", host: "bi.local" },
       body: { target_app_user_id: targetId, branch_ids: [] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+});
+
+test("handleTransferCrmLeadsToBranch validates payload, CSRF, and calls crm_transfer_cycles_to_branch_v1", async () => {
+  const cycleA = "11111111-1111-4111-8111-111111111111";
+  const branchA = "22222222-2222-4222-8222-222222222222";
+
+  const { calls, dependencies } = makeDeps((fn) => {
+    if (fn === "crm_transfer_cycles_to_branch_v1") {
+      return {
+        data: {
+          affected_count: 1,
+          affected_cycle_ids: [cycleA],
+          skipped_cycle_ids: [],
+          target_branch_id: branchA,
+          target_branch_code: "BACNINH",
+          target_branch_name: "CHI NHÁNH BẮC NINH",
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { code: "PT403", message: "CRM_FORBIDDEN" } };
+  });
+
+  const okRes = await handleTransferCrmLeadsToBranch(
+    makeRequest("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-tb-1" },
+      body: {
+        care_cycle_ids: [cycleA, cycleA],
+        target_branch_id: branchA,
+        reason: "  Lead dự án Bắc Ninh sót ở HO  ",
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(calls[0].fn, "crm_transfer_cycles_to_branch_v1");
+  assert.deepEqual(calls[0].args.p_care_cycle_ids, [cycleA]);
+  assert.equal(calls[0].args.p_target_branch_id, branchA);
+  assert.equal(calls[0].args.p_reason, "Lead dự án Bắc Ninh sót ở HO");
+
+  const badRes = await handleTransferCrmLeadsToBranch(
+    makeRequest("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      body: { care_cycle_ids: [], target_branch_id: branchA },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(badRes.status, 400);
+
+  const csrfRes = await handleTransferCrmLeadsToBranch(
+    makeRequest("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { care_cycle_ids: [cycleA], target_branch_id: branchA },
     }),
     "true",
     dependencies,

@@ -38,6 +38,7 @@ import {
   parseRespondQldaAttributionDisputeBody,
   parseSetCareCycleTagsBody,
   parseSetBranchLeaderScopesBody,
+  parseTransferBranchBody,
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
   parseUpsertCampaignBody,
@@ -764,6 +765,30 @@ export function handlePutCrmBranchLeaderScopes(
         return Promise.resolve({ ok: false, code: "CRM_UNAVAILABLE" as CrmErrorCode });
       }
       return dependencies.repository.setBranchLeaderScopes({ ...actor, ...body });
+    },
+  );
+}
+
+export function handleTransferCrmLeadsToBranch(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseTransferBranchBody(rawBody, headerKey);
+    },
+    (actor, body) => {
+      if (typeof dependencies.repository.transferCyclesToBranch !== "function") {
+        return Promise.resolve({ ok: false, code: "CRM_UNAVAILABLE" as CrmErrorCode });
+      }
+      return dependencies.repository.transferCyclesToBranch({ ...actor, ...body });
     },
   );
 }

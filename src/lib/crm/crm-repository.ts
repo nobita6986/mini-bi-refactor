@@ -25,6 +25,8 @@ import {
   type CrmBranchLeaderScopesResponse,
   type CrmDispatchWeightsResponse,
   type SetBranchLeaderScopesInput,
+  type CrmTransferBranchInput,
+  type CrmTransferBranchResult,
   type CrmDisputeLookupResponse,
   type CrmErrorCode,
   type CrmMarkNotificationsReadResult,
@@ -292,6 +294,9 @@ export type CrmRepository = {
   setBranchLeaderScopes?(
     input: CrmActorRef & SetBranchLeaderScopesInput,
   ): Promise<CrmRepoResult<Record<string, unknown>>>;
+  transferCyclesToBranch?(
+    input: CrmActorRef & CrmTransferBranchInput,
+  ): Promise<CrmRepoResult<CrmTransferBranchResult>>;
   reclaimExpiredPriorityCyclesInternal(
     input: { limit: number },
   ): Promise<CrmRepoResult<CrmPriorityReclaimCronResult>>;
@@ -885,6 +890,17 @@ export function createCrmRepository(
         p_app_user_id: input.app_user_id,
         p_target_app_user_id: input.target_app_user_id,
         p_branch_ids: input.branch_ids,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    transferCyclesToBranch(input) {
+      return callCrmRpc(rpc, "crm_transfer_cycles_to_branch_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_care_cycle_ids: input.care_cycle_ids,
+        p_target_branch_id: input.target_branch_id,
+        p_reason: input.reason,
         p_idempotency_key: input.idempotency_key,
       });
     },

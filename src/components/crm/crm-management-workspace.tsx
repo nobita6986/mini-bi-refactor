@@ -2303,6 +2303,70 @@ export function CrmManagementWorkspace({
     setBranchLeaderSelectedIds([...leader.branch_ids]);
   };
 
+  // =========================================================================
+  // Admin/BoD manual transfer of QUEUED leads to a target branch pool
+  // =========================================================================
+  const [transferBranchDialogOpen, setTransferBranchDialogOpen] = useState(false);
+  const [transferBranchTargetId, setTransferBranchTargetId] = useState("");
+  const [transferBranchReason, setTransferBranchReason] = useState("");
+  const [transferBranchBusy, setTransferBranchBusy] = useState(false);
+
+  const resetTransferBranchModal = () => {
+    setTransferBranchDialogOpen(false);
+    setTransferBranchTargetId("");
+    setTransferBranchReason("");
+  };
+
+  const handleSubmitTransferBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canAdminCrm || isBranchScopedManager || transferBranchBusy) return;
+    if (selectedCycleIds.length === 0) {
+      notify.warning({ title: "Vui lòng chọn ít nhất 1 hồ sơ Lead." });
+      return;
+    }
+    if (!transferBranchTargetId) {
+      notify.warning({ title: "Vui lòng chọn chi nhánh đích." });
+      return;
+    }
+    setTransferBranchBusy(true);
+    const key = newIdempotencyKey("transfer_branch");
+    const res = await crmJsonRequest<{
+      affected_count: number;
+      skipped_cycle_ids: string[];
+      target_branch_name: string;
+    }>("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        care_cycle_ids: selectedCycleIds,
+        target_branch_id: transferBranchTargetId,
+        reason: transferBranchReason.trim() || null,
+        idempotency_key: key,
+      },
+    });
+    setTransferBranchBusy(false);
+    if (!res.ok) {
+      notify.error({ title: res.message });
+      return;
+    }
+    resetTransferBranchModal();
+    setSelectedCycleIds([]);
+    if (res.data.affected_count > 0) {
+      notify.success({
+        title: `Đã chuyển ${res.data.affected_count} hồ sơ về kho ${res.data.target_branch_name}`,
+        description:
+          res.data.skipped_cycle_ids.length > 0
+            ? `${res.data.skipped_cycle_ids.length} hồ sơ bỏ qua do đã thuộc chi nhánh này hoặc không còn ở kho chờ.`
+            : undefined,
+      });
+    } else {
+      notify.info({
+        title: "Không có hồ sơ nào được chuyển (đã thuộc chi nhánh đích hoặc không còn ở kho chờ).",
+      });
+    }
+    await loadQueue();
+  };
+
   const branchLeaderAssigneeOptions = useMemo(
     () =>
       sortCrmAssigneesVi(
@@ -5124,6 +5188,22 @@ export function CrmManagementWorkspace({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full border-l border-border pl-3">
+                      {canAdminCrm && !isBranchScopedManager ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="md"
+                          data-testid="crm-pool-transfer-branch-btn"
+                          disabled={transferBranchBusy}
+                          onClick={() => {
+                            setTransferBranchTargetId("");
+                            setTransferBranchReason("");
+                            setTransferBranchDialogOpen(true);
+                          }}
+                        >
+                          Chuyển về kho Chi nhánh…
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         variant="danger-outline"
@@ -7666,6 +7746,91 @@ export function CrmManagementWorkspace({
               data-testid="crm-recall-to-pool-confirm-btn"
             >
               Xác nhận rút về Kho chung
+            </Button>
+          </div>
+        </form>
+      </FormDialog>
+
+      {/* Admin/BoD Transfer QUEUED Leads to Branch Pool Modal */}
+      <FormDialog
+        open={transferBranchDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !transferBranchBusy) {
+            resetTransferBranchModal();
+          }
+        }}
+        title="Chuyển về kho Chi nhánh"
+        description={`Chuyển ${selectedCycleIds.length} hồ sơ đang chọn ở kho chờ về kho chung của chi nhánh đích.`}
+      >
+        <form
+          onSubmit={(e) => void handleSubmitTransferBranch(e)}
+          className="space-y-4"
+          data-testid="crm-transfer-branch-dialog"
+        >
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="crm-transfer-branch-select"
+              className="text-xs font-semibold text-[var(--navy)]"
+            >
+              Chi nhánh đích *
+            </label>
+            <select
+              id="crm-transfer-branch-select"
+              data-testid="crm-transfer-branch-select"
+              className={styles.inputControl}
+              value={transferBranchTargetId}
+              disabled={transferBranchBusy}
+              onChange={(e) => setTransferBranchTargetId(e.target.value)}
+            >
+              <option value="">Chọn chi nhánh...</option>
+              {(catalogs?.branches ?? []).map((b) => (
+                <option key={b.branch_id} value={b.branch_id}>
+                  {b.display_name} ({b.branch_code})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="crm-transfer-branch-reason"
+              className="text-xs font-semibold text-[var(--navy)]"
+            >
+              Ghi chú / lý do (không bắt buộc)
+            </label>
+            <input
+              id="crm-transfer-branch-reason"
+              type="text"
+              maxLength={300}
+              className={styles.inputControl}
+              placeholder="VD: Dự án thuộc khu vực Bắc Ninh còn sót ở kho HO"
+              value={transferBranchReason}
+              disabled={transferBranchBusy}
+              onChange={(e) => setTransferBranchReason(e.target.value)}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={transferBranchBusy}
+              onClick={resetTransferBranchModal}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={transferBranchBusy}
+              disabled={
+                transferBranchBusy ||
+                !transferBranchTargetId ||
+                selectedCycleIds.length === 0
+              }
+              data-testid="crm-transfer-branch-confirm-btn"
+            >
+              Xác nhận chuyển kho
             </Button>
           </div>
         </form>

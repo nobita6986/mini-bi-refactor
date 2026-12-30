@@ -331,6 +331,8 @@ import {
   DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_RPC_SIGNATURES,
   CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME,
   CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES,
+  CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME,
+  CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1555,6 +1557,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME)
           ? CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME)
+          ? CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1861,6 +1866,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME)
             ? CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME)
+            ? CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -6613,6 +6621,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmBranchLeaderHardScopingApplied = names.includes(
             CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME,
           );
+          const crmBranchOffboardingRecallApplied = names.includes(
+            CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME,
+          );
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -6822,6 +6833,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmBranchLeaderHardScopingApplied
               ? CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES
               : []),
+            ...(crmBranchOffboardingRecallApplied
+              ? CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES
+              : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -6850,7 +6864,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmBranchLeaderHardScopingApplied) {
+          if (crmBranchOffboardingRecallApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              73,
+              "CRM Branch Offboarding Recall & Transfer must have exact 73 public crm_* RPCs",
+            );
+            for (const sig of CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Branch Offboarding Recall & Transfer RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmBranchLeaderHardScopingApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               72,
@@ -7767,6 +7793,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse crm branch leader scoping RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(CRM_BRANCH_OFFBOARDING_RECALL_MIGRATION_NAME)) {
+                for (const sig of CRM_BRANCH_OFFBOARDING_RECALL_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse crm branch transfer RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(
