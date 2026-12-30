@@ -364,8 +364,16 @@ export const resolveCrmAccessForRequest = cache(
     canAccess: boolean;
     canOperateLeads: boolean;
     canManageCrm: boolean;
+    canAdminCrm?: boolean;
     canResolveDisputes: boolean;
     canViewBodAnalytics: boolean;
+    isBranchScopedManager?: boolean;
+    managedBranchIds?: string[];
+    managedBranches?: Array<{
+      branch_id: string;
+      branch_code: string;
+      display_name: string;
+    }>;
   }> => {
     const actor = await resolveActorForRequest();
     if (
@@ -378,8 +386,12 @@ export const resolveCrmAccessForRequest = cache(
         canAccess: false,
         canOperateLeads: false,
         canManageCrm: false,
+        canAdminCrm: false,
         canResolveDisputes: false,
         canViewBodAnalytics: false,
+        isBranchScopedManager: false,
+        managedBranchIds: [],
+        managedBranches: [],
       };
     }
     try {
@@ -392,10 +404,14 @@ export const resolveCrmAccessForRequest = cache(
           canAccess: true,
           canOperateLeads: access.data.can_operate_leads,
           canManageCrm: access.data.can_manage_crm,
+          canAdminCrm: access.data.can_admin_crm,
           canResolveDisputes: Boolean(
             access.data.can_resolve_disputes ?? access.data.can_manage_crm,
           ),
           canViewBodAnalytics: access.data.can_view_bod_analytics,
+          isBranchScopedManager: Boolean(access.data.is_branch_scoped_manager),
+          managedBranchIds: access.data.managed_branch_ids ?? [],
+          managedBranches: access.data.managed_branches ?? [],
         };
       }
     } catch {
@@ -405,8 +421,12 @@ export const resolveCrmAccessForRequest = cache(
       canAccess: false,
       canOperateLeads: false,
       canManageCrm: false,
+      canAdminCrm: false,
       canResolveDisputes: false,
       canViewBodAnalytics: false,
+      isBranchScopedManager: false,
+      managedBranchIds: [],
+      managedBranches: [],
     };
   },
 );

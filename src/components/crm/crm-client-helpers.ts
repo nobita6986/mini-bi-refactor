@@ -574,7 +574,7 @@ export function formatCrmChatSenderVi(
 export function crmJsonRequest<T>(
   url: string,
   options: {
-    method?: "POST" | "PATCH" | "DELETE";
+    method?: "POST" | "PUT" | "PATCH" | "DELETE";
     body: Record<string, unknown>;
     idempotencyKey?: string;
   },

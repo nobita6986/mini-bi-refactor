@@ -8,6 +8,9 @@ import {
   handleDeleteCrmPreset,
   handleGetCrmAccess,
   handleGetCrmAnalytics,
+  handleGetCrmBranchLeaders,
+  handlePutCrmBranchLeaderScopes,
+  handleTransferCrmLeadsToBranch,
   handleGetCrmCampaigns,
   handleGetCrmCatalogs,
   handleGetCrmDispatchWeights,
@@ -1637,6 +1640,127 @@ test("CRM returned-to-work audit endpoint forwards dry-run, scope flags, and ide
       method: "POST",
       headers: { origin: "https://evil.example", host: "bi.local" },
       body: { dry_run: true },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+});
+
+test("handleGetCrmBranchLeaders & handlePutCrmBranchLeaderScopes validate payloads, CSRF, and RPC wiring", async () => {
+  const targetId = "11111111-1111-4111-8111-111111111111";
+  const branchA = "22222222-2222-4222-8222-222222222222";
+  const branchB = "33333333-3333-4333-8333-333333333333";
+
+  const { calls, dependencies } = makeDeps((fn) => {
+    if (fn === "crm_list_branch_leader_scopes_v1") {
+      return { data: { branches: [], leaders: [], eligible_staff: [] }, error: null };
+    }
+    if (fn === "crm_set_branch_leader_scopes_v1") {
+      return { data: { app_user_id: targetId, branch_ids: [branchA, branchB], branches: [] }, error: null };
+    }
+    return { data: null, error: { code: "PT403", message: "CRM_FORBIDDEN" } };
+  });
+
+  const getRes = await handleGetCrmBranchLeaders(
+    makeRequest("/api/crm/branch-leaders"),
+    "true",
+    dependencies,
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal(calls[0].fn, "crm_list_branch_leader_scopes_v1");
+
+  const putRes = await handlePutCrmBranchLeaderScopes(
+    makeRequest("/api/crm/branch-leaders", {
+      method: "PUT",
+      headers: { "idempotency-key": "idem-bl-1" },
+      body: { target_app_user_id: targetId, branch_ids: [branchB, branchA, branchA] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(putRes.status, 200);
+  assert.equal(calls[1].fn, "crm_set_branch_leader_scopes_v1");
+  assert.equal(calls[1].args.p_target_app_user_id, targetId);
+  assert.deepEqual(calls[1].args.p_branch_ids, [branchA, branchB]);
+
+  const badRes = await handlePutCrmBranchLeaderScopes(
+    makeRequest("/api/crm/branch-leaders", {
+      method: "PUT",
+      body: { target_app_user_id: "not-a-uuid", branch_ids: [] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(badRes.status, 400);
+
+  const csrfRes = await handlePutCrmBranchLeaderScopes(
+    makeRequest("/api/crm/branch-leaders", {
+      method: "PUT",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { target_app_user_id: targetId, branch_ids: [] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+});
+
+test("handleTransferCrmLeadsToBranch validates payload, CSRF, and calls crm_transfer_cycles_to_branch_v1", async () => {
+  const cycleA = "11111111-1111-4111-8111-111111111111";
+  const branchA = "22222222-2222-4222-8222-222222222222";
+
+  const { calls, dependencies } = makeDeps((fn) => {
+    if (fn === "crm_transfer_cycles_to_branch_v1") {
+      return {
+        data: {
+          affected_count: 1,
+          affected_cycle_ids: [cycleA],
+          skipped_cycle_ids: [],
+          target_branch_id: branchA,
+          target_branch_code: "BACNINH",
+          target_branch_name: "CHI NHÁNH BẮC NINH",
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: { code: "PT403", message: "CRM_FORBIDDEN" } };
+  });
+
+  const okRes = await handleTransferCrmLeadsToBranch(
+    makeRequest("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-tb-1" },
+      body: {
+        care_cycle_ids: [cycleA, cycleA],
+        target_branch_id: branchA,
+        reason: "  Lead dự án Bắc Ninh sót ở HO  ",
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(calls[0].fn, "crm_transfer_cycles_to_branch_v1");
+  assert.deepEqual(calls[0].args.p_care_cycle_ids, [cycleA]);
+  assert.equal(calls[0].args.p_target_branch_id, branchA);
+  assert.equal(calls[0].args.p_reason, "Lead dự án Bắc Ninh sót ở HO");
+
+  const badRes = await handleTransferCrmLeadsToBranch(
+    makeRequest("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      body: { care_cycle_ids: [], target_branch_id: branchA },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(badRes.status, 400);
+
+  const csrfRes = await handleTransferCrmLeadsToBranch(
+    makeRequest("/api/crm/leads/transfer-branch", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { care_cycle_ids: [cycleA], target_branch_id: branchA },
     }),
     "true",
     dependencies,

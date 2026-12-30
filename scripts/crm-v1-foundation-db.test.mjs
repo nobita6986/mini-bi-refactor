@@ -717,6 +717,9 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_resolve_disputes: false,
       can_admin_crm: false,
       can_view_bod_analytics: false,
+      is_branch_scoped_manager: false,
+      managed_branch_ids: [],
+      managed_branches: [],
       actor_person_id: actors.agent1.personId,
     });
 
@@ -732,6 +735,9 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_resolve_disputes: true,
       can_admin_crm: false,
       can_view_bod_analytics: true,
+      is_branch_scoped_manager: false,
+      managed_branch_ids: [],
+      managed_branches: [],
       actor_person_id: actors.manager.personId,
     });
 
@@ -747,6 +753,9 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_resolve_disputes: true,
       can_admin_crm: true,
       can_view_bod_analytics: true,
+      is_branch_scoped_manager: false,
+      managed_branch_ids: [],
+      managed_branches: [],
       actor_person_id: actors.crmAdmin.personId,
     });
 
@@ -762,6 +771,9 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_resolve_disputes: false,
       can_admin_crm: false,
       can_view_bod_analytics: true,
+      is_branch_scoped_manager: false,
+      managed_branch_ids: [],
+      managed_branches: [],
       actor_person_id: null,
     });
 
