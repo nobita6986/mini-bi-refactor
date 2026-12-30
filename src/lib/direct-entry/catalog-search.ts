@@ -13,13 +13,15 @@ export type CatalogSearchOption = {
   keywords?: string;
 };
 
-function foldVietnameseSearchText(value: string): string {
+export function foldVietnameseSearchText(value: string): string {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d")
     .replace(/Đ/g, "D")
-    .toLocaleLowerCase("vi");
+    .toLocaleLowerCase("vi")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
