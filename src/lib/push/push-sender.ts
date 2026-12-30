@@ -13,6 +13,7 @@ import type { PushRepository } from "./push-repository.ts";
 
 export const DEFAULT_PUSH_TIMEOUT_MS = 3_000;
 export const DEFAULT_APNS_BUNDLE_ID = "com.aistudio.minibi.hrpbia";
+export const DEFAULT_VIECLAM_APNS_BUNDLE_ID = "vn.hrp.jobs";
 const TOKEN_CACHE_TTL_MS = 50 * 60 * 1000; // 50 minutes (both OAuth2 & APNs JWT live 60m)
 const FCM_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FCM_MESSAGING_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
@@ -195,6 +196,10 @@ export function resolveApnsConfig(env: NodeJS.ProcessEnv): ApnsConfig | null {
     return null;
   }
   return { teamId, keyId, bundleId, privateKeyPem };
+}
+
+export function resolveVieclamApnsTopic(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.APNS_VIECLAM_BUNDLE_ID ?? "").trim() || DEFAULT_VIECLAM_APNS_BUNDLE_ID;
 }
 
 export function resolvePushServerHost(env: NodeJS.ProcessEnv): string {
@@ -810,8 +815,15 @@ export type GenericIosPushMessage = {
   token: string;
   apnsEnvironment: ApnsEnvironment;
   body: Record<string, unknown>;
+  apnsTopic?: string;
   pushType?: "alert" | "background";
   priority?: "10" | "5";
+};
+
+export type GenericPushDeliveryCallbackEntry = {
+  token: string;
+  platform: "android_fcm" | "ios_apns";
+  outcome: SinglePushDeliveryOutcome;
 };
 
 export type DispatchGenericPushDependencies = {
@@ -821,6 +833,7 @@ export type DispatchGenericPushDependencies = {
   now?: () => number;
   timeoutMs?: number;
   deactivateTokens?: (tokens: string[]) => Promise<unknown>;
+  onDeliveryOutcome?: (entry: GenericPushDeliveryCallbackEntry) => void;
 };
 
 /**
@@ -880,7 +893,9 @@ export async function dispatchGenericPushMessages(
       }
     }
 
-    const tasks: Array<Promise<{ token: string; outcome: SinglePushDeliveryOutcome }>> = [];
+    const tasks: Array<
+      Promise<{ token: string; platform: "android_fcm" | "ios_apns"; outcome: SinglePushDeliveryOutcome }>
+    > = [];
 
     if (fcmConfig && fcmAccessToken) {
       for (const msg of input.androidMessages) {
@@ -897,17 +912,18 @@ export async function dispatchGenericPushMessages(
             },
             fetchImpl,
             timeoutMs,
-          }).then((outcome) => ({ token: msg.token, outcome })),
+          }).then((outcome) => ({ token: msg.token, platform: "android_fcm" as const, outcome })),
         );
       }
     }
 
     if (apnsConfig && apnsJwt) {
       for (const msg of input.iosMessages) {
+        const resolvedTopic = msg.apnsTopic?.trim() || apnsConfig.bundleId;
         const requestPayload: ApnsRequestPayload = {
           headers: {
             authorization: `bearer ${apnsJwt}`,
-            "apns-topic": apnsConfig.bundleId,
+            "apns-topic": resolvedTopic,
             "apns-push-type": msg.pushType ?? "alert",
             "apns-priority": msg.priority ?? "10",
           },
@@ -920,7 +936,7 @@ export async function dispatchGenericPushMessages(
             requestPayload,
             transport: apnsTransport,
             timeoutMs,
-          }).then((outcome) => ({ token: msg.token, outcome })),
+          }).then((outcome) => ({ token: msg.token, platform: "ios_apns" as const, outcome })),
         );
       }
     }
@@ -935,6 +951,13 @@ export async function dispatchGenericPushMessages(
     const deadTokens: string[] = [];
 
     for (const item of settled) {
+      if (item.status === "fulfilled") {
+        try {
+          dependencies.onDeliveryOutcome?.(item.value);
+        } catch {
+          // fail-open
+        }
+      }
       if (item.status === "fulfilled" && item.value.outcome.ok) {
         sent += 1;
       } else {

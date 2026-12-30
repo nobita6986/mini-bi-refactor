@@ -34,6 +34,11 @@ export type PublicJobApplyDependencies = {
     idempotency_key: string;
     ref_code?: string | null;
   }): Promise<PublicJobApplyOutcome>;
+  onApplicationAccepted?: (event: {
+    application_id: string;
+    slug: string;
+    campaign_id: string | null;
+  }) => Promise<void>;
 };
 
 async function readBoundedQuickApplyJson(
@@ -203,6 +208,18 @@ export async function handlePublicJobApply(
       slug,
       idempotencyKey: parsed.value.idempotency_key,
     });
+
+    if (!result.data.idempotent_replay && dependencies.onApplicationAccepted) {
+      try {
+        await dependencies.onApplicationAccepted({
+          application_id: result.data.application_id,
+          slug,
+          campaign_id: parsed.value.campaign_id ?? null,
+        });
+      } catch {
+        // fail-open: never break primary job application flow
+      }
+    }
 
     return portalJson(
       {

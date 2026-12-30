@@ -3011,3 +3011,176 @@ test("Portal privacy & data deletion routes, passive quick-apply consent notice,
     );
   }
 });
+
+test("Worker App Notifications V2 host allowlist (hrpartner.vn & preview x-ai.click) and Quick Apply campaign_id", () => {
+  const sampleCampaignUuid = "11111111-1111-4111-8111-111111111111";
+  const sampleNotifUuid = "22222222-2222-4222-8222-222222222222";
+
+  for (const host of [PUBLIC_JOB_HOST, "x-ai.click"]) {
+    // PUT & DELETE /api/public/jobs/push-devices allowed; GET/POST denied
+    for (const method of ["PUT", "DELETE"]) {
+      const dec = resolvePortalProxyDecision({
+        host,
+        path: "/api/public/jobs/push-devices",
+        method,
+        preview: "x-ai.click",
+      });
+      assert.equal(dec.kind, "next", `${host} ${method} /api/public/jobs/push-devices`);
+    }
+    for (const method of ["GET", "POST"]) {
+      const dec = resolvePortalProxyDecision({
+        host,
+        path: "/api/public/jobs/push-devices",
+        method,
+        preview: "x-ai.click",
+      });
+      assert.equal(dec.kind, "deny", `${host} ${method} /api/public/jobs/push-devices must deny`);
+    }
+
+    // GET & HEAD /api/public/jobs/notifications allowed; POST denied
+    for (const method of ["GET", "HEAD"]) {
+      const dec = resolvePortalProxyDecision({
+        host,
+        path: "/api/public/jobs/notifications",
+        method,
+        preview: "x-ai.click",
+      });
+      assert.equal(dec.kind, "next", `${host} ${method} /api/public/jobs/notifications`);
+    }
+    assert.equal(
+      resolvePortalProxyDecision({
+        host,
+        path: "/api/public/jobs/notifications",
+        method: "POST",
+        preview: "x-ai.click",
+      }).kind,
+      "deny",
+    );
+
+    // POST /api/public/jobs/notifications/[campaignId]/track-open allowed; GET denied; non-UUID denied
+    assert.equal(
+      resolvePortalProxyDecision({
+        host,
+        path: `/api/public/jobs/notifications/${sampleCampaignUuid}/track-open`,
+        method: "POST",
+        preview: "x-ai.click",
+      }).kind,
+      "next",
+    );
+    assert.equal(
+      resolvePortalProxyDecision({
+        host,
+        path: `/api/public/jobs/notifications/${sampleCampaignUuid}/track-open`,
+        method: "GET",
+        preview: "x-ai.click",
+      }).kind,
+      "deny",
+    );
+    assert.equal(
+      resolvePortalProxyDecision({
+        host,
+        path: "/api/public/jobs/notifications/not-a-uuid/track-open",
+        method: "POST",
+        preview: "x-ai.click",
+      }).kind,
+      "deny",
+    );
+
+    // Worker notifications endpoints allowed ONLY when workerPortalEnabled === true
+    for (const [method, p] of [
+      ["GET", "/api/worker/notifications"],
+      ["HEAD", "/api/worker/notifications"],
+      ["POST", `/api/worker/notifications/${sampleNotifUuid}/read`],
+      ["POST", "/api/worker/notifications/read-all"],
+    ]) {
+      assert.equal(
+        resolvePortalProxyDecision({
+          host,
+          path: p,
+          method,
+          preview: "x-ai.click",
+          workerPortalEnabled: true,
+        }).kind,
+        "next",
+        `${host} ${method} ${p} (workerPortalEnabled=true)`,
+      );
+      assert.equal(
+        resolvePortalProxyDecision({
+          host,
+          path: p,
+          method,
+          preview: "x-ai.click",
+          workerPortalEnabled: false,
+        }).kind,
+        "deny",
+        `${host} ${method} ${p} (workerPortalEnabled=false)`,
+      );
+    }
+
+    // BI Admin CMS routes MUST be 404 denied on hrpartner.vn and x-ai.click
+    for (const adminPath of [
+      "/api/admin/worker-notifications",
+      `/api/admin/worker-notifications/${sampleCampaignUuid}`,
+      "/api/admin/worker-notifications/estimate",
+      `/api/admin/worker-notifications/${sampleCampaignUuid}/publish`,
+    ]) {
+      const dec = resolvePortalProxyDecision({
+        host,
+        path: adminPath,
+        method: "GET",
+        preview: "x-ai.click",
+        workerPortalEnabled: true,
+      });
+      assert.equal(dec.kind, "deny");
+      assert.equal(dec.status, 404);
+    }
+  }
+
+  // On bi.hrpartner.vn: admin CMS routes are staff, while public/worker routes are denied
+  assert.equal(
+    resolvePortalProxyDecision({
+      host: "bi.hrpartner.vn",
+      path: "/api/admin/worker-notifications",
+      method: "GET",
+      preview: "x-ai.click",
+    }).kind,
+    "staff",
+  );
+  for (const deniedOnBi of [
+    "/api/public/jobs/push-devices",
+    "/api/public/jobs/notifications",
+    `/api/public/jobs/notifications/${sampleCampaignUuid}/track-open`,
+    "/api/worker/notifications",
+    `/api/worker/notifications/${sampleNotifUuid}/read`,
+    "/api/worker/notifications/read-all",
+  ]) {
+    const dec = resolvePortalProxyDecision({
+      host: "bi.hrpartner.vn",
+      path: deniedOnBi,
+      method: "GET",
+      preview: "x-ai.click",
+      workerPortalEnabled: true,
+    });
+    assert.equal(dec.kind, "deny", `bi.hrpartner.vn must deny ${deniedOnBi}`);
+    assert.equal(dec.status, 404);
+  }
+
+  // Quick Apply accepts optional campaign_id UUID and ignores malformed campaign_id fail-open
+  const withCampaign = parseQuickApplyBody({
+    applicant_name: "Nguyễn Văn A",
+    applicant_phone: "0912345678",
+    idempotency_key: "apply-idem-campaign-0001",
+    campaign_id: sampleCampaignUuid.toUpperCase(),
+  });
+  assert.equal(withCampaign.ok, true);
+  assert.equal(withCampaign.value.campaign_id, sampleCampaignUuid);
+
+  const badCampaign = parseQuickApplyBody({
+    applicant_name: "Nguyễn Văn A",
+    applicant_phone: "0912345678",
+    idempotency_key: "apply-idem-campaign-0002",
+    campaign_id: "not-a-uuid",
+  });
+  assert.equal(badCampaign.ok, true);
+  assert.equal(badCampaign.value.campaign_id, null);
+});

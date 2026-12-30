@@ -24,6 +24,7 @@ import {
   type WorkerReferralErrorCode,
 } from "./contract.ts";
 import type { WorkerReferralsRepository } from "./repository.ts";
+import { notifyWorkerReferralMilestone } from "../worker-notifications/push-bridge.ts";
 
 const JSON_SECURITY_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -229,6 +230,15 @@ export async function handleWorkerCreateReferral(
     ...parsed.value,
   });
   if (!outcome.ok) return referralError(outcome.code);
+
+  // Trigger #6 (fail-open): referral recorded
+  if (!outcome.data.idempotent_replay && outcome.data.referral?.referral_id) {
+    void notifyWorkerReferralMilestone({
+      ref_id: outcome.data.referral.referral_id,
+      milestone: "RECEIVED",
+    }).catch(() => undefined);
+  }
+
   return referralJson(outcome.data, outcome.data.idempotent_replay ? 200 : 201);
 }
 

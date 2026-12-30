@@ -149,12 +149,15 @@ export const QUICK_APPLY_IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
 export const QUICK_APPLY_PHONE_PATTERN = /^0[0-9]{9,10}$/;
 export const WORKER_REFERRAL_CODE_PATTERN = /^GT-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/;
 const QUICK_APPLY_CONTROL_CHARS = /[\x00-\x1F\x7F]/;
+const QUICK_APPLY_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const QUICK_APPLY_ALLOWED_KEYS = new Set([
   "applicant_name",
   "applicant_phone",
   "idempotency_key",
   "use_worker_profile",
   "ref_code",
+  "campaign_id",
 ]);
 
 export function normalizeApplicantName(raw: string): string | null {
@@ -192,6 +195,7 @@ export type QuickApplyBody = {
   applicant_phone: string;
   idempotency_key: string;
   ref_code?: string | null;
+  campaign_id?: string | null;
 };
 
 export type QuickApplyWorkerProfileBody = {
@@ -199,6 +203,7 @@ export type QuickApplyWorkerProfileBody = {
   applicant_phone: string | null;
   idempotency_key: string;
   ref_code?: string | null;
+  campaign_id?: string | null;
 };
 
 export type QuickApplyParseResult =
@@ -276,6 +281,19 @@ export function parseQuickApplyBody(
     }
   }
 
+  let parsedCampaignId: string | null | undefined = undefined;
+  if (record.campaign_id !== undefined) {
+    if (record.campaign_id !== null && typeof record.campaign_id !== "string") {
+      return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+    }
+    if (typeof record.campaign_id === "string") {
+      const normalizedCid = record.campaign_id.trim().toLowerCase();
+      parsedCampaignId = QUICK_APPLY_UUID_PATTERN.test(normalizedCid) ? normalizedCid : null;
+    } else {
+      parsedCampaignId = null;
+    }
+  }
+
   const headerKey =
     typeof headerIdempotencyKey === "string" ? headerIdempotencyKey.trim() : "";
   const bodyKey = typeof rawBodyKey === "string" ? rawBodyKey.trim() : "";
@@ -307,6 +325,7 @@ export function parseQuickApplyBody(
         applicant_phone: applicantPhone,
         idempotency_key: idempotencyKey,
         ...(parsedRefCode !== undefined ? { ref_code: parsedRefCode } : {}),
+        ...(parsedCampaignId !== undefined ? { campaign_id: parsedCampaignId } : {}),
       },
     };
   }
@@ -338,6 +357,7 @@ export function parseQuickApplyBody(
       applicant_phone: applicantPhone,
       idempotency_key: idempotencyKey,
       ...(parsedRefCode !== undefined ? { ref_code: parsedRefCode } : {}),
+      ...(parsedCampaignId !== undefined ? { campaign_id: parsedCampaignId } : {}),
     },
   };
 }

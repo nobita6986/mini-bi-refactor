@@ -5,6 +5,7 @@ import type { OrgBrandingIdentity } from "../appearance/contract.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
+import { notifySalaryAdvanceUpdate } from "../worker-notifications/push-bridge.ts";
 import {
   buildSalaryAdvanceBatchBillStorageKey,
   buildSalaryAdvanceEvidenceStorageKey,
@@ -1244,6 +1245,21 @@ export async function handlePostSalaryAdvanceAction(
   });
   if (!transitioned.ok) return salAdvError(transitioned.code);
 
+  // Trigger #4a (fail-open): salary advance approved / confirmed disbursed (never promises bill unless present)
+  if (!transitioned.data.replayed) {
+    if (parsedBody.value.action === "APPROVE") {
+      void notifySalaryAdvanceUpdate({
+        request_id: parsedRequestId.id,
+        kind: "APPROVED",
+      }).catch(() => undefined);
+    } else if (parsedBody.value.action === "CONFIRM_DISBURSED") {
+      void notifySalaryAdvanceUpdate({
+        request_id: parsedRequestId.id,
+        kind: "DISBURSED",
+      }).catch(() => undefined);
+    }
+  }
+
   return salAdvOk(transitioned.data, 200);
 }
 
@@ -2392,6 +2408,18 @@ export async function handlePostCreateSalaryAdvanceDisbursementBatch(
       });
       if (!attached.ok) return salAdvError(attached.code);
       finalBatch = attached.data.batch;
+    }
+  }
+
+  // Trigger #4b (fail-open): disbursement batch created -> notify each worker (has_bill strictly reflects actual upload!)
+  if (!created.data.replayed) {
+    const hasAttachedBill = Boolean(billStorageKey || extraUploadedBills.length > 0);
+    for (const reqId of parsed.value.request_ids) {
+      void notifySalaryAdvanceUpdate({
+        request_id: reqId,
+        kind: "DISBURSED",
+        has_bill: hasAttachedBill,
+      }).catch(() => undefined);
     }
   }
 

@@ -1562,6 +1562,40 @@ export const ACCOUNTING_KPI_QUANTITATIVE_ENGINE_INTERNAL_SIGNATURES = Object.fre
   "public.accounting_kpi__internal_compute_disbursing_accountant(text, uuid, date, date, uuid)",
   "public.accounting_kpi__internal_snapshot_json(accounting_kpi_snapshots, boolean)",
 ]);
+export const WORKER_APP_NOTIFICATIONS_V2_MIGRATION_NAME =
+  "20261230233000_worker_app_notifications_v2.sql";
+export const WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES = Object.freeze([
+  "public.worker_notification_upsert_device_v1(text, text, text, text, text, text, uuid, text, boolean, boolean, text)",
+  "public.worker_notification_delete_device_v1(text, text, boolean)",
+  "public.worker_notification_deactivate_tokens_internal_v1(text[])",
+  "public.worker_notification_list_public_feed_v1(uuid, text, text, integer, integer)",
+  "public.worker_notification_track_open_v1(uuid, text)",
+  "public.worker_notification_track_apply_v1(uuid, uuid)",
+  "public.worker_notification_list_worker_inbox_v1(text, boolean, integer, integer)",
+  "public.worker_notification_mark_read_v1(text, uuid)",
+  "public.worker_notification_mark_all_read_v1(text)",
+  "public.worker_notification_admin_list_campaigns_v1(uuid, uuid, text, text, text, integer, integer)",
+  "public.worker_notification_admin_get_campaign_v1(uuid, uuid, uuid)",
+  "public.worker_notification_admin_create_campaign_v1(uuid, uuid, jsonb, text)",
+  "public.worker_notification_admin_update_campaign_v1(uuid, uuid, uuid, integer, jsonb)",
+  "public.worker_notification_admin_estimate_audience_v1(uuid, uuid, jsonb)",
+  "public.worker_notification_admin_publish_campaign_v1(uuid, uuid, uuid, integer, timestamp with time zone)",
+  "public.worker_notification_admin_cancel_campaign_v1(uuid, uuid, uuid, integer)",
+  "public.worker_notification_admin_search_hot_jobs_v1(uuid, uuid, text, uuid, integer)",
+  "public.worker_notification_admin_list_filter_options_v1(uuid, uuid)",
+  "public.worker_notification_list_test_devices_internal_v1(uuid, uuid, text)",
+  "public.worker_notification_claim_delivery_chunk_internal_v1(uuid, integer)",
+  "public.worker_notification_record_delivery_results_internal_v1(uuid, jsonb, boolean)",
+  "public.worker_notification_create_personal_internal_v1(jsonb)",
+  "public.worker_notification_resolve_event_recipients_internal_v1(text, uuid)",
+  "public.worker_notification_claim_due_scheduled_campaigns_internal_v1(integer)",
+]);
+export const WORKER_APP_NOTIFICATIONS_V2_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_notification__internal_is_valid_deep_link(text)",
+  "public.worker_notification__internal_assert_admin_actor(uuid, uuid)",
+  "public.worker_notification__internal_project_campaign(worker_notification_campaigns)",
+  "public.worker_notification__internal_resolve_audience_devices(jsonb)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1647,7 +1681,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|accounting_kpi_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|worker_notification_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|accounting_kpi_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -2254,6 +2288,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     accountingKpiQuantitativeEngineApplied: has(
       ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME,
     ),
+    workerAppNotificationsV2Applied: has(
+      WORKER_APP_NOTIFICATIONS_V2_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2405,6 +2442,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     projectPayrollScheduleAndWorkdayCheckApplied = false,
     projectPayrollPayslipsAndAdvanceReconcileApplied = false,
     accountingKpiQuantitativeEngineApplied = false,
+    workerAppNotificationsV2Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2720,6 +2758,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(accountingKpiQuantitativeEngineApplied
       ? ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES
+      : []),
+    ...(workerAppNotificationsV2Applied
+      ? WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

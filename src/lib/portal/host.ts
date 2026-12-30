@@ -10,6 +10,10 @@ const publicVanityPage = new RegExp(`^/viec-lam(?:/${SEGMENT})?/?$`);
 const publicInfoPage =
   /^\/(?:gioi-thieu|lien-he|chinh-sach-bao-mat|xoa-du-lieu|privacy|account-deletion)\/?$/;
 const publicApi = new RegExp(`^/api/public/jobs(?:/${SEGMENT})?/?$`);
+const publicPushDevicesApi = /^\/api\/public\/jobs\/push-devices\/?$/;
+const publicNotificationsApi = /^\/api\/public\/jobs\/notifications\/?$/;
+const publicNotificationTrackOpenApi =
+  /^\/api\/public\/jobs\/notifications\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/track-open\/?$/;
 const publicJobMediaApi = new RegExp(`^/api/public/jobs/${SEGMENT}/media/?$`);
 const publicProjectPhotoApi =
   /^\/api\/public\/project-photos\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
@@ -25,11 +29,11 @@ const portalAuthWritePaths = /^\/api\/auth\/(?:login|logout|change-password)\/?$
 const christmasLoginSkinAsset = /^\/skins\/christmas-2006\/[a-z0-9-]+\.(?:jpg|svg|ttf)$/;
 const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
-const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances|complaints|referrals))?\/?$/;
+const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances|complaints|referrals|notifications))?\/?$/;
 const workerReadApis =
-  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?|salary-advances(?:\/[a-fA-F0-9-]{36}\/evidence\/[1-9][0-9]{0,6}\/preview)?|workday-check|payslips)\/?$/;
+  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?|salary-advances(?:\/[a-fA-F0-9-]{36}\/evidence\/[1-9][0-9]{0,6}\/preview)?|workday-check|payslips|notifications)\/?$/;
 const workerWriteApis =
-  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/(?:messages|appeal)|workday-check\/confirm|payslips\/[a-fA-F0-9-]{36}\/confirm)\/?$/;
+  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/(?:messages|appeal)|workday-check\/confirm|payslips\/[a-fA-F0-9-]{36}\/confirm|notifications\/(?:[a-fA-F0-9-]{36}\/read|read-all))\/?$/;
 const workerDisputesApi = /^\/api\/worker\/disputes\/?$/;
 const workerComplaintsApi = /^\/api\/worker\/complaints\/?$/;
 const workerReferralsApi = /^\/api\/worker\/referrals\/?$/;
@@ -63,6 +67,8 @@ export type PortalRouteAction =
   | "rewrite"
   | "public"
   | "public-apply"
+  | "public-push-devices"
+  | "public-notification-track-open"
   | "portal-auth-read"
   | "portal-auth-write"
   | "worker-read"
@@ -256,7 +262,14 @@ export function portalRoute(
   if (publicApplyApi.test(path)) {
     return "public-apply";
   }
+  if (publicPushDevicesApi.test(path)) {
+    return "public-push-devices";
+  }
+  if (publicNotificationTrackOpenApi.test(path)) {
+    return "public-notification-track-open";
+  }
   if (
+    publicNotificationsApi.test(path) ||
     publicApi.test(path) ||
     publicJobMediaApi.test(path) ||
     publicProjectPhotoApi.test(path) ||
@@ -328,11 +341,14 @@ export function resolvePortalProxyDecision(input: {
   let methodAllowed = false;
   if (
     action === "public-apply" ||
+    action === "public-notification-track-open" ||
     action === "portal-auth-write" ||
     action === "worker-write" ||
     action === "partner-write"
   ) {
     methodAllowed = upperMethod === "POST";
+  } else if (action === "public-push-devices") {
+    methodAllowed = upperMethod === "PUT" || upperMethod === "DELETE";
   } else if (
     action === "worker-disputes" ||
     action === "worker-complaints" ||
