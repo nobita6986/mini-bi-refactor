@@ -6788,6 +6788,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_list_care_cycles_v5(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text, uuid, uuid)",
                 ]
               : []),
+            ...(crmBranchLeaderHardScopingApplied
+              ? [
+                  "public.crm_list_branch_leader_scopes_v1(uuid, uuid)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
