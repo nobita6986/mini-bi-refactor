@@ -1904,6 +1904,66 @@ export type CrmReconcileItem = {
   created_at: string;
 };
 
+export type CrmBotPerformanceSummary = {
+  total_captures: number;
+  unique_cycles_count: number;
+  new_cycles_count: number;
+  reengaged_cycles_count: number;
+  facebook_captures: number;
+  zalo_oa_captures: number;
+  click_to_messenger_count: number;
+  lead_form_count: number;
+  comment_count: number;
+  organic_inbox_count: number;
+  full_ads_metadata_count: number;
+  id_only_ads_metadata_count: number;
+  first_contacted_count: number;
+  scheduled_appointments_count: number;
+  converted_count: number;
+  conversion_rate_pct: number;
+  latest_captured_at: string | null;
+};
+
+export type CrmBotChannelAccountRow = {
+  channel_account_id: string;
+  channel_kind: "ZALO_OA" | "FACEBOOK_PAGE";
+  external_account_id: string;
+  channel_name: string;
+  branch_id: string | null;
+  branch_code: string | null;
+  branch_name: string | null;
+  capture_count: number;
+  unique_cycles_count: number;
+  new_cycles_count: number;
+  click_to_messenger_count: number;
+  lead_form_count: number;
+  comment_count: number;
+  organic_inbox_count: number;
+  full_ads_metadata_count: number;
+  id_only_ads_metadata_count: number;
+  first_contacted_count: number;
+  scheduled_appointments_count: number;
+  converted_count: number;
+  conversion_rate_pct: number;
+  period_latest_captured_at: string | null;
+  latest_captured_at: string | null;
+};
+
+export type CrmBotFbCampaignRow = {
+  campaign_label: string;
+  fb_campaign_name: string | null;
+  adset_name: string | null;
+  ad_name: string | null;
+  metadata_confidence: "FULL" | "ID_ONLY" | "NONE";
+  capture_count: number;
+  unique_cycles_count: number;
+  first_contacted_count: number;
+  scheduled_appointments_count: number;
+  converted_count: number;
+  conversion_rate_pct: number;
+  latest_captured_at: string | null;
+};
+
 export type CrmAnalyticsSummary = {
   date_from: string;
   date_to: string;
@@ -2000,6 +2060,9 @@ export type CrmAnalyticsSummary = {
     sla_breached_open_count: number;
     avg_first_response_seconds: number | null;
   };
+  bot_performance?: CrmBotPerformanceSummary | null;
+  bot_by_channel_account?: CrmBotChannelAccountRow[];
+  bot_by_fb_campaign?: CrmBotFbCampaignRow[];
 };
 
 // =============================================================================
