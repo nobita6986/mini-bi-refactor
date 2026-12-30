@@ -62,8 +62,16 @@ export type CrmPageAccessProp = {
   canAccess: boolean;
   canOperateLeads: boolean;
   canManageCrm: boolean;
+  canAdminCrm?: boolean;
   canResolveDisputes?: boolean;
   canViewBodAnalytics: boolean;
+  isBranchScopedManager?: boolean;
+  managedBranchIds?: string[];
+  managedBranches?: Array<{
+    branch_id: string;
+    branch_code: string;
+    display_name: string;
+  }>;
 };
 
 type EnqueueOffboardingResult = {

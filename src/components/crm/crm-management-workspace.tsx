@@ -72,6 +72,8 @@ import {
   type CrmAttributionDisputeItem,
   type CrmAttributionDisputeListResponse,
   type CrmAuditReturnedToWorkResult,
+  type CrmBranchLeaderItem,
+  type CrmBranchLeaderScopesResponse,
   type CrmCareCycleItem,
   type CrmCatalogs,
   type CrmCleanupStandardPoolResult,
@@ -410,6 +412,8 @@ export type CrmDispatchWeightItem = {
   employee_code: string | null;
   display_name: string;
   department_name: string | null;
+  branch_ids?: string[];
+  branch_names?: string[];
   allocation_weight: number;
   auto_dispatch_enabled: boolean;
   is_telesale?: boolean;
@@ -423,6 +427,16 @@ export type CrmDispatchWeightItem = {
   assigned_last_7d_count: number;
   converted_last_7d_count: number;
 };
+
+export function formatBranchLeaderScopeBadge(
+  branches: ReadonlyArray<{ branch_code?: string; display_name: string }>,
+): string {
+  if (!branches || branches.length === 0) return "CRM Leader (theo chi nhánh)";
+  if (branches.length <= 2) {
+    return `CRM Leader · ${branches.map((b) => b.display_name).join(", ")}`;
+  }
+  return `CRM Leader · ${branches.length} chi nhánh`;
+}
 
 export type CrmDispatchWeightsPayload = {
   items: CrmDispatchWeightItem[];
@@ -943,6 +957,7 @@ export function CrmManagementWorkspace({
   initialWeightsData,
   initialPolicyData,
   initialFullAccess,
+  initialBranchLeaderData,
   initialQueueItems,
   initialSelectedCycleIds,
   initialQueueAssigneeFilter = "",
@@ -964,6 +979,7 @@ export function CrmManagementWorkspace({
   initialWeightsData?: CrmDispatchWeightsPayload | null;
   initialPolicyData?: (CrmPolicySettings & Partial<CrmPhase4PolicyFields>) | null;
   initialFullAccess?: CrmAccess | null;
+  initialBranchLeaderData?: CrmBranchLeaderScopesResponse | null;
   initialQueueItems?: CrmCareCycleItem[];
   initialSelectedCycleIds?: string[];
   initialQueueAssigneeFilter?: string;
@@ -1027,6 +1043,16 @@ export function CrmManagementWorkspace({
   );
   const [fullAccess, setFullAccess] = useState<CrmAccess | null>(
     initialFullAccess ?? null,
+  );
+  const isBranchScopedManager = Boolean(
+    access.isBranchScopedManager || fullAccess?.is_branch_scoped_manager,
+  );
+  const managedBranches =
+    (fullAccess?.managed_branches?.length ?? 0) > 0
+      ? fullAccess!.managed_branches!
+      : (access.managedBranches ?? []);
+  const canAdminCrm = Boolean(
+    !isBranchScopedManager && (access.canAdminCrm || fullAccess?.can_admin_crm),
   );
 
   const weightsSectionRef = useRef<HTMLDivElement | null>(null);
@@ -2193,6 +2219,105 @@ export function CrmManagementWorkspace({
   );
   const [weightsPage, setWeightsPage] = useState(1);
 
+  const [branchLeaderData, setBranchLeaderData] =
+    useState<CrmBranchLeaderScopesResponse | null>(
+      initialBranchLeaderData ?? null,
+    );
+  const [branchLeaderLoading, setBranchLeaderLoading] = useState(false);
+  const [branchLeaderError, setBranchLeaderError] = useState<string | null>(
+    null,
+  );
+  const [branchLeaderTargetUserId, setBranchLeaderTargetUserId] = useState("");
+  const [branchLeaderSelectedIds, setBranchLeaderSelectedIds] = useState<
+    string[]
+  >([]);
+  const [branchLeaderSaving, setBranchLeaderSaving] = useState(false);
+
+  const loadBranchLeaders = useCallback(async () => {
+    if (!canAdminCrm) return;
+    setBranchLeaderLoading(true);
+    setBranchLeaderError(null);
+    const res = await crmApiFetch<CrmBranchLeaderScopesResponse>(
+      "/api/crm/branch-leaders",
+    );
+    setBranchLeaderLoading(false);
+    if (!res.ok) {
+      setBranchLeaderError(res.message);
+      return;
+    }
+    setBranchLeaderData(res.data);
+  }, [canAdminCrm]);
+
+  useEffect(() => {
+    if (activeTab !== "settings" || !canAdminCrm) return;
+    if (initialBranchLeaderData !== undefined) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadBranchLeaders();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, canAdminCrm, initialBranchLeaderData, loadBranchLeaders]);
+
+  const handleSaveBranchLeader = async (
+    targetUserId: string,
+    branchIds: string[],
+  ) => {
+    if (!targetUserId) {
+      notify.warning({ title: "Vui lòng chọn nhân sự trước khi lưu." });
+      return;
+    }
+    setBranchLeaderSaving(true);
+    const res = await crmJsonRequest<Record<string, unknown>>(
+      "/api/crm/branch-leaders",
+      {
+        method: "PUT",
+        idempotencyKey: newIdempotencyKey("crm-branch-leader"),
+        body: {
+          target_app_user_id: targetUserId,
+          branch_ids: branchIds,
+        },
+      },
+    );
+    setBranchLeaderSaving(false);
+    if (!res.ok) {
+      notify.error({ title: res.message });
+      return;
+    }
+    notify.success({
+      title:
+        branchIds.length > 0
+          ? "Đã lưu phân quyền CRM Branch Leader theo chi nhánh."
+          : "Đã gỡ phân quyền CRM Branch Leader.",
+    });
+    if (targetUserId === branchLeaderTargetUserId) {
+      setBranchLeaderTargetUserId("");
+      setBranchLeaderSelectedIds([]);
+    }
+    await loadBranchLeaders();
+  };
+
+  const handleEditBranchLeaderRow = (leader: CrmBranchLeaderItem) => {
+    setBranchLeaderTargetUserId(leader.app_user_id);
+    setBranchLeaderSelectedIds([...leader.branch_ids]);
+  };
+
+  const branchLeaderAssigneeOptions = useMemo(
+    () =>
+      sortCrmAssigneesVi(
+        (branchLeaderData?.eligible_staff ?? []).map((s) => ({
+          app_user_id: s.app_user_id,
+          display_name: s.employee_code
+            ? `${s.display_name} (${s.employee_code})`
+            : s.display_name,
+          roles: [],
+          is_telesale: s.is_telesale,
+        })),
+      ),
+    [branchLeaderData?.eligible_staff],
+  );
+
   const loadWeights = useCallback(async () => {
     setWeightsLoading(true);
     setWeightsError(null);
@@ -3266,8 +3391,15 @@ export function CrmManagementWorkspace({
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/75 pb-3.5">
             <div className="min-w-0 flex-1 space-y-1">
               <h2 className="text-base font-semibold tracking-tight text-[var(--navy)]">
-                Đội Telesale &amp; Trọng số chia Lead
+                {isBranchScopedManager
+                  ? "Đội Telesale & Trọng số chia Lead (theo chi nhánh phụ trách)"
+                  : "Đội Telesale & Trọng số chia Lead"}
               </h2>
+              {isBranchScopedManager ? (
+                <p className="text-xs text-muted">
+                  Bạn có thể tự bật/tắt Nhận Lead tự động và điều chỉnh trọng số cho các Telesale thuộc chi nhánh mình phụ trách.
+                </p>
+              ) : null}
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                 <span>
                   Hiển thị{" "}
@@ -3483,6 +3615,19 @@ export function CrmManagementWorkspace({
                                 </span>{" "}
                                 · {item.department_name || "Chưa gắn phòng ban"}
                               </span>
+                              {(item.branch_names?.length ?? 0) > 0 ? (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {item.branch_names!.map((bName) => (
+                                    <StatusBadge
+                                      key={bName}
+                                      tone="info"
+                                      dataTestId="crm-weight-branch-badge"
+                                    >
+                                      {bName}
+                                    </StatusBadge>
+                                  ))}
+                                </div>
+                              ) : null}
                             </div>
                           </td>
                           <td
@@ -3671,6 +3816,14 @@ export function CrmManagementWorkspace({
           ) : isDelegatedResolverOnly ? (
             <StatusBadge tone="primary" dot>
               Ủy quyền giải quyết khiếu nại
+            </StatusBadge>
+          ) : isBranchScopedManager ? (
+            <StatusBadge
+              tone="info"
+              dot
+              dataTestId="crm-branch-leader-scope-badge"
+            >
+              {formatBranchLeaderScopeBadge(managedBranches)}
             </StatusBadge>
           ) : null
         }
@@ -5870,10 +6023,242 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {canManageCrm && activeTab === "settings" ? (
           <div role="tabpanel" className={styles.workspace}>
-            {/* Section 1: Trọng số chia Lead */}
+            {/* Section 1: Trọng số chia Lead (Branch Leader sees ONLY scoped Telesales) */}
             {renderWeightsSection()}
 
-            {/* Section 2 & 3: Tag màu + Chính sách Bảo hộ */}
+            {/* Admin-only Section: Phân quyền CRM Leader khóa cứng theo Chi nhánh */}
+            {canAdminCrm ? (
+              <div data-testid="crm-branch-leader-admin-card">
+              <Card className="space-y-4">
+                <CardHeader
+                  title="Phân quyền CRM Leader theo Chi nhánh"
+                  description="Gán 1 hoặc nhiều chi nhánh cho nhân sự để khóa cứng phạm vi xem/thao tác lead, hội thoại, báo cáo và trọng số Telesale đúng trong các chi nhánh được chọn."
+                  action={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={branchLeaderLoading}
+                      onClick={() => void loadBranchLeaders()}
+                    >
+                      <RefreshCw
+                        className={branchLeaderLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"}
+                        aria-hidden="true"
+                      />
+                      Làm mới
+                    </Button>
+                  }
+                />
+
+                {branchLeaderError ? (
+                  <ErrorState detail={branchLeaderError} />
+                ) : null}
+
+                <div className="space-y-3 rounded-xl border border-border/80 bg-surface-muted/40 p-3.5">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className={styles.fieldGroup}>
+                      <label
+                        htmlFor="crm-branch-leader-user"
+                        className={styles.fieldLabel}
+                      >
+                        Chọn nhân sự nội bộ
+                      </label>
+                      <CrmStaffFilterCombobox
+                        id="crm-branch-leader-user"
+                        dataTestId="crm-branch-leader-user-select"
+                        ariaLabel="Chọn nhân sự nội bộ làm CRM Branch Leader"
+                        placeholder="Tìm nhân sự..."
+                        includeEmptyOption={false}
+                        allowClear
+                        assignees={branchLeaderAssigneeOptions}
+                        value={branchLeaderTargetUserId}
+                        onChange={(next) => {
+                          setBranchLeaderTargetUserId(next);
+                          const existing = branchLeaderData?.leaders.find(
+                            (l) => l.app_user_id === next,
+                          );
+                          setBranchLeaderSelectedIds(
+                            existing ? [...existing.branch_ids] : [],
+                          );
+                        }}
+                      />
+                    </div>
+                    <div className={styles.fieldGroup}>
+                      <span className={styles.fieldLabel}>
+                        Chi nhánh phụ trách (chọn 1 hoặc nhiều)
+                      </span>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {(branchLeaderData?.branches ?? []).map((br) => {
+                          const checked = branchLeaderSelectedIds.includes(
+                            br.branch_id,
+                          );
+                          return (
+                            <label
+                              key={br.branch_id}
+                              className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                data-testid={`crm-branch-leader-branch-cb-${br.branch_code}`}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...branchLeaderSelectedIds, br.branch_id]
+                                    : branchLeaderSelectedIds.filter(
+                                        (id) => id !== br.branch_id,
+                                      );
+                                  setBranchLeaderSelectedIds(next);
+                                }}
+                              />
+                              <span>
+                                {br.display_name}{" "}
+                                <span className="font-mono text-[11px] text-muted">
+                                  ({br.branch_code})
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {branchLeaderTargetUserId ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={branchLeaderSaving}
+                        onClick={() => {
+                          setBranchLeaderTargetUserId("");
+                          setBranchLeaderSelectedIds([]);
+                        }}
+                      >
+                        Hủy chọn
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={branchLeaderSaving}
+                      disabled={
+                        !branchLeaderTargetUserId || branchLeaderSaving
+                      }
+                      data-testid="crm-branch-leader-save-btn"
+                      onClick={() =>
+                        void handleSaveBranchLeader(
+                          branchLeaderTargetUserId,
+                          branchLeaderSelectedIds,
+                        )
+                      }
+                    >
+                      <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                      Lưu phân quyền chi nhánh
+                    </Button>
+                  </div>
+                </div>
+
+                {(branchLeaderData?.leaders.length ?? 0) === 0 ? (
+                  <EmptyState
+                    title="Chưa cấu hình CRM Branch Leader nào"
+                    description="Tất cả Quản lý CRM hiện tại đang có phạm vi toàn công ty. Gán chi nhánh ở trên để khóa cứng CRM Leader theo chi nhánh."
+                  />
+                ) : (
+                  <DataTableContainer>
+                    <table className={DATA_TABLE_CLASS}>
+                      <thead className={DATA_TABLE_HEAD_CLASS}>
+                        <tr>
+                          <th className={DATA_TABLE_TH_CLASS}>Nhân sự</th>
+                          <th className={DATA_TABLE_TH_CLASS}>
+                            Chi nhánh được gán
+                          </th>
+                          <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                            Thao tác
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {branchLeaderData!.leaders.map((leader) => (
+                          <tr
+                            key={leader.app_user_id}
+                            className={DATA_TABLE_ROW_CLASS}
+                            data-testid={`crm-branch-leader-row-${leader.app_user_id}`}
+                          >
+                            <td className={DATA_TABLE_TD_CLASS}>
+                              <div className="flex flex-col gap-0.5">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--navy)]">
+                                  <UserCheck
+                                    className="h-3.5 w-3.5 text-primary"
+                                    aria-hidden="true"
+                                  />
+                                  {leader.display_name}
+                                </span>
+                                <span className="text-xs text-muted">
+                                  <span className="font-mono">
+                                    {leader.employee_code || "—"}
+                                  </span>{" "}
+                                  · {leader.department_name || "Chưa gắn phòng ban"}
+                                </span>
+                              </div>
+                            </td>
+                            <td className={DATA_TABLE_TD_CLASS}>
+                              <div className="flex flex-wrap gap-1.5">
+                                {leader.branches.map((br) => (
+                                  <StatusBadge key={br.branch_id} tone="info">
+                                    {br.display_name} ({br.branch_code})
+                                  </StatusBadge>
+                                ))}
+                              </div>
+                            </td>
+                            <td
+                              className={`${DATA_TABLE_TD_CLASS} text-right`}
+                            >
+                              <RowActionCluster>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={branchLeaderSaving}
+                                  onClick={() =>
+                                    handleEditBranchLeaderRow(leader)
+                                  }
+                                >
+                                  Chỉnh sửa
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="danger-outline"
+                                  size="sm"
+                                  disabled={branchLeaderSaving}
+                                  data-testid={`crm-branch-leader-remove-${leader.app_user_id}`}
+                                  onClick={() =>
+                                    void handleSaveBranchLeader(
+                                      leader.app_user_id,
+                                      [],
+                                    )
+                                  }
+                                >
+                                  <XCircle
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  Gỡ khóa chi nhánh
+                                </Button>
+                              </RowActionCluster>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </DataTableContainer>
+                )}
+              </Card>
+              </div>
+            ) : null}
+
+            {/* Section 2 & 3: Tag màu + Chính sách Bảo hộ (hidden for branch-scoped leaders) */}
+            {!isBranchScopedManager ? (
             <div className={styles.settingsGrid}>
             {/* Section A: Danh mục Tag Chăm sóc Phân màu */}
             <Card>
@@ -6608,6 +6993,7 @@ export function CrmManagementWorkspace({
               </div>
             ) : null}
             </div>
+            ) : null}
           </div>
         ) : null}
 

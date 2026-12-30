@@ -37,6 +37,7 @@ import {
   parseResolveReconcileBody,
   parseRespondQldaAttributionDisputeBody,
   parseSetCareCycleTagsBody,
+  parseSetBranchLeaderScopesBody,
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
   parseUpsertCampaignBody,
@@ -727,6 +728,43 @@ export function handlePostCrmDispatchWeights(
       return parseUpsertDispatchWeightBody(rawBody, headerKey);
     },
     (actor, body) => dependencies.repository.upsertDispatchWeight({ ...actor, ...body }),
+  );
+}
+
+export function handleGetCrmBranchLeaders(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmGet(request, enabledFlag, dependencies, NO_PARAMS_PARSE, (actor) => {
+    if (typeof dependencies.repository.listBranchLeaderScopes !== "function") {
+      return Promise.resolve({ ok: false, code: "CRM_UNAVAILABLE" as CrmErrorCode });
+    }
+    return dependencies.repository.listBranchLeaderScopes(actor);
+  });
+}
+
+export function handlePutCrmBranchLeaderScopes(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseSetBranchLeaderScopesBody(rawBody, headerKey);
+    },
+    (actor, body) => {
+      if (typeof dependencies.repository.setBranchLeaderScopes !== "function") {
+        return Promise.resolve({ ok: false, code: "CRM_UNAVAILABLE" as CrmErrorCode });
+      }
+      return dependencies.repository.setBranchLeaderScopes({ ...actor, ...body });
+    },
   );
 }
 

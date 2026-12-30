@@ -4990,4 +4990,125 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       /data-testid="crm-recall-pause-auto-dispatch"/,
     );
   });
+
+  it("renders Branch Leader scope badge, scoped settings tab, and Admin branch-leader assignment card", async () => {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const {
+      CrmManagementWorkspace,
+      formatBranchLeaderScopeBadge,
+    } = await import("./crm-management-workspace.tsx");
+
+    assert.equal(
+      formatBranchLeaderScopeBadge([
+        { branch_code: "BN", display_name: "Bắc Ninh" },
+      ]),
+      "CRM Leader · Bắc Ninh",
+    );
+    assert.equal(
+      formatBranchLeaderScopeBadge([
+        { branch_code: "BN", display_name: "Bắc Ninh" },
+        { branch_code: "VP", display_name: "Vĩnh Phúc" },
+        { branch_code: "HY", display_name: "Hưng Yên" },
+      ]),
+      "CRM Leader · 3 chi nhánh",
+    );
+
+    const branchWeights = {
+      can_edit_weights: true,
+      can_manage_telesale: false,
+      auto_weighted_dispatch_enabled: true,
+      auto_assign_ads_lead_to_telesale: true,
+      active_telesale_count: 1,
+      items: [
+        {
+          app_user_id: "11111111-1111-4111-8111-111111111111",
+          employee_code: "HRP0099",
+          display_name: "Telesale Bắc Ninh",
+          department_name: "Telesale",
+          branch_ids: ["b1"],
+          branch_names: ["Bắc Ninh"],
+          allocation_weight: 2,
+          auto_dispatch_enabled: true,
+          is_telesale: true,
+          has_base_crm_role: false,
+          max_open_assigned: 100,
+          weight_source: "MANUAL_BOD",
+          note: null,
+          version: 1,
+          open_assigned_count: 5,
+          overdue_open_count: 0,
+          assigned_last_7d_count: 10,
+          converted_last_7d_count: 2,
+        },
+      ],
+    };
+
+    // Branch Leader settings: shows scope badge + scoped weights + branch tag; hides global cards
+    const leaderHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canAdminCrm: false,
+          canViewBodAnalytics: true,
+          isBranchScopedManager: true,
+          managedBranchIds: ["b1"],
+          managedBranches: [
+            { branch_id: "b1", branch_code: "BN", display_name: "Bắc Ninh" },
+          ],
+        },
+        initialTab: "settings",
+        initialWeightsData: branchWeights,
+      }),
+    );
+    assert.match(leaderHtml, /data-testid="crm-branch-leader-scope-badge"/);
+    assert.match(leaderHtml, /CRM Leader · Bắc Ninh/);
+    assert.match(leaderHtml, /data-testid="crm-weights-panel"/);
+    assert.match(leaderHtml, /data-testid="crm-weight-branch-badge"/);
+    assert.doesNotMatch(leaderHtml, /data-testid="crm-branch-leader-admin-card"/);
+    assert.doesNotMatch(leaderHtml, /Danh mục Tag Chăm sóc Phân màu/);
+
+    // Global Admin settings: renders Branch Leader admin card
+    const adminHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canAdminCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "settings",
+        initialWeightsData: branchWeights,
+        initialBranchLeaderData: {
+          branches: [
+            {
+              branch_id: "b1",
+              branch_code: "BN",
+              display_name: "Bắc Ninh",
+              branch_kind: "BRANCH",
+            },
+          ],
+          leaders: [
+            {
+              app_user_id: "22222222-2222-4222-8222-222222222222",
+              employee_code: "HRP0010",
+              display_name: "Leader BN",
+              department_name: "Vận hành",
+              branch_ids: ["b1"],
+              branches: [
+                { branch_id: "b1", branch_code: "BN", display_name: "Bắc Ninh" },
+              ],
+            },
+          ],
+          eligible_staff: [],
+        },
+      }),
+    );
+    assert.match(adminHtml, /data-testid="crm-branch-leader-admin-card"/);
+    assert.match(adminHtml, /Phân quyền CRM Leader theo Chi nhánh/);
+    assert.match(adminHtml, /Leader BN/);
+  });
 });

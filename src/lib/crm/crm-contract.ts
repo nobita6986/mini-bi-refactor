@@ -589,6 +589,13 @@ const optionalIsoDatetime = z
 
 export const crmRoleCodeSchema = z.enum(CRM_ROLE_CODES);
 
+export const crmBranchRefSchema = z.object({
+  branch_id: z.string(),
+  branch_code: z.string(),
+  display_name: z.string(),
+});
+export type CrmBranchRef = z.output<typeof crmBranchRefSchema>;
+
 export const crmAccessSchema = z
   .object({
     can_access: z.boolean(),
@@ -601,12 +608,18 @@ export const crmAccessSchema = z
     can_admin_crm: z.boolean(),
     can_view_bod_analytics: z.boolean(),
     is_telesale: z.boolean().optional(),
+    is_branch_scoped_manager: z.boolean().optional(),
+    managed_branch_ids: z.array(z.string()).optional(),
+    managed_branches: z.array(crmBranchRefSchema).optional(),
     actor_person_id: z.string().nullable(),
   })
   .transform((val) => ({
     ...val,
     can_resolve_disputes: Boolean(val.can_resolve_disputes ?? val.can_manage_crm),
     is_telesale: Boolean(val.is_telesale ?? false),
+    is_branch_scoped_manager: Boolean(val.is_branch_scoped_manager ?? false),
+    managed_branch_ids: val.managed_branch_ids ?? [],
+    managed_branches: val.managed_branches ?? [],
   }));
 export type CrmAccess = z.output<typeof crmAccessSchema>;
 
@@ -3776,6 +3789,69 @@ export function parseRespondQldaAttributionDisputeBody(
       decision: parsed.data.decision,
       note: parsed.data.note ?? null,
       idempotency_key: idem.data,
+    },
+  };
+}
+
+export type CrmBranchLeaderItem = {
+  app_user_id: string;
+  employee_code: string | null;
+  display_name: string;
+  department_name: string | null;
+  branch_ids: string[];
+  branches: CrmBranchRef[];
+};
+
+export type CrmBranchLeaderEligibleStaff = {
+  app_user_id: string;
+  employee_code: string | null;
+  display_name: string;
+  department_name: string | null;
+  is_telesale: boolean;
+};
+
+export type CrmBranchLeaderScopesResponse = {
+  branches: Array<CrmBranchRef & { branch_kind?: string | null }>;
+  leaders: CrmBranchLeaderItem[];
+  eligible_staff: CrmBranchLeaderEligibleStaff[];
+};
+
+export type SetBranchLeaderScopesInput = {
+  target_app_user_id: string;
+  branch_ids: string[];
+  idempotency_key: string | null;
+};
+
+const setBranchLeaderScopesBodySchema = z
+  .object({
+    target_app_user_id: crmUuidSchema,
+    branch_ids: z.array(crmUuidSchema).max(50),
+    idempotency_key: z.string().optional(),
+  })
+  .strict();
+
+export function parseSetBranchLeaderScopesBody(
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<SetBranchLeaderScopesInput> {
+  const parsed = setBranchLeaderScopesBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  let idempotencyKey: string | null = null;
+  if (headerIdempotencyKey?.trim() || parsed.data.idempotency_key?.trim()) {
+    const idem = resolveIdempotencyKey(
+      headerIdempotencyKey,
+      parsed.data.idempotency_key,
+    );
+    if (!idem.ok) return idem;
+    idempotencyKey = idem.data;
+  }
+  const uniqueBranchIds = Array.from(new Set(parsed.data.branch_ids)).sort();
+  return {
+    ok: true,
+    data: {
+      target_app_user_id: parsed.data.target_app_user_id,
+      branch_ids: uniqueBranchIds,
+      idempotency_key: idempotencyKey,
     },
   };
 }
