@@ -478,6 +478,7 @@ export const WORKDAY_ERROR_CODES = [
   "BODY_INVALID",
   "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
   "WORKDAY_FORBIDDEN",
+  "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN",
   "WORKDAY_INVALID_INPUT",
   "WORKDAY_INVALID_POLICY",
   "WORKDAY_INVALID_QUERY",
@@ -486,9 +487,15 @@ export const WORKDAY_ERROR_CODES = [
   "WORKDAY_PROJECT_NOT_FOUND",
   "WORKDAY_ALIAS_NOT_FOUND",
   "WORKDAY_BATCH_NOT_FOUND",
+  "WORKDAY_BATCH_NOT_PUBLISHED",
+  "WORKDAY_BATCH_STALE",
   "WORKDAY_BATCH_REJECTED",
   "WORKDAY_BATCH_ALREADY_PUBLISHED",
+  "WORKDAY_BATCH_ALREADY_FINALIZED",
+  "WORKDAY_CHECK_WINDOW_ACTIVE",
   "WORKDAY_ROW_NOT_FOUND",
+  "WORKDAY_ROW_DISPUTED",
+  "WORKDAY_CHECK_FINALIZED",
   "WORKDAY_WORKER_NOT_FOUND",
   "WORKDAY_POLICY_IMMUTABLE",
   "WORKDAY_FILE_INVALID",
@@ -506,6 +513,8 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   BODY_INVALID: "Dữ liệu gửi lên không hợp lệ hoặc vượt quá kích thước cho phép.",
   CLIENT_AUTHORITY_FIELD_FORBIDDEN: "Yêu cầu chứa trường phân quyền không được phép.",
   WORKDAY_FORBIDDEN: "Bạn không có quyền thực hiện thao tác này trên Kho bảng công.",
+  WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN:
+    "Tệp bảng công chứa dòng thuộc dự án khác ngoài dự án đang chọn.",
   WORKDAY_INVALID_INPUT: "Thông tin đầu vào không hợp lệ. Vui lòng kiểm tra lại.",
   WORKDAY_INVALID_POLICY: "Cấu hình chính sách công không hợp lệ (kiểm tra ngày chốt, toán tử, ngưỡng).",
   WORKDAY_INVALID_QUERY: "Tham số truy vấn không hợp lệ.",
@@ -514,9 +523,16 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   WORKDAY_PROJECT_NOT_FOUND: "Không tìm thấy dự án được chọn.",
   WORKDAY_ALIAS_NOT_FOUND: "Không tìm thấy bản ghi ánh xạ.",
   WORKDAY_BATCH_NOT_FOUND: "Không tìm thấy lô bảng công.",
+  WORKDAY_BATCH_NOT_PUBLISHED: "Chỉ có thể chốt công cho lô bảng công đã phát hành.",
+  WORKDAY_BATCH_STALE: "Lô bảng công đã cũ (stale), vui lòng thao tác trên phiên bản mới nhất.",
   WORKDAY_BATCH_REJECTED: "Lô bảng công đã bị từ chối.",
   WORKDAY_BATCH_ALREADY_PUBLISHED: "Lô bảng công đã được phát hành trước đó.",
+  WORKDAY_BATCH_ALREADY_FINALIZED: "Lô bảng công này đã được chốt công sang làm lương trước đó.",
+  WORKDAY_CHECK_WINDOW_ACTIVE:
+    "Cửa sổ check công của người lao động vẫn đang mở và còn dòng chưa xác nhận.",
   WORKDAY_ROW_NOT_FOUND: "Không tìm thấy dòng bảng công.",
+  WORKDAY_ROW_DISPUTED: "Dòng công này đang có khiếu nại, không thể xác nhận đúng.",
+  WORKDAY_CHECK_FINALIZED: "Bảng công kỳ này đã được kế toán chốt sang làm lương.",
   WORKDAY_WORKER_NOT_FOUND: "Không tìm thấy hồ sơ công nhân được chọn.",
   WORKDAY_POLICY_IMMUTABLE: "Phiên bản chính sách đã phát hành là bất biến; hãy tạo phiên bản mới.",
   WORKDAY_FILE_INVALID: "Tệp bảng công Excel không hợp lệ hoặc sai cấu trúc 13 cột A:M.",
@@ -536,9 +552,15 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
     case "CSRF_REJECTED":
     case "CLIENT_AUTHORITY_FIELD_FORBIDDEN":
     case "WORKDAY_FORBIDDEN":
+    case "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN":
       return 403;
     case "WORKDAY_POLICY_IMMUTABLE":
     case "WORKDAY_BATCH_ALREADY_PUBLISHED":
+    case "WORKDAY_BATCH_STALE":
+    case "WORKDAY_BATCH_ALREADY_FINALIZED":
+    case "WORKDAY_CHECK_WINDOW_ACTIVE":
+    case "WORKDAY_ROW_DISPUTED":
+    case "WORKDAY_CHECK_FINALIZED":
       return 409;
     case "CONTENT_TYPE_INVALID":
       return 415;
@@ -550,21 +572,128 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
   }
 }
 
+export const WORKDAY_CONFIRMATION_STATES = [
+  "CONFIRMED_BY_WORKER",
+  "DISPUTED",
+  "AUTO_CONFIRMED",
+] as const;
+export type WorkdayConfirmationState = (typeof WORKDAY_CONFIRMATION_STATES)[number];
+
+export const WORKDAY_CYCLE_STATUSES = [
+  "NOT_STARTED",
+  "WORKDAY_CHECKING",
+  "WORKDAY_FINALIZED",
+  "PAYSLIP_PUBLISHED",
+  "PAID",
+] as const;
+export type WorkdayCycleStatus = (typeof WORKDAY_CYCLE_STATUSES)[number];
+
+export const WORKDAY_MILESTONE_STATUSES = [
+  "DONE_ON_TIME",
+  "DONE_LATE",
+  "DONE",
+  "OVERDUE",
+  "DUE_SOON",
+  "UPCOMING",
+  "UNCONFIGURED",
+] as const;
+export type WorkdayMilestoneStatus = (typeof WORKDAY_MILESTONE_STATUSES)[number];
+
+export type WorkdayConfirmationStats = {
+  total_verified_rows: number;
+  confirmed_by_worker_count: number;
+  auto_confirmed_count: number;
+  disputed_count: number;
+  pending_count: number;
+};
+
+export type WorkdayProjectCycleSchedule = {
+  workday_cutoff_day: number | null;
+  workday_check_window_days: number | null;
+  payroll_publish_day: number | null;
+  payroll_publish_month_offset: 0 | 1;
+  payroll_payout_day: number | null;
+  payroll_payout_month_offset: 0 | 1;
+};
+
+export type WorkdayProjectCycleSummary = {
+  cycle_id: string;
+  period_id: string;
+  project_id: string;
+  cycle_status: WorkdayCycleStatus;
+  cutoff_due_date: string | null;
+  check_deadline_at: string | null;
+  payslip_due_date: string | null;
+  payout_due_date: string | null;
+  workday_published_at: string | null;
+  workday_finalized_at?: string | null;
+  latest_workday_batch_id: string | null;
+};
+
+export type WorkdayProjectCycleMatrixItem = {
+  cycle_id: string | null;
+  period_id: string;
+  project_id: string;
+  project_name: string;
+  lifecycle_status: string;
+  schedule: WorkdayProjectCycleSchedule;
+  cutoff_due_date: string | null;
+  check_deadline_at: string | null;
+  payslip_due_date: string | null;
+  payout_due_date: string | null;
+  assigned_accountant_user_id: string | null;
+  assigned_accountant_name: string | null;
+  cycle_status: WorkdayCycleStatus;
+  workday_published_at: string | null;
+  workday_finalized_at: string | null;
+  payslip_published_at: string | null;
+  payroll_paid_at: string | null;
+  latest_workday_batch_id: string | null;
+  latest_workday_batch_revision: number | null;
+  latest_workday_batch_status: WorkdayBatchStatus | null;
+  latest_payslip_batch_id: string | null;
+  confirmation_stats: WorkdayConfirmationStats;
+  milestone_statuses: {
+    cutoff: WorkdayMilestoneStatus;
+    check: WorkdayMilestoneStatus;
+    payslip: WorkdayMilestoneStatus;
+    payout: WorkdayMilestoneStatus;
+  };
+  can_manage_project: boolean;
+  can_finalize_workday: boolean;
+};
+
+export type WorkdayProjectCyclesResult = {
+  period: WorkdayReconPeriod;
+  cycles: WorkdayProjectCycleMatrixItem[];
+};
+
+export type WorkdayFinalizeBatchResult = {
+  batch: WorkdayImportBatch;
+  auto_confirmed_now_count: number;
+  confirmation_summary: WorkdayConfirmationStats;
+  cycle: WorkdayProjectCycleSummary | null;
+};
+
 export type WorkdayActorAccess = {
   app_user_id: string;
   display_name: string | null;
   employee_code: string | null;
   is_full_admin: boolean;
   can_manage_payroll: boolean;
+  can_manage_scoped_payroll?: boolean;
   can_read_all_projects: boolean;
   is_project_scoped_readonly: boolean;
   managed_project_ids: string[];
   accountant_project_ids: string[];
-  recruiter_project_ids: string[];
+  manageable_project_ids?: string[];
+  recruiter_project_ids?: string[];
+  recruited_project_ids?: string[];
   allowed_project_ids: string[];
 };
 
 export type WorkdayBatchSummary = {
+  scope_project_id?: string | null;
   total_rows?: number;
   auto_deterministic_count?: number;
   confirmed_manual_count?: number;
@@ -585,6 +714,8 @@ export type WorkdayBatchSummary = {
 export type WorkdayImportBatch = {
   batch_id: string;
   period_id: string;
+  scope_project_id?: string | null;
+  scope_project_name?: string | null;
   revision: number;
   file_name: string;
   file_sha256: string;
@@ -596,6 +727,10 @@ export type WorkdayImportBatch = {
   uploaded_by_app_user_id: string | null;
   published_by_app_user_id: string | null;
   published_at: string | null;
+  check_opened_at?: string | null;
+  check_deadline_at?: string | null;
+  workday_finalized_at?: string | null;
+  workday_finalized_by_app_user_id?: string | null;
   rejected_by_app_user_id: string | null;
   rejected_at: string | null;
   rejection_reason: string | null;
@@ -644,6 +779,9 @@ export type WorkdayImportRowRecord = {
   is_stale: boolean;
   confirmed_by_app_user_id: string | null;
   confirmed_at: string | null;
+  confirmation_state?: WorkdayConfirmationState | null;
+  worker_confirmed_at?: string | null;
+  dispute_request_id?: string | null;
   metrics: Array<{
     metric_code: string;
     business_month: string;

@@ -27,9 +27,9 @@ const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
 const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances|complaints|referrals))?\/?$/;
 const workerReadApis =
-  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?|salary-advances(?:\/[a-fA-F0-9-]{36}\/evidence\/[1-9][0-9]{0,6}\/preview)?)\/?$/;
+  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?|salary-advances(?:\/[a-fA-F0-9-]{36}\/evidence\/[1-9][0-9]{0,6}\/preview)?|workday-check)\/?$/;
 const workerWriteApis =
-  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/(?:messages|appeal))\/?$/;
+  /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/(?:messages|appeal)|workday-check\/confirm)\/?$/;
 const workerDisputesApi = /^\/api\/worker\/disputes\/?$/;
 const workerComplaintsApi = /^\/api\/worker\/complaints\/?$/;
 const workerReferralsApi = /^\/api\/worker\/referrals\/?$/;

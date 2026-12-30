@@ -40,6 +40,9 @@ export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<
   WORKER_PROVISION_INDETERMINATE:
     "Hệ thống chưa xác nhận hoàn tất khởi tạo tài khoản. Vui lòng tải lại trạng thái để kiểm tra.",
   WORKER_EPISODE_NOT_FOUND: "Không tìm thấy đợt làm việc đã xác minh phù hợp.",
+  WORKDAY_ROW_NOT_FOUND: "Không tìm thấy dòng bảng công đã phát hành phù hợp.",
+  WORKDAY_ROW_DISPUTED: "Dòng công này đang có khiếu nại nên không thể bấm xác nhận đúng.",
+  WORKDAY_CHECK_FINALIZED: "Bảng công kỳ này đã được kế toán chốt sang làm lương.",
   NOT_FOUND: "Tính năng hoặc hồ sơ này hiện chưa khả dụng.",
   WORKER_UNAVAILABLE: "Hệ thống đang bận. Vui lòng thử lại sau ít phút.",
   NETWORK_ERROR:

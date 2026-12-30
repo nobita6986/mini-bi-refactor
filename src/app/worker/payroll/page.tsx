@@ -4,8 +4,8 @@ import { connection } from "next/server";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { WorkerDisputesPanel } from "@/components/worker-portal/worker-disputes-panel";
 import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
+import { WorkerWorkdayCheckPanel } from "@/components/worker-portal/worker-workday-check-panel";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isPublicJobHost } from "@/lib/portal/host";
 import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
@@ -56,7 +56,7 @@ export default async function WorkerPayrollPage() {
           activeTab="payroll"
           attendanceEnabled={attendanceEnabled}
         >
-          <WorkerDisputesPanel mode="payroll" />
+          <WorkerWorkdayCheckPanel />
         </WorkerPortalShell>
       );
   }

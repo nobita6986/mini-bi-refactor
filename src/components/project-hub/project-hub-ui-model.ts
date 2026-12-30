@@ -19,6 +19,8 @@ import {
   type ProjectHubLifecycleGroup,
   type ProjectHubLifecycleStatus,
   type ProjectHubOrganizationTeamScope,
+  type ProjectHubPayrollCycleStatus,
+  type ProjectHubPayrollSchedule,
   type ProjectHubPermissions,
   type ProjectHubPriorityLevel,
   type ProjectHubProfile,
@@ -26,6 +28,7 @@ import {
   type ProjectHubRehirePolicy,
   type ProjectHubTimelineEventKind,
   type UpdateProjectLocationBody,
+  type UpdateProjectPayrollScheduleBody,
 } from "@/lib/project-hub/project-hub-contract";
 import {
   PROJECT_MEDIA_ERROR_CODES,
@@ -678,4 +681,182 @@ export function buildGrantTeamScopePayload(input: {
 
 export function isFinanceTabVisible(permissions: ProjectHubPermissions | null | undefined): boolean {
   return permissions?.can_view_finance_summary === true;
+}
+
+// ---------------------------------------------------------------------------
+// Project Payroll Schedule (4 Milestones + T / T+1 Offsets)
+// ---------------------------------------------------------------------------
+
+export type PayrollScheduleFormDraft = {
+  workdayCutoffDay: string;
+  workdayCheckWindowDays: string;
+  payrollPublishDay: string;
+  payrollPublishMonthOffset: 0 | 1;
+  payrollPayoutDay: string;
+  payrollPayoutMonthOffset: 0 | 1;
+  reason: string;
+};
+
+export function formatPayrollScheduleDayLabel(
+  day: number | null | undefined,
+  monthOffset?: 0 | 1 | null,
+): string {
+  if (day === null || day === undefined) return "Chưa thiết lập";
+  const dayText = day === 31 ? "Cuối tháng" : `Ngày ${String(day).padStart(2, "0")}`;
+  if (monthOffset === 0) return `${dayText} (Tháng T)`;
+  if (monthOffset === 1) return `${dayText} (Tháng T+1)`;
+  return dayText;
+}
+
+export function formatPayrollCheckWindowLabel(days: number | null | undefined): string {
+  if (days === null || days === undefined) return "Chưa thiết lập";
+  return `${days} ngày`;
+}
+
+export function payrollCycleStatusBadgeMeta(status: ProjectHubPayrollCycleStatus): {
+  label: string;
+  tone: BadgeTone;
+} {
+  switch (status) {
+    case "WORKDAY_CHECKING":
+      return { label: "Đang check công", tone: "warning" };
+    case "WORKDAY_FINALIZED":
+      return { label: "Đã chốt công", tone: "info" };
+    case "PAYSLIP_PUBLISHED":
+      return { label: "Đã có bảng lương", tone: "primary" };
+    case "PAID":
+      return { label: "Đã thanh toán", tone: "success" };
+    case "NOT_STARTED":
+    default:
+      return { label: "Chưa mở kỳ", tone: "neutral" };
+  }
+}
+
+export function profileToPayrollScheduleDraft(
+  profile: Partial<ProjectHubPayrollSchedule>,
+): PayrollScheduleFormDraft {
+  return {
+    workdayCutoffDay:
+      profile.workday_cutoff_day !== null && profile.workday_cutoff_day !== undefined
+        ? String(profile.workday_cutoff_day)
+        : "",
+    workdayCheckWindowDays:
+      profile.workday_check_window_days !== null &&
+      profile.workday_check_window_days !== undefined
+        ? String(profile.workday_check_window_days)
+        : "",
+    payrollPublishDay:
+      profile.payroll_publish_day !== null && profile.payroll_publish_day !== undefined
+        ? String(profile.payroll_publish_day)
+        : "",
+    payrollPublishMonthOffset: profile.payroll_publish_month_offset === 0 ? 0 : 1,
+    payrollPayoutDay:
+      profile.payroll_payout_day !== null && profile.payroll_payout_day !== undefined
+        ? String(profile.payroll_payout_day)
+        : "",
+    payrollPayoutMonthOffset: profile.payroll_payout_month_offset === 0 ? 0 : 1,
+    reason: "",
+  };
+}
+
+function parseOptionalIntField(
+  raw: string,
+  min: number,
+  max: number,
+  label: string,
+): { ok: true; value: number | null } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, message: `${label} phải là số nguyên từ ${min} đến ${max}.` };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    return { ok: false, message: `${label} phải từ ${min} đến ${max}.` };
+  }
+  return { ok: true, value: parsed };
+}
+
+export function buildUpdatePayrollSchedulePayload(input: {
+  profile: Pick<
+    ProjectHubProfile,
+    | "version"
+    | "workday_cutoff_day"
+    | "workday_check_window_days"
+    | "payroll_publish_day"
+    | "payroll_publish_month_offset"
+    | "payroll_payout_day"
+    | "payroll_payout_month_offset"
+  >;
+  draft: PayrollScheduleFormDraft;
+  idempotencyKey: string;
+}): { ok: true; body: UpdateProjectPayrollScheduleBody } | { ok: false; message: string } {
+  const reason = validateReasonInput(input.draft.reason);
+  if (!reason.ok) return reason;
+
+  const cutoff = parseOptionalIntField(input.draft.workdayCutoffDay, 1, 31, "Ngày chốt công");
+  if (!cutoff.ok) return cutoff;
+  const checkWindow = parseOptionalIntField(
+    input.draft.workdayCheckWindowDays,
+    1,
+    15,
+    "Thời gian check công",
+  );
+  if (!checkWindow.ok) return checkWindow;
+  const publishDay = parseOptionalIntField(
+    input.draft.payrollPublishDay,
+    1,
+    31,
+    "Ngày có bảng lương",
+  );
+  if (!publishDay.ok) return publishDay;
+  const payoutDay = parseOptionalIntField(
+    input.draft.payrollPayoutDay,
+    1,
+    31,
+    "Ngày thanh toán lương",
+  );
+  if (!payoutDay.ok) return payoutDay;
+
+  const publishOffset: 0 | 1 = input.draft.payrollPublishMonthOffset === 0 ? 0 : 1;
+  const payoutOffset: 0 | 1 = input.draft.payrollPayoutMonthOffset === 0 ? 0 : 1;
+
+  if (publishDay.value !== null && payoutDay.value !== null) {
+    if (payoutOffset * 31 + payoutDay.value < publishOffset * 31 + publishDay.value) {
+      return {
+        ok: false,
+        message: "Ngày thanh toán lương phải bằng hoặc sau ngày có bảng lương.",
+      };
+    }
+  }
+
+  const unchanged =
+    cutoff.value === (input.profile.workday_cutoff_day ?? null) &&
+    checkWindow.value === (input.profile.workday_check_window_days ?? null) &&
+    publishDay.value === (input.profile.payroll_publish_day ?? null) &&
+    publishOffset === (input.profile.payroll_publish_month_offset ?? 1) &&
+    payoutDay.value === (input.profile.payroll_payout_day ?? null) &&
+    payoutOffset === (input.profile.payroll_payout_month_offset ?? 1);
+
+  if (unchanged) {
+    return {
+      ok: false,
+      message: "Lịch chốt công & thanh toán lương chưa có thay đổi nào cần lưu.",
+    };
+  }
+
+  return {
+    ok: true,
+    body: {
+      expected_version: input.profile.version,
+      workday_cutoff_day: cutoff.value,
+      workday_check_window_days: checkWindow.value,
+      payroll_publish_day: publishDay.value,
+      payroll_publish_month_offset: publishOffset,
+      payroll_payout_day: payoutDay.value,
+      payroll_payout_month_offset: payoutOffset,
+      reason: reason.reason,
+      idempotency_key: input.idempotencyKey,
+    },
+  };
 }

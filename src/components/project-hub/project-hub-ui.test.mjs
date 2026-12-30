@@ -121,10 +121,15 @@ const {
   buildCreateProjectPayload,
   buildProjectHubListUrl,
   buildUpdateLocationPayload,
+  buildUpdatePayrollSchedulePayload,
   buildUpdateProfilePayload,
   classifyProjectHubApiFailure,
   filterIndustrialParksByProvince,
+  formatPayrollCheckWindowLabel,
+  formatPayrollScheduleDayLabel,
   formatVndAmountText,
+  payrollCycleStatusBadgeMeta,
+  profileToPayrollScheduleDraft,
   resolveProjectHubDetailTab,
   resolveTeamPairExpectedVersion,
 } = await import("./project-hub-ui-model.ts");
@@ -140,6 +145,7 @@ const PERMS_FULL = {
   can_view_finance_summary: true,
   can_create_recruitment_brief: true,
   can_manage_media: true,
+  can_edit_payroll_schedule: true,
 };
 
 const PERMS_RESTRICTED = {
@@ -153,6 +159,7 @@ const PERMS_RESTRICTED = {
   can_view_finance_summary: false,
   can_create_recruitment_brief: false,
   can_manage_media: false,
+  can_edit_payroll_schedule: false,
 };
 
 const SAMPLE_CATALOGS = {
@@ -1061,5 +1068,145 @@ describe("Project Hub 360 UI & Model", () => {
     assert.match(lightboxHtml, /data-testid="test-media-lightbox-prev"/);
     assert.match(lightboxHtml, /data-testid="test-media-lightbox-next"/);
     assert.match(lightboxHtml, /data-testid="test-media-lightbox-close"/);
+  });
+
+  it("validates & formats Project Payroll Schedule 4 milestones and renders Overview summary, Finance card, and Edit Dialog", () => {
+    assert.equal(formatPayrollScheduleDayLabel(31, 0), "Cuối tháng (Tháng T)");
+    assert.equal(formatPayrollScheduleDayLabel(5, 1), "Ngày 05 (Tháng T+1)");
+    assert.equal(formatPayrollScheduleDayLabel(null, 1), "Chưa thiết lập");
+    assert.equal(formatPayrollCheckWindowLabel(3), "3 ngày");
+    assert.equal(formatPayrollCheckWindowLabel(null), "Chưa thiết lập");
+    assert.equal(payrollCycleStatusBadgeMeta("WORKDAY_CHECKING").tone, "warning");
+    assert.equal(payrollCycleStatusBadgeMeta("PAID").tone, "success");
+
+    const baseProfile = {
+      version: 5,
+      workday_cutoff_day: 31,
+      workday_check_window_days: 3,
+      payroll_publish_day: 5,
+      payroll_publish_month_offset: 1,
+      payroll_payout_day: 10,
+      payroll_payout_month_offset: 1,
+    };
+    const draft = profileToPayrollScheduleDraft(baseProfile);
+    const unchangedRes = buildUpdatePayrollSchedulePayload({
+      profile: baseProfile,
+      draft: { ...draft, reason: "Cập nhật lịch" },
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+    });
+    assert.equal(unchangedRes.ok, false);
+
+    const invalidOrderRes = buildUpdatePayrollSchedulePayload({
+      profile: baseProfile,
+      draft: {
+        ...draft,
+        payrollPublishDay: "12",
+        payrollPublishMonthOffset: 1,
+        payrollPayoutDay: "10",
+        payrollPayoutMonthOffset: 1,
+        reason: "Đổi ngày",
+      },
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+    });
+    assert.equal(invalidOrderRes.ok, false);
+
+    const validRes = buildUpdatePayrollSchedulePayload({
+      profile: baseProfile,
+      draft: {
+        ...draft,
+        workdayCheckWindowDays: "4",
+        payrollPayoutDay: "12",
+        reason: "Điều chỉnh theo phụ lục hợp đồng",
+      },
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+    });
+    assert.equal(validRes.ok, true);
+    if (validRes.ok) {
+      assert.equal(validRes.body.expected_version, 5);
+      assert.equal(validRes.body.workday_check_window_days, 4);
+      assert.equal(validRes.body.payroll_payout_day, 12);
+      assert.equal(validRes.body.payroll_payout_month_offset, 1);
+      assert.equal(validRes.body.reason, "Điều chỉnh theo phụ lục hợp đồng");
+    }
+
+    const scheduledDetail = makeDetail();
+    scheduledDetail.profile = {
+      ...scheduledDetail.profile,
+      workday_cutoff_day: 31,
+      workday_check_window_days: 3,
+      payroll_publish_day: 5,
+      payroll_publish_month_offset: 1,
+      payroll_payout_day: 10,
+      payroll_payout_month_offset: 1,
+      latest_payroll_cycle: {
+        cycle_id: "dddd1111-1111-4111-8111-111111111111",
+        period_id: "eeee1111-1111-4111-8111-111111111111",
+        period_code: "2026-12",
+        period_label: "Tháng 12/2026",
+        cycle_status: "WORKDAY_CHECKING",
+        cutoff_due_date: "2026-12-31",
+        check_deadline_at: "2027-01-03T10:00:00.000Z",
+        payslip_due_date: "2027-01-05",
+        payout_due_date: "2027-01-10",
+        workday_published_at: "2026-12-31T08:00:00.000Z",
+        workday_finalized_at: null,
+        payslip_published_at: null,
+        payroll_paid_at: null,
+        latest_workday_batch_id: null,
+        latest_payslip_batch_id: null,
+      },
+    };
+    scheduledDetail.finance_summary = {
+      ...scheduledDetail.finance_summary,
+      latest_payroll_cycle: scheduledDetail.profile.latest_payroll_cycle,
+    };
+
+    const overviewHtml = renderToStaticMarkup(
+      createElement(ProjectHubDetailWorkspace, {
+        projectId: "PRJ_SAMSUNG_BN",
+        initialTab: "overview",
+        initialTestState: { detail: scheduledDetail, catalogs: SAMPLE_CATALOGS, initialTab: "overview" },
+      }),
+    );
+    assert.match(overviewHtml, /data-testid="project-hub-overview-payroll-schedule"/);
+    assert.match(overviewHtml, /Lịch Chốt công &amp; Thanh toán lương/);
+    assert.match(overviewHtml, /Cuối tháng \(Tháng T\)/);
+    assert.match(overviewHtml, /3 ngày/);
+    assert.match(overviewHtml, /Ngày 05 \(Tháng T\+1\)/);
+    assert.match(overviewHtml, /Ngày 10 \(Tháng T\+1\)/);
+    assert.match(overviewHtml, /data-testid="overview-edit-payroll-schedule-btn"/);
+
+    const financeHtml = renderToStaticMarkup(
+      createElement(ProjectHubDetailWorkspace, {
+        projectId: "PRJ_SAMSUNG_BN",
+        initialTab: "finance",
+        initialTestState: {
+          detail: scheduledDetail,
+          catalogs: SAMPLE_CATALOGS,
+          initialTab: "finance",
+          payrollScheduleDialogOpen: true,
+        },
+      }),
+    );
+    assert.match(financeHtml, /data-testid="project-hub-finance-payroll-schedule"/);
+    assert.match(financeHtml, /data-testid="project-hub-edit-payroll-schedule-btn"/);
+    assert.match(financeHtml, /Đang check công/);
+    assert.match(financeHtml, /data-testid="project-hub-payroll-schedule-dialog"/);
+    assert.match(financeHtml, /data-testid="payroll-schedule-submit-btn"/);
+    assert.match(financeHtml, /Cùng tháng \(T\)/);
+    assert.match(financeHtml, /Tháng sau \(T\+1\)/);
+
+    const restrictedOverviewHtml = renderToStaticMarkup(
+      createElement(ProjectHubDetailWorkspace, {
+        projectId: "PRJ_SAMSUNG_BN",
+        initialTab: "overview",
+        initialTestState: {
+          detail: { ...scheduledDetail, permissions: PERMS_RESTRICTED, finance_summary: null },
+          catalogs: SAMPLE_CATALOGS,
+          initialTab: "overview",
+        },
+      }),
+    );
+    assert.doesNotMatch(restrictedOverviewHtml, /overview-edit-payroll-schedule-btn/);
   });
 });

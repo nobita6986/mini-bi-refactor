@@ -39,8 +39,11 @@ import styles from "./project-hub.module.css";
 import {
   classifyProjectHubApiFailure,
   extractProjectHubEnvelopeData,
+  formatPayrollCheckWindowLabel,
+  formatPayrollScheduleDayLabel,
   formatVndAmountText,
   lifecycleStatusBadgeMeta,
+  payrollCycleStatusBadgeMeta,
   priorityLevelBadgeMeta,
   PROJECT_HUB_TIMELINE_PAGE_SIZE,
   rehirePolicyBadgeMeta,
@@ -101,11 +104,13 @@ export function ProjectHubOverviewTab({
   permissions,
   actionsDisabled,
   onOpenGpsDialog,
+  onOpenPayrollScheduleDialog,
 }: {
   profile: ProjectHubProfile;
   permissions: ProjectHubPermissions;
   actionsDisabled: boolean;
   onOpenGpsDialog: () => void;
+  onOpenPayrollScheduleDialog?: () => void;
 }) {
   const lifecycleMeta = lifecycleStatusBadgeMeta(profile.lifecycle_status);
   const priorityMeta = priorityLevelBadgeMeta(profile.priority_level);
@@ -113,6 +118,10 @@ export function ProjectHubOverviewTab({
     profile.rehire_policy,
     profile.rehire_cooldown_days,
   );
+  const latestCycle = profile.latest_payroll_cycle ?? null;
+  const latestCycleMeta = latestCycle
+    ? payrollCycleStatusBadgeMeta(latestCycle.cycle_status)
+    : null;
 
   return (
     <div className="space-y-4" data-testid="project-hub-tab-overview">
@@ -284,6 +293,69 @@ export function ProjectHubOverviewTab({
           )}
         </section>
       </div>
+
+      {/* Concise Payroll Schedule Summary in Overview */}
+      <section
+        className={cn(styles.surfacePanel, "p-4 sm:p-5 space-y-3")}
+        data-bi-panel="card"
+        data-testid="project-hub-overview-payroll-schedule"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Calendar className="h-4 w-4 text-primary" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-[var(--navy)]">
+              Lịch Chốt công &amp; Thanh toán lương
+            </h2>
+            {latestCycle && latestCycleMeta ? (
+              <StatusBadge tone={latestCycleMeta.tone} dot>
+                {latestCycle.period_label}: {latestCycleMeta.label}
+              </StatusBadge>
+            ) : null}
+          </div>
+          {permissions.can_edit_payroll_schedule && onOpenPayrollScheduleDialog ? (
+            <Button
+              type="button"
+              variant="soft"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={onOpenPayrollScheduleDialog}
+              data-testid="overview-edit-payroll-schedule-btn"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              Cập nhật lịch
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <MetricTile
+            label="Ngày chốt công"
+            value={formatPayrollScheduleDayLabel(profile.workday_cutoff_day, 0)}
+            testId="overview-schedule-cutoff"
+          />
+          <MetricTile
+            label="Thời gian check công"
+            value={formatPayrollCheckWindowLabel(profile.workday_check_window_days)}
+            testId="overview-schedule-check-window"
+          />
+          <MetricTile
+            label="Ngày có bảng lương"
+            value={formatPayrollScheduleDayLabel(
+              profile.payroll_publish_day,
+              profile.payroll_publish_month_offset,
+            )}
+            testId="overview-schedule-publish"
+          />
+          <MetricTile
+            label="Ngày thanh toán lương"
+            value={formatPayrollScheduleDayLabel(
+              profile.payroll_payout_day,
+              profile.payroll_payout_month_offset,
+            )}
+            testId="overview-schedule-payout"
+          />
+        </div>
+      </section>
     </div>
   );
 }
@@ -596,16 +668,115 @@ export function ProjectHubRecruitmentTab({
 export function ProjectHubFinanceTab({
   projectId,
   financeSummary,
+  profile,
+  permissions,
+  actionsDisabled = false,
+  onOpenPayrollScheduleDialog,
 }: {
   projectId?: string;
   financeSummary: ProjectHubFinanceSummary;
+  profile?: ProjectHubProfile;
+  permissions?: ProjectHubPermissions;
+  actionsDisabled?: boolean;
+  onOpenPayrollScheduleDialog?: () => void;
 }) {
   const sa = financeSummary.salary_advance_summary;
+  const latestCycle =
+    financeSummary.latest_payroll_cycle ?? profile?.latest_payroll_cycle ?? null;
+  const latestCycleMeta = latestCycle
+    ? payrollCycleStatusBadgeMeta(latestCycle.cycle_status)
+    : null;
+  const canEditSchedule =
+    permissions?.can_edit_payroll_schedule === true &&
+    typeof onOpenPayrollScheduleDialog === "function";
   const workdayHref = projectId
     ? `/finance/workday-payroll?projectId=${encodeURIComponent(projectId)}`
     : "/finance/workday-payroll";
   return (
     <div className="space-y-4" data-testid="project-hub-tab-finance">
+      {/* Lịch Chốt công & Thanh toán lương (4 Milestones) */}
+      <section
+        className={cn(styles.surfacePanel, "p-4 sm:p-5 space-y-4")}
+        data-bi-panel="card"
+        data-testid="project-hub-finance-payroll-schedule"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Calendar className="h-4 w-4 text-primary" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-[var(--navy)]">
+              Lịch Chốt công &amp; Thanh toán lương
+            </h2>
+            {latestCycle && latestCycleMeta ? (
+              <StatusBadge tone={latestCycleMeta.tone} dot dataTestId="finance-latest-cycle-badge">
+                {latestCycle.period_label} · {latestCycleMeta.label}
+              </StatusBadge>
+            ) : null}
+          </div>
+          {canEditSchedule ? (
+            <Button
+              type="button"
+              variant="soft"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={onOpenPayrollScheduleDialog}
+              data-testid="project-hub-edit-payroll-schedule-btn"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              Cập nhật lịch công–lương
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricTile
+            label="1. Ngày chốt công"
+            value={formatPayrollScheduleDayLabel(profile?.workday_cutoff_day, 0)}
+            hint={
+              latestCycle?.cutoff_due_date
+                ? `Hạn kỳ gần nhất: ${formatVnDate(latestCycle.cutoff_due_date)}`
+                : "Quy ước 31 = Ngày cuối tháng"
+            }
+            testId="finance-schedule-cutoff"
+          />
+          <MetricTile
+            label="2. Thời gian check công"
+            value={formatPayrollCheckWindowLabel(profile?.workday_check_window_days)}
+            hint={
+              latestCycle?.check_deadline_at
+                ? `Hạn check NLĐ: ${formatVnDateTime(latestCycle.check_deadline_at)}`
+                : "Số ngày NLĐ xác nhận công (1–15 ngày)"
+            }
+            testId="finance-schedule-check-window"
+          />
+          <MetricTile
+            label="3. Ngày có bảng lương"
+            value={formatPayrollScheduleDayLabel(
+              profile?.payroll_publish_day,
+              profile?.payroll_publish_month_offset,
+            )}
+            hint={
+              latestCycle?.payslip_due_date
+                ? `Hạn kỳ gần nhất: ${formatVnDate(latestCycle.payslip_due_date)}`
+                : "Mốc phát hành bảng lương dự án"
+            }
+            testId="finance-schedule-publish"
+          />
+          <MetricTile
+            label="4. Ngày thanh toán lương"
+            value={formatPayrollScheduleDayLabel(
+              profile?.payroll_payout_day,
+              profile?.payroll_payout_month_offset,
+            )}
+            hint={
+              latestCycle?.payout_due_date
+                ? `Hạn kỳ gần nhất: ${formatVnDate(latestCycle.payout_due_date)}`
+                : "Mốc hoàn tất chi lương thực tế"
+            }
+            testId="finance-schedule-payout"
+          />
+        </div>
+      </section>
+
       <div className={cn(styles.surfacePanel, "p-4 sm:p-5 space-y-4")} data-bi-panel="card">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

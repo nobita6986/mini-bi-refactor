@@ -9,6 +9,7 @@ import type {
   WorkdayActorAccess,
   WorkdayImportBatch,
   WorkdayImportRowRecord,
+  WorkdayProjectCycleMatrixItem,
   WorkdayReconPeriod,
   WorkdayReconPolicy,
 } from "@/lib/workday-payroll/contract";
@@ -26,13 +27,16 @@ import {
   WorkdayPoliciesTab,
   WorkdayRecruiterAliasesTab,
 } from "./workday-payroll-admin-tabs";
+import { WorkdayPayrollCyclesTab } from "./workday-payroll-cycles-tab";
 import { WorkdayPayrollKpiTab } from "./workday-payroll-kpi-tab";
 import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
+  canUploadWorkdayBatch,
   canViewWorkdayKpiTab,
   filterProjectOptionsForActor,
   formatWorkdayNumeric,
+  getManageableProjectOptionsForActor,
   getVisibleWorkdayTabs,
   matchTierBadgeMeta,
   parseWorkdayTabParam,
@@ -60,6 +64,7 @@ export function WorkdayPayrollWorkspace({
   initialRecruiterAliases = [],
   initialPolicies = [],
   initialKpiSnapshots = null,
+  initialProjectCycles = null,
   projects = [],
   users = [],
 }: {
@@ -74,10 +79,12 @@ export function WorkdayPayrollWorkspace({
   initialRecruiterAliases?: PayrollRecruiterAlias[];
   initialPolicies?: WorkdayReconPolicy[];
   initialKpiSnapshots?: WorkdayKpiSnapshotRecord[] | null;
+  initialProjectCycles?: WorkdayProjectCycleMatrixItem[] | null;
   projects?: WorkdayProjectOption[];
   users?: WorkdayUserOption[];
 }) {
   const canManage = access.can_manage_payroll === true;
+  const canUpload = canUploadWorkdayBatch(access);
   const canViewKpi = canViewWorkdayKpiTab(access);
   const visibleTabs = useMemo(() => getVisibleWorkdayTabs(access), [access]);
   const [activeTab, setActiveTab] = useState<WorkdayPayrollTabId>(() =>
@@ -86,6 +93,10 @@ export function WorkdayPayrollWorkspace({
 
   const scopedProjects = useMemo(
     () => filterProjectOptionsForActor(projects, access),
+    [projects, access],
+  );
+  const manageableProjects = useMemo(
+    () => getManageableProjectOptionsForActor(projects, access),
     [projects, access],
   );
 
@@ -279,12 +290,16 @@ export function WorkdayPayrollWorkspace({
       <PageHeader
         title="Bảng công & Đối soát"
         badge={
-          !canManage ? (
+          !canUpload ? (
             <StatusBadge tone="neutral" dataTestId="wp-readonly-badge">
               Chỉ đọc ·{" "}
               {access.can_read_all_projects
                 ? "Tất cả dự án"
                 : `${scopedProjects.length} dự án`}
+            </StatusBadge>
+          ) : !canManage ? (
+            <StatusBadge tone="info" dataTestId="wp-project-accountant-badge">
+              Kế toán dự án · {manageableProjects.length} dự án
             </StatusBadge>
           ) : null
         }
@@ -338,8 +353,8 @@ export function WorkdayPayrollWorkspace({
         })}
       </nav>
 
-      {/* Tab 1: Upload & Preview (Managers only) */}
-      {activeTab === "upload" && canManage ? (
+      {/* Tab 1: Upload & Preview (Global Managers & Assigned Project Accountants) */}
+      {activeTab === "upload" && canUpload ? (
         <WorkdayPayrollUploadPanel
           periods={periods}
           selectedPeriodId={selectedPeriodId}
@@ -349,12 +364,29 @@ export function WorkdayPayrollWorkspace({
           onSelectBatchId={setSelectedBatchId}
           projects={scopedProjects}
           users={users}
+          canManageGlobal={canManage}
+          manageableProjects={manageableProjects}
+          initialScopeProjectId={initialProjectId}
           onReloadBatchesAndAliases={async (preferredBatchId) => {
             await Promise.all([
               reloadBatchesForPeriod(selectedPeriodId, preferredBatchId),
-              reloadCompanyAliases(),
-              reloadRecruiterAliases(),
+              ...(canManage ? [reloadCompanyAliases(), reloadRecruiterAliases()] : []),
             ]);
+          }}
+        />
+      ) : null}
+
+      {/* Tab: Tiến độ Công–Lương theo Dự án */}
+      {activeTab === "project-cycles" ? (
+        <WorkdayPayrollCyclesTab
+          periods={periods}
+          selectedPeriodId={selectedPeriodId}
+          onSelectPeriodId={handleSelectPeriod}
+          initialCycles={initialProjectCycles}
+          onBatchFinalized={async () => {
+            if (selectedPeriodId) {
+              await reloadBatchesForPeriod(selectedPeriodId);
+            }
           }}
         />
       ) : null}

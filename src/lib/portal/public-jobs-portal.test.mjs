@@ -642,6 +642,48 @@ test("public job host opens shared auth, worker portal, and partner portal per f
   assert.equal(decide("/worker/salary-advances").kind, "next");
   assert.equal(decide("/api/worker/attendance/history").kind, "next");
   assert.equal(decide("/api/worker/attendance/punch", "POST").kind, "next");
+  assert.deepEqual(decide("/api/worker/workday-check", "GET"), {
+    kind: "next",
+    headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+  });
+  assert.equal(decide("/api/worker/workday-check/", "HEAD").kind, "next");
+  assert.equal(decide("/api/worker/workday-check", "POST").kind, "deny");
+  assert.equal(decide("/api/worker/workday-check", "DELETE").kind, "deny");
+  assert.deepEqual(decide("/api/worker/workday-check/confirm", "POST"), {
+    kind: "next",
+    headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+  });
+  assert.equal(decide("/api/worker/workday-check/confirm/", "POST").kind, "next");
+  assert.equal(decide("/api/worker/workday-check/confirm", "GET").kind, "deny");
+  assert.equal(decide("/api/worker/workday-check/confirm", "DELETE").kind, "deny");
+  assert.equal(
+    decide("/api/worker/workday-check", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind,
+    "deny",
+  );
+  assert.equal(
+    decide("/api/worker/workday-check/confirm", "POST", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind,
+    "deny",
+  );
+  assert.equal(
+    resolvePortalProxyDecision({
+      host: "bi.hrpartner.vn",
+      path: "/api/worker/workday-check",
+      method: "GET",
+      preview: undefined,
+      workerPortalEnabled: true,
+    }).kind,
+    "deny",
+  );
+  assert.equal(
+    resolvePortalProxyDecision({
+      host: "bi.hrpartner.vn",
+      path: "/api/worker/workday-check/confirm",
+      method: "POST",
+      preview: undefined,
+      workerPortalEnabled: true,
+    }).kind,
+    "deny",
+  );
   assert.equal(decide("/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
   assert.equal(decide("/api/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
 

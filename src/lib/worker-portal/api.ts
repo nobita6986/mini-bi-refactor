@@ -19,8 +19,10 @@ import {
   parseProvisionWorkerProfileBody,
   parseReconcileWorkerLinkBody,
   parseWorkerEpisodesQuery,
+  parseWorkerPortalConfirmWorkdayBody,
   parseWorkerPortalEvidenceVersionParam,
   parseWorkerPortalSalaryAdvancesQuery,
+  parseWorkerPortalWorkdayCheckQuery,
   workerPortalHttpStatusForError,
   type WorkerErrorDetails,
   type WorkerParseResult,
@@ -1025,4 +1027,74 @@ export async function handleWorkerPortalPreviewSalaryAdvanceEvidence(
     console.error("[worker-portal] salary advance evidence preview failed");
     return workerFail("WORKER_UNAVAILABLE", 503);
   }
+}
+
+/* ---------- 11. Worker Portal: Workday Check List & Confirm (PR 1) ---------- */
+
+export async function handleWorkerPortalListWorkdayChecks(
+  request: Request,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+  const query = parseWorkerPortalWorkdayCheckQuery(url);
+  if (!query.ok) return workerFail(query.code, query.status);
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  const outcome = await deps.repository.listPortalWorkdayChecks({
+    auth_subject: worker.worker.auth_subject,
+    period_id: query.value.period_id,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+
+  return workerOk({
+    worker: outcome.data.worker,
+    periods: outcome.data.periods,
+    items: outcome.data.items,
+  });
+}
+
+export async function handleWorkerPortalConfirmWorkday(
+  request: Request,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseWorkerPortalConfirmWorkdayBody(body.value);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  const outcome = await deps.repository.confirmPortalWorkday({
+    auth_subject: worker.worker.auth_subject,
+    row_id: parsed.value.row_id,
+    worker_note: parsed.value.worker_note,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+
+  return workerOk({
+    confirmation: outcome.data.confirmation,
+    already_confirmed: outcome.data.already_confirmed,
+  });
 }

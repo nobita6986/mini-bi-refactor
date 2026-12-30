@@ -100,6 +100,9 @@ export type WorkerPortalErrorCode =
   | "WORKER_AUTH_CONFLICT"
   | "WORKER_PROVISION_INDETERMINATE"
   | "WORKER_EPISODE_NOT_FOUND"
+  | "WORKDAY_ROW_NOT_FOUND"
+  | "WORKDAY_ROW_DISPUTED"
+  | "WORKDAY_CHECK_FINALIZED"
   | "WORKER_FORBIDDEN"
   | "PARTNER_FORBIDDEN"
   | "DIRECT_ENTRY_FORBIDDEN"
@@ -110,6 +113,7 @@ export function workerPortalHttpStatusForError(code: WorkerPortalErrorCode): num
     case "NOT_FOUND":
     case "WORKER_ACCOUNT_NOT_FOUND":
     case "WORKER_EPISODE_NOT_FOUND":
+    case "WORKDAY_ROW_NOT_FOUND":
       return 404;
     case "UNAUTHENTICATED":
       return 401;
@@ -134,6 +138,8 @@ export function workerPortalHttpStatusForError(code: WorkerPortalErrorCode): num
     case "WORKER_ACCOUNT_ALREADY_PROVISIONED":
     case "WORKER_AUTH_CONFLICT":
     case "WORKER_PROVISION_INDETERMINATE":
+    case "WORKDAY_ROW_DISPUTED":
+    case "WORKDAY_CHECK_FINALIZED":
       return 409;
     case "WORKER_UNAVAILABLE":
     default:
@@ -2086,6 +2092,478 @@ export function projectWorkerPortalSalaryAdvanceEvidencePreviewContext(
     checksum_sha256,
     evidence_version,
     evidence_kind,
+  };
+}
+
+export type WorkerPortalWorkdayCheckWindowStatus = "OPEN" | "EXPIRED" | "FINALIZED";
+export type WorkerPortalWorkdayConfirmationState =
+  | "CONFIRMED_BY_WORKER"
+  | "DISPUTED"
+  | "AUTO_CONFIRMED";
+
+export type WorkerPortalWorkdayCheckQuery = {
+  period_id: string | null;
+};
+
+export type WorkerPortalConfirmWorkdayBody = {
+  row_id: string;
+  worker_note: string | null;
+};
+
+export type WorkerPortalWorkdayCheckWorker = {
+  worker_account_id: string;
+  worker_id: string | null;
+  worker_code: string | null;
+  display_name: string;
+};
+
+export type WorkerPortalWorkdayCheckPeriod = {
+  period_id: string;
+  period_code: string;
+  label: string;
+  default_start_date: string;
+  default_end_date: string;
+  status: "OPEN" | "CLOSED";
+};
+
+export type WorkerPortalWorkdayCheckItem = {
+  row_id: string;
+  batch_id: string;
+  period_id: string;
+  period_code: string;
+  period_label: string;
+  project_id: string;
+  project_name: string;
+  entry_id: string;
+  employee_code: string;
+  total_workdays: number | null;
+  hc_workdays: number | null;
+  cn_workdays: number | null;
+  holiday_workdays: number | null;
+  prev_month_workdays: number | null;
+  total_hours: number | null;
+  match_tier: "AUTO_DETERMINISTIC" | "CONFIRMED_MANUAL";
+  published_at: string | null;
+  check_opened_at: string | null;
+  check_deadline_at: string | null;
+  workday_finalized_at: string | null;
+  check_window_days: number;
+  check_window_status: WorkerPortalWorkdayCheckWindowStatus;
+  confirmation_state: WorkerPortalWorkdayConfirmationState | null;
+  confirmed_at: string | null;
+  worker_note: string | null;
+  dispute_request_id: string | null;
+  dispute_request_code: string | null;
+  dispute_status: string | null;
+  can_confirm: boolean;
+  can_dispute: boolean;
+};
+
+export type WorkerPortalWorkdayCheckList = {
+  worker: WorkerPortalWorkdayCheckWorker;
+  periods: WorkerPortalWorkdayCheckPeriod[];
+  items: WorkerPortalWorkdayCheckItem[];
+};
+
+export type WorkerPortalWorkdayConfirmation = {
+  confirmation_id: string;
+  row_id: string;
+  period_id: string;
+  project_id: string;
+  confirmation_state: WorkerPortalWorkdayConfirmationState;
+  confirmed_at: string;
+  worker_note: string | null;
+};
+
+export type WorkerPortalConfirmWorkdayResult = {
+  confirmation: WorkerPortalWorkdayConfirmation;
+  already_confirmed: boolean;
+};
+
+const WORKDAY_CHECK_QUERY_KEYS = new Set(["period_id"]);
+const WORKDAY_CONFIRM_ALLOWED_KEYS = new Set(["row_id", "worker_note"]);
+const WORKDAY_NOTE_CONTROL_CHAR_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
+
+export function parseWorkerPortalWorkdayCheckQuery(
+  url: URL,
+): WorkerParseResult<WorkerPortalWorkdayCheckQuery> {
+  const seenKeys = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    const normalized = key.replace(/[-_]/g, "").toLowerCase();
+    if (
+      FORBIDDEN_WORKER_OVERRIDE_KEYS.has(normalized) ||
+      normalized === "appuserid" ||
+      normalized === "actorid" ||
+      normalized === "authsubject"
+    ) {
+      return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN", status: 400 };
+    }
+    if (!WORKDAY_CHECK_QUERY_KEYS.has(key) || seenKeys.has(key)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    seenKeys.add(key);
+  }
+
+  const rawPeriodId = url.searchParams.get("period_id");
+  if (rawPeriodId === null || rawPeriodId.trim() === "") {
+    return { ok: true, value: { period_id: null } };
+  }
+  const periodId = rawPeriodId.trim();
+  if (!isUuid(periodId)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  return { ok: true, value: { period_id: periodId } };
+}
+
+export function parseWorkerPortalConfirmWorkdayBody(
+  body: unknown,
+): WorkerParseResult<WorkerPortalConfirmWorkdayBody> {
+  if (!isRecord(body)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const keys = Object.keys(body);
+  if (keys.some((k) => !WORKDAY_CONFIRM_ALLOWED_KEYS.has(k)) || !Object.hasOwn(body, "row_id")) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  if (!isUuid(body.row_id)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  let worker_note: string | null = null;
+  if (Object.hasOwn(body, "worker_note") && body.worker_note !== null && body.worker_note !== undefined) {
+    if (typeof body.worker_note !== "string") {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    if (WORKDAY_NOTE_CONTROL_CHAR_PATTERN.test(body.worker_note)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    const trimmed = body.worker_note.trim();
+    if (trimmed.length > 1000) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    worker_note = trimmed.length > 0 ? trimmed : null;
+  }
+
+  return {
+    ok: true,
+    value: {
+      row_id: body.row_id,
+      worker_note,
+    },
+  };
+}
+
+function nullableFiniteNumeric(v: unknown): number | null | undefined {
+  if (v === null || v === undefined) return null;
+  if (typeof v === "number" && Number.isFinite(v)) {
+    return Object.is(v, -0) ? 0 : v;
+  }
+  if (typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v.trim())) {
+    const n = Number(v.trim());
+    return Number.isFinite(n) ? (Object.is(n, -0) ? 0 : n) : undefined;
+  }
+  return undefined;
+}
+
+function workdayCheckWindowStatusVal(
+  v: unknown,
+): WorkerPortalWorkdayCheckWindowStatus | null {
+  return v === "OPEN" || v === "EXPIRED" || v === "FINALIZED" ? v : null;
+}
+
+function workdayConfirmationStateVal(
+  v: unknown,
+): WorkerPortalWorkdayConfirmationState | null {
+  return v === "CONFIRMED_BY_WORKER" || v === "DISPUTED" || v === "AUTO_CONFIRMED"
+    ? v
+    : null;
+}
+
+function exactObjectKeys(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(obj);
+  if (actual.length !== keys.length) return false;
+  for (const k of keys) {
+    if (!Object.hasOwn(obj, k)) return false;
+  }
+  return true;
+}
+
+export function projectWorkerPortalWorkdayCheckList(
+  raw: unknown,
+): WorkerPortalWorkdayCheckList | null {
+  if (!isRecord(raw) || !exactObjectKeys(raw, ["worker", "periods", "items"])) {
+    return null;
+  }
+
+  const rawWorker = raw.worker;
+  if (
+    !isRecord(rawWorker) ||
+    !exactObjectKeys(rawWorker, ["worker_account_id", "worker_id", "worker_code", "display_name"])
+  ) {
+    return null;
+  }
+  const worker_account_id = isUuid(rawWorker.worker_account_id)
+    ? rawWorker.worker_account_id
+    : null;
+  const worker_id = nullableUuid(rawWorker.worker_id);
+  const worker_code = nullableStr(rawWorker.worker_code);
+  const display_name = nonEmptyStr(rawWorker.display_name);
+  if (!worker_account_id || worker_id === undefined || worker_code === undefined || !display_name) {
+    return null;
+  }
+
+  if (!Array.isArray(raw.periods) || !Array.isArray(raw.items)) {
+    return null;
+  }
+
+  const periods: WorkerPortalWorkdayCheckPeriod[] = [];
+  for (const p of raw.periods) {
+    if (
+      !isRecord(p) ||
+      !exactObjectKeys(p, [
+        "period_id",
+        "period_code",
+        "label",
+        "default_start_date",
+        "default_end_date",
+        "status",
+      ])
+    ) {
+      return null;
+    }
+    const period_id = isUuid(p.period_id) ? p.period_id : null;
+    const period_code = nonEmptyStr(p.period_code);
+    const label = nonEmptyStr(p.label);
+    const default_start_date = nonEmptyStr(p.default_start_date);
+    const default_end_date = nonEmptyStr(p.default_end_date);
+    const status = p.status === "OPEN" || p.status === "CLOSED" ? p.status : null;
+    if (
+      !period_id ||
+      !period_code ||
+      !label ||
+      !default_start_date ||
+      !default_end_date ||
+      !status
+    ) {
+      return null;
+    }
+    periods.push({
+      period_id,
+      period_code,
+      label,
+      default_start_date,
+      default_end_date,
+      status,
+    });
+  }
+
+  const itemKeys = [
+    "row_id",
+    "batch_id",
+    "period_id",
+    "period_code",
+    "period_label",
+    "project_id",
+    "project_name",
+    "entry_id",
+    "employee_code",
+    "total_workdays",
+    "hc_workdays",
+    "cn_workdays",
+    "holiday_workdays",
+    "prev_month_workdays",
+    "total_hours",
+    "match_tier",
+    "published_at",
+    "check_opened_at",
+    "check_deadline_at",
+    "workday_finalized_at",
+    "check_window_days",
+    "check_window_status",
+    "confirmation_state",
+    "confirmed_at",
+    "worker_note",
+    "dispute_request_id",
+    "dispute_request_code",
+    "dispute_status",
+    "can_confirm",
+    "can_dispute",
+  ] as const;
+
+  const items: WorkerPortalWorkdayCheckItem[] = [];
+  for (const it of raw.items) {
+    if (!isRecord(it) || !exactObjectKeys(it, itemKeys)) {
+      return null;
+    }
+    const row_id = isUuid(it.row_id) ? it.row_id : null;
+    const batch_id = isUuid(it.batch_id) ? it.batch_id : null;
+    const period_id = isUuid(it.period_id) ? it.period_id : null;
+    const period_code = nonEmptyStr(it.period_code);
+    const period_label = nonEmptyStr(it.period_label);
+    const project_id = nonEmptyStr(it.project_id);
+    const project_name = nonEmptyStr(it.project_name);
+    const entry_id = isUuid(it.entry_id) ? it.entry_id : null;
+    const employee_code = nonEmptyStr(it.employee_code);
+    const total_workdays = nullableFiniteNumeric(it.total_workdays);
+    const hc_workdays = nullableFiniteNumeric(it.hc_workdays);
+    const cn_workdays = nullableFiniteNumeric(it.cn_workdays);
+    const holiday_workdays = nullableFiniteNumeric(it.holiday_workdays);
+    const prev_month_workdays = nullableFiniteNumeric(it.prev_month_workdays);
+    const total_hours = nullableFiniteNumeric(it.total_hours);
+    const match_tier =
+      it.match_tier === "AUTO_DETERMINISTIC" || it.match_tier === "CONFIRMED_MANUAL"
+        ? it.match_tier
+        : null;
+    const published_at = nullableStr(it.published_at);
+    const check_opened_at = nullableStr(it.check_opened_at);
+    const check_deadline_at = nullableStr(it.check_deadline_at);
+    const workday_finalized_at = nullableStr(it.workday_finalized_at);
+    const check_window_days = posInt(it.check_window_days);
+    const check_window_status = workdayCheckWindowStatusVal(it.check_window_status);
+    const confirmation_state =
+      it.confirmation_state === null
+        ? null
+        : (workdayConfirmationStateVal(it.confirmation_state) ?? undefined);
+    const confirmed_at = nullableStr(it.confirmed_at);
+    const worker_note = nullableStr(it.worker_note);
+    const dispute_request_id = nullableUuid(it.dispute_request_id);
+    const dispute_request_code = nullableStr(it.dispute_request_code);
+    const dispute_status = nullableStr(it.dispute_status);
+    const can_confirm = typeof it.can_confirm === "boolean" ? it.can_confirm : null;
+    const can_dispute = typeof it.can_dispute === "boolean" ? it.can_dispute : null;
+
+    if (
+      !row_id ||
+      !batch_id ||
+      !period_id ||
+      !period_code ||
+      !period_label ||
+      !project_id ||
+      !project_name ||
+      !entry_id ||
+      !employee_code ||
+      total_workdays === undefined ||
+      hc_workdays === undefined ||
+      cn_workdays === undefined ||
+      holiday_workdays === undefined ||
+      prev_month_workdays === undefined ||
+      total_hours === undefined ||
+      !match_tier ||
+      published_at === undefined ||
+      check_opened_at === undefined ||
+      check_deadline_at === undefined ||
+      workday_finalized_at === undefined ||
+      check_window_days === null ||
+      !check_window_status ||
+      confirmation_state === undefined ||
+      confirmed_at === undefined ||
+      worker_note === undefined ||
+      dispute_request_id === undefined ||
+      dispute_request_code === undefined ||
+      dispute_status === undefined ||
+      can_confirm === null ||
+      can_dispute === null
+    ) {
+      return null;
+    }
+
+    items.push({
+      row_id,
+      batch_id,
+      period_id,
+      period_code,
+      period_label,
+      project_id,
+      project_name,
+      entry_id,
+      employee_code,
+      total_workdays,
+      hc_workdays,
+      cn_workdays,
+      holiday_workdays,
+      prev_month_workdays,
+      total_hours,
+      match_tier,
+      published_at,
+      check_opened_at,
+      check_deadline_at,
+      workday_finalized_at,
+      check_window_days,
+      check_window_status,
+      confirmation_state,
+      confirmed_at,
+      worker_note,
+      dispute_request_id,
+      dispute_request_code,
+      dispute_status,
+      can_confirm,
+      can_dispute,
+    });
+  }
+
+  return {
+    worker: {
+      worker_account_id,
+      worker_id,
+      worker_code,
+      display_name,
+    },
+    periods,
+    items,
+  };
+}
+
+export function projectWorkerPortalConfirmWorkdayResult(
+  raw: unknown,
+): WorkerPortalConfirmWorkdayResult | null {
+  if (!isRecord(raw) || !exactObjectKeys(raw, ["confirmation", "already_confirmed"])) {
+    return null;
+  }
+  if (typeof raw.already_confirmed !== "boolean") return null;
+  const conf = raw.confirmation;
+  if (
+    !isRecord(conf) ||
+    !exactObjectKeys(conf, [
+      "confirmation_id",
+      "row_id",
+      "period_id",
+      "project_id",
+      "confirmation_state",
+      "confirmed_at",
+      "worker_note",
+    ])
+  ) {
+    return null;
+  }
+  const confirmation_id = isUuid(conf.confirmation_id) ? conf.confirmation_id : null;
+  const row_id = isUuid(conf.row_id) ? conf.row_id : null;
+  const period_id = isUuid(conf.period_id) ? conf.period_id : null;
+  const project_id = nonEmptyStr(conf.project_id);
+  const confirmation_state = workdayConfirmationStateVal(conf.confirmation_state);
+  const confirmed_at = nonEmptyStr(conf.confirmed_at);
+  const worker_note = nullableStr(conf.worker_note);
+  if (
+    !confirmation_id ||
+    !row_id ||
+    !period_id ||
+    !project_id ||
+    !confirmation_state ||
+    !confirmed_at ||
+    worker_note === undefined
+  ) {
+    return null;
+  }
+  return {
+    confirmation: {
+      confirmation_id,
+      row_id,
+      period_id,
+      project_id,
+      confirmation_state,
+      confirmed_at,
+      worker_note,
+    },
+    already_confirmed: raw.already_confirmed,
   };
 }
 

@@ -18,6 +18,7 @@ import {
   workdayErrorMessage,
   workdayHttpStatusForError,
   type ParsedPayrollRow,
+  type WorkdayActorAccess,
   type WorkdayErrorCode,
   type WorkdayImportBatch,
   type WorkdayImportRowRecord,
@@ -64,6 +65,34 @@ const POLICY_METRICS = new Set<WorkdayPolicyMetricKey>([
   "prev_month_workdays",
   "total_hours",
 ]);
+
+const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+
+function resolveManageableProjectIds(access: WorkdayActorAccess): string[] {
+  if (Array.isArray(access.manageable_project_ids)) {
+    return access.manageable_project_ids;
+  }
+  return Array.isArray(access.accountant_project_ids)
+    ? access.accountant_project_ids
+    : [];
+}
+
+function canManageAnyPayroll(access: WorkdayActorAccess): boolean {
+  return (
+    access.can_manage_payroll === true ||
+    access.can_manage_scoped_payroll === true ||
+    resolveManageableProjectIds(access).length > 0
+  );
+}
+
+function canManageScopeProject(
+  access: WorkdayActorAccess,
+  scopeProjectId: string | null,
+): boolean {
+  if (access.can_manage_payroll === true) return true;
+  if (!scopeProjectId) return false;
+  return resolveManageableProjectIds(access).includes(scopeProjectId);
+}
 
 export type WorkdayPayrollApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
@@ -675,7 +704,7 @@ export async function handleUploadWorkdayBatch(
 
   const accessRes = await dependencies.repository.getActorAccess(actorRes.actor);
   if (!accessRes.ok) return workdayError(accessRes.code);
-  if (!accessRes.data.can_manage_payroll) {
+  if (!canManageAnyPayroll(accessRes.data)) {
     return workdayError("WORKDAY_FORBIDDEN");
   }
 
@@ -706,6 +735,25 @@ export async function handleUploadWorkdayBatch(
 
   const periodIdRaw = formData.get("period_id");
   const periodId = typeof periodIdRaw === "string" ? periodIdRaw.trim() : "";
+  const rawScopeProject = formData.get("scope_project_id");
+  let scopeProjectId: string | null = null;
+  if (rawScopeProject !== null) {
+    if (typeof rawScopeProject !== "string") {
+      return workdayError("WORKDAY_INVALID_INPUT");
+    }
+    const trimmedScope = rawScopeProject.trim();
+    if (trimmedScope.length > 0) {
+      if (!PROJECT_ID_PATTERN.test(trimmedScope)) {
+        return workdayError("WORKDAY_INVALID_INPUT");
+      }
+      scopeProjectId = trimmedScope;
+    }
+  }
+
+  if (!canManageScopeProject(accessRes.data, scopeProjectId)) {
+    return workdayError("WORKDAY_FORBIDDEN");
+  }
+
   const fileEntry = formData.get("file");
   if (!isUuid(periodId) || !(fileEntry instanceof File)) {
     return workdayError("WORKDAY_INVALID_INPUT");
@@ -721,7 +769,7 @@ export async function handleUploadWorkdayBatch(
   const ctxRes = await dependencies.repository.getMatchingContext({
     ...actorRes.actor,
     period_id: periodId,
-    project_ids: null,
+    project_ids: scopeProjectId ? [scopeProjectId] : null,
   });
   if (!ctxRes.ok) return workdayError(ctxRes.code);
 
@@ -737,7 +785,23 @@ export async function handleUploadWorkdayBatch(
     });
   }
 
-  const matchResults = matchPayrollRowsTier1(parsed.rows, ctxRes.data.candidates);
+  if (scopeProjectId !== null) {
+    const hasCrossProjectRow = parsed.rows.some(
+      (row) => row.project_id !== null && row.project_id !== scopeProjectId,
+    );
+    if (hasCrossProjectRow) {
+      return workdayError("WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN");
+    }
+  }
+
+  const rowsForMatching =
+    scopeProjectId !== null
+      ? parsed.rows.map((row) =>
+          row.project_id ? row : { ...row, project_id: scopeProjectId },
+        )
+      : parsed.rows;
+
+  const matchResults = matchPayrollRowsTier1(rowsForMatching, ctxRes.data.candidates);
   const matchByRowIndex = new Map(matchResults.map((m) => [m.row_index, m]));
 
   const storage = dependencies.storage;
@@ -796,6 +860,7 @@ export async function handleUploadWorkdayBatch(
   });
 
   const summaryJson = {
+    ...(scopeProjectId ? { scope_project_id: scopeProjectId } : {}),
     trailing_blank_rows_stripped: parsed.trailing_blank_rows_stripped,
     template_guide_rows_skipped: parsed.template_guide_rows_skipped,
     file_audit_flags: parsed.file_audit_flags,
@@ -850,7 +915,7 @@ export async function handleRematchWorkdayBatch(
 
   const accessRes = await dependencies.repository.getActorAccess(actorRes.actor);
   if (!accessRes.ok) return workdayError(accessRes.code);
-  if (!accessRes.data.can_manage_payroll) {
+  if (!canManageAnyPayroll(accessRes.data)) {
     return workdayError("WORKDAY_FORBIDDEN");
   }
 
@@ -860,11 +925,16 @@ export async function handleRematchWorkdayBatch(
   });
   if (!batchRes.ok) return workdayError(batchRes.code);
 
+  const batchScopeProjectId = batchRes.data.batch.scope_project_id ?? null;
+  if (!canManageScopeProject(accessRes.data, batchScopeProjectId)) {
+    return workdayError("WORKDAY_FORBIDDEN");
+  }
+
   const periodId = batchRes.data.batch.period_id;
   const ctxRes = await dependencies.repository.getMatchingContext({
     ...actorRes.actor,
     period_id: periodId,
-    project_ids: null,
+    project_ids: batchScopeProjectId ? [batchScopeProjectId] : null,
   });
   if (!ctxRes.ok) return workdayError(ctxRes.code);
 
@@ -992,7 +1062,101 @@ export async function handlePublishWorkdayBatch(
   return workdayOk({
     batch: sanitizeBatch(res.data.batch),
     stale_batch_count: res.data.stale_batch_count,
+    ...(res.data.cycle !== undefined ? { cycle: res.data.cycle } : {}),
   });
+}
+
+export async function handleFinalizeWorkdayBatch(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+  batchId: string,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+  if (!isSameOriginAuthRequest(request)) return workdayError("CSRF_REJECTED");
+  if (!isUuid(batchId)) return workdayError("WORKDAY_INVALID_INPUT");
+
+  let forceBeforeDeadline = false;
+  const rawContentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (rawContentType !== "") {
+    if (rawContentType !== "application/json") {
+      return workdayError("CONTENT_TYPE_INVALID");
+    }
+    const parsed = await parseMutationJson(request);
+    if (!parsed.ok) return parsed.response;
+    const keys = Object.keys(parsed.body);
+    if (keys.some((k) => k !== "force_before_deadline")) {
+      return workdayError("WORKDAY_INVALID_INPUT");
+    }
+    if ("force_before_deadline" in parsed.body) {
+      if (typeof parsed.body.force_before_deadline !== "boolean") {
+        return workdayError("WORKDAY_INVALID_INPUT");
+      }
+      forceBeforeDeadline = parsed.body.force_before_deadline;
+    }
+  } else if (request.body) {
+    const rawBytes = await readBoundedMultipartBody(request, MAX_JSON_BYTES);
+    if (!rawBytes.ok) return workdayError("BODY_INVALID");
+    if (rawBytes.bytes.byteLength > 0) {
+      return workdayError("CONTENT_TYPE_INVALID");
+    }
+  }
+
+  const res = await dependencies.repository.finalizeWorkdayBatch({
+    ...actorRes.actor,
+    batch_id: batchId,
+    force_before_deadline: forceBeforeDeadline,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk({
+    batch: sanitizeBatch(res.data.batch),
+    auto_confirmed_now_count: res.data.auto_confirmed_now_count,
+    confirmation_summary: res.data.confirmation_summary,
+    cycle: res.data.cycle,
+  });
+}
+
+export async function handleListWorkdayProjectCycles(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+
+  const url = parseUrl(request);
+  if (!url) return workdayError("WORKDAY_INVALID_QUERY");
+
+  const allowedParams = new Set(["period_id", "project_id"]);
+  const seen = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    if (!allowedParams.has(key) || seen.has(key)) {
+      return workdayError("WORKDAY_INVALID_QUERY");
+    }
+    seen.add(key);
+  }
+
+  const periodId = url.searchParams.get("period_id")?.trim() ?? "";
+  if (!isUuid(periodId)) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const rawProjectId = url.searchParams.get("project_id");
+  let projectId: string | null = null;
+  if (rawProjectId !== null && rawProjectId.trim() !== "") {
+    const trimmed = rawProjectId.trim();
+    if (!PROJECT_ID_PATTERN.test(trimmed)) {
+      return workdayError("WORKDAY_INVALID_QUERY");
+    }
+    projectId = trimmed;
+  }
+
+  const res = await dependencies.repository.listProjectCycles({
+    ...actorRes.actor,
+    period_id: periodId,
+    project_id: projectId,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk(res.data);
 }
 
 export async function handleRejectWorkdayBatch(

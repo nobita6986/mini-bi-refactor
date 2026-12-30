@@ -26,6 +26,13 @@ import type {
   WorkerPortalSalaryAdvancePaymentMethod,
   WorkerPortalSalaryAdvanceRequestState,
   WorkerPortalSalaryAdvanceSummary,
+  WorkerPortalWorkdayCheckItem,
+  WorkerPortalWorkdayCheckList,
+  WorkerPortalWorkdayCheckPeriod,
+  WorkerPortalWorkdayCheckWindowStatus,
+  WorkerPortalWorkdayConfirmation,
+  WorkerPortalWorkdayConfirmationState,
+  WorkerPortalConfirmWorkdayResult,
   WorkerProfileAccountStatusDto,
 } from "./contract.ts";
 import {
@@ -53,6 +60,13 @@ export type {
   WorkerPortalSalaryAdvancePaymentMethod,
   WorkerPortalSalaryAdvanceRequestState,
   WorkerPortalSalaryAdvanceSummary,
+  WorkerPortalWorkdayCheckItem,
+  WorkerPortalWorkdayCheckList,
+  WorkerPortalWorkdayCheckPeriod,
+  WorkerPortalWorkdayCheckWindowStatus,
+  WorkerPortalWorkdayConfirmation,
+  WorkerPortalWorkdayConfirmationState,
+  WorkerPortalConfirmWorkdayResult,
   WorkerProfileAccountStatusDto,
 };
 

@@ -7,6 +7,7 @@ import {
   projectProjectHubFilterCatalogs,
   projectProjectHubListResult,
   projectProjectHubLocationResult,
+  projectProjectHubPayrollScheduleResult,
   projectProjectHubTeamScopeGrantResult,
   projectProjectHubTimelineResult,
   projectProjectHubUpdateProfileResult,
@@ -19,11 +20,13 @@ import {
   type ProjectHubListQuery,
   type ProjectHubListResult,
   type ProjectHubLocationMutationResult,
+  type ProjectHubPayrollScheduleMutationResult,
   type ProjectHubProfileMutationResult,
   type ProjectHubTeamScopeGrantResult,
   type ProjectHubTimelineQuery,
   type ProjectHubTimelineResult,
   type UpdateProjectLocationBody,
+  type UpdateProjectPayrollScheduleBody,
   type UpdateProjectProfileBody,
 } from "./project-hub-contract.ts";
 
@@ -61,6 +64,9 @@ export type ProjectHubRepository = {
   updateLocation(
     input: ProjectHubActorRef & { project_id: string } & UpdateProjectLocationBody,
   ): Promise<ProjectHubOutcome<ProjectHubLocationMutationResult>>;
+  updatePayrollSchedule(
+    input: ProjectHubActorRef & { project_id: string } & UpdateProjectPayrollScheduleBody,
+  ): Promise<ProjectHubOutcome<ProjectHubPayrollScheduleMutationResult>>;
   grantTeamScope(
     input: ProjectHubActorRef & { project_id: string } & GrantTeamScopeBody,
   ): Promise<ProjectHubOutcome<ProjectHubTeamScopeGrantResult>>;
@@ -73,6 +79,7 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ProjectHubErrorCode]> = [
   ["PROJECT_HUB_FORBIDDEN", "PROJECT_HUB_FORBIDDEN"],
   ["PROJECT_GPS_DENIED", "PROJECT_GPS_DENIED"],
   ["PROJECT_TEAM_SCOPE_DENIED", "PROJECT_TEAM_SCOPE_DENIED"],
+  ["PROJECT_PAYROLL_SCHEDULE_DENIED", "PROJECT_PAYROLL_SCHEDULE_DENIED"],
   ["PROJECT_ADMIN_DENIED", "PROJECT_ADMIN_DENIED"],
   ["Direct entry actor mapping", "ACTOR_NOT_AVAILABLE"],
   ["PROVINCE_NOT_FOUND", "PROVINCE_NOT_FOUND"],
@@ -89,6 +96,8 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, ProjectHubErrorCode]> = [
   ["PROJECT_REHIRE_COOLDOWN_INVALID", "PROJECT_REHIRE_COOLDOWN_INVALID"],
   ["PROJECT_PROFILE_UNCHANGED", "PROJECT_PROFILE_UNCHANGED"],
   ["PROJECT_LOCATION_INVALID", "PROJECT_LOCATION_INVALID"],
+  ["PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID", "PROJECT_PAYROLL_SCHEDULE_ORDER_INVALID"],
+  ["PROJECT_PAYROLL_SCHEDULE_INVALID", "PROJECT_PAYROLL_SCHEDULE_INVALID"],
   ["PROJECT_HUB_FILTER_INVALID", "PROJECT_HUB_FILTER_INVALID"],
 ];
 
@@ -256,6 +265,27 @@ export function createProjectHubRepository(rpc?: ProjectHubRpc): ProjectHubRepos
           p_idempotency_key: input.idempotency_key,
         },
         projectProjectHubLocationResult,
+      );
+    },
+
+    updatePayrollSchedule(input) {
+      return call(
+        "project_hub_update_payroll_schedule_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_expected_version: input.expected_version,
+          p_workday_cutoff_day: input.workday_cutoff_day,
+          p_workday_check_window_days: input.workday_check_window_days,
+          p_payroll_publish_day: input.payroll_publish_day,
+          p_payroll_publish_month_offset: input.payroll_publish_month_offset,
+          p_payroll_payout_day: input.payroll_payout_day,
+          p_payroll_payout_month_offset: input.payroll_payout_month_offset,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectProjectHubPayrollScheduleResult,
       );
     },
 
