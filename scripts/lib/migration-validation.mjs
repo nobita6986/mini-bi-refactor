@@ -1549,6 +1549,19 @@ export const PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_INTERNAL_SIGNATURES 
   "public.workday_payroll__internal_assert_payslip_disburser(text, uuid, text)",
   "public.workday_payroll__internal_payslip_batch_json(project_payroll_payslip_batches, boolean, boolean, boolean)",
 ]);
+export const ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME =
+  "20261230030000_accounting_kpi_quantitative_engine.sql";
+export const ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES = Object.freeze([
+  "public.accounting_kpi_compute_period_v1(uuid, uuid, text, boolean)",
+  "public.accounting_kpi_list_snapshots_v1(uuid, uuid, text, text)",
+  "public.accounting_kpi_set_lock_v1(uuid, uuid, text, boolean, text)",
+]);
+export const ACCOUNTING_KPI_QUANTITATIVE_ENGINE_INTERNAL_SIGNATURES = Object.freeze([
+  "public.accounting_kpi__internal_resolve_actor_access(uuid, uuid)",
+  "public.accounting_kpi__internal_compute_project_accountant(text, uuid, date, date, uuid)",
+  "public.accounting_kpi__internal_compute_disbursing_accountant(text, uuid, date, date, uuid)",
+  "public.accounting_kpi__internal_snapshot_json(accounting_kpi_snapshots, boolean)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1634,7 +1647,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|accounting_kpi_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -2238,6 +2251,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     projectPayrollPayslipsAndAdvanceReconcileApplied: has(
       PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_MIGRATION_NAME,
     ),
+    accountingKpiQuantitativeEngineApplied: has(
+      ACCOUNTING_KPI_QUANTITATIVE_ENGINE_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2388,6 +2404,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmBranchOffboardingRecallApplied = false,
     projectPayrollScheduleAndWorkdayCheckApplied = false,
     projectPayrollPayslipsAndAdvanceReconcileApplied = false,
+    accountingKpiQuantitativeEngineApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2700,6 +2717,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(projectPayrollPayslipsAndAdvanceReconcileApplied
       ? PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES
+      : []),
+    ...(accountingKpiQuantitativeEngineApplied
+      ? ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

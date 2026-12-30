@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Download, RefreshCw, Search } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, BarChart3, Download, RefreshCw, Search } from "lucide-react";
 
 import type {
   PayrollCompanyAlias,
@@ -318,6 +319,16 @@ export function WorkdayPayrollWorkspace({
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {canManage || canUpload || access.is_disbursing_accountant || access.can_read_all_projects ? (
+              <Link
+                href="/finance/accounting-kpi"
+                data-testid="wp-accounting-kpi-link"
+                className={buttonClasses({ variant: "soft", size: "sm" })}
+              >
+                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>KPI Kế toán</span>
+              </Link>
+            ) : null}
             <a
               href="/api/workday-payroll/template"
               download
