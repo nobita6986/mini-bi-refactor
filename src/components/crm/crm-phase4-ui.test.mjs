@@ -5117,4 +5117,179 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mgmtSource, /data-testid="crm-pool-transfer-branch-btn"/);
     assert.match(mgmtSource, /data-testid="crm-transfer-branch-dialog"/);
   });
+
+  it("supports analytics date presets, telesale-default matrix, agent popup metrics, and lead freshness timestamps", async () => {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const {
+      CRM_ANALYTICS_DATE_PRESETS,
+      computeCrmAnalyticsDatePreset,
+      matchCrmAnalyticsDatePreset,
+      formatHcmRelativeAge,
+      formatHcmDateTimeFull,
+    } = await import("./crm-client-helpers.ts");
+    const {
+      CrmManagementWorkspace,
+      filterAnalyticsStaffMatrix,
+      buildAgentQuickReportMetrics,
+    } = await import("./crm-management-workspace.tsx");
+
+    // 1. Date presets across VN calendar boundaries (2026-12-30 is Wednesday)
+    assert.equal(CRM_ANALYTICS_DATE_PRESETS.length, 7);
+    assert.deepEqual(computeCrmAnalyticsDatePreset("TODAY", "2026-12-30"), {
+      date_from: "2026-12-30",
+      date_to: "2026-12-30",
+    });
+    assert.deepEqual(computeCrmAnalyticsDatePreset("YESTERDAY", "2026-01-01"), {
+      date_from: "2025-12-31",
+      date_to: "2025-12-31",
+    });
+    assert.deepEqual(computeCrmAnalyticsDatePreset("THIS_WEEK", "2026-12-30"), {
+      date_from: "2026-12-28",
+      date_to: "2026-12-30",
+    });
+    assert.deepEqual(computeCrmAnalyticsDatePreset("LAST_7_DAYS", "2026-12-30"), {
+      date_from: "2026-12-24",
+      date_to: "2026-12-30",
+    });
+    assert.deepEqual(computeCrmAnalyticsDatePreset("THIS_MONTH", "2026-12-30"), {
+      date_from: "2026-12-01",
+      date_to: "2026-12-30",
+    });
+    assert.deepEqual(computeCrmAnalyticsDatePreset("LAST_MONTH", "2026-01-15"), {
+      date_from: "2025-12-01",
+      date_to: "2025-12-31",
+    });
+    assert.deepEqual(computeCrmAnalyticsDatePreset("LAST_30_DAYS", "2026-12-30"), {
+      date_from: "2026-12-01",
+      date_to: "2026-12-30",
+    });
+    assert.equal(
+      matchCrmAnalyticsDatePreset("2026-12-28", "2026-12-30", "2026-12-30"),
+      "THIS_WEEK",
+    );
+    assert.equal(
+      matchCrmAnalyticsDatePreset("2026-12-05", "2026-12-10", "2026-12-30"),
+      null,
+    );
+
+    // 2. Relative age & freshness tiers in Asia/Ho_Chi_Minh
+    const nowMs = Date.parse("2026-12-30T10:00:00.000Z"); // 17:00 VN
+    assert.equal(formatHcmRelativeAge("2026-12-30T09:59:30.000Z", nowMs).tier, "fresh");
+    assert.equal(formatHcmRelativeAge("2026-12-30T09:30:00.000Z", nowMs).label, "30 phút trước");
+    assert.equal(formatHcmRelativeAge("2026-12-30T05:00:00.000Z", nowMs).shortLabel, "Mới hôm nay");
+    assert.equal(formatHcmRelativeAge("2026-12-28T05:00:00.000Z", nowMs).tier, "warm");
+    assert.equal(formatHcmRelativeAge("2026-12-20T05:00:00.000Z", nowMs).tier, "aging");
+    assert.equal(formatHcmRelativeAge("2026-12-01T05:00:00.000Z", nowMs).tier, "stale");
+    assert.equal(formatHcmRelativeAge(null, nowMs), null);
+    assert.match(formatHcmDateTimeFull("2026-12-30T09:30:00.000Z"), /30\/12\/2026/);
+
+    // 3. Matrix filter defaults to Telesale (supports both flag & fallback Set)
+    const rows = [
+      {
+        app_user_id: "u1",
+        display_name: "Telesale 1",
+        is_telesale: true,
+        assigned_cycle_count: 10,
+        meaningful_touched_count: 5,
+        converted_count: 2,
+        conversion_rate_pct: 20,
+        first_contacted_count: 8,
+        total_attempts_count: 16,
+      },
+      {
+        app_user_id: "u2",
+        display_name: "Telesale 2",
+        assigned_cycle_count: 6,
+        meaningful_touched_count: 2,
+        converted_count: 1,
+        conversion_rate_pct: 16.67,
+      },
+      {
+        app_user_id: "u3",
+        display_name: "Other Staff",
+        is_telesale: false,
+        assigned_cycle_count: 4,
+        meaningful_touched_count: 1,
+        converted_count: 0,
+        conversion_rate_pct: 0,
+      },
+    ];
+    const teleOnly = filterAnalyticsStaffMatrix(rows, {
+      scope: "TELESALE",
+      telesaleUserIds: new Set(["u2"]),
+    });
+    assert.equal(teleOnly.telesaleCount, 2);
+    assert.equal(teleOnly.allCount, 3);
+    assert.deepEqual(
+      teleOnly.visibleRows.map((r) => r.app_user_id),
+      ["u1", "u2"],
+    );
+    const allStaff = filterAnalyticsStaffMatrix(rows, {
+      scope: "ALL",
+      telesaleUserIds: new Set(["u2"]),
+    });
+    assert.equal(allStaff.visibleRows.length, 3);
+
+    // 4. Per-agent quick report metrics & zero-division safety
+    const m = buildAgentQuickReportMetrics(rows[0], 20);
+    assert.equal(m.firstContactRatePct, 80);
+    assert.equal(m.uncontactedCount, 2);
+    assert.equal(m.meaningfulRatePct, 50);
+    assert.equal(m.avgAttemptsPerContacted, 2);
+    assert.equal(m.shareOfAssignedPct, 50);
+    const zero = buildAgentQuickReportMetrics(
+      {
+        app_user_id: "u0",
+        display_name: "Empty",
+        assigned_cycle_count: 0,
+        meaningful_touched_count: 0,
+        converted_count: 0,
+        conversion_rate_pct: 0,
+      },
+      0,
+    );
+    assert.equal(zero.firstContactRatePct, 0);
+    assert.equal(zero.avgAttemptsPerContacted, 0);
+    assert.equal(zero.shareOfAssignedPct, 0);
+
+    // 5. Render verification: Analytics tab calendar button + presets, Queue row timestamps
+    const mgmtSource = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSource, /id="an-from"[\s\S]{0,120}showCalendarButton/);
+    assert.match(mgmtSource, /id="an-to"[\s\S]{0,120}showCalendarButton/);
+    assert.match(mgmtSource, /data-testid="crm-analytics-date-presets"/);
+    assert.match(mgmtSource, /data-testid="crm-analytics-matrix-scope-toggle"/);
+    assert.match(mgmtSource, /dataTestId="crm-analytics-staff-popup"/);
+    assert.match(mgmtSource, /dataTestId="crm-queue-lead-freshness"/);
+    assert.match(mgmtSource, /data-testid="crm-queue-lead-source-time"/);
+    assert.match(mgmtSource, /data-testid="crm-queue-lead-activity-times"/);
+
+    const analyticsHtml = renderToStaticMarkup(
+      React.createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "analytics",
+      }),
+    );
+    assert.match(analyticsHtml, /data-testid="crm-analytics-date-presets"/);
+    assert.match(analyticsHtml, /Hôm nay/);
+    assert.match(analyticsHtml, /Hôm qua/);
+    assert.match(analyticsHtml, /Tuần này/);
+    assert.match(analyticsHtml, /Tháng này/);
+    assert.match(analyticsHtml, /Chọn ngày từ lịch/);
+
+    const leadsSource = readRel("src/components/crm/crm-leads-workspace.tsx");
+    assert.match(leadsSource, /data-testid="crm-leads-source-time"/);
+    assert.match(leadsSource, /data-testid="crm-leads-activity-times"/);
+    assert.match(leadsSource, /data-testid="crm-kanban-lead-times"/);
+
+    // Regression: loadWeights useEffect must NOT depend on weightsData (infinite fetch loop)
+    assert.match(mgmtSource, /activeTab === "analytics" && !hasLoadedWeightsRef\.current/);
+    assert.match(mgmtSource, /\}, \[activeTab, canManageCrm, loadWeights\]\);/);
+    assert.doesNotMatch(mgmtSource, /\}, \[activeTab, canManageCrm, loadWeights, weightsData\]\);/);
+  });
 });

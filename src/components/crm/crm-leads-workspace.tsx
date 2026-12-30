@@ -66,6 +66,8 @@ import {
   formatCrmAdsSummary,
   formatCrmMatchNoteVi,
   formatHcmDateTime,
+  formatHcmDateTimeFull,
+  formatHcmRelativeAge,
   formatLatestAppointmentBadge,
   getOffboardingOriginBadge,
   newIdempotencyKey,
@@ -1972,6 +1974,44 @@ export function CrmLeadsWorkspace({
                               </p>
                             ) : null}
 
+                            {(() => {
+                              const sourceIso = item.latest_source_at ?? item.created_at;
+                              const sourceAge = formatHcmRelativeAge(sourceIso);
+                              const touchIso =
+                                item.last_attempt_at ?? item.last_meaningful_touch_at;
+                              return (
+                                <p
+                                  data-testid="crm-kanban-lead-times"
+                                  className={cn(
+                                    "flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted",
+                                    styles.tabular,
+                                  )}
+                                  title={`Vào kho: ${formatHcmDateTimeFull(sourceIso)}${
+                                    item.assigned_at
+                                      ? ` · Giao: ${formatHcmDateTimeFull(item.assigned_at)}`
+                                      : ""
+                                  }${
+                                    touchIso
+                                      ? ` · Chạm: ${formatHcmDateTimeFull(touchIso)}`
+                                      : ""
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                    Vào: {formatHcmDateTime(sourceIso)}
+                                    {sourceAge ? ` (${sourceAge.shortLabel})` : ""}
+                                  </span>
+                                  {touchIso ? (
+                                    <span>Chạm: {formatHcmDateTime(touchIso)}</span>
+                                  ) : item.queue_state === "ASSIGNED" ? (
+                                    <span className="font-medium text-amber-700 dark:text-amber-300">
+                                      Chưa liên hệ
+                                    </span>
+                                  ) : null}
+                                </p>
+                              );
+                            })()}
+
                             {item.last_outcome_code ? (
                               <div>
                                 <StatusBadge tone="info" className="text-[10px]">
@@ -2352,6 +2392,26 @@ export function CrmLeadsWorkspace({
                                 item.target_industrial_park_name ??
                                 "Chưa chọn dự án"}
                             </p>
+                            {(() => {
+                              const sourceIso = item.latest_source_at ?? item.created_at;
+                              const sourceAge = formatHcmRelativeAge(sourceIso);
+                              return sourceIso ? (
+                                <p
+                                  data-testid="crm-leads-source-time"
+                                  title={`Vào kho: ${formatHcmDateTimeFull(sourceIso)}`}
+                                  className={cn(
+                                    "inline-flex items-center gap-1 text-[11px] text-muted",
+                                    styles.tabular,
+                                  )}
+                                >
+                                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>
+                                    Vào kho: {formatHcmDateTime(sourceIso)}
+                                    {sourceAge ? ` (${sourceAge.label})` : ""}
+                                  </span>
+                                </p>
+                              ) : null;
+                            })()}
                             {item.last_reclaim_reason ||
                             item.reclaimed_to_pool_count > 0 ? (
                               <p
@@ -2495,6 +2555,34 @@ export function CrmLeadsWorkspace({
                             ) : (
                               <p className="text-[11px] text-muted">Chưa đặt lịch</p>
                             )}
+                            {(() => {
+                              const touchIso =
+                                item.last_attempt_at ?? item.last_meaningful_touch_at;
+                              return (
+                                <div
+                                  data-testid="crm-leads-activity-times"
+                                  className={cn(
+                                    "space-y-0.5 text-[11px] text-muted",
+                                    styles.tabular,
+                                  )}
+                                >
+                                  {item.assigned_at ? (
+                                    <p title={`Giao lúc: ${formatHcmDateTimeFull(item.assigned_at)}`}>
+                                      Giao: {formatHcmDateTime(item.assigned_at)}
+                                    </p>
+                                  ) : null}
+                                  {touchIso ? (
+                                    <p title={`Tương tác gần nhất: ${formatHcmDateTimeFull(touchIso)}`}>
+                                      Chạm: {formatHcmDateTime(touchIso)}
+                                    </p>
+                                  ) : item.queue_state === "ASSIGNED" ? (
+                                    <p className="font-medium text-amber-700 dark:text-amber-300">
+                                      Chưa liên hệ
+                                    </p>
+                                  ) : null}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </td>
 

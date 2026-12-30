@@ -698,8 +698,51 @@ export function handleGetCrmAnalytics(
     enabledFlag,
     dependencies,
     (url) => parseAnalyticsSummaryQuery(url.searchParams),
-    (actor, query) =>
-      dependencies.repository.getAnalyticsSummary({ ...actor, ...query }),
+    async (actor, query) => {
+      const outcome = await dependencies.repository.getAnalyticsSummary({
+        ...actor,
+        ...query,
+      });
+      if (!outcome.ok) return outcome;
+
+      const summary = outcome.data;
+      if (
+        !Array.isArray(summary?.by_mkt_staff) ||
+        summary.by_mkt_staff.length === 0 ||
+        typeof dependencies.repository.listDispatchWeights !== "function"
+      ) {
+        return outcome;
+      }
+
+      try {
+        const weightsOutcome = await dependencies.repository.listDispatchWeights(actor);
+        if (!weightsOutcome.ok) return outcome;
+        const payload = weightsOutcome.data as {
+          items?: Array<{ app_user_id?: string; is_telesale?: boolean }>;
+        };
+        if (!Array.isArray(payload?.items)) return outcome;
+
+        const telesaleIds = new Set<string>();
+        for (const item of payload.items) {
+          if (item?.app_user_id && item.is_telesale === true) {
+            telesaleIds.add(item.app_user_id);
+          }
+        }
+        return {
+          ok: true,
+          data: {
+            ...summary,
+            by_mkt_staff: summary.by_mkt_staff.map((row) => ({
+              ...row,
+              is_telesale:
+                row.is_telesale === true || telesaleIds.has(row.app_user_id),
+            })),
+          },
+        };
+      } catch {
+        return outcome;
+      }
+    },
   );
 }
 

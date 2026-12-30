@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Headset,
   MessageSquare,
@@ -94,6 +95,8 @@ import {
 } from "@/lib/crm/crm-contract";
 import { useOrgBranding } from "@/lib/appearance/branding-context";
 import {
+  CRM_ANALYTICS_DATE_PRESETS,
+  computeCrmAnalyticsDatePreset,
   crmApiFetch,
   crmJsonRequest,
   formatCrmChatSenderVi,
@@ -101,8 +104,13 @@ import {
   formatCrmMatchNoteVi,
   formatHcmDateOnly,
   formatHcmDateTime,
+  formatHcmDateTimeFull,
+  formatHcmRelativeAge,
   getOffboardingOriginBadge,
+  matchCrmAnalyticsDatePreset,
   newIdempotencyKey,
+  type CrmAnalyticsDatePresetKey,
+  type CrmLeadFreshnessTier,
 } from "./crm-client-helpers";
 import { disputeStatusBadge } from "./crm-dispute-dialog";
 import styles from "./crm-management.module.css";
@@ -116,6 +124,7 @@ import {
   type CrmOmnichannelAnalytics,
 } from "./crm-inbox-workspace";
 import {
+  isOverdueIso,
   toLocalDatetimeInputValue,
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
@@ -153,6 +162,105 @@ function SlidersHorizontalIcon({ className }: { className?: string }) {
       <path d="M8 12H3" />
     </svg>
   );
+}
+
+export type CrmAnalyticsStaffRow = CrmAnalyticsSummary["by_mkt_staff"][number];
+
+export type CrmAnalyticsMatrixScope = "TELESALE" | "ALL";
+
+export function filterAnalyticsStaffMatrix(
+  rows: readonly CrmAnalyticsStaffRow[],
+  options: {
+    scope: CrmAnalyticsMatrixScope;
+    telesaleUserIds: ReadonlySet<string>;
+  },
+): {
+  visibleRows: CrmAnalyticsStaffRow[];
+  telesaleCount: number;
+  allCount: number;
+} {
+  const allCount = rows.length;
+  const telesaleRows = rows.filter(
+    (row) => row.is_telesale === true || options.telesaleUserIds.has(row.app_user_id),
+  );
+  return {
+    visibleRows:
+      options.scope === "TELESALE" ? telesaleRows : [...rows],
+    telesaleCount: telesaleRows.length,
+    allCount,
+  };
+}
+
+export function buildAgentQuickReportMetrics(
+  row: CrmAnalyticsStaffRow,
+  totalTeamAssigned: number,
+): {
+  assignedCount: number;
+  firstContactedCount: number;
+  uncontactedCount: number;
+  firstContactRatePct: number;
+  meaningfulTouchedCount: number;
+  meaningfulRatePct: number;
+  totalAttemptsCount: number;
+  avgAttemptsPerContacted: number;
+  scheduledAppointmentsCount: number;
+  overdueOpenCount: number;
+  convertedNewCount: number;
+  convertedRecareCount: number;
+  convertedTotalCount: number;
+  conversionRatePct: number;
+  shareOfAssignedPct: number;
+} {
+  const assignedCount = Math.max(0, row.assigned_cycle_count ?? 0);
+  const firstContactedCount = Math.max(0, row.first_contacted_count ?? 0);
+  const uncontactedCount = Math.max(0, assignedCount - firstContactedCount);
+  const meaningfulTouchedCount = Math.max(0, row.meaningful_touched_count ?? 0);
+  const totalAttemptsCount = Math.max(0, row.total_attempts_count ?? 0);
+  const scheduledAppointmentsCount = Math.max(0, row.scheduled_appointments_count ?? 0);
+  const overdueOpenCount = Math.max(0, row.overdue_open_count ?? 0);
+  const convertedNewCount = Math.max(0, row.converted_new_lead_count ?? 0);
+  const convertedRecareCount = Math.max(0, row.converted_recare_off_count ?? 0);
+  const convertedTotalCount = Math.max(0, row.converted_count ?? 0);
+
+  const pct = (num: number, den: number) =>
+    den <= 0 ? 0 : Math.round((num / den) * 1000) / 10;
+
+  return {
+    assignedCount,
+    firstContactedCount,
+    uncontactedCount,
+    firstContactRatePct: pct(firstContactedCount, assignedCount),
+    meaningfulTouchedCount,
+    meaningfulRatePct: pct(meaningfulTouchedCount, assignedCount),
+    totalAttemptsCount,
+    avgAttemptsPerContacted:
+      firstContactedCount <= 0
+        ? 0
+        : Math.round((totalAttemptsCount / firstContactedCount) * 10) / 10,
+    scheduledAppointmentsCount,
+    overdueOpenCount,
+    convertedNewCount,
+    convertedRecareCount,
+    convertedTotalCount,
+    conversionRatePct:
+      typeof row.conversion_rate_pct === "number" && Number.isFinite(row.conversion_rate_pct)
+        ? row.conversion_rate_pct
+        : pct(convertedTotalCount, assignedCount),
+    shareOfAssignedPct: pct(assignedCount, Math.max(0, totalTeamAssigned)),
+  };
+}
+
+function freshnessBadgeTone(tier: CrmLeadFreshnessTier): BadgeTone {
+  switch (tier) {
+    case "fresh":
+      return "success";
+    case "warm":
+      return "info";
+    case "aging":
+      return "neutral";
+    case "stale":
+      return "warning";
+  }
 }
 
 export type CrmManagementTab =
@@ -1058,6 +1166,7 @@ export function CrmManagementWorkspace({
   const weightsSectionRef = useRef<HTMLDivElement | null>(null);
   const focusWeightsPendingRef = useRef(shouldFocusWeightsInitial);
   const skipInitialWeightsFetchRef = useRef(initialWeightsData !== undefined);
+  const hasLoadedWeightsRef = useRef(initialWeightsData !== undefined);
   const skipInitialPolicyFetchRef = useRef(initialPolicyData !== undefined);
   const skipInitialQueueFetchRef = useRef(initialQueueItems !== undefined);
   const skipInitialDisputesFetchRef = useRef(initialDisputes !== undefined);
@@ -2393,6 +2502,7 @@ export function CrmManagementWorkspace({
       setWeightsError(res.message);
       return;
     }
+    hasLoadedWeightsRef.current = true;
     setWeightsData(res.data);
     setWeightDrafts(buildWeightDraftMap(res.data.items));
   }, []);
@@ -2400,6 +2510,7 @@ export function CrmManagementWorkspace({
   useEffect(() => {
     const needsWeights =
       activeTab === "weights" ||
+      (activeTab === "analytics" && !hasLoadedWeightsRef.current) ||
       (canManageCrm && (activeTab === "settings" || activeTab === "queue"));
     if (!needsWeights) return;
     if (skipInitialWeightsFetchRef.current) {
@@ -3366,6 +3477,11 @@ export function CrmManagementWorkspace({
   );
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [analyticsMatrixScope, setAnalyticsMatrixScope] =
+    useState<CrmAnalyticsMatrixScope>("TELESALE");
+  const [selectedAnalyticsStaffId, setSelectedAnalyticsStaffId] = useState<
+    string | null
+  >(null);
 
   const loadAnalytics = useCallback(
     async (f: typeof analyticsFilters) => {
@@ -3391,6 +3507,83 @@ export function CrmManagementWorkspace({
     },
     [access.canViewBodAnalytics, canManageCrm],
   );
+
+  const handleApplyAnalyticsPreset = (preset: CrmAnalyticsDatePresetKey) => {
+    const range = computeCrmAnalyticsDatePreset(preset);
+    const nextFilters = {
+      ...analyticsFilters,
+      date_from: range.date_from,
+      date_to: range.date_to,
+    };
+    setAnalyticsFilters(nextFilters);
+    void loadAnalytics(nextFilters);
+  };
+
+  const activeAnalyticsPreset = useMemo(
+    () =>
+      matchCrmAnalyticsDatePreset(
+        analyticsFilters.date_from || analyticsData?.date_from || "",
+        analyticsFilters.date_to || analyticsData?.date_to || "",
+      ),
+    [
+      analyticsData?.date_from,
+      analyticsData?.date_to,
+      analyticsFilters.date_from,
+      analyticsFilters.date_to,
+    ],
+  );
+
+  const analyticsStaffMatrixResult = useMemo(
+    () =>
+      filterAnalyticsStaffMatrix(analyticsData?.by_mkt_staff ?? [], {
+        scope: analyticsMatrixScope,
+        telesaleUserIds,
+      }),
+    [analyticsData?.by_mkt_staff, analyticsMatrixScope, telesaleUserIds],
+  );
+
+  const totalTeamMatrixAssigned = useMemo(
+    () =>
+      (analyticsData?.by_mkt_staff ?? []).reduce(
+        (sum, row) => sum + (row.assigned_cycle_count ?? 0),
+        0,
+      ),
+    [analyticsData?.by_mkt_staff],
+  );
+
+  const selectedAnalyticsStaffRow = useMemo(() => {
+    if (!selectedAnalyticsStaffId || !analyticsData) return null;
+    return (
+      analyticsData.by_mkt_staff.find(
+        (row) => row.app_user_id === selectedAnalyticsStaffId,
+      ) ?? null
+    );
+  }, [analyticsData, selectedAnalyticsStaffId]);
+
+  const selectedAnalyticsStaffWeight = useMemo(() => {
+    if (!selectedAnalyticsStaffId || !weightsData) return null;
+    return (
+      weightsData.items.find(
+        (item) => item.app_user_id === selectedAnalyticsStaffId,
+      ) ?? null
+    );
+  }, [selectedAnalyticsStaffId, weightsData]);
+
+  const selectedAnalyticsStaffMetrics = useMemo(() => {
+    if (!selectedAnalyticsStaffRow) return null;
+    return buildAgentQuickReportMetrics(
+      selectedAnalyticsStaffRow,
+      totalTeamMatrixAssigned,
+    );
+  }, [selectedAnalyticsStaffRow, totalTeamMatrixAssigned]);
+
+  const selectedAnalyticsStaffIsTelesale = useMemo(() => {
+    if (!selectedAnalyticsStaffRow) return false;
+    return (
+      selectedAnalyticsStaffRow.is_telesale === true ||
+      telesaleUserIds.has(selectedAnalyticsStaffRow.app_user_id)
+    );
+  }, [selectedAnalyticsStaffRow, telesaleUserIds]);
 
   useEffect(() => {
     if (activeTab !== "analytics") return;
@@ -4765,6 +4958,18 @@ export function CrmManagementWorkspace({
                         item.offboarding_partner_name,
                         { includeDirect: true, branding },
                       );
+                      const sourceIso = item.latest_source_at ?? item.created_at;
+                      const sourceAge = formatHcmRelativeAge(sourceIso);
+                      const assignedAge = formatHcmRelativeAge(item.assigned_at);
+                      const latestTouchIso =
+                        item.last_attempt_at ?? item.last_meaningful_touch_at;
+                      const touchAge = formatHcmRelativeAge(latestTouchIso);
+                      const isDueOverdue = Boolean(
+                        item.next_action_due_at &&
+                          item.queue_state === "ASSIGNED" &&
+                          item.stage !== "PENDING_INTAKE" &&
+                          isOverdueIso(item.next_action_due_at),
+                      );
                       return (
                         <tr key={item.care_cycle_id} className={DATA_TABLE_ROW_CLASS}>
                           <td data-label="Chọn" className={DATA_TABLE_TD_CLASS}>
@@ -4790,6 +4995,14 @@ export function CrmManagementWorkspace({
                                 <span className="font-semibold text-[var(--navy)]">
                                   {item.full_name}
                                 </span>
+                                {sourceAge ? (
+                                  <StatusBadge
+                                    tone={freshnessBadgeTone(sourceAge.tier)}
+                                    dataTestId="crm-queue-lead-freshness"
+                                  >
+                                    {sourceAge.shortLabel}
+                                  </StatusBadge>
+                                ) : null}
                                 {item.stop_care_proposed_at && poolView !== "STOP_CARE" ? (
                                   <StatusBadge
                                     tone="warning"
@@ -4874,6 +5087,24 @@ export function CrmManagementWorkspace({
                                   ]
                                     .filter(Boolean)
                                     .join(" · ")}
+                                </span>
+                              ) : null}
+                              {sourceIso ? (
+                                <span
+                                  data-testid="crm-queue-lead-source-time"
+                                  title={
+                                    item.latest_source_at &&
+                                    item.latest_source_at !== item.created_at
+                                      ? `Nguồn về: ${formatHcmDateTimeFull(item.latest_source_at)} · Tạo hồ sơ: ${formatHcmDateTimeFull(item.created_at)}`
+                                      : `Vào kho: ${formatHcmDateTimeFull(sourceIso)}`
+                                  }
+                                  className={`mt-0.5 inline-flex items-center gap-1 text-[11px] text-muted ${styles.tabNums}`}
+                                >
+                                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>
+                                    Vào kho: {formatHcmDateTime(sourceIso)}
+                                    {sourceAge ? ` (${sourceAge.label})` : ""}
+                                  </span>
                                 </span>
                               ) : null}
                             </div>
@@ -5096,6 +5327,43 @@ export function CrmManagementWorkspace({
                                       </div>
                                     </div>
                                   ) : null}
+                                  <div
+                                    data-testid="crm-queue-lead-activity-times"
+                                    className={`mt-0.5 space-y-0.5 text-[11px] text-muted ${styles.tabNums}`}
+                                  >
+                                    {item.assigned_at ? (
+                                      <p title={`Giao lúc: ${formatHcmDateTimeFull(item.assigned_at)}`}>
+                                        Giao lúc: {formatHcmDateTime(item.assigned_at)}
+                                        {assignedAge ? ` (${assignedAge.label})` : ""}
+                                      </p>
+                                    ) : null}
+                                    {latestTouchIso ? (
+                                      <p title={`Tương tác gần nhất: ${formatHcmDateTimeFull(latestTouchIso)}`}>
+                                        Chạm gần nhất: {formatHcmDateTime(latestTouchIso)}
+                                        {touchAge ? ` (${touchAge.label})` : ""}
+                                        {item.last_outcome_code
+                                          ? ` · ${formatCrmAttemptOutcomeLabel(item.last_outcome_code)}`
+                                          : ""}
+                                      </p>
+                                    ) : poolView === "ASSIGNED" ? (
+                                      <p className="font-medium text-amber-700 dark:text-amber-300">
+                                        Chưa liên hệ lần nào
+                                      </p>
+                                    ) : null}
+                                    {item.next_action_due_at ? (
+                                      <p
+                                        className={
+                                          isDueOverdue
+                                            ? "font-medium text-rose-700 dark:text-rose-300"
+                                            : "text-foreground"
+                                        }
+                                        title={`Hẹn xử lý: ${formatHcmDateTimeFull(item.next_action_due_at)}`}
+                                      >
+                                        {isDueOverdue ? "Quá hạn: " : "Hẹn: "}
+                                        {formatHcmDateTime(item.next_action_due_at)}
+                                      </p>
+                                    ) : null}
+                                  </div>
                                 </div>
                               </td>
                             </>
@@ -7111,72 +7379,103 @@ export function CrmManagementWorkspace({
                   </Button>
                 }
               >
-                <div className={styles.filterGrid}>
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor="an-from" className={styles.fieldLabel}>
-                      Từ ngày
-                    </label>
-                    <VnDateField
-                      id="an-from"
-                      value={analyticsFilters.date_from}
-                      onChange={(iso) =>
-                        setAnalyticsFilters((prev) => ({ ...prev, date_from: iso }))
-                      }
-                    />
+                <div className="space-y-3">
+                  <div
+                    role="group"
+                    aria-label="Chọn nhanh khoảng thời gian báo cáo"
+                    data-testid="crm-analytics-date-presets"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {CRM_ANALYTICS_DATE_PRESETS.map((preset) => {
+                      const isActive = activeAnalyticsPreset === preset.key;
+                      return (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          aria-pressed={isActive}
+                          data-testid={`crm-analytics-preset-${preset.key}`}
+                          disabled={analyticsLoading}
+                          onClick={() => handleApplyAnalyticsPreset(preset.key)}
+                          className={
+                            isActive
+                              ? "inline-flex min-h-8 items-center rounded-full border border-primary bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors"
+                              : "inline-flex min-h-8 items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+                          }
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor="an-to" className={styles.fieldLabel}>
-                      Đến ngày
-                    </label>
-                    <VnDateField
-                      id="an-to"
-                      value={analyticsFilters.date_to}
-                      onChange={(iso) =>
-                        setAnalyticsFilters((prev) => ({ ...prev, date_to: iso }))
-                      }
-                    />
-                  </div>
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor="an-channel" className={styles.fieldLabel}>
-                      Kênh nguồn
-                    </label>
-                    <select
-                      id="an-channel"
-                      className={styles.inputControl}
-                      value={analyticsFilters.source_channel}
-                      onChange={(e) =>
-                        setAnalyticsFilters((prev) => ({
-                          ...prev,
-                          source_channel: e.target.value as CrmSourceChannel | "",
-                        }))
-                      }
-                    >
-                      <option value="">Tất cả kênh nguồn</option>
-                      {CRM_SOURCE_CHANNELS.map((ch) => (
-                        <option key={ch} value={ch}>
-                          {SOURCE_CHANNEL_LABELS[ch]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor="an-project" className={styles.fieldLabel}>
-                      Dự án mục tiêu
-                    </label>
-                    <CrmProjectFilterCombobox
-                      id="an-project"
-                      dataTestId="crm-analytics-project-filter"
-                      ariaLabel="Dự án mục tiêu"
-                      allLabel="Tất cả dự án"
-                      projects={catalogs?.projects ?? []}
-                      value={analyticsFilters.project_id}
-                      onChange={(next) =>
-                        setAnalyticsFilters((prev) => ({
-                          ...prev,
-                          project_id: next,
-                        }))
-                      }
-                    />
+                  <div className={styles.filterGrid}>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="an-from" className={styles.fieldLabel}>
+                        Từ ngày
+                      </label>
+                      <VnDateField
+                        id="an-from"
+                        showCalendarButton
+                        value={analyticsFilters.date_from}
+                        onChange={(iso) =>
+                          setAnalyticsFilters((prev) => ({ ...prev, date_from: iso }))
+                        }
+                      />
+                    </div>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="an-to" className={styles.fieldLabel}>
+                        Đến ngày
+                      </label>
+                      <VnDateField
+                        id="an-to"
+                        showCalendarButton
+                        value={analyticsFilters.date_to}
+                        onChange={(iso) =>
+                          setAnalyticsFilters((prev) => ({ ...prev, date_to: iso }))
+                        }
+                      />
+                    </div>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="an-channel" className={styles.fieldLabel}>
+                        Kênh nguồn
+                      </label>
+                      <select
+                        id="an-channel"
+                        className={styles.inputControl}
+                        value={analyticsFilters.source_channel}
+                        onChange={(e) =>
+                          setAnalyticsFilters((prev) => ({
+                            ...prev,
+                            source_channel: e.target.value as CrmSourceChannel | "",
+                          }))
+                        }
+                      >
+                        <option value="">Tất cả kênh nguồn</option>
+                        {CRM_SOURCE_CHANNELS.map((ch) => (
+                          <option key={ch} value={ch}>
+                            {SOURCE_CHANNEL_LABELS[ch]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="an-project" className={styles.fieldLabel}>
+                        Dự án mục tiêu
+                      </label>
+                      <CrmProjectFilterCombobox
+                        id="an-project"
+                        dataTestId="crm-analytics-project-filter"
+                        ariaLabel="Dự án mục tiêu"
+                        allLabel="Tất cả dự án"
+                        projects={catalogs?.projects ?? []}
+                        value={analyticsFilters.project_id}
+                        onChange={(next) =>
+                          setAnalyticsFilters((prev) => ({
+                            ...prev,
+                            project_id: next,
+                          }))
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
               </FilterToolbar>
@@ -7269,10 +7568,67 @@ export function CrmManagementWorkspace({
                 <Card>
                   <CardHeader
                     title="Ma trận Nỗ lực Chăm sóc × Kết quả Chốt việc theo Nhân viên phụ trách"
-                    description="So sánh khối lượng tiếp cận (gọi lần đầu, tương tác 2 chiều, lịch hẹn) với kết quả tuyển mới và tái chăm sóc NLĐ cũ."
+                    description="Mặc định hiển thị đội Telesale; chuyển sang Toàn bộ để xem cả nhân sự khác. Bấm vào tên nhân viên để xem báo cáo nhanh."
+                    action={
+                      <div
+                        role="group"
+                        aria-label="Phạm vi nhân sự trong ma trận"
+                        data-testid="crm-analytics-matrix-scope-toggle"
+                        className="inline-flex rounded-full border border-border bg-surface-muted p-0.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={analyticsMatrixScope === "TELESALE"}
+                          data-testid="crm-analytics-matrix-scope-telesale"
+                          onClick={() => setAnalyticsMatrixScope("TELESALE")}
+                          className={
+                            analyticsMatrixScope === "TELESALE"
+                              ? "inline-flex min-h-8 items-center gap-1 rounded-full bg-primary px-3 font-semibold text-primary-foreground transition-colors"
+                              : "inline-flex min-h-8 items-center gap-1 rounded-full px-3 font-medium text-muted transition-colors hover:text-foreground"
+                          }
+                        >
+                          <Headset className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            Đội Telesale ({analyticsStaffMatrixResult.telesaleCount})
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={analyticsMatrixScope === "ALL"}
+                          data-testid="crm-analytics-matrix-scope-all"
+                          onClick={() => setAnalyticsMatrixScope("ALL")}
+                          className={
+                            analyticsMatrixScope === "ALL"
+                              ? "inline-flex min-h-8 items-center rounded-full bg-primary px-3 font-semibold text-primary-foreground transition-colors"
+                              : "inline-flex min-h-8 items-center rounded-full px-3 font-medium text-muted transition-colors hover:text-foreground"
+                          }
+                        >
+                          <span>
+                            Toàn bộ ({analyticsStaffMatrixResult.allCount})
+                          </span>
+                        </button>
+                      </div>
+                    }
                   />
                   {analyticsData.by_mkt_staff.length === 0 ? (
                     <EmptyState title="Chưa có dữ liệu Nhân viên phụ trách trong kỳ báo cáo" />
+                  ) : analyticsStaffMatrixResult.visibleRows.length === 0 ? (
+                    <div className="space-y-3 pb-2">
+                      <EmptyState
+                        title="Chưa có nhân sự đội Telesale phát sinh số liệu trong kỳ"
+                        description={`Hiện có ${analyticsStaffMatrixResult.allCount} nhân sự khác có số liệu trong kỳ báo cáo này.`}
+                      />
+                      <div className="flex justify-center">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setAnalyticsMatrixScope("ALL")}
+                        >
+                          Xem toàn bộ nhân sự ({analyticsStaffMatrixResult.allCount})
+                        </Button>
+                      </div>
+                    </div>
                   ) : (
                     <ReportTableContainer>
                       <table className={REPORT_TABLE_CLASS}>
@@ -7312,12 +7668,34 @@ export function CrmManagementWorkspace({
                           </tr>
                         </thead>
                         <tbody>
-                          {analyticsData.by_mkt_staff.map((row) => (
+                          {analyticsStaffMatrixResult.visibleRows.map((row) => {
+                            const isTelesaleRow =
+                              row.is_telesale === true ||
+                              telesaleUserIds.has(row.app_user_id);
+                            return (
                             <tr key={row.app_user_id} className={REPORT_TABLE_ROW_CLASS}>
                               <td
                                 className={`${REPORT_TABLE_TD_CLASS} font-semibold text-[var(--navy)]`}
                               >
-                                {row.display_name}
+                                <button
+                                  type="button"
+                                  data-testid={`crm-analytics-staff-btn-${row.app_user_id}`}
+                                  onClick={() =>
+                                    setSelectedAnalyticsStaffId(row.app_user_id)
+                                  }
+                                  className="inline-flex cursor-pointer items-center gap-1.5 text-left font-semibold text-[var(--navy)] transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                >
+                                  {isTelesaleRow ? (
+                                    <Headset
+                                      className="h-3.5 w-3.5 shrink-0 text-primary"
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  <span>{row.display_name}</span>
+                                  {analyticsMatrixScope === "ALL" && isTelesaleRow ? (
+                                    <StatusBadge tone="primary">Telesale</StatusBadge>
+                                  ) : null}
+                                </button>
                               </td>
                               <td
                                 className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
@@ -7376,7 +7754,8 @@ export function CrmManagementWorkspace({
                                 {row.conversion_rate_pct}%
                               </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     </ReportTableContainer>
@@ -7609,6 +7988,249 @@ export function CrmManagementWorkspace({
           </div>
         ) : null}
       </div>
+
+      {/* Per-Agent Quick Analytics Report Popup */}
+      <FormDialog
+        open={selectedAnalyticsStaffRow !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedAnalyticsStaffId(null);
+        }}
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>{selectedAnalyticsStaffRow?.display_name ?? "Báo cáo nhân viên"}</span>
+            {selectedAnalyticsStaffIsTelesale ? (
+              <StatusBadge tone="primary">Telesale</StatusBadge>
+            ) : null}
+          </span>
+        }
+        description={
+          analyticsData
+            ? `Kỳ báo cáo: ${formatHcmDateOnly(analyticsData.date_from)} → ${formatHcmDateOnly(analyticsData.date_to)}${
+                analyticsFilters.source_channel
+                  ? ` · Kênh: ${SOURCE_CHANNEL_LABELS[analyticsFilters.source_channel]}`
+                  : ""
+              }${
+                analyticsFilters.project_id
+                  ? ` · Dự án: ${
+                      catalogs?.projects.find((p) => p.project_id === analyticsFilters.project_id)
+                        ?.display_name ?? analyticsFilters.project_id
+                    }`
+                  : ""
+              }`
+            : undefined
+        }
+        dataTestId="crm-analytics-staff-popup"
+        contentClassName="sm:w-[min(46rem,calc(100vw-2rem))]"
+      >
+        {selectedAnalyticsStaffRow && selectedAnalyticsStaffMetrics ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Được giao</p>
+                <p className={`mt-1 text-xl font-bold text-[var(--navy)] ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.assignedCount}
+                </p>
+                <p className={`text-[11px] text-muted ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.shareOfAssignedPct}% tỷ trọng đội
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Đã gọi lần đầu</p>
+                <p className={`mt-1 text-xl font-bold text-[var(--navy)] ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.firstContactedCount}
+                </p>
+                <p className={`text-[11px] text-muted ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.firstContactRatePct}% số được giao
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Chưa liên hệ</p>
+                <p className={`mt-1 text-xl font-bold text-amber-700 dark:text-amber-300 ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.uncontactedCount}
+                </p>
+                <p className="text-[11px] text-muted">Chưa có lượt gọi đầu</p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Tương tác 2 chiều</p>
+                <p className={`mt-1 text-xl font-bold text-[var(--navy)] ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.meaningfulTouchedCount}
+                </p>
+                <p className={`text-[11px] text-muted ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.meaningfulRatePct}% số được giao
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Tổng lượt Gọi/Zalo</p>
+                <p className={`mt-1 text-xl font-bold text-[var(--navy)] ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.totalAttemptsCount}
+                </p>
+                <p className={`text-[11px] text-muted ${styles.tabNums}`}>
+                  TB {selectedAnalyticsStaffMetrics.avgAttemptsPerContacted} lượt/lead
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Lịch hẹn</p>
+                <p className={`mt-1 text-xl font-bold text-[var(--navy)] ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.scheduledAppointmentsCount}
+                </p>
+                <p className="text-[11px] text-muted">Đang lên lịch</p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-3">
+                <p className="text-[11px] font-medium text-muted">Đang quá hạn</p>
+                <p
+                  className={`mt-1 text-xl font-bold ${styles.tabNums} ${
+                    selectedAnalyticsStaffMetrics.overdueOpenCount > 0
+                      ? "text-rose-700 dark:text-rose-300"
+                      : "text-[var(--navy)]"
+                  }`}
+                >
+                  {selectedAnalyticsStaffMetrics.overdueOpenCount}
+                </p>
+                <p className="text-[11px] text-muted">Hồ sơ cần xử lý gấp</p>
+              </div>
+              <div className="rounded-xl border border-primary/30 bg-primary/8 p-3">
+                <p className="text-[11px] font-medium text-muted">Tổng chốt / Tỷ lệ</p>
+                <p className={`mt-1 text-xl font-bold text-primary ${styles.tabNums}`}>
+                  {selectedAnalyticsStaffMetrics.convertedTotalCount}{" "}
+                  <span className="text-sm font-semibold">
+                    ({selectedAnalyticsStaffMetrics.conversionRatePct}%)
+                  </span>
+                </p>
+                <p className={`text-[11px] text-muted ${styles.tabNums}`}>
+                  Mới: {selectedAnalyticsStaffMetrics.convertedNewCount} · NLĐ cũ:{" "}
+                  {selectedAnalyticsStaffMetrics.convertedRecareCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 rounded-xl border border-border p-3.5">
+              <p className="text-xs font-semibold text-[var(--navy)]">
+                Phễu chăm sóc cá nhân trong kỳ
+              </p>
+              {[
+                {
+                  label: "Được giao",
+                  value: selectedAnalyticsStaffMetrics.assignedCount,
+                  pct: selectedAnalyticsStaffMetrics.assignedCount > 0 ? 100 : 0,
+                },
+                {
+                  label: "Đã gọi lần đầu",
+                  value: selectedAnalyticsStaffMetrics.firstContactedCount,
+                  pct: selectedAnalyticsStaffMetrics.firstContactRatePct,
+                },
+                {
+                  label: "Tương tác 2 chiều",
+                  value: selectedAnalyticsStaffMetrics.meaningfulTouchedCount,
+                  pct: selectedAnalyticsStaffMetrics.meaningfulRatePct,
+                },
+                {
+                  label: "Chốt nhận việc",
+                  value: selectedAnalyticsStaffMetrics.convertedTotalCount,
+                  pct: selectedAnalyticsStaffMetrics.conversionRatePct,
+                },
+              ].map((step) => (
+                <div key={step.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted">{step.label}</span>
+                    <span className={`font-semibold text-foreground ${styles.tabNums}`}>
+                      {step.value} ({step.pct}%)
+                    </span>
+                  </div>
+                  <div className={styles.barTrack}>
+                    <div
+                      className={styles.barFill}
+                      style={{ width: `${Math.min(100, Math.max(0, Math.round(step.pct)))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {selectedAnalyticsStaffWeight ? (
+              <div className="rounded-xl border border-border bg-surface-muted/40 p-3.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[var(--navy)]">
+                    Trạng thái hiện tại (trực tiếp)
+                  </p>
+                  <StatusBadge
+                    tone={
+                      selectedAnalyticsStaffWeight.auto_dispatch_enabled
+                        ? "success"
+                        : "neutral"
+                    }
+                    dot
+                  >
+                    {selectedAnalyticsStaffWeight.auto_dispatch_enabled
+                      ? `Nhận Lead tự động: BẬT (trọng số ${selectedAnalyticsStaffWeight.allocation_weight})`
+                      : "Nhận Lead tự động: TẮT"}
+                  </StatusBadge>
+                </div>
+                <div className={`grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 ${styles.tabNums}`}>
+                  <div>
+                    <span className="text-muted">Đang giữ: </span>
+                    <strong className="text-foreground">
+                      {selectedAnalyticsStaffWeight.open_assigned_count}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-muted">Quá hạn: </span>
+                    <strong
+                      className={
+                        selectedAnalyticsStaffWeight.overdue_open_count > 0
+                          ? "text-rose-700 dark:text-rose-300"
+                          : "text-foreground"
+                      }
+                    >
+                      {selectedAnalyticsStaffWeight.overdue_open_count}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-muted">7 ngày chia: </span>
+                    <strong className="text-foreground">
+                      {selectedAnalyticsStaffWeight.assigned_last_7d_count}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-muted">7 ngày chốt: </span>
+                    <strong className="text-primary">
+                      {selectedAnalyticsStaffWeight.converted_last_7d_count}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setSelectedAnalyticsStaffId(null)}
+              >
+                Đóng
+              </Button>
+              {canManageCrm ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  data-testid="crm-analytics-staff-popup-view-leads"
+                  onClick={() => {
+                    const targetId = selectedAnalyticsStaffRow.app_user_id;
+                    setSelectedAnalyticsStaffId(null);
+                    setActiveTab("queue");
+                    setPoolView("ASSIGNED");
+                    setQueueAssigneeFilter(targetId);
+                    setQueuePage(1);
+                    setSelectedCycleIds([]);
+                  }}
+                >
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  Xem danh sách Lead đang phụ trách
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </FormDialog>
 
       {/* Manager Bulk / Full-Assignee Recall to Kho chung Dialog */}
       <FormDialog

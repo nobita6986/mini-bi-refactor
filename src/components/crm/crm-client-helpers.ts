@@ -110,6 +110,216 @@ export function formatHcmDateTime(iso: string | null | undefined): string {
   }).format(date);
 }
 
+export function formatHcmDateTimeFull(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+const HCM_ISO_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Ho_Chi_Minh",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function getHcmTodayIso(now: Date = new Date()): string {
+  const parts = HCM_ISO_DATE_FORMATTER.formatToParts(now);
+  const map: Record<string, string> = {};
+  for (const part of parts) map[part.type] = part.value;
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function parseIsoDateUtcMs(iso: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() + 1 !== month ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return dt.getTime();
+}
+
+function formatUtcMsToIsoDate(ms: number): string {
+  const d = new Date(ms);
+  const y = String(d.getUTCFullYear()).padStart(4, "0");
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function shiftIsoDate(iso: string, deltaDays: number): string {
+  const ms = parseIsoDateUtcMs(iso);
+  if (ms === null) return iso;
+  return formatUtcMsToIsoDate(ms + deltaDays * 86_400_000);
+}
+
+export type CrmLeadFreshnessTier = "fresh" | "warm" | "aging" | "stale";
+
+export function formatHcmRelativeAge(
+  iso: string | null | undefined,
+  nowMs: number = Date.now(),
+): {
+  label: string;
+  shortLabel: string;
+  tier: CrmLeadFreshnessTier;
+  days: number;
+} | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return null;
+  const diffMs = Math.max(0, nowMs - dt.getTime());
+  const diffMinutes = Math.floor(diffMs / 60_000);
+  const diffHours = Math.floor(diffMs / 3_600_000);
+
+  const isoDay = getHcmTodayIso(dt);
+  const todayDay = getHcmTodayIso(new Date(nowMs));
+  const isoDayMs = parseIsoDateUtcMs(isoDay);
+  const todayDayMs = parseIsoDateUtcMs(todayDay);
+  const calendarDays =
+    isoDayMs !== null && todayDayMs !== null
+      ? Math.max(0, Math.round((todayDayMs - isoDayMs) / 86_400_000))
+      : Math.floor(diffMs / 86_400_000);
+
+  if (diffMinutes < 1) {
+    return { label: "Vừa xong", shortLabel: "Mới", tier: "fresh", days: 0 };
+  }
+  if (diffMinutes < 60) {
+    return {
+      label: `${diffMinutes} phút trước`,
+      shortLabel: "Mới",
+      tier: "fresh",
+      days: 0,
+    };
+  }
+  if (calendarDays === 0 || diffHours < 24) {
+    const label = diffHours < 24 ? `${diffHours} giờ trước` : "Hôm nay";
+    return {
+      label,
+      shortLabel: calendarDays === 0 ? "Mới hôm nay" : `${calendarDays} ngày`,
+      tier: calendarDays === 0 ? "fresh" : "warm",
+      days: calendarDays,
+    };
+  }
+  if (calendarDays <= 3) {
+    return {
+      label: `${calendarDays} ngày trước`,
+      shortLabel: `${calendarDays} ngày`,
+      tier: "warm",
+      days: calendarDays,
+    };
+  }
+  if (calendarDays <= 14) {
+    return {
+      label: `${calendarDays} ngày trước`,
+      shortLabel: `${calendarDays} ngày`,
+      tier: "aging",
+      days: calendarDays,
+    };
+  }
+  if (calendarDays >= 60) {
+    const months = Math.floor(calendarDays / 30);
+    return {
+      label: `${months} tháng trước`,
+      shortLabel: `Cũ ${calendarDays} ngày`,
+      tier: "stale",
+      days: calendarDays,
+    };
+  }
+  return {
+    label: `${calendarDays} ngày trước`,
+    shortLabel: `Cũ ${calendarDays} ngày`,
+    tier: "stale",
+    days: calendarDays,
+  };
+}
+
+export const CRM_ANALYTICS_DATE_PRESETS = [
+  { key: "TODAY", label: "Hôm nay" },
+  { key: "YESTERDAY", label: "Hôm qua" },
+  { key: "THIS_WEEK", label: "Tuần này" },
+  { key: "LAST_7_DAYS", label: "7 ngày qua" },
+  { key: "THIS_MONTH", label: "Tháng này" },
+  { key: "LAST_MONTH", label: "Tháng trước" },
+  { key: "LAST_30_DAYS", label: "30 ngày qua" },
+] as const;
+
+export type CrmAnalyticsDatePresetKey =
+  (typeof CRM_ANALYTICS_DATE_PRESETS)[number]["key"];
+
+export function computeCrmAnalyticsDatePreset(
+  preset: CrmAnalyticsDatePresetKey,
+  todayIso: string = getHcmTodayIso(),
+): { date_from: string; date_to: string } {
+  const todayMs = parseIsoDateUtcMs(todayIso);
+  if (todayMs === null) {
+    const fallback = getHcmTodayIso();
+    return { date_from: fallback, date_to: fallback };
+  }
+  const todayDt = new Date(todayMs);
+  const year = todayDt.getUTCFullYear();
+  const month = todayDt.getUTCMonth(); // 0-based
+  const monOffset = (todayDt.getUTCDay() + 6) % 7; // Monday = 0, Sunday = 6
+
+  switch (preset) {
+    case "TODAY":
+      return { date_from: todayIso, date_to: todayIso };
+    case "YESTERDAY": {
+      const y = shiftIsoDate(todayIso, -1);
+      return { date_from: y, date_to: y };
+    }
+    case "THIS_WEEK":
+      return { date_from: shiftIsoDate(todayIso, -monOffset), date_to: todayIso };
+    case "LAST_7_DAYS":
+      return { date_from: shiftIsoDate(todayIso, -6), date_to: todayIso };
+    case "THIS_MONTH":
+      return {
+        date_from: formatUtcMsToIsoDate(Date.UTC(year, month, 1)),
+        date_to: todayIso,
+      };
+    case "LAST_MONTH":
+      return {
+        date_from: formatUtcMsToIsoDate(Date.UTC(year, month - 1, 1)),
+        date_to: formatUtcMsToIsoDate(Date.UTC(year, month, 0)),
+      };
+    case "LAST_30_DAYS":
+      return { date_from: shiftIsoDate(todayIso, -29), date_to: todayIso };
+  }
+}
+
+export function matchCrmAnalyticsDatePreset(
+  dateFrom: string,
+  dateTo: string,
+  todayIso: string = getHcmTodayIso(),
+): CrmAnalyticsDatePresetKey | null {
+  const from = dateFrom.trim();
+  const to = dateTo.trim();
+  if (!from || !to) return null;
+  for (const preset of CRM_ANALYTICS_DATE_PRESETS) {
+    const range = computeCrmAnalyticsDatePreset(preset.key, todayIso);
+    if (range.date_from === from && range.date_to === to) {
+      return preset.key;
+    }
+  }
+  return null;
+}
+
 export function formatHcmDateOnly(iso: string | null | undefined): string {
   if (!iso) return "—";
   const trimmed = iso.trim();

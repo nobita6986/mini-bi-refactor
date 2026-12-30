@@ -1767,3 +1767,88 @@ test("handleTransferCrmLeadsToBranch validates payload, CSRF, and calls crm_tran
   );
   assert.equal(csrfRes.status, 403);
 });
+
+test("handleGetCrmAnalytics enriches by_mkt_staff.is_telesale from listDispatchWeights and falls back cleanly", async () => {
+  const teleId = "11111111-1111-4111-8111-111111111111";
+  const otherId = "22222222-2222-4222-8222-222222222222";
+  const summaryBase = {
+    date_from: "2026-12-01",
+    date_to: "2026-12-30",
+    funnel: {
+      total_cycles: 10,
+      queued_count: 2,
+      assigned_count: 8,
+      contacting_count: 4,
+      interview_scheduled_count: 1,
+      waiting_intake_count: 0,
+      converted_count: 1,
+      closed_no_convert_count: 0,
+      pending_reconcile_count: 0,
+      conversion_rate_pct: 10,
+    },
+    by_source_channel: [],
+    by_campaign: [],
+    by_project: [],
+    by_mkt_staff: [
+      {
+        app_user_id: teleId,
+        display_name: "Telesale A",
+        assigned_cycle_count: 5,
+        meaningful_touched_count: 3,
+        converted_count: 1,
+        conversion_rate_pct: 20,
+      },
+      {
+        app_user_id: otherId,
+        display_name: "Nhân sự B",
+        assigned_cycle_count: 3,
+        meaningful_touched_count: 1,
+        converted_count: 0,
+        conversion_rate_pct: 0,
+      },
+    ],
+  };
+
+  const enrichedDeps = {
+    resolveSession: async () => makeInternalSession(),
+    repository: {
+      getAnalyticsSummary: async () => ({ ok: true, data: summaryBase }),
+      listDispatchWeights: async () => ({
+        ok: true,
+        data: {
+          items: [
+            { app_user_id: teleId, is_telesale: true },
+            { app_user_id: otherId, is_telesale: false },
+          ],
+        },
+      }),
+    },
+  };
+  const enrichedRes = await handleGetCrmAnalytics(
+    makeRequest("/api/crm/analytics"),
+    "true",
+    enrichedDeps,
+  );
+  assert.equal(enrichedRes.status, 200);
+  const enrichedBody = await enrichedRes.json();
+  assert.equal(enrichedBody.data.by_mkt_staff[0].is_telesale, true);
+  assert.equal(enrichedBody.data.by_mkt_staff[1].is_telesale, false);
+
+  const fallbackDeps = {
+    resolveSession: async () => makeInternalSession(),
+    repository: {
+      getAnalyticsSummary: async () => ({ ok: true, data: summaryBase }),
+      listDispatchWeights: async () => {
+        throw new Error("weights unavailable");
+      },
+    },
+  };
+  const fallbackRes = await handleGetCrmAnalytics(
+    makeRequest("/api/crm/analytics"),
+    "true",
+    fallbackDeps,
+  );
+  assert.equal(fallbackRes.status, 200);
+  const fallbackBody = await fallbackRes.json();
+  assert.equal(fallbackBody.data.by_mkt_staff.length, 2);
+});
