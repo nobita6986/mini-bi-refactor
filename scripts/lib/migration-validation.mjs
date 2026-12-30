@@ -1495,6 +1495,17 @@ export const DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_RPC_SIGNATURES = Object.freez
   "public.direct_entry_list_permanent_over_90d_candidates(uuid, uuid, integer)",
   "public.direct_entry_apply_permanent_over_90d_off(uuid, uuid, uuid, integer, date, text, boolean, text)",
 ]);
+export const CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME =
+  "20261230153000_crm_branch_leader_hard_scoping.sql";
+export const CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_branch_leader_scopes_v1(uuid, uuid)",
+  "public.crm_set_branch_leader_scopes_v1(uuid, uuid, uuid, uuid[], text)",
+]);
+export const CRM_BRANCH_LEADER_HARD_SCOPING_INTERNAL_SIGNATURES = Object.freeze([
+  "public.crm__internal_user_branch_ids(uuid)",
+  "public.crm__internal_user_in_branches(uuid, uuid[])",
+  "public.crm__internal_actor_managed_branch_ids(uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2172,6 +2183,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     directEntryPermanentOver90dAuditApplied: has(
       DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_MIGRATION_NAME,
     ),
+    crmBranchLeaderHardScopingApplied: has(
+      CRM_BRANCH_LEADER_HARD_SCOPING_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2318,6 +2332,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmReturnedToWorkSyncAndAuditApplied = false,
     leaveApprovalInboxFiltersAndHistoryApplied = false,
     directEntryPermanentOver90dAuditApplied = false,
+    crmBranchLeaderHardScopingApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2618,6 +2633,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(directEntryPermanentOver90dAuditApplied
       ? DIRECT_ENTRY_PERMANENT_OVER_90D_AUDIT_RPC_SIGNATURES
+      : []),
+    ...(crmBranchLeaderHardScopingApplied
+      ? CRM_BRANCH_LEADER_HARD_SCOPING_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
