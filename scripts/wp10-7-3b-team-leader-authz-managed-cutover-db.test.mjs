@@ -1061,7 +1061,7 @@ describe("WP10-7 Slice 3B (PG18): Team Leader authz_managed cutover, lifecycle, 
       select today_vn::text,
              (select wd::text from workdays limit 1) as yesterday_vn,
              (today_vn + 1)::text as tomorrow_vn,
-             (today_vn + 2)::text as leave_d1,
+             least(make_date(extract(year from today_vn)::int, 12, 31), today_vn + 2)::text as leave_d1,
              to_char(today_vn, 'YYYY-MM') as ym,
              extract(year from today_vn)::int as leave_year
         from d

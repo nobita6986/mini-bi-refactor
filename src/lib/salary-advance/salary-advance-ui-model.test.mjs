@@ -2455,7 +2455,7 @@ test("buildSalaryAdvanceHistoryEvidencePreviewUrl builds private preview URLs fo
       request_id: "11111111-1111-4111-8111-111111111111",
       current_evidence_version: 2,
     }),
-    "/api/salary-advance/requests/11111111-1111-4111-8111-111111111111/evidence/preview?version=2"
+    "/api/salary-advance/requests/11111111-1111-4111-8111-111111111111/evidence/2/preview"
   );
   assert.equal(
     buildSalaryAdvanceHistoryEvidencePreviewUrl({
