@@ -74,6 +74,7 @@ const EXPECTED_CURRENT_IDS = [
   "worker-complaints",
   "worker-edit-history",
   "worker-history",
+  "worker-notifications",
   "worker-operations",
   "worker-profile",
   "worker-referrals",
@@ -116,6 +117,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "worker-edit-history",
           "worker-complaints",
           "worker-referrals",
+          "worker-notifications",
           "catalog-personnel",
           "catalog-teams",
           "catalog-labor-types",
@@ -464,6 +466,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "workday_payroll",
     "worker_complaints",
     "worker_referrals",
+    "worker_notifications",
     "partner_vendor",
     "partner_collaborator",
     "partner_portal",
@@ -563,6 +566,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/admin/worker-edit-history")?.id, "worker-edit-history");
   assert.equal(findEntryByPath("/worker-complaints")?.id, "worker-complaints");
   assert.equal(findEntryByPath("/worker-referrals")?.id, "worker-referrals");
+  assert.equal(findEntryByPath("/worker-notifications")?.id, "worker-notifications");
   assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "catalog-personnel");
   assert.equal(findEntryByPath("/admin/catalog/teams")?.id, "catalog-teams");
   assert.equal(findEntryByPath("/admin/catalog/labor-types")?.id, "catalog-labor-types");

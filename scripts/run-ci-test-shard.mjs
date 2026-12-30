@@ -326,6 +326,8 @@ const PGLITE_TEST_WEIGHTS = {
   "test:branch-360-phase1-ui": 1,
   "test:branch-360-phases-2-to-5-api": 1.5,
   "test:branch-360-phases-2-to-5-ui": 1.5,
+  "test:worker-notifications-api": 1.2,
+  "test:worker-notifications-ui": 1.2,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 241.1,

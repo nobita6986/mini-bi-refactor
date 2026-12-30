@@ -18,6 +18,7 @@ import {
   ArrowLeftRight,
   Banknote,
   BarChart3,
+  BellRing,
   Boxes,
   Briefcase,
   Building2,
@@ -128,6 +129,7 @@ export type NavCapability =
   | "workday_payroll"
   | "worker_complaints"
   | "worker_referrals"
+  | "worker_notifications"
   | "partner_vendor"
   | "partner_collaborator"
   | "partner_portal"
@@ -347,6 +349,18 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: UserPlus,
     status: "current",
     capability: "worker_referrals",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-notifications",
+    label: "Thông báo App Việc làm",
+    path: "/worker-notifications",
+    description:
+      "Soạn thảo, ước tính thiết bị, hẹn giờ và theo dõi hiệu quả thông báo đẩy cho người lao động trên App Việc làm.",
+    icon: BellRing,
+    status: "current",
+    capability: "worker_notifications",
     group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },

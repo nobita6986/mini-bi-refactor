@@ -49,6 +49,7 @@ import { createSubmissionRepository } from "@/lib/work-reports/submission-reposi
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import { createWorkerComplaintsRepository } from "@/lib/worker-complaints/repository";
 import type { WorkerComplaintBiAccess } from "@/lib/worker-complaints/contract";
+import { createWorkerNotificationsRepository } from "@/lib/worker-notifications/repository";
 import { createWorkdayPayrollRepository } from "@/lib/workday-payroll/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
@@ -570,6 +571,35 @@ export const resolveWorkerReferralsAccessForRequest = cache(
   },
 );
 
+export const resolveWorkerNotificationsAccessForRequest = cache(
+  async (): Promise<{ canAccess: boolean } | null> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return { canAccess: false };
+    }
+    try {
+      const access = await createWorkerNotificationsRepository().adminListFilterOptions({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      if (access.ok) {
+        return { canAccess: true };
+      }
+      if (access.code === "WORKER_NOTIF_FORBIDDEN") {
+        return { canAccess: false };
+      }
+    } catch {
+      // Fail closed without disrupting AppShell rendering.
+    }
+    return null;
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -639,6 +669,7 @@ export const resolveNavActorForAppShell = cache(
       approvalConfigAccess,
       workdayPayrollAccess,
       workerComplaintsAccess,
+      workerNotificationsAccess,
       branchNavAccess,
     ] = await Promise.all([
       (async () => {
@@ -679,6 +710,9 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
         ? resolveWorkerComplaintsAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled && !adminAuthorityNavPredicate(projection)
+        ? resolveWorkerNotificationsAccessForRequest()
         : Promise.resolve(null),
       (directEntryApiEnabled || input.adminNavigationEnabled) &&
       !branchesNavPredicate(projection)
@@ -750,6 +784,9 @@ export const resolveNavActorForAppShell = cache(
         workerComplaintsAccess?.can_view_hr_bod_only === true)
     ) {
       projection.hasWorkerReferralsAccess = true;
+    }
+    if (workerNotificationsAccess?.canAccess) {
+      projection.hasWorkerNotificationsAccess = true;
     }
     if (branchNavAccess?.canAccess) {
       projection.hasBranchHubAccess = true;
