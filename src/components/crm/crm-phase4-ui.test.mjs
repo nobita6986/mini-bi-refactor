@@ -5159,5 +5159,10 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(leadsSource, /data-testid="crm-leads-source-time"/);
     assert.match(leadsSource, /data-testid="crm-leads-activity-times"/);
     assert.match(leadsSource, /data-testid="crm-kanban-lead-times"/);
+
+    // Regression: loadWeights useEffect must NOT depend on weightsData (infinite fetch loop)
+    assert.match(mgmtSource, /activeTab === "analytics" && !hasLoadedWeightsRef\.current/);
+    assert.match(mgmtSource, /\}, \[activeTab, canManageCrm, loadWeights\]\);/);
+    assert.doesNotMatch(mgmtSource, /\}, \[activeTab, canManageCrm, loadWeights, weightsData\]\);/);
   });
 });

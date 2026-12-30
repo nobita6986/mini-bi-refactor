@@ -1140,6 +1140,7 @@ export function CrmManagementWorkspace({
   const weightsSectionRef = useRef<HTMLDivElement | null>(null);
   const focusWeightsPendingRef = useRef(shouldFocusWeightsInitial);
   const skipInitialWeightsFetchRef = useRef(initialWeightsData !== undefined);
+  const hasLoadedWeightsRef = useRef(initialWeightsData !== undefined);
   const skipInitialPolicyFetchRef = useRef(initialPolicyData !== undefined);
   const skipInitialQueueFetchRef = useRef(initialQueueItems !== undefined);
   const skipInitialDisputesFetchRef = useRef(initialDisputes !== undefined);
@@ -2312,6 +2313,7 @@ export function CrmManagementWorkspace({
       setWeightsError(res.message);
       return;
     }
+    hasLoadedWeightsRef.current = true;
     setWeightsData(res.data);
     setWeightDrafts(buildWeightDraftMap(res.data.items));
   }, []);
@@ -2319,7 +2321,7 @@ export function CrmManagementWorkspace({
   useEffect(() => {
     const needsWeights =
       activeTab === "weights" ||
-      (activeTab === "analytics" && weightsData === null) ||
+      (activeTab === "analytics" && !hasLoadedWeightsRef.current) ||
       (canManageCrm && (activeTab === "settings" || activeTab === "queue"));
     if (!needsWeights) return;
     if (skipInitialWeightsFetchRef.current) {
@@ -2333,7 +2335,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, canManageCrm, loadWeights, weightsData]);
+  }, [activeTab, canManageCrm, loadWeights]);
 
   useEffect(() => {
     if (activeTab !== "settings" || !focusWeightsPendingRef.current) return;
