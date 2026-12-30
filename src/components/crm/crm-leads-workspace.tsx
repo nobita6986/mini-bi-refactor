@@ -102,7 +102,7 @@ export function readInitialLeadsViewMode(
   params: Pick<URLSearchParams, "get">,
 ): ViewMode {
   const raw = params.get("view")?.trim().toLowerCase();
-  return raw === "kanban" ? "kanban" : "table";
+  return raw === "table" ? "table" : "kanban";
 }
 
 type LeadsFilterState = {
@@ -493,11 +493,11 @@ export function CrmLeadsWorkspace({
     } catch {
       // Ignore
     }
-    if (saved !== "kanban") return;
+    if (saved !== "table") return;
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
-        setViewMode("kanban");
+        setViewMode("table");
       }
     });
     return () => {
@@ -506,12 +506,12 @@ export function CrmLeadsWorkspace({
   }, []);
 
   const [items, setItems] = useState<CrmCareCycleItem[]>(initialItems ?? []);
-  const [pagination, setPagination] = useState<CrmPagination>({
+  const [pagination, setPagination] = useState<CrmPagination>(() => ({
     page: 1,
-    page_size: 20,
+    page_size: viewMode === "kanban" ? 100 : 20,
     total_count: initialItems?.length ?? 0,
     total_pages: 1,
-  });
+  }));
   const [loading, setLoading] = useState(initialItems === undefined);
   const [error, setError] = useState<string | null>(null);
 
@@ -721,7 +721,7 @@ export function CrmLeadsWorkspace({
       "tag_ids",
       filters.tag_ids.length > 0 ? filters.tag_ids.join(",") : null,
     );
-    syncParam("view", viewMode === "kanban" ? "kanban" : null);
+    syncParam("view", viewMode === "table" ? "table" : null);
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     if (nextUrl !== `${window.location.pathname}${window.location.search}`) {

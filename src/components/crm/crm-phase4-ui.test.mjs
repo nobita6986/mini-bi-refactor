@@ -3804,7 +3804,8 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     );
     assert.equal(formatCrmChatSenderVi("OUTBOUND_AGENT"), "Chuyên viên tư vấn");
     assert.equal(CRM_LEADS_VIEW_STORAGE_KEY, "bi.crm.leads.view_mode");
-    assert.equal(readInitialLeadsViewMode(new URLSearchParams("")), "table");
+    assert.equal(readInitialLeadsViewMode(new URLSearchParams("")), "kanban");
+    assert.equal(readInitialLeadsViewMode(new URLSearchParams("view=table")), "table");
     assert.equal(readInitialLeadsViewMode(new URLSearchParams("view=kanban")), "kanban");
 
     // 1. Reconcile & Dispute cards render Mã NLĐ (NLD-0002947), live Người tuyển, and 100% Vietnamese labels (zero direct_entries / CONFIRMED / Approved via)
@@ -5291,5 +5292,181 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mgmtSource, /activeTab === "analytics" && !hasLoadedWeightsRef\.current/);
     assert.match(mgmtSource, /\}, \[activeTab, canManageCrm, loadWeights\]\);/);
     assert.doesNotMatch(mgmtSource, /\}, \[activeTab, canManageCrm, loadWeights, weightsData\]\);/);
+  });
+
+  it("renders CrmBotPerformanceSection (KPIs, 0-lead channel health, FB campaigns) and defaults /crm/leads to 4-col Kanban", async () => {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { CrmBotPerformanceSection } = await import(
+      "@/components/crm/crm-management-workspace"
+    );
+
+    const botHtml = renderToStaticMarkup(
+      React.createElement(CrmBotPerformanceSection, {
+        botPerformance: {
+          total_captures: 29,
+          unique_cycles_count: 13,
+          new_cycles_count: 10,
+          reengaged_cycles_count: 3,
+          facebook_captures: 26,
+          zalo_oa_captures: 3,
+          click_to_messenger_count: 4,
+          lead_form_count: 1,
+          comment_count: 2,
+          organic_inbox_count: 19,
+          full_ads_metadata_count: 3,
+          id_only_ads_metadata_count: 1,
+          first_contacted_count: 9,
+          scheduled_appointments_count: 2,
+          converted_count: 1,
+          conversion_rate_pct: 7.69,
+          latest_captured_at: "2026-12-30T12:02:02.000Z",
+        },
+        botByChannelAccount: [
+          {
+            channel_account_id: "ca-1",
+            channel_kind: "FACEBOOK_PAGE",
+            external_account_id: "1232087196665410",
+            channel_name: "HRP Việt Nam",
+            branch_id: "br-ho",
+            branch_code: "HO",
+            branch_name: "Trụ sở HO",
+            capture_count: 26,
+            unique_cycles_count: 11,
+            new_cycles_count: 9,
+            click_to_messenger_count: 4,
+            lead_form_count: 1,
+            comment_count: 2,
+            organic_inbox_count: 19,
+            full_ads_metadata_count: 3,
+            id_only_ads_metadata_count: 1,
+            first_contacted_count: 8,
+            scheduled_appointments_count: 2,
+            converted_count: 1,
+            conversion_rate_pct: 9.09,
+            period_latest_captured_at: "2026-12-30T12:02:02.000Z",
+            latest_captured_at: "2026-12-30T12:02:02.000Z",
+          },
+          {
+            channel_account_id: "ca-2",
+            channel_kind: "ZALO_OA",
+            external_account_id: "513711630796103098",
+            channel_name: "Zalo OA – HRP Việt Nam",
+            branch_id: "br-ho",
+            branch_code: "HO",
+            branch_name: "Trụ sở HO",
+            capture_count: 0,
+            unique_cycles_count: 0,
+            new_cycles_count: 0,
+            click_to_messenger_count: 0,
+            lead_form_count: 0,
+            comment_count: 0,
+            organic_inbox_count: 0,
+            full_ads_metadata_count: 0,
+            id_only_ads_metadata_count: 0,
+            first_contacted_count: 0,
+            scheduled_appointments_count: 0,
+            converted_count: 0,
+            conversion_rate_pct: 0,
+            period_latest_captured_at: null,
+            latest_captured_at: "2026-12-26T16:21:56.000Z",
+          },
+          {
+            channel_account_id: "ca-3",
+            channel_kind: "FACEBOOK_PAGE",
+            external_account_id: "1347522398435456",
+            channel_name: "Hr Partner Bắc Giang - Quang Châu",
+            branch_id: "br-bn",
+            branch_code: "BACNINH",
+            branch_name: "Chi nhánh Bắc Ninh",
+            capture_count: 0,
+            unique_cycles_count: 0,
+            new_cycles_count: 0,
+            click_to_messenger_count: 0,
+            lead_form_count: 0,
+            comment_count: 0,
+            organic_inbox_count: 0,
+            full_ads_metadata_count: 0,
+            id_only_ads_metadata_count: 0,
+            first_contacted_count: 0,
+            scheduled_appointments_count: 0,
+            converted_count: 0,
+            conversion_rate_pct: 0,
+            period_latest_captured_at: null,
+            latest_captured_at: null,
+          },
+        ],
+        botByFbCampaign: [
+          {
+            campaign_label: "Piagio - Bản sao 3",
+            fb_campaign_name: "Piagio - Bản sao 3",
+            adset_name: "Piagio - Bản sao 1",
+            ad_name: "Piagio",
+            metadata_confidence: "FULL",
+            capture_count: 3,
+            unique_cycles_count: 2,
+            first_contacted_count: 2,
+            scheduled_appointments_count: 1,
+            converted_count: 1,
+            conversion_rate_pct: 50,
+            latest_captured_at: "2026-12-30T05:18:08.000Z",
+          },
+        ],
+      }),
+    );
+
+    assert.match(botHtml, /data-testid="crm-bot-performance-section"/);
+    assert.match(botHtml, /Hiệu suất Bot &amp; Nguồn Tự động/);
+    assert.match(botHtml, /data-testid="bot-kpi-total"/);
+    assert.match(botHtml, /10 chu kỳ mới · 3 tái tương tác/);
+    assert.match(botHtml, /FB: 26 · Zalo: 3/);
+    assert.match(botHtml, /data-testid="crm-bot-channel-health-table"/);
+    assert.match(botHtml, /Đang đổ số/);
+    assert.match(botHtml, /Im ắng/);
+    assert.match(botHtml, /Chưa có số/);
+    assert.match(botHtml, /Hr Partner Bắc Giang - Quang Châu/);
+    assert.match(botHtml, /data-testid="crm-bot-fb-campaigns-table"/);
+    assert.match(botHtml, /Piagio - Bản sao 3/);
+    assert.match(botHtml, /FULL/);
+
+    // Verify default /crm/leads view is Kanban 4 cột when ?view= is absent
+    const prevParams = globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    try {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = "";
+      const defaultLeadsHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: {
+            canAccess: true,
+            canOperateLeads: true,
+            canManageCrm: false,
+            canViewBodAnalytics: false,
+          },
+          initialItems: [
+            {
+              care_cycle_id: CYCLE_ID,
+              contact_id: "30000000-0000-4000-8000-000000000001",
+              display_name: "Nguyễn Văn Mẫu",
+              primary_phone: "0901234567",
+              queue_state: "ASSIGNED",
+              stage: "NEW",
+              latest_source_channel: "FACEBOOK",
+              created_at: "2026-12-30T08:00:00.000Z",
+              assigned_at: "2026-12-30T08:05:00.000Z",
+              latest_source_at: "2026-12-30T08:00:00.000Z",
+              version: 1,
+              tags: [],
+            },
+          ],
+        }),
+      );
+      assert.match(defaultLeadsHtml, /data-testid="crm-kanban-column-body-NEW"/);
+    } finally {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevParams;
+    }
+
+    // Verify URL sync preserves clean URL for default kanban and writes ?view=table for table
+    const leadsSource = readRel("src/components/crm/crm-leads-workspace.tsx");
+    assert.match(leadsSource, /syncParam\("view", viewMode === "table" \? "table" : null\);/);
+    assert.match(leadsSource, /if \(saved !== "table"\) return;/);
   });
 });

@@ -603,6 +603,16 @@ describe("Migration #401: CRM Branch Leader Hard Branch Scoping & Telesale Contr
     );
     assert.ok(anBN.funnel.total_cycles < anOwner.funnel.total_cycles);
     assert.ok(anBN.by_branch.every((b) => b.branch_id === branchBN));
+    assert.ok(anBN.bot_performance && typeof anBN.bot_performance.total_captures === "number");
+    assert.ok(Array.isArray(anBN.bot_by_channel_account));
+    assert.ok(Array.isArray(anBN.bot_by_fb_campaign));
+    assert.ok(anOwner.bot_by_channel_account.length >= anBN.bot_by_channel_account.length);
+    assert.ok(anBN.bot_by_channel_account.every((ch) => ch.branch_id === branchBN));
+    const pageBNId = pageBN.channel_account?.channel_account_id ?? pageBN.channel_account_id;
+    const pageVPId = pageVP.channel_account?.channel_account_id ?? pageVP.channel_account_id;
+    assert.ok(anBN.bot_by_channel_account.some((ch) => ch.channel_account_id === pageBNId));
+    assert.ok(anBN.bot_by_channel_account.every((ch) => ch.channel_account_id !== pageVPId));
+    assert.ok(anOwner.bot_performance.total_captures >= anBN.bot_performance.total_captures);
   });
 
   it("lets branch leaders control weight & auto_dispatch_enabled only for their branch telesales and blocks global config writes", async () => {

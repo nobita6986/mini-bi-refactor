@@ -68,6 +68,9 @@ import {
   formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmAnalyticsSummary,
+  type CrmBotChannelAccountRow,
+  type CrmBotFbCampaignRow,
+  type CrmBotPerformanceSummary,
   type CrmAttributionDisputeDecision,
   type CrmAttributionDisputeFilterStatus,
   type CrmAttributionDisputeItem,
@@ -964,6 +967,310 @@ export function resolveChannelTokenHealth(
     label: "Đã lưu khóa mã hóa",
     detail: null,
   };
+}
+
+export function CrmBotPerformanceSection({
+  botPerformance,
+  botByChannelAccount,
+  botByFbCampaign,
+}: {
+  botPerformance: CrmBotPerformanceSummary | null | undefined;
+  botByChannelAccount: CrmBotChannelAccountRow[] | null | undefined;
+  botByFbCampaign: CrmBotFbCampaignRow[] | null | undefined;
+}) {
+  const channels = botByChannelAccount ?? [];
+  const campaigns = botByFbCampaign ?? [];
+  if (!botPerformance && channels.length === 0 && campaigns.length === 0) {
+    return null;
+  }
+
+  const perf = botPerformance;
+  const formAndComment =
+    (perf?.lead_form_count ?? 0) + (perf?.comment_count ?? 0);
+
+  return (
+    <section
+      aria-label="Hiệu suất Bot và Nguồn Tự động"
+      data-testid="crm-bot-performance-section"
+      className="space-y-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="inline-flex items-center gap-2 text-sm font-bold text-[var(--navy)]">
+          <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+          <span>Hiệu suất Bot &amp; Nguồn Tự động (FB / Zalo OA)</span>
+        </h3>
+        <span className="text-xs text-muted">
+          {perf?.latest_captured_at
+            ? `Lead gần nhất: ${formatHcmDateTime(perf.latest_captured_at)}`
+            : "Chưa có số đổ về trong kỳ"}
+        </span>
+      </div>
+
+      {perf ? (
+        <div className={styles.kpiGrid}>
+          <div className={styles.kpiCard} data-testid="bot-kpi-total">
+            <span className={styles.kpiLabel}>Tổng lượt Bot đổ về</span>
+            <span className={styles.kpiValue}>{perf.total_captures}</span>
+            <span className={styles.kpiSub}>
+              {perf.new_cycles_count} chu kỳ mới · {perf.reengaged_cycles_count} tái tương tác
+            </span>
+          </div>
+
+          <div className={styles.kpiCard} data-testid="bot-kpi-sources">
+            <span className={styles.kpiLabel}>Phân loại nguồn Bot</span>
+            <span className={styles.kpiValue}>
+              FB: {perf.facebook_captures} · Zalo: {perf.zalo_oa_captures}
+            </span>
+            <span className={styles.kpiSub}>
+              QC Messenger: {perf.click_to_messenger_count} · Inbox tự nhiên:{" "}
+              {perf.organic_inbox_count} · Form/BL: {formAndComment}
+            </span>
+          </div>
+
+          <div className={styles.kpiCard} data-testid="bot-kpi-funnel">
+            <span className={styles.kpiLabel}>Đã gọi / Lịch hẹn (từ Bot)</span>
+            <span className={styles.kpiValue}>
+              {perf.first_contacted_count} / {perf.unique_cycles_count}
+            </span>
+            <span className={styles.kpiSub}>
+              {perf.scheduled_appointments_count} lịch hẹn · Ads FULL:{" "}
+              {perf.full_ads_metadata_count}
+            </span>
+          </div>
+
+          <div
+            className={`${styles.kpiCard} ${styles.kpiCardHighlight}`}
+            data-testid="bot-kpi-converted"
+          >
+            <span className={styles.kpiLabel}>Chốt nhận việc từ Bot</span>
+            <span className={styles.kpiValue}>
+              {perf.converted_count} ({perf.conversion_rate_pct}%)
+            </span>
+            <span className={styles.kpiSub}>
+              Trên {perf.unique_cycles_count} hồ sơ Lead Bot trong kỳ
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {channels.length > 0 ? (
+        <div data-testid="crm-bot-channel-health-table">
+          <Card>
+            <CardHeader
+              title="Sức khỏe từng Fanpage & Zalo OA"
+              description="Bao gồm cả các Page/OA đang bật nhưng chưa có Lead trong kỳ để dễ phát hiện kênh im ắng."
+            />
+          <ReportTableContainer>
+            <table className={REPORT_TABLE_CLASS}>
+              <thead className={REPORT_TABLE_HEAD_CLASS}>
+                <tr>
+                  <th className={REPORT_TABLE_TH_CLASS}>Fanpage / Zalo OA</th>
+                  <th className={REPORT_TABLE_TH_CLASS}>Trạng thái đổ số</th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Lượt đổ / Mới
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    QC / Tự nhiên
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Ads FULL
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Đã gọi / Chốt (%)
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Lead gần nhất
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {channels.map((ch) => {
+                  const statusInfo: { label: string; tone: BadgeTone } =
+                    ch.capture_count > 0
+                      ? { label: "Đang đổ số", tone: "success" }
+                      : ch.latest_captured_at
+                        ? { label: "Im ắng", tone: "warning" }
+                        : { label: "Chưa có số", tone: "neutral" };
+                  const adsTotal =
+                    ch.click_to_messenger_count + ch.lead_form_count;
+                  return (
+                    <tr
+                      key={ch.channel_account_id}
+                      className={REPORT_TABLE_ROW_CLASS}
+                    >
+                      <td className={REPORT_TABLE_TD_CLASS}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge
+                            tone={ch.channel_kind === "ZALO_OA" ? "info" : "primary"}
+                          >
+                            {ch.channel_kind === "ZALO_OA" ? "Zalo OA" : "FB"}
+                          </StatusBadge>
+                          <span className="font-medium text-[var(--navy)]">
+                            {ch.channel_name}
+                          </span>
+                          {ch.branch_code || ch.branch_name ? (
+                            <span className="text-xs text-muted">
+                              ({ch.branch_code ?? ch.branch_name})
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className={REPORT_TABLE_TD_CLASS}>
+                        <StatusBadge tone={statusInfo.tone} dot>
+                          {statusInfo.label}
+                        </StatusBadge>
+                      </td>
+                      <td
+                        className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                      >
+                        <strong className="text-foreground">
+                          {ch.capture_count}
+                        </strong>{" "}
+                        / {ch.new_cycles_count}
+                      </td>
+                      <td
+                        className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                      >
+                        {adsTotal} / {ch.organic_inbox_count}
+                      </td>
+                      <td
+                        className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                      >
+                        {ch.full_ads_metadata_count}
+                      </td>
+                      <td
+                        className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                      >
+                        {ch.first_contacted_count} / {ch.converted_count} (
+                        {ch.conversion_rate_pct}%)
+                      </td>
+                      <td
+                        className={`${REPORT_TABLE_TD_CLASS} text-right text-xs text-muted ${styles.tabNums}`}
+                      >
+                        {ch.latest_captured_at
+                          ? formatHcmDateTime(ch.latest_captured_at)
+                          : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </ReportTableContainer>
+          </Card>
+        </div>
+      ) : null}
+
+      <div data-testid="crm-bot-fb-campaigns-table">
+        <Card>
+          <CardHeader
+            title="Hiệu quả theo Quảng cáo Facebook (FB Ads)"
+            description="Số liệu Lead quảng cáo Click-to-Messenger & Lead Form theo nhóm/mẫu quảng cáo."
+          />
+        {campaigns.length === 0 ? (
+          <p className="px-4 pb-4 text-sm text-muted">
+            Chưa có dữ liệu Quảng cáo Facebook trong kỳ.
+          </p>
+        ) : (
+          <ReportTableContainer>
+            <table className={REPORT_TABLE_CLASS}>
+              <thead className={REPORT_TABLE_HEAD_CLASS}>
+                <tr>
+                  <th className={REPORT_TABLE_TH_CLASS}>
+                    Nhóm / Mẫu Quảng cáo
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Lượt đổ / Hồ sơ
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Đã gọi
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Lịch hẹn
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Chốt (%)
+                  </th>
+                  <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
+                    Lead gần nhất
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {campaigns.map((camp) => (
+                  <tr
+                    key={camp.campaign_label}
+                    className={REPORT_TABLE_ROW_CLASS}
+                  >
+                    <td className={REPORT_TABLE_TD_CLASS}>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-[var(--navy)]">
+                          {camp.campaign_label}
+                        </span>
+                        <StatusBadge
+                          tone={
+                            camp.metadata_confidence === "FULL"
+                              ? "success"
+                              : camp.metadata_confidence === "ID_ONLY"
+                                ? "warning"
+                                : "neutral"
+                          }
+                        >
+                          {camp.metadata_confidence === "FULL"
+                            ? "FULL"
+                            : camp.metadata_confidence === "ID_ONLY"
+                              ? "Chỉ có ID"
+                              : "Khác"}
+                        </StatusBadge>
+                      </div>
+                      {camp.adset_name || camp.ad_name ? (
+                        <div className="text-xs text-muted">
+                          {[camp.adset_name, camp.ad_name]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td
+                      className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                    >
+                      <strong className="text-foreground">
+                        {camp.capture_count}
+                      </strong>{" "}
+                      / {camp.unique_cycles_count}
+                    </td>
+                    <td
+                      className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                    >
+                      {camp.first_contacted_count}
+                    </td>
+                    <td
+                      className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                    >
+                      {camp.scheduled_appointments_count}
+                    </td>
+                    <td
+                      className={`${REPORT_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                    >
+                      {camp.converted_count} ({camp.conversion_rate_pct}%)
+                    </td>
+                    <td
+                      className={`${REPORT_TABLE_TD_CLASS} text-right text-xs text-muted ${styles.tabNums}`}
+                    >
+                      {camp.latest_captured_at
+                        ? formatHcmDateTime(camp.latest_captured_at)
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ReportTableContainer>
+        )}
+        </Card>
+      </div>
+    </section>
+  );
 }
 
 export function CrmOmnichannelAnalyticsStrip({
@@ -7552,6 +7859,13 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                 </section>
+
+                {/* Bot & Omnichannel Lead Performance Section (0-PII, from BI lead sources) */}
+                <CrmBotPerformanceSection
+                  botPerformance={analyticsData.bot_performance}
+                  botByChannelAccount={analyticsData.bot_by_channel_account}
+                  botByFbCampaign={analyticsData.bot_by_fb_campaign}
+                />
 
                 {/* Omnichannel 0-PII Performance Strip */}
                 <CrmOmnichannelAnalyticsStrip
