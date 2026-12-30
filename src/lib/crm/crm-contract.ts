@@ -1932,6 +1932,7 @@ export type CrmAnalyticsSummary = {
   by_mkt_staff: Array<{
     app_user_id: string;
     display_name: string;
+    is_telesale?: boolean;
     assigned_cycle_count: number;
     meaningful_touched_count: number;
     converted_count: number;
