@@ -128,6 +128,7 @@ import {
   PROJECT_PAYROLL_PAYSLIPS_AND_ADVANCE_RECONCILE_RPC_SIGNATURES,
   ACCOUNTING_KPI_QUANTITATIVE_ENGINE_RPC_SIGNATURES,
   WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1932,6 +1933,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.workerAppNotificationsV2Applied
         ? WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.workerAccountUsernameAndMultiLoginApplied
+        ? WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
