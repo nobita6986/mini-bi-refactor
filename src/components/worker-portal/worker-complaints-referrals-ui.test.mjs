@@ -1236,7 +1236,7 @@ describe("WorkerWorkdayCheckPanel (/worker/payroll check-window & confirm UI)", 
     assert.match(html, /8\.500\.000/);
     assert.match(html, /Tổng thu nhập/);
     assert.match(html, /Phụ cấp \/ Thưởng/);
-    assert.match(html, /Đã trừ ứng lương/);
+    assert.match(html, /Trừ Ứng lương/);
     assert.match(html, /href="\/worker\/salary-advances\?month=2026-12"/);
     assert.match(html, /Đã thanh toán/);
     assert.match(html, /data-testid="worker-payslip-confirm-btn-pr-1"/);
