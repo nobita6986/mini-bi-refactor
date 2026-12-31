@@ -1551,13 +1551,6 @@ grant execute on function public.crm_attach_phone_to_social_contact_v1(
   uuid, uuid, uuid, text, boolean, text
 ) to service_role;
 
-
--- SECTION 16: crm_get_analytics_summary_v1
-create or replace function public.crm_get_analytics_summary_v1(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_date_from date default null,
-
 -- SECTION 3: crm__internal_trg_employment_status_offboarding
 create or replace function public.crm__internal_trg_employment_status_offboarding()
 returns trigger
@@ -2302,9 +2295,5 @@ $function$;
 
 revoke all on function public.crm__internal_trg_employment_status_offboarding()
   from public, anon, authenticated, service_role;
-
--- =============================================================================
--- SECTION 3: crm_reclaim_expired_priority_cycles_internal_v1(integer)
--- =============================================================================
 
 commit;
