@@ -1214,7 +1214,7 @@ test("WP10-3 Leave Org Cutover (PG18): Before vs After across all 6 personas, pr
         makeFullProfileRow({
           projectId: PRJ_1,
           recruiterId: mktCrossTl.recruiterId,
-          code: "hrp-2026-300001",
+          code: `hrp-${dates.today_vn.slice(0, 4)}-300001`,
           name: "Worker MKT PostCutover",
           cccd: "079200003001",
           firstWorkDate: dates.today_vn,
@@ -1233,7 +1233,7 @@ test("WP10-3 Leave Org Cutover (PG18): Before vs After across all 6 personas, pr
         makeFullProfileRow({
           projectId: PRJ_1,
           recruiterId: recMember.recruiterId,
-          code: "hrp-2026-300002",
+          code: `hrp-${dates.today_vn.slice(0, 4)}-300002`,
           name: "Worker REC PostCutover",
           cccd: "079200003002",
           firstWorkDate: dates.today_vn,

@@ -627,11 +627,12 @@ describe("HRP Staff Profile — Unify joined_on & work_start_date (PG18)", () =>
   });
 
   it("3. Write sync from org_department_create_person_admin, org_department_update_person_admin, and org_department_link_account_person_admin", async () => {
-    const startOfYear = `${currentYear}-01-01`;
-    const earlierInYear = `${currentYear}-01-05`;
-    const midStart = `${currentYear}-02-01`;
-    const officialDate = `${currentYear}-02-15`;
-    const afterOfficial = `${currentYear}-02-20`;
+    const beforeMidFeb = todayVn < `${currentYear}-02-15`;
+    const startOfYear = beforeMidFeb ? `${currentYear - 1}-12-01` : `${currentYear}-01-01`;
+    const earlierInYear = beforeMidFeb ? `${currentYear - 1}-12-15` : `${currentYear}-01-05`;
+    const midStart = beforeMidFeb ? `${currentYear}-01-01` : `${currentYear}-02-01`;
+    const officialDate = beforeMidFeb ? `${currentYear}-01-01` : `${currentYear}-02-15`;
+    const afterOfficial = beforeMidFeb ? `${currentYear}-01-02` : `${currentYear}-02-20`;
 
     // --- 3A. org_department_create_person_admin ---
     // (i) p_joined_on is null, account already has leave work_start_date -> inherits work_start_date
