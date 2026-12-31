@@ -409,7 +409,13 @@ export async function handleProvisionEntryWorkerAccount(
       reason: ctx.parsed.reason,
       idempotency_key: ctx.parsed.idempotency_key,
     },
-    { repository: deps.repository, auth: ctx.auth },
+    {
+      repository: deps.repository,
+      auth: ctx.auth,
+      ...(ctx.parsed.initial_password !== null
+        ? { generateInitialPassword: () => ctx.parsed.initial_password! }
+        : {}),
+    },
   );
   if (!outcome.ok) {
     return workerFail(outcome.code, undefined, outcome.details);
@@ -471,7 +477,13 @@ export async function handleProvisionProfileWorkerAccount(
       reason: ctx.parsed.reason,
       idempotency_key: ctx.parsed.idempotency_key,
     },
-    { repository: deps.repository, auth: ctx.auth },
+    {
+      repository: deps.repository,
+      auth: ctx.auth,
+      ...(ctx.parsed.initial_password !== null
+        ? { generateInitialPassword: () => ctx.parsed.initial_password! }
+        : {}),
+    },
   );
   if (!outcome.ok) {
     return workerFail(outcome.code, undefined, outcome.details);

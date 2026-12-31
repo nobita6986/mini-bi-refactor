@@ -216,18 +216,21 @@ export function buildWorkerCredentialsCopyText(input: {
   initialPassword?: string | null;
 }): string {
   const lines: string[] = [
-    `Thông tin tài khoản NLĐ: ${sanitizeWorkerSensitiveText(input.displayName)}`,
-    `Cách đăng nhập (App Việc làm / hrpartner.vn/login -> mục NLĐ):`,
-    `- Số CCCD: 12 số CCCD của NLĐ${input.cccdMasked ? ` (${maskWorkerCccdClient(input.cccdMasked) ?? "********"})` : ""}`,
+    `Thông tin đăng nhập App Việc làm (mục NLĐ):`,
+    `Họ tên: ${sanitizeWorkerSensitiveText(input.displayName)}`,
+    `Đăng nhập bằng 1 trong các cách sau:`,
   ];
-  if (input.workerCode) {
-    lines.push(`- Mã NLĐ: ${input.workerCode}`);
-  }
   if (input.loginUsername) {
     lines.push(`- Username: ${input.loginUsername}`);
   }
+  if (input.workerCode) {
+    lines.push(`- Mã NLĐ: ${input.workerCode}`);
+  }
+  lines.push(
+    `- Số CCCD: 12 số CCCD của bạn${input.cccdMasked ? ` (${maskWorkerCccdClient(input.cccdMasked) ?? "********"})` : ""}`,
+  );
   if (input.initialPassword) {
-    lines.push(`Mật khẩu mặc định: ${input.initialPassword}`);
+    lines.push(`Mật khẩu: ${input.initialPassword}`);
   }
   return lines.join("\n");
 }

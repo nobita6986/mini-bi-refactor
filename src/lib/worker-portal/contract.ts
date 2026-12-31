@@ -257,6 +257,7 @@ export type ProvisionWorkerBody = {
   reason: string | null;
   idempotency_key: string;
   username: string | null;
+  initial_password: string | null;
 };
 
 export type ProvisionWorkerProfileBody = {
@@ -264,6 +265,7 @@ export type ProvisionWorkerProfileBody = {
   reason: string | null;
   idempotency_key: string;
   username: string | null;
+  initial_password: string | null;
 };
 
 function parseProvisionVersionedBody(
@@ -274,11 +276,18 @@ function parseProvisionVersionedBody(
   reason: string | null;
   idempotency_key: string;
   username: string | null;
+  initial_password: string | null;
 }> {
   if (!isRecord(body)) {
     return { ok: false, code: "WORKER_INVALID", status: 400 };
   }
-  const allowedKeys = new Set([versionKey, "reason", "idempotency_key", "username"]);
+  const allowedKeys = new Set([
+    versionKey,
+    "reason",
+    "idempotency_key",
+    "username",
+    "initial_password",
+  ]);
   const keys = Object.keys(body);
   if (
     keys.some((k) => !allowedKeys.has(k)) ||
@@ -302,6 +311,23 @@ function parseProvisionVersionedBody(
   if (!usernameRes.ok) {
     return { ok: false, code: "WORKER_USERNAME_INVALID", status: 400 };
   }
+  let initialPassword: string | null = null;
+  if (
+    Object.hasOwn(body, "initial_password") &&
+    body.initial_password !== null &&
+    body.initial_password !== undefined
+  ) {
+    if (typeof body.initial_password !== "string") {
+      return { ok: false, code: "WORKER_PASSWORD_INVALID", status: 400 };
+    }
+    if (body.initial_password.length > 0) {
+      const byteLen = new TextEncoder().encode(body.initial_password).byteLength;
+      if (body.initial_password.length < 8 || byteLen > 1024) {
+        return { ok: false, code: "WORKER_PASSWORD_INVALID", status: 400 };
+      }
+      initialPassword = body.initial_password;
+    }
+  }
   return {
     ok: true,
     value: {
@@ -309,6 +335,7 @@ function parseProvisionVersionedBody(
       reason: reason.value,
       idempotency_key,
       username: usernameRes.value,
+      initial_password: initialPassword,
     },
   };
 }
@@ -325,6 +352,7 @@ export function parseProvisionWorkerBody(
       reason: parsed.value.reason,
       idempotency_key: parsed.value.idempotency_key,
       username: parsed.value.username,
+      initial_password: parsed.value.initial_password,
     },
   };
 }
@@ -341,6 +369,7 @@ export function parseProvisionWorkerProfileBody(
       reason: parsed.value.reason,
       idempotency_key: parsed.value.idempotency_key,
       username: parsed.value.username,
+      initial_password: parsed.value.initial_password,
     },
   };
 }

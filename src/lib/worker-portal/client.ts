@@ -123,6 +123,7 @@ export type WorkerProvisionRequestPayload = {
   reason?: string | null;
   idempotency_key: string;
   username?: string | null;
+  initial_password?: string | null;
 };
 
 export type WorkerProfileProvisionRequestPayload = {
@@ -130,6 +131,7 @@ export type WorkerProfileProvisionRequestPayload = {
   reason?: string | null;
   idempotency_key: string;
   username?: string | null;
+  initial_password?: string | null;
 };
 
 export type WorkerAdminSetUsernameResponseDto = {
@@ -1098,6 +1100,11 @@ export async function submitWorkerAccountProvision(
         ...(body.username !== undefined && body.username !== null && body.username.trim() !== ""
           ? { username: body.username.trim().toLowerCase() }
           : {}),
+        ...(body.initial_password !== undefined &&
+        body.initial_password !== null &&
+        body.initial_password.length > 0
+          ? { initial_password: body.initial_password }
+          : {}),
       }),
     },
     projectWorkerProvisionResponse,
@@ -1138,6 +1145,11 @@ export async function submitWorkerProfileAccountProvision(
         idempotency_key: body.idempotency_key,
         ...(body.username !== undefined && body.username !== null && body.username.trim() !== ""
           ? { username: body.username.trim().toLowerCase() }
+          : {}),
+        ...(body.initial_password !== undefined &&
+        body.initial_password !== null &&
+        body.initial_password.length > 0
+          ? { initial_password: body.initial_password }
           : {}),
       }),
     },

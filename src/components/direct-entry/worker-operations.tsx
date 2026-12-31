@@ -22,7 +22,9 @@ import {
   WorkerAccountProvisionDialog,
   WorkerAccountQuickCreate,
   WorkerAccountResetPasswordDialog,
+  WorkerAccountUsernameDialog,
   type WorkerAccountProvisionDialogTarget,
+  type WorkerAccountUsernameDialogTarget,
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
 import { PermanentOver90dAuditDialog } from "@/components/direct-entry/permanent-over-90d-audit-dialog";
@@ -587,6 +589,9 @@ export function WorkerOperations({
   const [resetPasswordRow, setResetPasswordRow] = useState<
     Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name"> | null
   >(null);
+  const [editUsernameTarget, setEditUsernameTarget] =
+    useState<WorkerAccountUsernameDialogTarget | null>(null);
+  const editUsernameOpenerRef = useRef<HTMLElement | null>(null);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [dateFilterResetSeq, setDateFilterResetSeq] = useState(0);
@@ -2763,6 +2768,15 @@ export function WorkerOperations({
             onFilterByWorkerId={handleFilterByRootWorkerId}
             onViewProfileDetail={(item, opener) => void handleViewRootProfileDetail(item, opener)}
             onAccountProvisioned={markAccountProvisioned}
+            onEditRootUsername={(item, opener) => {
+              editUsernameOpenerRef.current = opener;
+              setEditUsernameTarget({
+                mode: "profile",
+                workerId: item.worker_id,
+                displayName: item.display_name,
+                workerCode: item.worker_code ?? null,
+              });
+            }}
           />
         ) : (
         <>
@@ -3023,6 +3037,15 @@ export function WorkerOperations({
               onResetPassword={(row, opener) => {
                 resetPasswordOpenerRef.current = opener;
                 setResetPasswordRow(row);
+              }}
+              onEditUsername={(row, opener) => {
+                editUsernameOpenerRef.current = opener;
+                setEditUsernameTarget({
+                  mode: "entry",
+                  entryId: row.entry_id,
+                  displayName: row.display_name,
+                  workerCode: row.worker_code ?? null,
+                });
               }}
               quickOffboardingMode={quickOffboardingMode}
               selectedQuickOffboardingIds={quickOffboardingIds}
@@ -3311,6 +3334,20 @@ export function WorkerOperations({
         row={resetPasswordRow}
         openerRef={resetPasswordOpenerRef}
         onOpenChange={(open) => { if (!open) setResetPasswordRow(null); }}
+      />
+      <WorkerAccountUsernameDialog
+        key={
+          editUsernameTarget === null
+            ? "username-none"
+            : `${editUsernameTarget.mode}:${
+                editUsernameTarget.mode === "profile"
+                  ? editUsernameTarget.workerId
+                  : editUsernameTarget.entryId
+              }`
+        }
+        target={editUsernameTarget}
+        openerRef={editUsernameOpenerRef}
+        onOpenChange={(open) => { if (!open) setEditUsernameTarget(null); }}
       />
       <WorkerAccountProvisionDialog
         target={rootProvisionDialogTarget}
@@ -3602,7 +3639,7 @@ function SubmissionTable({
 
 function WorkerTable({
   rows, focusedEntryId, workerPortalEnabled, canSetUsername = false, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
-  onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
+  onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword, onEditUsername,
   loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision, onCancelPendingIntake, onAdminDeleteEpisode,
 }: {
   rows: readonly WorkerDirectoryDisplayRow[];
@@ -3613,6 +3650,10 @@ function WorkerTable({
   onAccountProvisioned: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
   onResetPassword: (
     row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">,
+    opener: HTMLElement | null,
+  ) => void;
+  onEditUsername?: (
+    row: Pick<WorkerDirectoryRow, "entry_id" | "display_name" | "worker_code">,
     opener: HTMLElement | null,
   ) => void;
   quickOffboardingMode: boolean;
@@ -3885,6 +3926,7 @@ function WorkerTable({
                           canSetUsername={canSetUsername}
                           onCreated={onAccountProvisioned}
                           onResetPassword={onResetPassword}
+                          onEditUsername={onEditUsername}
                         />
                       ) : null}
                       {canCancelPendingRow && onCancelPendingIntake ? (
@@ -6149,6 +6191,7 @@ function RootProfileSearchPanel({
   onFilterByWorkerId,
   onViewProfileDetail,
   onAccountProvisioned,
+  onEditRootUsername,
 }: {
   canFilterDirectory: boolean;
   workerPortalEnabled?: boolean;
@@ -6163,6 +6206,7 @@ function RootProfileSearchPanel({
   onFilterByWorkerId: (workerId: string) => void;
   onViewProfileDetail: (item: RootProfileSearchResultItem, opener: HTMLElement | null) => void;
   onAccountProvisioned?: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
+  onEditRootUsername?: (item: RootProfileSearchResultItem, opener: HTMLElement | null) => void;
 }) {
   const notify = useNotify();
   const inputId = useId();
@@ -6480,6 +6524,20 @@ function RootProfileSearchPanel({
                         {provisioningWorkerId === item.worker_id
                           ? "Đang tạo…"
                           : "Tạo tài khoản"}
+                      </button>
+                    ) : null}
+                    {workerPortalEnabled &&
+                    canSetUsername &&
+                    item.worker_account_state === "EXISTS" &&
+                    item.in_my_scope !== false &&
+                    onEditRootUsername ? (
+                      <button
+                        type="button"
+                        data-testid={`root-profile-edit-username-${item.worker_code}`}
+                        className={buttonClass}
+                        onClick={(event) => onEditRootUsername(item, event.currentTarget)}
+                      >
+                        Sửa username
                       </button>
                     ) : null}
                     {canFilterDirectory && item.episode_count > 0 ? (
