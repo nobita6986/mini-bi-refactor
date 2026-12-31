@@ -26,7 +26,7 @@ export const WORKER_DIRECTORY_QUERY_KEYS = [
   "scope", "project_id", "recruiter_id", "employment_status", "search",
   "first_work_date_from", "first_work_date_to", "provider_type", "labor_type",
   "entry_id", "worker_id", "intake_confirmation_status", "borrowed_id_only",
-  "cursor", "page_size",
+  "has_worker_account_only", "cursor", "page_size",
 ] as const;
 
 export const WORKER_DIRECTORY_PAGE_KEYS = [
@@ -93,6 +93,7 @@ export type WorkerDirectoryQuery = {
   worker_id?: string | null;
   intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus | null;
   borrowed_id_only?: boolean;
+  has_worker_account_only?: boolean;
   cursor: string | null;
   page_size: number;
 };
@@ -169,6 +170,17 @@ export function projectWorkerDirectoryQuery(
       return QUERY_INVALID;
     }
   }
+  const rawHasWorkerAccountOnly = searchParams.get("has_worker_account_only");
+  let hasWorkerAccountOnly: boolean | undefined;
+  if (rawHasWorkerAccountOnly !== null) {
+    if (rawHasWorkerAccountOnly === "true" || rawHasWorkerAccountOnly === "1") {
+      hasWorkerAccountOnly = true;
+    } else if (rawHasWorkerAccountOnly === "false" || rawHasWorkerAccountOnly === "0") {
+      hasWorkerAccountOnly = false;
+    } else {
+      return QUERY_INVALID;
+    }
+  }
   const rawCursor = searchParams.get("cursor");
   if (rawCursor !== null && !CURSOR.test(rawCursor)) return QUERY_INVALID;
   const rawSearch = searchParams.get("search");
@@ -206,6 +218,9 @@ export function projectWorkerDirectoryQuery(
         ? { intake_confirmation_status: rawIntakeStatus as WorkerDirectoryIntakeConfirmationStatus }
         : {}),
       ...(borrowedIdOnly !== undefined ? { borrowed_id_only: borrowedIdOnly } : {}),
+      ...(hasWorkerAccountOnly !== undefined
+        ? { has_worker_account_only: hasWorkerAccountOnly }
+        : {}),
       cursor: rawCursor,
       page_size: pageSize,
     },

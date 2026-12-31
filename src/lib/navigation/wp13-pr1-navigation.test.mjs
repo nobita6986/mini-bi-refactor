@@ -205,7 +205,10 @@ function simulateAppShellMenu({
       directEntryApiEnabled) &&
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
     (entry.id !== "workday-payroll" || directEntryApiEnabled) &&
-    ((entry.id !== "worker-complaints" && entry.id !== "worker-referrals") || directEntryApiEnabled) &&
+    ((entry.id !== "worker-complaints" &&
+      entry.id !== "worker-referrals" &&
+      entry.id !== "worker-notifications") ||
+      directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
     (entry.id !== "bulletins" || directEntryApiEnabled) &&
     (!entry.id.startsWith("crm-") || directEntryApiEnabled);

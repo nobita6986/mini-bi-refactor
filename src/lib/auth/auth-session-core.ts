@@ -26,6 +26,7 @@ const MAX_PASSWORD_BYTES = 1024;
 const PARTNER_LOGIN_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PARTNER_RESERVED_CODE = "__system_vendor__";
 const WORKER_CCCD_PATTERN = /^[0-9]{12}$/;
+const WORKER_LOGIN_IDENTIFIER_PATTERN = /^[a-z0-9][a-z0-9._-]{2,47}$/;
 const WORKER_DUMMY_LOGIN_EMAIL =
   "nld_00000000000000000000000000000000@hrpartner.vn";
 const NO_STORE_HEADERS = {
@@ -206,11 +207,19 @@ function projectCredentials(value: unknown): ProjectedCredentials | null {
   }
 
   if (loginMode === "worker") {
-    const cccd = record.email.trim();
-    if (!WORKER_CCCD_PATTERN.test(cccd)) {
+    const trimmed = record.email.trim();
+    if (WORKER_CCCD_PATTERN.test(trimmed)) {
+      return { kind: "worker", cccd: trimmed, password: record.password, loginMode: "worker" };
+    }
+    const lowered = trimmed.toLowerCase();
+    if (
+      !WORKER_LOGIN_IDENTIFIER_PATTERN.test(lowered) ||
+      lowered === PARTNER_RESERVED_CODE ||
+      lowered.startsWith("nld_")
+    ) {
       return null;
     }
-    return { kind: "worker", cccd, password: record.password, loginMode: "worker" };
+    return { kind: "worker", cccd: lowered, password: record.password, loginMode: "worker" };
   }
 
   const identifier = record.email.trim().toLowerCase();

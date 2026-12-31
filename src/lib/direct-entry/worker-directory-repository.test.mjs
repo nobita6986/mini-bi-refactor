@@ -441,3 +441,35 @@ test("PR #132 Borrowed CCCD: forwards p_borrowed_id_only=true and does not fall 
   assert.deepEqual(failed, { ok: false, kind: "unavailable" });
   assert.deepEqual(noFallbackCalls, ["worker_identity_list_workers_filtered"]);
 });
+
+test("PR #165: forwards p_has_worker_account_only=true and does not fall back to legacy RPC when active", async () => {
+  const calls = [];
+  const repo = createWorkerDirectoryRepository(async (name, args) => {
+    calls.push({ name, args });
+    return { data: payload, error: null };
+  }, true);
+  const ok = await repo.listWorkers({
+    ...actor,
+    ...query,
+    scope: payload.scope,
+    has_worker_account_only: true,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "worker_identity_list_workers_filtered");
+  assert.equal(calls[0].args.p_has_worker_account_only, true);
+
+  const noFallbackCalls = [];
+  const missingRepo = createWorkerDirectoryRepository(async (name) => {
+    noFallbackCalls.push(name);
+    return { data: null, error: { code: "42883", message: "function does not exist" } };
+  }, true);
+  const failed = await missingRepo.listWorkers({
+    ...actor,
+    ...query,
+    scope: payload.scope,
+    has_worker_account_only: true,
+  });
+  assert.deepEqual(failed, { ok: false, kind: "unavailable" });
+  assert.deepEqual(noFallbackCalls, ["worker_identity_list_workers_filtered"]);
+});

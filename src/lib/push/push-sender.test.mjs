@@ -6,9 +6,12 @@ import { scrubPushPreview } from "./push-contract.ts";
 import {
   clearPushSenderCachesForTest,
   DEFAULT_APNS_BUNDLE_ID,
+  DEFAULT_VIECLAM_APNS_BUNDLE_ID,
   defaultApnsHttp2Transport,
   dispatchCrmInboxPush,
+  dispatchGenericPushMessages,
   resolveApnsConfig,
+  resolveVieclamApnsTopic,
   signApnsJwt,
   signFcmServiceAccountJwt,
 } from "./push-sender.ts";
@@ -440,5 +443,115 @@ describe("Push Sender (FCM HTTP v1 + Direct APNs HTTP/2)", () => {
         timeoutMs: 300,
       }),
     );
+  });
+
+  it("6. Supports multi-app apnsTopic (Vieclam vn.hrp.jobs vs BI default), rich Android data, delivery callbacks, and dead-token cleanup", async () => {
+    clearPushSenderCachesForTest();
+    assert.equal(resolveVieclamApnsTopic({}), DEFAULT_VIECLAM_APNS_BUNDLE_ID);
+    assert.equal(DEFAULT_VIECLAM_APNS_BUNDLE_ID, "vn.hrp.jobs");
+    assert.equal(
+      resolveVieclamApnsTopic({ APNS_VIECLAM_BUNDLE_ID: "vn.hrp.jobs.uat" }),
+      "vn.hrp.jobs.uat",
+    );
+
+    const fcmPayloads = [];
+    const apnsRequests = [];
+    const outcomes = [];
+    const deactivated = [];
+
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes("oauth2.googleapis.com")) {
+        return new Response(JSON.stringify({ access_token: "ya29.vlmb_tok", expires_in: 3600 }), {
+          status: 200,
+        });
+      }
+      const parsed = JSON.parse(String(init.body));
+      fcmPayloads.push(parsed);
+      if (parsed.message.token.includes("dead")) {
+        return new Response(
+          JSON.stringify({ error: { code: 404, status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } }),
+          { status: 404 },
+        );
+      }
+      return new Response(JSON.stringify({ name: "projects/hrp-bi-test-proj/messages/99" }), { status: 200 });
+    };
+
+    const apnsTransport = async (req) => {
+      apnsRequests.push({ ...req, parsedBody: JSON.parse(req.body) });
+      return { status: 200, body: "" };
+    };
+
+    const res = await dispatchGenericPushMessages(
+      {
+        androidMessages: [
+          {
+            token: "fcm_vlmb_ok_0123456789abcdefghijklmnopqrstuvwxyz01",
+            data: {
+              event_type: "worker_campaign_promo",
+              channel_id: "vlmb_promo",
+              title: "Tuyển gấp 200 công nhân Bắc Ninh",
+              body: "Thu nhập 12 triệu, bao ăn ở",
+              image_url: "https://hrpartner.vn/api/public/project-photos/11111111-1111-4111-8111-111111111111",
+              deep_link_path: "/viec-lam/cong-nhan-bac-ninh-11111111-1111-4111-8111-111111111111",
+              campaign_id: CONV_ID,
+            },
+          },
+          {
+            token: "fcm_vlmb_dead_0123456789abcdefghijklmnopqrstuvwxyz",
+            data: {
+              event_type: "worker_campaign_promo",
+              channel_id: "vlmb_promo",
+              title: "Dead device",
+              body: "Should deactivate",
+              deep_link_path: "/viec-lam",
+              campaign_id: CONV_ID,
+            },
+          },
+        ],
+        iosMessages: [
+          {
+            token: "apns_vlmb_0123456789abcdefghijklmnopqrstuvwxyz0123",
+            apnsEnvironment: "production",
+            apnsTopic: resolveVieclamApnsTopic({}),
+            body: {
+              aps: { alert: { title: "Job Hot", body: "Thu nhập hấp dẫn" }, sound: "default" },
+              deep_link_path: "/viec-lam",
+              campaign_id: CONV_ID,
+            },
+          },
+          {
+            token: "apns_bi_default_0123456789abcdefghijklmnopqrstuvwx",
+            apnsEnvironment: "production",
+            body: {
+              aps: { alert: { title: "BI Approval", body: "Keep default bundle" }, sound: "default" },
+            },
+          },
+        ],
+      },
+      {
+        env: makeBaseEnv(),
+        fetchImpl,
+        apnsTransport,
+        deactivateTokens: async (tokens) => {
+          deactivated.push(...tokens);
+        },
+        onDeliveryOutcome: (entry) => outcomes.push(entry),
+      },
+    );
+
+    assert.deepEqual(res, { enabled: true, attempted: 4, sent: 3, failed: 1, deactivated: 1 });
+    assert.equal(outcomes.length, 4);
+    assert.deepEqual(deactivated, ["fcm_vlmb_dead_0123456789abcdefghijklmnopqrstuvwxyz"]);
+
+    // Verify rich Android data fields preserved intact
+    assert.equal(fcmPayloads[0].message.data.channel_id, "vlmb_promo");
+    assert.equal(fcmPayloads[0].message.data.campaign_id, CONV_ID);
+    assert.match(fcmPayloads[0].message.data.image_url, /^https:\/\/hrpartner\.vn\/api\/public\/project-photos\//);
+
+    // Verify multi-app APNs topic separation: Vieclam uses vn.hrp.jobs, BI keeps com.aistudio.minibi.hrpbia
+    const vlmbApns = apnsRequests.find((r) => r.path.includes("apns_vlmb_"));
+    const biApns = apnsRequests.find((r) => r.path.includes("apns_bi_default_"));
+    assert.equal(vlmbApns.headers["apns-topic"], "vn.hrp.jobs");
+    assert.equal(biApns.headers["apns-topic"], "com.aistudio.minibi.hrpbia");
   });
 });

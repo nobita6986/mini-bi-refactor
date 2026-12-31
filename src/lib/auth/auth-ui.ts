@@ -508,7 +508,10 @@ export function authUiLoginErrorMessage(
     return "Mã Vendor/CTV hoặc mật khẩu không đúng.";
   }
   if (code === "AUTH_INVALID_CREDENTIALS" && loginMode === "worker") {
-    return "Số CCCD hoặc mật khẩu không đúng.";
+    return "CCCD, mã NLĐ, username hoặc mật khẩu không đúng.";
+  }
+  if (code === "AUTH_REQUEST_INVALID" && loginMode === "worker") {
+    return "CCCD, mã NLĐ hoặc username chưa hợp lệ (không dấu, không khoảng trắng).";
   }
   return authUiErrorMessage(code);
 }

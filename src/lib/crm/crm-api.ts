@@ -6,6 +6,10 @@ import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
 import {
+  notifyJobApplicationUpdate,
+  notifyWorkerReferralMilestone,
+} from "../worker-notifications/push-bridge.ts";
+import {
   crmHttpStatusForError,
   crmUuidSchema,
   parseAcknowledgeIntakeMismatchBody,
@@ -491,7 +495,17 @@ export function handlePostCrmAppointment(
     dependencies,
     (_url, rawBody, headerKey) =>
       parseUpsertAppointmentBody(careCycleId, rawBody, headerKey),
-    (actor, body) => dependencies.repository.upsertAppointment({ ...actor, ...body }),
+    async (actor, body) => {
+      const outcome = await dependencies.repository.upsertAppointment({ ...actor, ...body });
+      if (outcome.ok) {
+        // Trigger #7b (fail-open): interview appointment scheduled
+        void notifyJobApplicationUpdate({
+          care_cycle_id: careCycleId,
+          kind: "INTERVIEW_SCHEDULED",
+        }).catch(() => undefined);
+      }
+      return outcome;
+    },
   );
 }
 
@@ -507,8 +521,17 @@ export function handlePostCrmConvertTier1(
     dependencies,
     (_url, rawBody, headerKey) =>
       parseConvertTier1ByCccdBody(careCycleId, rawBody, headerKey),
-    (actor, body) =>
-      dependencies.repository.convertTier1ByCccd({ ...actor, ...body }),
+    async (actor, body) => {
+      const outcome = await dependencies.repository.convertTier1ByCccd({ ...actor, ...body });
+      if (outcome.ok) {
+        // Trigger #6 (fail-open): referred candidate entered work
+        void notifyWorkerReferralMilestone({
+          ref_id: careCycleId,
+          milestone: "ENTERED_WORK",
+        }).catch(() => undefined);
+      }
+      return outcome;
+    },
   );
 }
 

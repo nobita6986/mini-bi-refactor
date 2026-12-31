@@ -52,6 +52,7 @@ export type WorkerDirectoryListInput = ActorRef &
     | "worker_id"
     | "intake_confirmation_status"
     | "borrowed_id_only"
+    | "has_worker_account_only"
   > & {
     first_work_date_from?: string | null;
     first_work_date_to?: string | null;
@@ -61,6 +62,7 @@ export type WorkerDirectoryListInput = ActorRef &
     worker_id?: string | null;
     intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus | null;
     borrowed_id_only?: boolean;
+    has_worker_account_only?: boolean;
   };
 
 export type WorkerDirectoryRepository = {
@@ -98,9 +100,22 @@ function summarizeRows(items: readonly WorkerDirectoryRow[]) {
 
 function applySingleEntryDeepLinkFilters(
   page: WorkerDirectoryPage,
-  input: Pick<WorkerDirectoryListInput, "worker_id" | "intake_confirmation_status" | "employment_status" | "borrowed_id_only">,
+  input: Pick<
+    WorkerDirectoryListInput,
+    | "worker_id"
+    | "intake_confirmation_status"
+    | "employment_status"
+    | "borrowed_id_only"
+    | "has_worker_account_only"
+  >,
 ): WorkerDirectoryPage {
-  if (!input.worker_id && !input.intake_confirmation_status && !input.employment_status && !input.borrowed_id_only) {
+  if (
+    !input.worker_id &&
+    !input.intake_confirmation_status &&
+    !input.employment_status &&
+    !input.borrowed_id_only &&
+    !input.has_worker_account_only
+  ) {
     return page;
   }
   const items = page.items.filter((row) => {
@@ -115,6 +130,13 @@ function applySingleEntryDeepLinkFilters(
       return false;
     }
     if (input.borrowed_id_only && row.is_borrowed_id !== true) {
+      return false;
+    }
+    if (
+      input.has_worker_account_only &&
+      row.worker_account_state !== "EXISTS" &&
+      row.worker_account_linked !== true
+    ) {
       return false;
     }
     return true;
@@ -192,6 +214,7 @@ export function createWorkerDirectoryRepository(
           p_labor_type: input.labor_type ?? null,
           p_include_worker_account_state: includeWorkerAccountState,
           ...(input.borrowed_id_only === true ? { p_borrowed_id_only: true } : {}),
+          ...(input.has_worker_account_only === true ? { p_has_worker_account_only: true } : {}),
         });
         let resolvedRes = primaryRes;
         if (
@@ -199,6 +222,7 @@ export function createWorkerDirectoryRepository(
           !input.worker_id &&
           !input.intake_confirmation_status &&
           !input.borrowed_id_only &&
+          !input.has_worker_account_only &&
           isMissingFilteredRpcError(primaryRes.error)
         ) {
           const legacyRpcName = includeWorkerAccountState

@@ -41,6 +41,7 @@ import {
   buildWorkdayPayrollTemplateXlsx,
   buildWorkdayTemplateDownloadHeaders,
 } from "./template-xlsx.ts";
+import { notifyWorkdayCheckOpened } from "../worker-notifications/push-bridge.ts";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MULTIPART_OVERHEAD_BYTES = 256 * 1024;
@@ -1059,6 +1060,10 @@ export async function handlePublishWorkdayBatch(
     batch_id: batchId,
   });
   if (!res.ok) return workdayError(res.code);
+
+  // Trigger #1 (fail-open): notify workers that workday check window is open
+  void notifyWorkdayCheckOpened({ batch_id: batchId }).catch(() => undefined);
+
   return workdayOk({
     batch: sanitizeBatch(res.data.batch),
     stale_batch_count: res.data.stale_batch_count,

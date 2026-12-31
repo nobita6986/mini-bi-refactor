@@ -14,6 +14,7 @@ import {
   containsForbiddenWorkerPayloadKey,
   parseAdminCorrectWorkerCccdBody,
   parseAdminResetWorkerPasswordBody,
+  parseAdminSetWorkerUsernameBody,
   parseAdminWorkerReasonIdempotencyBody,
   parseProvisionWorkerBody,
   parseProvisionWorkerProfileBody,
@@ -383,6 +384,22 @@ export async function handleProvisionEntryWorkerAccount(
   );
   if (!ctx.ok) return ctx.response;
 
+  if (ctx.parsed.username !== null) {
+    if (
+      typeof deps.repository.checkUsernameAvailableAdmin !== "function" ||
+      typeof deps.repository.setUsernameAdmin !== "function"
+    ) {
+      return workerFail("WORKER_UNAVAILABLE", 503);
+    }
+    const avail = await deps.repository.checkUsernameAvailableAdmin({
+      actor_app_user_id: ctx.actor.app_user_id,
+      username: ctx.parsed.username,
+    });
+    if (!avail.ok) {
+      return workerFail(avail.code, undefined, avail.details);
+    }
+  }
+
   const outcome = await provisionWorkerAccount(
     {
       auth_subject: ctx.actor.auth_subject,
@@ -392,11 +409,30 @@ export async function handleProvisionEntryWorkerAccount(
       reason: ctx.parsed.reason,
       idempotency_key: ctx.parsed.idempotency_key,
     },
-    { repository: deps.repository, auth: ctx.auth },
+    {
+      repository: deps.repository,
+      auth: ctx.auth,
+      ...(ctx.parsed.initial_password !== null
+        ? { generateInitialPassword: () => ctx.parsed.initial_password! }
+        : {}),
+    },
   );
   if (!outcome.ok) {
     return workerFail(outcome.code, undefined, outcome.details);
   }
+
+  if (ctx.parsed.username !== null && deps.repository.setUsernameAdmin) {
+    const usernameRes = await deps.repository.setUsernameAdmin({
+      actor_app_user_id: ctx.actor.app_user_id,
+      worker_account_id: outcome.provision.worker_account_id,
+      username: ctx.parsed.username,
+    });
+    if (!usernameRes.ok) {
+      return workerFail(usernameRes.code, undefined, usernameRes.details);
+    }
+    outcome.provision.login_username = usernameRes.data.login_username;
+  }
+
   return workerOk({ provision: outcome.provision });
 }
 
@@ -415,6 +451,23 @@ export async function handleProvisionProfileWorkerAccount(
   );
   if (!ctx.ok) return ctx.response;
 
+  if (ctx.parsed.username !== null) {
+    if (
+      typeof deps.repository.checkUsernameAvailableAdmin !== "function" ||
+      typeof deps.repository.setUsernameAdmin !== "function"
+    ) {
+      return workerFail("WORKER_UNAVAILABLE", 503);
+    }
+    const avail = await deps.repository.checkUsernameAvailableAdmin({
+      actor_app_user_id: ctx.actor.app_user_id,
+      username: ctx.parsed.username,
+      exclude_worker_id: workerId,
+    });
+    if (!avail.ok) {
+      return workerFail(avail.code, undefined, avail.details);
+    }
+  }
+
   const outcome = await provisionWorkerProfileAccount(
     {
       auth_subject: ctx.actor.auth_subject,
@@ -424,11 +477,30 @@ export async function handleProvisionProfileWorkerAccount(
       reason: ctx.parsed.reason,
       idempotency_key: ctx.parsed.idempotency_key,
     },
-    { repository: deps.repository, auth: ctx.auth },
+    {
+      repository: deps.repository,
+      auth: ctx.auth,
+      ...(ctx.parsed.initial_password !== null
+        ? { generateInitialPassword: () => ctx.parsed.initial_password! }
+        : {}),
+    },
   );
   if (!outcome.ok) {
     return workerFail(outcome.code, undefined, outcome.details);
   }
+
+  if (ctx.parsed.username !== null && deps.repository.setUsernameAdmin) {
+    const usernameRes = await deps.repository.setUsernameAdmin({
+      actor_app_user_id: ctx.actor.app_user_id,
+      worker_account_id: outcome.provision.worker_account_id,
+      username: ctx.parsed.username,
+    });
+    if (!usernameRes.ok) {
+      return workerFail(usernameRes.code, undefined, usernameRes.details);
+    }
+    outcome.provision.login_username = usernameRes.data.login_username;
+  }
+
   return workerOk({ provision: outcome.provision });
 }
 
@@ -814,6 +886,51 @@ export async function handleAdminCorrectWorkerCccd(
     return workerFail(outcome.code, undefined, outcome.details);
   }
   return workerOk({ correction: outcome.data });
+}
+
+/* ---------- 6b. Admin Set / Clear Worker Custom Username ---------- */
+
+export async function handleAdminSetWorkerUsername(
+  request: Request,
+  workerAccountId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(workerAccountId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseAdminSetWorkerUsernameBody(body.value);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const admin = await resolveOperatorOrAdminActor(deps);
+  if (!admin.ok) return admin.response;
+
+  if (typeof deps.repository.setUsernameAdmin !== "function") {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const outcome = await deps.repository.setUsernameAdmin({
+    actor_app_user_id: admin.actor.app_user_id,
+    worker_account_id: workerAccountId,
+    username: parsed.value.username,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({
+    worker_account_id: outcome.data.worker_account_id,
+    login_username: outcome.data.login_username,
+  });
 }
 
 /* ---------- 7. Worker Portal: Profile (T1C) ---------- */

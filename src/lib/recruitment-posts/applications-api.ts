@@ -39,6 +39,7 @@ export type RecruitmentJobApplicationsApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: RecruitmentJobApplicationsRepository;
   buildXlsx?(rows: readonly ApplicationExportRow[]): Promise<Uint8Array>;
+  onApplicationOpened?(applicationId: string): Promise<void>;
 };
 
 function applicationError(code: ApplicationErrorCode): Response {
@@ -335,6 +336,9 @@ export async function handleRecruitmentJobApplicationOpen(
       application_id: parsedApplicationId.value,
     });
     if (!result.ok) return applicationError(result.code);
+    if (dependencies.onApplicationOpened) {
+      void dependencies.onApplicationOpened(parsedApplicationId.value).catch(() => undefined);
+    }
     return applicationOk(result.data, 200);
   } catch {
     console.error("[recruitment-posts-applications] open failed");

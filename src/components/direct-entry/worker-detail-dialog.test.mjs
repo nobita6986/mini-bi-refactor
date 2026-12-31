@@ -409,6 +409,7 @@ function restoreHarness() {
 installHarness();
 const {
   WorkerAccountProvisionControl,
+  WorkerAccountProvisionDialog,
   WorkerAccountQuickCreate,
   WorkerAccountResetPasswordDialog,
 } = Module.createRequire(
@@ -556,40 +557,89 @@ test("NLD Wave 1: không còn FormDialog xác minh, không checkbox, không ô n
   assert.doesNotMatch(controlSrc, /has_portrait|cccd_photo/i);
 });
 
-test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và khóa khi thiếu CCCD", async () => {
+test("NLĐ: nút cấp tài khoản tại danh sách mở dialog xác nhận/credentials và khóa khi thiếu CCCD", async () => {
   const requests = [];
   const created = [];
   globalThis.fetch = async (url, init) => {
     requests.push({ url, method: init.method, body: JSON.parse(init.body) });
-    return Response.json({ ok: true, provision: WORKER_PORTAL_UI_FIXTURES.provisionSuccessNew });
+    return Response.json({
+      ok: true,
+      provision: {
+        ...WORKER_PORTAL_UI_FIXTURES.provisionSuccessNew,
+        initial_password: "hrp12345",
+        worker_code: "NLD-0001234",
+        login_username: "nguyen.an",
+      },
+    });
   };
   const props = {
     row: { entry_id: baseProps().entryId, entry_version: 3, display_name: "Hồ sơ thử" },
     className: "",
+    canSetUsername: true,
     onCreated: (entryId, verifiedLink) => created.push({ entryId, verifiedLink }),
   };
   const missing = mount(WorkerAccountQuickCreate, {
     ...props, row: { ...props.row, worker_account_state: "MISSING_CCCD" },
   });
-  assert.equal(textOf(missing.tree), "Thiếu CCCD");
-  assert.equal(missing.tree.props.disabled, true);
-  missing.tree.props.onClick();
+  const missingBtn = collectNodes(missing.tree).find((n) => n.type === "button");
+  assert.equal(textOf(missingBtn), "Thiếu CCCD");
+  assert.equal(missingBtn.props.disabled, true);
+  missingBtn.props.onClick();
   assert.equal(requests.length, 0);
   missing.unmount();
 
   const ready = mount(WorkerAccountQuickCreate, {
     ...props, row: { ...props.row, worker_account_state: "AVAILABLE" },
   });
-  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản");
-  assert.equal(ready.tree.props.disabled, false);
-  ready.tree.props.onClick();
+  const readyBtn = collectNodes(ready.tree).find((n) => n.type === "button");
+  assert.equal(textOf(readyBtn.props.children), "Tạo tài khoản");
+  assert.equal(readyBtn.props.disabled, false);
+  readyBtn.props.onClick();
   await ready.flush();
+
+  const dialogNode = collectNodes(ready.tree).find((n) => n.type === WorkerAccountProvisionDialog);
+  assert.ok(dialogNode?.props?.target, "Bấm Tạo tài khoản phải mở WorkerAccountProvisionDialog");
+  const dialogHandle = mount(WorkerAccountProvisionDialog, dialogNode.props);
+  await dialogHandle.flush();
+  assert.match(textOf(dialogHandle.tree), /Mật khẩu[\s\S]*hrp12345/);
+  const passwordInput = collectNodes(dialogHandle.tree).find(
+    (n) => n.props?.["data-testid"] === "worker-provision-password-input",
+  );
+  assert.ok(passwordInput, "Admin/BoD phải thấy ô Mật khẩu ban đầu có thể đổi");
+  assert.equal(passwordInput.props.value, "hrp12345");
+
+  const usernameInput = collectNodes(dialogHandle.tree).find(
+    (n) => n.props?.["data-testid"] === "worker-provision-username-input",
+  );
+  assert.ok(usernameInput, "Admin/BoD phải thấy ô Username (tùy chọn)");
+  usernameInput.props.onChange({ target: { value: "Nguyen.An" } });
+  await dialogHandle.flush();
+
+  const form = collectNodes(dialogHandle.tree).find((n) => n.type === "form");
+  await form.props.onSubmit({ preventDefault() {} });
+  await dialogHandle.flush();
+
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, `/api/direct-entry/entries/${props.row.entry_id}/worker-account/provision`);
   assert.equal(requests[0].method, "POST");
   assert.equal(requests[0].body.expected_entry_version, 3);
+  assert.equal(requests[0].body.username, "nguyen.an");
   assert.equal(Object.hasOwn(requests[0].body, "cccd_confirmed"), false);
   assert.deepEqual(created, [{ entryId: props.row.entry_id, verifiedLink: true }]);
+  const credText = textOf(dialogHandle.tree);
+  assert.match(credText, /Thông tin tài khoản NLĐ/);
+  assert.match(credText, /NLD-0001234/);
+  assert.match(credText, /nguyen\.an/);
+  assert.match(credText, /hrp12345/);
+  assert.ok(
+    collectNodes(dialogHandle.tree).find((n) => n.props?.["data-testid"] === "worker-provision-copy-preview"),
+    "Popup sau tạo phải có khung text sẵn copy gửi NLĐ",
+  );
+  assert.ok(
+    collectNodes(dialogHandle.tree).find((n) => n.props?.["data-testid"] === "worker-provision-copy-btn"),
+    "Phải có nút Sao chép thông tin",
+  );
+  dialogHandle.unmount();
   ready.unmount();
 });
 
@@ -603,12 +653,11 @@ test("NLD Wave 1: endpoint trả disabled (404 / tắt cờ) thì ẩn sạch m�
   handle.unmount();
 });
 
-test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng T1A và hiện hướng dẫn bàn giao không lộ mật khẩu/CCCD", async () => {
+test("NLD Wave 1: bấm Tạo tài khoản NLĐ mở dialog xác nhận, gửi POST và hiện Thông tin tài khoản NLĐ kèm mật khẩu mặc định hrp12345 (không lộ raw CCCD)", async () => {
   const statusNotCreated = WORKER_PORTAL_UI_FIXTURES.statusNotCreated;
   const requests = [];
-  const syntheticLeakedPass = "SYNTHETIC_LEAKED_INIT_PW";
   const syntheticRawCccd = "001204001234";
-  let currentStatus = statusNotCreated;
+  let currentStatus = { ...statusNotCreated, can_manage_username: true };
 
   globalThis.fetch = async (url, init) => {
     requests.push({
@@ -620,13 +669,13 @@ test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng
     if (init?.method === "GET") {
       return Response.json({ ok: true, status: currentStatus }, { status: 200 });
     }
-    currentStatus = WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked;
+    currentStatus = { ...WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked, can_manage_username: true };
     return Response.json(
       {
         ok: true,
         provision: {
           ...WORKER_PORTAL_UI_FIXTURES.provisionSuccessNew,
-          default_password: syntheticLeakedPass,
+          initial_password: "hrp12345",
           raw_cccd: syntheticRawCccd,
         },
       },
@@ -641,20 +690,23 @@ test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng
   assert.match(initialText, /Chưa cấp tài khoản/);
   assert.match(initialText, /\*\*\*\*\*\*\*\*0123/);
   assert.match(initialText, /thiếu ảnh/i);
-  assert.equal(
-    collectNodes(handle.tree).find((n) => n.type === "input"),
-    undefined,
-    "Không được có ô input/checkbox nào",
-  );
 
   const provisionBtn = collectNodes(handle.tree).find(
     (n) => textOf(n).includes("Tạo tài khoản NLĐ") && typeof n.props.onClick === "function",
   );
-  assert.ok(provisionBtn, "Phải có nút Tạo tài khoản NLĐ bấm trực tiếp");
+  assert.ok(provisionBtn, "Phải có nút Tạo tài khoản NLĐ");
   assert.equal(Boolean(provisionBtn.props.disabled), false);
 
-  // Direct single-click provision (no modal popup)
-  await provisionBtn.props.onClick();
+  provisionBtn.props.onClick();
+  await handle.flush();
+
+  const dialogNode = collectNodes(handle.tree).find((n) => n.type === WorkerAccountProvisionDialog);
+  assert.ok(dialogNode?.props?.target, "Phải mở WorkerAccountProvisionDialog");
+  const dialogHandle = mount(WorkerAccountProvisionDialog, dialogNode.props);
+  await dialogHandle.flush();
+  const form = collectNodes(dialogHandle.tree).find((n) => n.type === "form");
+  await form.props.onSubmit({ preventDefault() {} });
+  await dialogHandle.flush();
   await handle.flush();
 
   assert.ok(requests.length >= 2);
@@ -673,17 +725,13 @@ test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng
 
   const renderedText = textOf(handle.tree);
   assert.match(renderedText, /Đã tạo tài khoản Cổng NLĐ thành công/);
-  assert.match(renderedText, /\/login/);
-  assert.match(renderedText, /NLĐ/);
-  assert.match(renderedText, /sinh ngẫu nhiên/);
-  assert.match(renderedText, /Đặt lại mật khẩu/);
-  assert.match(renderedText, /12 số CCCD/);
-  assert.match(renderedText, /số\s*0\s*đầu/i);
-  assert.match(renderedText, /Tài khoản/);
-  assert.equal(renderedText.includes(syntheticLeakedPass), false);
+  assert.match(renderedText, /hrp12345/);
   assert.equal(renderedText.includes(syntheticRawCccd), false);
+  assert.equal(textOf(dialogHandle.tree).includes(syntheticRawCccd), false);
+  assert.match(textOf(dialogHandle.tree), /Thông tin tài khoản NLĐ/);
   assert.equal(notifications.success.length, 1);
 
+  dialogHandle.unmount();
   handle.unmount();
 });
 
@@ -715,7 +763,15 @@ test("NLD Wave 1: 409 WORKER_PROFILE_CHANGED hiển thị current_version và n�
   const provisionBtn = collectNodes(handle.tree).find(
     (n) => textOf(n).includes("Tạo tài khoản NLĐ") && typeof n.props?.onClick === "function",
   );
-  await provisionBtn.props.onClick();
+  provisionBtn.props.onClick();
+  await handle.flush();
+
+  const dialogNode = collectNodes(handle.tree).find((n) => n.type === WorkerAccountProvisionDialog);
+  const dialogHandle = mount(WorkerAccountProvisionDialog, dialogNode.props);
+  await dialogHandle.flush();
+  const form = collectNodes(dialogHandle.tree).find((n) => n.type === "form");
+  await form.props.onSubmit({ preventDefault() {} });
+  await dialogHandle.flush();
   await handle.flush();
 
   const text = textOf(handle.tree);
@@ -730,6 +786,7 @@ test("NLD Wave 1: 409 WORKER_PROFILE_CHANGED hiển thị current_version và n�
   await handle.flush();
   assert.equal(reloaded, true);
 
+  dialogHandle.unmount();
   handle.unmount();
 });
 
@@ -775,9 +832,19 @@ test("NLD Wave 1: ALREADY_CREATED (đã gắn đợt / chưa gắn đợt / đã
       typeof n.props.onClick === "function",
   );
   assert.ok(linkBtn);
-  await linkBtn.props.onClick();
+  linkBtn.props.onClick();
+  await handle.flush();
+  const linkDialogNode = collectNodes(handle.tree).find(
+    (n) => n.type === WorkerAccountProvisionDialog,
+  );
+  const linkDialogHandle = mount(WorkerAccountProvisionDialog, linkDialogNode.props);
+  await linkDialogHandle.flush();
+  const linkForm = collectNodes(linkDialogHandle.tree).find((n) => n.type === "form");
+  await linkForm.props.onSubmit({ preventDefault() {} });
+  await linkDialogHandle.flush();
   await handle.flush();
   assert.match(textOf(handle.tree), /Đã gắn đợt làm việc vào tài khoản NLĐ/);
+  linkDialogHandle.unmount();
   handle.unmount();
 
   // LOCKED account
@@ -922,12 +989,34 @@ test("NLĐ: cột Thao tác ẩn Đã có tài khoản, hiện Đặt lại mậ
     },
   });
   assert.equal(textOf(admin.tree), "Đặt lại mật khẩu");
-  assert.equal(admin.tree.props["data-account-action"], "reset-password");
+  const resetBtn = collectNodes(admin.tree).find(
+    (n) => n.props?.["data-account-action"] === "reset-password",
+  );
+  assert.ok(resetBtn, "Full Admin phải thấy nút Đặt lại mật khẩu");
   const fakeOpener = { isConnected: true };
-  admin.tree.props.onClick({ currentTarget: fakeOpener });
+  resetBtn.props.onClick({ currentTarget: fakeOpener });
   assert.equal(clickedRow?.entry_id, row.entry_id);
   assert.equal(clickedOpener, fakeOpener);
   admin.unmount();
+
+  let editedUsernameRow = null;
+  const adminWithUsername = mount(WorkerAccountQuickCreate, {
+    row: { ...row, can_reset_worker_password: true },
+    className: "btn",
+    canSetUsername: true,
+    onCreated: () => {},
+    onResetPassword: () => {},
+    onEditUsername: (r) => {
+      editedUsernameRow = r;
+    },
+  });
+  const editUsernameBtn = collectNodes(adminWithUsername.tree).find(
+    (n) => n.props?.["data-account-action"] === "edit-username",
+  );
+  assert.ok(editUsernameBtn, "Full Admin phải thấy nút Sửa username ngay trên dòng đã có tài khoản");
+  editUsernameBtn.props.onClick({ currentTarget: fakeOpener });
+  assert.equal(editedUsernameRow?.entry_id, row.entry_id);
+  adminWithUsername.unmount();
 
   const quickCreateSlice = provisionControlSource.slice(
     provisionControlSource.indexOf("export function WorkerAccountQuickCreate"),
@@ -1437,16 +1526,28 @@ test("R3: WorkerAccountProvisionControl & WorkerAccountQuickCreate use root-prof
     (n) => textOf(n).includes("Tạo tài khoản NLĐ") && typeof n.props.onClick === "function",
   );
   assert.ok(provisionBtn);
-  await provisionBtn.props.onClick();
+  provisionBtn.props.onClick();
+  await handle.flush();
+
+  const rootDialogNode = collectNodes(handle.tree).find(
+    (n) => n.type === WorkerAccountProvisionDialog,
+  );
+  assert.ok(rootDialogNode?.props?.target);
+  const rootDialogHandle = mount(WorkerAccountProvisionDialog, rootDialogNode.props);
+  await rootDialogHandle.flush();
+  const rootForm = collectNodes(rootDialogHandle.tree).find((n) => n.type === "form");
+  await rootForm.props.onSubmit({ preventDefault() {} });
+  await rootDialogHandle.flush();
   await handle.flush();
 
   const postReq = requests.find((r) => r.method === "POST");
   assert.ok(postReq);
   assert.equal(postReq.url, `/api/direct-entry/worker-profiles/${WORKER_ID}/worker-account/provision`);
   assert.equal(postReq.body.expected_profile_version, 4);
-  assert.match(textOf(handle.tree), /Tài khoản gắn với hồ sơ gốc\s*NLD-0000343/);
+  assert.match(textOf(handle.tree), /Mã NLĐ:\s*NLD-0000343/);
   assert.equal(reloaded, 1);
   assert.deepEqual(provisionedCalls, [{ entryId: baseProps().entryId, workerId: WORKER_ID }]);
+  rootDialogHandle.unmount();
   handle.unmount();
 
   // 3) WorkerAccountQuickCreate uses root-profile provision when worker_id & worker_profile_version are present
@@ -1459,14 +1560,24 @@ test("R3: WorkerAccountProvisionControl & WorkerAccountQuickCreate use root-prof
       display_name: "Lê Thị Hồ Sơ Gốc",
       worker_account_state: "AVAILABLE",
       worker_id: WORKER_ID,
+      worker_code: "NLD-0000343",
       worker_profile_version: 4,
     },
     className: "btn",
     onCreated: (entryId, verifiedLink, workerId) =>
       quickCreated.push({ entryId, verifiedLink, workerId }),
   });
-  await quickHandle.tree.props.onClick();
+  const quickBtn = collectNodes(quickHandle.tree).find((n) => n.type === "button");
+  quickBtn.props.onClick();
   await quickHandle.flush();
+  const quickDialogNode = collectNodes(quickHandle.tree).find(
+    (n) => n.type === WorkerAccountProvisionDialog,
+  );
+  const quickDialogHandle = mount(WorkerAccountProvisionDialog, quickDialogNode.props);
+  await quickDialogHandle.flush();
+  const quickForm = collectNodes(quickDialogHandle.tree).find((n) => n.type === "form");
+  await quickForm.props.onSubmit({ preventDefault() {} });
+  await quickDialogHandle.flush();
   assert.equal(
     requests[0].url,
     `/api/direct-entry/worker-profiles/${WORKER_ID}/worker-account/provision`,
@@ -1475,7 +1586,40 @@ test("R3: WorkerAccountProvisionControl & WorkerAccountQuickCreate use root-prof
   assert.deepEqual(quickCreated, [
     { entryId: baseProps().entryId, verifiedLink: true, workerId: WORKER_ID },
   ]);
+  quickDialogHandle.unmount();
   quickHandle.unmount();
+});
+
+test("PR #165: ResetPasswordDialog has 1-click hrp12345 button & ProvisionControl wires Admin username manager", async () => {
+  const row = {
+    entry_id: baseProps().entryId,
+    entry_version: 5,
+    display_name: "Nguyễn Văn Default PW",
+  };
+  globalThis.fetch = async () =>
+    Response.json({ ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked }, { status: 200 });
+
+  const resetHandle = mount(WorkerAccountResetPasswordDialog, {
+    row,
+    onOpenChange: () => {},
+  });
+  await resetHandle.flush();
+  const quickPwBtn = collectNodes(resetHandle.tree).find(
+    (n) => n.props?.["data-testid"] === "worker-reset-use-default-pw",
+  );
+  assert.ok(quickPwBtn, "Phải có nút Dùng MK mặc định (hrp12345)");
+  quickPwBtn.props.onClick();
+  await resetHandle.flush();
+  const pwInputs = collectNodes(resetHandle.tree).filter((n) => n.type === "input");
+  assert.equal(pwInputs.length, 2);
+  assert.equal(pwInputs[0].props.value, "hrp12345");
+  assert.equal(pwInputs[1].props.value, "hrp12345");
+  resetHandle.unmount();
+
+  assert.match(provisionControlSource, /submitAdminSetWorkerUsername/);
+  assert.match(provisionControlSource, /data-testid="worker-username-edit-btn"/);
+  assert.match(provisionControlSource, /data-testid="worker-username-input"/);
+  assert.match(provisionControlSource, /data-testid="worker-provision-copy-btn"/);
 });
 
 test("WorkerDetailDialog uses 'Mã đợt' labels in Dialog.Description (linked & unlinked) and <dl>, with zero 'Mã đợt cũ'", () => {

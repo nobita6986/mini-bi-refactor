@@ -121,6 +121,8 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/project-payroll-payslips-and-advance-reconcile-db.test.mjs",
   "scripts/accounting-kpi-quantitative-engine-db.test.mjs",
   "scripts/vietnamese-search-fold-db.test.mjs",
+  "scripts/worker-app-notifications-db.test.mjs",
+  "scripts/worker-account-username-multi-login-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -325,6 +327,8 @@ const PGLITE_TEST_WEIGHTS = {
   "test:branch-360-phase1-ui": 1,
   "test:branch-360-phases-2-to-5-api": 1.5,
   "test:branch-360-phases-2-to-5-ui": 1.5,
+  "test:worker-notifications-api": 1.2,
+  "test:worker-notifications-ui": 1.2,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 241.1,
@@ -427,6 +431,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:project-payroll-schedule-db": 10,
   "test:project-payroll-payslips-db": 12,
   "test:accounting-kpi-db": 10,
+  "test:worker-account-username-multi-login-db": 10,
 };
 
 const rawArgs = process.argv.slice(2);

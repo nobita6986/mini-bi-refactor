@@ -1947,7 +1947,7 @@ test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-si
   assert.match(source, /<WorkerAccountQuickCreate[\s\S]{0,120}className=\{rowPrimaryBtn\}/);
   assert.doesNotMatch(source, /className=\{rowPrimaryBtn \+ " w-full"\}/);
   assert.match(source, /Cần xác minh CCCD \/ hồ sơ/);
-  assert.match(source, /submitWorkerProfileAccountProvision/);
+  assert.match(source, /WorkerAccountProvisionDialog/);
   assert.match(source, /const sameWorker = Boolean\(resolvedWorkerId && row\.worker_id === resolvedWorkerId\)/);
 });
 
@@ -4895,6 +4895,16 @@ test("PR #132 Borrowed CCCD: WorkerOperations renders Mượn CCCD badge on work
     source,
     /Tìm theo tên NLĐ, tên\/CCCD người cho mượn, mã NLD-\/hrp-, SĐT hoặc CCCD\.\.\./,
   );
+});
+
+test("PR #165 Worker Account Filter & Provision Dialog: WorkerOperations wires Đã có tài khoản (App Việc làm) filter & credentials popup", () => {
+  assert.match(source, /data-testid="worker-filter-has-worker-account-only"/);
+  assert.match(source, /<span>Đã có tài khoản \(App Việc làm\)<\/span>/);
+  assert.match(source, /has_worker_account_only=true/);
+  assert.match(source, /toggleHasWorkerAccountOnly/);
+  assert.match(source, /setHasWorkerAccountOnly\(false\)/);
+  assert.match(source, /!hasWorkerAccountOnly &&/);
+  assert.match(source, /<WorkerAccountProvisionDialog/);
 });
 
 test("PR #156 Permanent > 90d audit: WorkerOperations mounts PermanentOver90dAuditDialog strictly for Admin/BoD", () => {

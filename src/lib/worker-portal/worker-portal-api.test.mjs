@@ -13,6 +13,7 @@ import {
   handleAdminCorrectWorkerCccd,
   handleAdminLockWorkerAccount,
   handleAdminResetWorkerPassword,
+  handleAdminSetWorkerUsername,
   handleAdminUnlockWorkerAccount,
   handleGetEntryWorkerAccountStatus,
   handleGetProfileWorkerAccountStatus,
@@ -35,6 +36,7 @@ import {
   projectWorkerPortalSalaryAdvanceList,
 } from "./contract.ts";
 import {
+  DEFAULT_WORKER_INITIAL_PASSWORD,
   provisionWorkerAccount,
   provisionWorkerProfileAccount,
 } from "./provisioning.ts";
@@ -371,6 +373,20 @@ function makeStubRepo(overrides = {}) {
         version: 5,
       },
     }),
+    checkUsernameAvailableAdmin: async (input) => ({
+      ok: true,
+      data: {
+        available: true,
+        normalized_username: input.username,
+      },
+    }),
+    setUsernameAdmin: async (input) => ({
+      ok: true,
+      data: {
+        worker_account_id: input.worker_account_id,
+        login_username: input.username,
+      },
+    }),
     getPortalProfile: async () => ({
       ok: true,
       data: {
@@ -625,17 +641,13 @@ test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeed
     },
   );
   assert.equal(provRes.status, 200);
-  assert.equal(typeof createdWithPassword, "string");
-  assert.ok(createdWithPassword.length >= 14, "SEC-08: initial password must be >= 14 chars");
-  assert.notEqual(createdWithPassword, WORKER_INITIAL_PASSWORD, "SEC-08: must not use static hrp12345");
-  assert.match(createdWithPassword, /[A-Z]/);
-  assert.match(createdWithPassword, /[a-z]/);
-  assert.match(createdWithPassword, /[0-9]/);
-  assert.match(createdWithPassword, /[!@#$%^&*\-_]/);
+  assert.equal(createdWithPassword, DEFAULT_WORKER_INITIAL_PASSWORD);
+  assert.equal(createdWithPassword, "hrp12345");
   assert.equal(createdWithLoginId, SECRET_LOGIN_CODE);
   const provJson = await provRes.json();
   assert.equal(provJson.ok, true);
   assert.equal(provJson.provision.mode, "PROVISION_AUTH");
+  assert.equal(provJson.provision.initial_password, "hrp12345");
   assert.equal(provJson.provision.account_state, "ACTIVE");
   assert.equal(provJson.provision.cccd_masked, "********0123");
   assert.equal("internal_login_code" in provJson.provision, false);
@@ -1147,7 +1159,7 @@ test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / 
   const combined = [...logs, ...bodies].join("\n");
   assert.equal(combined.includes(SECRET_CCCD_1), false, "Must NEVER log or return raw CCCD 1");
   assert.equal(combined.includes(SECRET_CCCD_2), false, "Must NEVER log or return raw CCCD 2");
-  assert.equal(combined.includes(WORKER_INITIAL_PASSWORD), false, "Must NEVER log or return initial password");
+  assert.equal(logs.join("\n").includes(WORKER_INITIAL_PASSWORD), false, "Must NEVER log initial password");
   assert.equal(combined.includes(SECRET_RESET_PW), false, "Must NEVER log or return reset password");
   assert.equal(combined.includes(SECRET_LOGIN_CODE), false, "Must NEVER log or return internal_login_code");
 });
@@ -1675,15 +1687,10 @@ test("9. R3 root-profile worker account status, provisioning API, repository RPC
   assert.equal(provOk.status, 200);
   assertSecurityHeaders(provOk);
   assert.equal(createdLoginId, SECRET_LOGIN_CODE);
-  assert.equal(typeof createdPw, "string");
-  assert.ok(createdPw.length >= 14, "SEC-08: initial password must be >= 14 chars");
-  assert.notEqual(createdPw, WORKER_INITIAL_PASSWORD, "SEC-08: must not use static hrp12345");
-  assert.match(createdPw, /[A-Z]/);
-  assert.match(createdPw, /[a-z]/);
-  assert.match(createdPw, /[0-9]/);
-  assert.match(createdPw, /[!@#$%^&*\-_]/);
+  assert.equal(createdPw, DEFAULT_WORKER_INITIAL_PASSWORD);
   const provJson = await provOk.json();
   assert.equal(provJson.provision.mode, "PROVISION_AUTH");
+  assert.equal(provJson.provision.initial_password, "hrp12345");
   assert.equal(provJson.provision.worker_id, UUID_WORKER_PROFILE);
   assert.equal(provJson.provision.entry_id, null);
   assert.equal(provJson.provision.link_id, null);
@@ -1863,8 +1870,8 @@ test("9. R3 root-profile worker account status, provisioning API, repository RPC
   );
 });
 
-test("SEC-08: consecutive worker provisions generate distinct strong random initial passwords (never hrp12345)", async () => {
-  const generated = [];
+test("Worker default initial password (hrp12345), optional custom username on provision, and PATCH username admin API", async () => {
+  const createdPasswords = [];
   for (let i = 0; i < 2; i += 1) {
     const out = await provisionWorkerAccount(
       {
@@ -1873,30 +1880,176 @@ test("SEC-08: consecutive worker provisions generate distinct strong random init
         entry_id: UUID_ENTRY,
         expected_entry_version: 2,
         reason: null,
-        idempotency_key: `idem-sec08-worker-${i}`,
+        idempotency_key: `idem-default-pw-worker-${i}`,
       },
       {
         repository: makeStubRepo(),
         auth: makeStubAuth({
           createAuthAccount: async ({ password }) => {
-            generated.push(password);
+            createdPasswords.push(password);
             return { kind: "created", auth_subject: UUID_WORKER_AUTH };
           },
         }),
       },
     );
     assert.equal(out.ok, true);
+    assert.equal(out.provision.initial_password, "hrp12345");
   }
-  assert.equal(generated.length, 2);
-  assert.notEqual(generated[0], generated[1]);
-  for (const pw of generated) {
-    assert.ok(pw.length >= 14);
-    assert.notEqual(pw.toLowerCase(), "hrp12345");
-    assert.match(pw, /[A-Z]/);
-    assert.match(pw, /[a-z]/);
-    assert.match(pw, /[0-9]/);
-    assert.match(pw, /[!@#$%^&*\-_]/);
+  assert.deepEqual(createdPasswords, ["hrp12345", "hrp12345"]);
+
+  // Custom generator override in tests still works
+  const customOut = await provisionWorkerAccount(
+    {
+      auth_subject: UUID_ADMIN_AUTH,
+      actor_app_user_id: UUID_ADMIN_APP,
+      entry_id: UUID_ENTRY,
+      expected_entry_version: 2,
+      reason: null,
+      idempotency_key: "idem-custom-gen",
+    },
+    {
+      repository: makeStubRepo(),
+      auth: makeStubAuth(),
+      generateInitialPassword: () => "CustomOverride#99",
+    },
+  );
+  assert.equal(customOut.ok, true);
+  assert.equal(customOut.provision.initial_password, "CustomOverride#99");
+
+  // Optional username on provision: pre-check failure (409 WORKER_USERNAME_TAKEN) aborts BEFORE createAuthAccount
+  let authCreateCalled = 0;
+  const takenRes = await handleProvisionEntryWorkerAccount(
+    jsonReq(`/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`, "POST", {
+      expected_entry_version: 2,
+      idempotency_key: "idem-prov-taken-u",
+      username: "Nguyen.An_01",
+    }),
+    UUID_ENTRY,
+    "true",
+    {
+      resolveSession: makeOperatorSession(),
+      repository: makeStubRepo({
+        checkUsernameAvailableAdmin: async () => ({ ok: false, code: "WORKER_USERNAME_TAKEN" }),
+      }),
+      auth: makeStubAuth({
+        createAuthAccount: async () => {
+          authCreateCalled += 1;
+          return { kind: "created", auth_subject: UUID_WORKER_AUTH };
+        },
+      }),
+    },
+  );
+  assert.equal(takenRes.status, 409);
+  assert.equal((await takenRes.json()).code, "WORKER_USERNAME_TAKEN");
+  assert.equal(authCreateCalled, 0);
+
+  // Invalid username rejected 400 before RPC/Auth
+  for (const badUsername of ["ab", "nguyễn.an", "has space", "001095001234", "nld_abc", "__system_vendor__"]) {
+    const badRes = await handleProvisionEntryWorkerAccount(
+      jsonReq(`/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`, "POST", {
+        expected_entry_version: 2,
+        idempotency_key: "idem-prov-bad-u",
+        username: badUsername,
+      }),
+      UUID_ENTRY,
+      "true",
+      {
+        resolveSession: makeOperatorSession(),
+        repository: makeStubRepo(),
+        auth: makeStubAuth(),
+      },
+    );
+    assert.equal(badRes.status, 400, `expected 400 for "${badUsername}"`);
+    assert.equal((await badRes.json()).code, "WORKER_USERNAME_INVALID");
   }
+
+  // Valid custom username succeeds on provision and returns normalized login_username + initial_password
+  let setUsernameCalledWith = null;
+  const provWithUserRes = await handleProvisionEntryWorkerAccount(
+    jsonReq(`/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`, "POST", {
+      expected_entry_version: 2,
+      idempotency_key: "idem-prov-good-u",
+      username: "  Nguyen.An_01  ",
+    }),
+    UUID_ENTRY,
+    "true",
+    {
+      resolveSession: makeOperatorSession(),
+      repository: makeStubRepo({
+        setUsernameAdmin: async (input) => {
+          setUsernameCalledWith = input;
+          return {
+            ok: true,
+            data: { worker_account_id: input.worker_account_id, login_username: input.username },
+          };
+        },
+      }),
+      auth: makeStubAuth(),
+    },
+  );
+  assert.equal(provWithUserRes.status, 200);
+  const provWithUserJson = await provWithUserRes.json();
+  assert.equal(provWithUserJson.provision.login_username, "nguyen.an_01");
+  assert.equal(provWithUserJson.provision.initial_password, "hrp12345");
+  assert.equal(setUsernameCalledWith.username, "nguyen.an_01");
+
+  // PATCH /api/admin/worker-accounts/[workerAccountId]/username: CSRF, validation, set, clear, RBAC
+  const csrfRes = await handleAdminSetWorkerUsername(
+    new Request(`https://app.example/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/username`, {
+      method: "PATCH",
+      headers: { Host: "app.example", "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "nguyen.an_01" }),
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+  );
+  assert.equal(csrfRes.status, 403);
+
+  const patchOk = await handleAdminSetWorkerUsername(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/username`, "PATCH", {
+      username: "  Tran.Binh-99 ",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+  );
+  assert.equal(patchOk.status, 200);
+  assert.deepEqual(await patchOk.json(), {
+    ok: true,
+    worker_account_id: UUID_WORKER_ACCOUNT,
+    login_username: "tran.binh-99",
+  });
+
+  const patchClear = await handleAdminSetWorkerUsername(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/username`, "PATCH", {
+      username: "   ",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+  );
+  assert.equal(patchClear.status, 200);
+  assert.deepEqual(await patchClear.json(), {
+    ok: true,
+    worker_account_id: UUID_WORKER_ACCOUNT,
+    login_username: null,
+  });
+
+  const patchForbidden = await handleAdminSetWorkerUsername(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/username`, "PATCH", {
+      username: "non.admin",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    {
+      resolveSession: makeOperatorSession(),
+      repository: makeStubRepo({
+        setUsernameAdmin: async () => ({ ok: false, code: "DIRECT_ENTRY_FORBIDDEN" }),
+      }),
+    },
+  );
+  assert.equal(patchForbidden.status, 403);
 });
 
 test("10. Worker Portal Salary Advance History & Evidence Preview API (guards, schema parity, IDOR 404, R2 integrity, security headers)", async () => {

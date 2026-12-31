@@ -140,6 +140,7 @@ export const AlertTriangle = makeIcon("AlertTriangle");
 export const ArrowLeftRight = makeIcon("ArrowLeftRight");
 export const Banknote = makeIcon("Banknote");
 export const BarChart3 = makeIcon("BarChart3");
+export const BellRing = makeIcon("BellRing");
 export const Boxes = makeIcon("Boxes");
 export const Briefcase = makeIcon("Briefcase");
 export const Building2 = makeIcon("Building2");

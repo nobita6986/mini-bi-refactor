@@ -58,6 +58,39 @@ const FORBIDDEN_WORKER_OVERRIDE_KEYS = new Set([
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 const CCCD_STRICT_12_PATTERN = /^[0-9]{12}$/;
 const LOGIN_CODE_PATTERN = /^nld_[a-f0-9]{32}$/;
+const WORKER_USERNAME_UID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+
+/**
+ * Normalizes and validates an optional custom worker UID username.
+ * - `null` / `undefined` / blank string -> `{ ok: true, value: null }`
+ * - Valid ASCII UID (`^[a-z0-9][a-z0-9._-]{2,31}$`, not 12-digit CCCD, not `nld_*`, not `__system_vendor__`)
+ *   -> `{ ok: true, value: normalized }`
+ * - Otherwise -> `{ ok: false }`
+ */
+export function normalizeWorkerUsername(
+  raw: unknown,
+): { ok: true; value: string | null } | { ok: false } {
+  if (raw === null || raw === undefined) {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false };
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: true, value: null };
+  }
+  const lowered = trimmed.toLowerCase();
+  if (
+    !WORKER_USERNAME_UID_PATTERN.test(lowered) ||
+    CCCD_STRICT_12_PATTERN.test(lowered) ||
+    lowered.startsWith("nld_") ||
+    lowered === "__system_vendor__"
+  ) {
+    return { ok: false };
+  }
+  return { ok: true, value: lowered };
+}
 
 /**
  * Normalizes a Vietnamese 12-digit CCCD string by stripping whitespace, `.`, and `-`,
@@ -91,6 +124,8 @@ export type WorkerPortalErrorCode =
   | "WORKER_CCCD_INVALID"
   | "WORKER_CCCD_CONFIRMATION_REQUIRED"
   | "WORKER_PASSWORD_INVALID"
+  | "WORKER_USERNAME_INVALID"
+  | "WORKER_USERNAME_TAKEN"
   | "WORKER_PROFILE_CHANGED"
   | "WORKER_RECONCILIATION_REQUIRED"
   | "WORKER_IDENTITY_REVIEW_REQUIRED"
@@ -133,7 +168,9 @@ export function workerPortalHttpStatusForError(code: WorkerPortalErrorCode): num
     case "WORKER_CCCD_INVALID":
     case "WORKER_CCCD_CONFIRMATION_REQUIRED":
     case "WORKER_PASSWORD_INVALID":
+    case "WORKER_USERNAME_INVALID":
       return 400;
+    case "WORKER_USERNAME_TAKEN":
     case "WORKER_PROFILE_CHANGED":
     case "WORKER_RECONCILIATION_REQUIRED":
     case "WORKER_IDENTITY_REVIEW_REQUIRED":
@@ -219,12 +256,16 @@ export type ProvisionWorkerBody = {
   expected_entry_version: number;
   reason: string | null;
   idempotency_key: string;
+  username: string | null;
+  initial_password: string | null;
 };
 
 export type ProvisionWorkerProfileBody = {
   expected_profile_version: number;
   reason: string | null;
   idempotency_key: string;
+  username: string | null;
+  initial_password: string | null;
 };
 
 function parseProvisionVersionedBody(
@@ -234,10 +275,24 @@ function parseProvisionVersionedBody(
   version: number;
   reason: string | null;
   idempotency_key: string;
+  username: string | null;
+  initial_password: string | null;
 }> {
+  if (!isRecord(body)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const allowedKeys = new Set([
+    versionKey,
+    "reason",
+    "idempotency_key",
+    "username",
+    "initial_password",
+  ]);
+  const keys = Object.keys(body);
   if (
-    !isRecord(body) ||
-    !hasExactKeysWithOptionalReason(body, [versionKey, "reason", "idempotency_key"])
+    keys.some((k) => !allowedKeys.has(k)) ||
+    !Object.hasOwn(body, versionKey) ||
+    !Object.hasOwn(body, "idempotency_key")
   ) {
     return { ok: false, code: "WORKER_INVALID", status: 400 };
   }
@@ -250,12 +305,37 @@ function parseProvisionVersionedBody(
   if (!reason.ok || !idempotency_key) {
     return { ok: false, code: "WORKER_INVALID", status: 400 };
   }
+  const usernameRes = Object.hasOwn(body, "username")
+    ? normalizeWorkerUsername(body.username)
+    : ({ ok: true as const, value: null });
+  if (!usernameRes.ok) {
+    return { ok: false, code: "WORKER_USERNAME_INVALID", status: 400 };
+  }
+  let initialPassword: string | null = null;
+  if (
+    Object.hasOwn(body, "initial_password") &&
+    body.initial_password !== null &&
+    body.initial_password !== undefined
+  ) {
+    if (typeof body.initial_password !== "string") {
+      return { ok: false, code: "WORKER_PASSWORD_INVALID", status: 400 };
+    }
+    if (body.initial_password.length > 0) {
+      const byteLen = new TextEncoder().encode(body.initial_password).byteLength;
+      if (body.initial_password.length < 8 || byteLen > 1024) {
+        return { ok: false, code: "WORKER_PASSWORD_INVALID", status: 400 };
+      }
+      initialPassword = body.initial_password;
+    }
+  }
   return {
     ok: true,
     value: {
       version,
       reason: reason.value,
       idempotency_key,
+      username: usernameRes.value,
+      initial_password: initialPassword,
     },
   };
 }
@@ -271,6 +351,8 @@ export function parseProvisionWorkerBody(
       expected_entry_version: parsed.value.version,
       reason: parsed.value.reason,
       idempotency_key: parsed.value.idempotency_key,
+      username: parsed.value.username,
+      initial_password: parsed.value.initial_password,
     },
   };
 }
@@ -286,8 +368,31 @@ export function parseProvisionWorkerProfileBody(
       expected_profile_version: parsed.value.version,
       reason: parsed.value.reason,
       idempotency_key: parsed.value.idempotency_key,
+      username: parsed.value.username,
+      initial_password: parsed.value.initial_password,
     },
   };
+}
+
+export type AdminSetWorkerUsernameBody = {
+  username: string | null;
+};
+
+export function parseAdminSetWorkerUsernameBody(
+  body: unknown,
+): WorkerParseResult<AdminSetWorkerUsernameBody> {
+  if (!isRecord(body)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || !Object.hasOwn(body, "username")) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const normalized = normalizeWorkerUsername(body.username);
+  if (!normalized.ok) {
+    return { ok: false, code: "WORKER_USERNAME_INVALID", status: 400 };
+  }
+  return { ok: true, value: { username: normalized.value } };
 }
 
 export type ReconcileWorkerAction = "VERIFY_LINK" | "REVOKE_LINK";
@@ -548,6 +653,7 @@ export type WorkerAccountSummaryDto = {
   worker_id?: string | null;
   app_user_id: string | null;
   display_name: string;
+  login_username?: string | null;
   cccd_masked: string;
   cccd_last4: string;
   account_state: WorkerAccountState;
@@ -586,6 +692,7 @@ export type WorkerEntryAccountStatusDto = {
   cccd_valid: boolean;
   ui_state: WorkerEntryUiState;
   can_provision: boolean;
+  can_manage_username?: boolean;
   entry_linked: boolean;
   reconciliation_reasons: string[];
   existing_account: WorkerAccountSummaryDto | null;
@@ -603,6 +710,7 @@ export type WorkerProfileAccountStatusDto = {
   cccd_valid: boolean;
   ui_state: WorkerEntryUiState;
   can_provision: boolean;
+  can_manage_username?: boolean;
   account_linked: boolean;
   reconciliation_reasons: string[];
   eligible_episode_count: number;
@@ -619,6 +727,7 @@ export type WorkerProvisionBeginData = {
   worker_account_id: string;
   worker_id?: string | null;
   worker_code?: string | null;
+  login_username?: string | null;
   profile_version?: number | null;
   identity_status?: WorkerIdentityStatus | null;
   app_user_id: string | null;
@@ -635,6 +744,7 @@ export type WorkerProvisionFinalizeData = {
   worker_account_id: string;
   worker_id?: string | null;
   worker_code?: string | null;
+  login_username?: string | null;
   profile_version?: number | null;
   identity_status?: WorkerIdentityStatus | null;
   app_user_id: string;
@@ -718,6 +828,16 @@ export type WorkerPasswordResetFinalizeResult = {
   account_state: WorkerAccountState;
   session_revoked_before: string;
   version: number;
+};
+
+export type WorkerSetUsernameResult = {
+  worker_account_id: string;
+  login_username: string | null;
+};
+
+export type WorkerCheckUsernameAvailableResult = {
+  available: boolean;
+  normalized_username: string | null;
 };
 
 export type WorkerCorrectCccdResult = {
@@ -915,6 +1035,8 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
   const worker_id = raw.worker_id !== undefined ? nullableUuid(raw.worker_id) : undefined;
   const app_user_id = nullableUuid(raw.app_user_id);
   const display_name = nonEmptyStr(raw.display_name);
+  const login_username =
+    raw.login_username !== undefined ? nullableStr(raw.login_username) : undefined;
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
@@ -929,6 +1051,7 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
     (raw.worker_id !== undefined && worker_id === undefined) ||
     app_user_id === undefined ||
     !display_name ||
+    (raw.login_username !== undefined && login_username === undefined) ||
     !cccd_masked ||
     !cccd_last4 ||
     !account_state ||
@@ -947,6 +1070,9 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
     ...(raw.worker_id !== undefined ? { worker_id: worker_id as string | null } : {}),
     app_user_id,
     display_name,
+    ...(raw.login_username !== undefined
+      ? { login_username: login_username as string | null }
+      : {}),
     cccd_masked,
     cccd_last4,
     account_state,
@@ -1021,6 +1147,7 @@ export function projectEntryWorkerAccountStatus(
     typeof raw.cccd_valid !== "boolean" ||
     !ui_state ||
     typeof raw.can_provision !== "boolean" ||
+    (raw.can_manage_username !== undefined && typeof raw.can_manage_username !== "boolean") ||
     typeof raw.entry_linked !== "boolean" ||
     !Array.isArray(raw.reconciliation_reasons) ||
     !raw.reconciliation_reasons.every((r) => typeof r === "string") ||
@@ -1054,6 +1181,9 @@ export function projectEntryWorkerAccountStatus(
     cccd_valid: raw.cccd_valid,
     ui_state,
     can_provision: raw.can_provision,
+    ...(typeof raw.can_manage_username === "boolean"
+      ? { can_manage_username: raw.can_manage_username }
+      : {}),
     entry_linked: raw.entry_linked,
     reconciliation_reasons: [...raw.reconciliation_reasons],
     existing_account,
@@ -1085,6 +1215,7 @@ export function projectProfileWorkerAccountStatus(
     typeof raw.cccd_valid !== "boolean" ||
     !ui_state ||
     typeof raw.can_provision !== "boolean" ||
+    (raw.can_manage_username !== undefined && typeof raw.can_manage_username !== "boolean") ||
     typeof raw.account_linked !== "boolean" ||
     !Array.isArray(raw.reconciliation_reasons) ||
     !raw.reconciliation_reasons.every((r) => typeof r === "string") ||
@@ -1111,6 +1242,9 @@ export function projectProfileWorkerAccountStatus(
     cccd_valid: raw.cccd_valid,
     ui_state,
     can_provision: raw.can_provision,
+    ...(typeof raw.can_manage_username === "boolean"
+      ? { can_manage_username: raw.can_manage_username }
+      : {}),
     account_linked: raw.account_linked,
     reconciliation_reasons: [...raw.reconciliation_reasons],
     eligible_episode_count,
@@ -1128,6 +1262,8 @@ export function projectWorkerProvisionBegin(
   const intent_id = nullableUuid(raw.intent_id);
   const intent_token = nullableUuid(raw.intent_token);
   const rootMeta = projectOptionalRootProfileFields(raw);
+  const login_username =
+    raw.login_username !== undefined ? nullableStr(raw.login_username) : undefined;
   const app_user_id = nullableUuid(raw.app_user_id);
   const link_id = nullableUuid(raw.link_id);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
@@ -1147,6 +1283,7 @@ export function projectWorkerProvisionBegin(
     intent_token === undefined ||
     !isUuid(raw.worker_account_id) ||
     !rootMeta.ok ||
+    (raw.login_username !== undefined && login_username === undefined) ||
     app_user_id === undefined ||
     link_id === undefined ||
     !cccd_masked ||
@@ -1172,6 +1309,9 @@ export function projectWorkerProvisionBegin(
     intent_token,
     worker_account_id: raw.worker_account_id,
     ...rootMeta.fields,
+    ...(raw.login_username !== undefined
+      ? { login_username: login_username as string | null }
+      : {}),
     app_user_id,
     link_id,
     cccd_masked,
@@ -1190,6 +1330,8 @@ export function projectWorkerProvisionFinalize(
 ): WorkerProvisionFinalizeData | null {
   if (!isRecord(raw)) return null;
   const rootMeta = projectOptionalRootProfileFields(raw);
+  const login_username =
+    raw.login_username !== undefined ? nullableStr(raw.login_username) : undefined;
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
   const display_name = nonEmptyStr(raw.display_name);
@@ -1205,6 +1347,7 @@ export function projectWorkerProvisionFinalize(
   if (
     !isUuid(raw.worker_account_id) ||
     !rootMeta.ok ||
+    (raw.login_username !== undefined && login_username === undefined) ||
     !isUuid(raw.app_user_id) ||
     !isUuid(raw.auth_subject) ||
     !cccd_masked ||
@@ -1226,6 +1369,9 @@ export function projectWorkerProvisionFinalize(
   return {
     worker_account_id: raw.worker_account_id,
     ...rootMeta.fields,
+    ...(raw.login_username !== undefined
+      ? { login_username: login_username as string | null }
+      : {}),
     app_user_id: raw.app_user_id,
     auth_subject: raw.auth_subject,
     cccd_masked,
@@ -1243,6 +1389,30 @@ export function projectWorkerProvisionFinalize(
       ? { auto_links_created_count }
       : {}),
     ...(raw.resumed !== undefined ? { resumed: raw.resumed } : {}),
+  };
+}
+
+export function projectWorkerSetUsername(
+  raw: unknown,
+): WorkerSetUsernameResult | null {
+  if (!isRecord(raw) || !isUuid(raw.worker_account_id)) return null;
+  const login_username = nullableStr(raw.login_username);
+  if (login_username === undefined) return null;
+  return {
+    worker_account_id: raw.worker_account_id,
+    login_username,
+  };
+}
+
+export function projectWorkerCheckUsernameAvailable(
+  raw: unknown,
+): WorkerCheckUsernameAvailableResult | null {
+  if (!isRecord(raw) || typeof raw.available !== "boolean") return null;
+  const normalized_username = nullableStr(raw.normalized_username);
+  if (normalized_username === undefined) return null;
+  return {
+    available: raw.available,
+    normalized_username,
   };
 }
 

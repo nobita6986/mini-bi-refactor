@@ -33,6 +33,7 @@ import { Client } from "pg";
 
 import {
   runMigrationApply,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES,
   WORKER_BORROWED_CCCD_ADDED_RPC_SIGNATURES,
   WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES,
   WORKER_BORROWED_CCCD_MIGRATION_NAME,
@@ -433,7 +434,11 @@ describe("PR #132 Borrowed CCCD per Work Episode (PostgreSQL 18)", () => {
       "CHECK must reject non-null borrowed columns when is_borrowed_id = false",
     );
 
+    const retiredByLaterMigrations = new Set(
+      WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES,
+    );
     for (const sig of WORKER_BORROWED_CCCD_ADDED_RPC_SIGNATURES) {
+      if (retiredByLaterMigrations.has(sig)) continue;
       const { rows: [acl] } = await client.query(
         `select has_function_privilege('anon', $1, 'EXECUTE') as anon_exec,
                 has_function_privilege('authenticated', $1, 'EXECUTE') as auth_exec,

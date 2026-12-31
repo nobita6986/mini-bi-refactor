@@ -93,6 +93,8 @@ export type WorkerProvisionResponseDto = {
   worker_account_id: string;
   worker_id?: string | null;
   worker_code?: string | null;
+  login_username?: string | null;
+  initial_password?: string;
   profile_version?: number | null;
   identity_status?: WorkerIdentityStatus | null;
   app_user_id: string;
@@ -120,12 +122,21 @@ export type WorkerProvisionRequestPayload = {
   expected_entry_version: number;
   reason?: string | null;
   idempotency_key: string;
+  username?: string | null;
+  initial_password?: string | null;
 };
 
 export type WorkerProfileProvisionRequestPayload = {
   expected_profile_version: number;
   reason?: string | null;
   idempotency_key: string;
+  username?: string | null;
+  initial_password?: string | null;
+};
+
+export type WorkerAdminSetUsernameResponseDto = {
+  worker_account_id: string;
+  login_username: string | null;
 };
 
 export type WorkerAdminResetPasswordRequestPayload = {
@@ -442,6 +453,8 @@ function projectAccountSummary(raw: unknown): WorkerAccountSummaryDto | null {
     raw.worker_id !== undefined ? readNullableString(raw.worker_id) : undefined;
   const app_user_id = readNullableString(raw.app_user_id);
   const display_name = readString(raw.display_name);
+  const login_username =
+    raw.login_username !== undefined ? readNullableString(raw.login_username) : undefined;
   const cccd_masked = readString(raw.cccd_masked);
   const cccd_last4 = readString(raw.cccd_last4);
   const account_state = readAccountState(raw.account_state);
@@ -456,6 +469,7 @@ function projectAccountSummary(raw: unknown): WorkerAccountSummaryDto | null {
     (raw.worker_id !== undefined && worker_id === undefined) ||
     app_user_id === undefined ||
     !display_name ||
+    (raw.login_username !== undefined && login_username === undefined) ||
     !cccd_masked ||
     !cccd_last4 ||
     !account_state ||
@@ -474,6 +488,9 @@ function projectAccountSummary(raw: unknown): WorkerAccountSummaryDto | null {
     ...(raw.worker_id !== undefined ? { worker_id: worker_id as string | null } : {}),
     app_user_id,
     display_name: sanitizeWorkerSensitiveText(display_name),
+    ...(raw.login_username !== undefined
+      ? { login_username: login_username as string | null }
+      : {}),
     cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
     cccd_last4,
     account_state,
@@ -559,6 +576,8 @@ export function projectWorkerEntryStatusResponse(
     typeof payload.cccd_valid !== "boolean" ||
     !ui_state ||
     typeof payload.can_provision !== "boolean" ||
+    (payload.can_manage_username !== undefined &&
+      typeof payload.can_manage_username !== "boolean") ||
     typeof payload.entry_linked !== "boolean" ||
     !Array.isArray(payload.reconciliation_reasons) ||
     !payload.reconciliation_reasons.every((r) => typeof r === "string") ||
@@ -592,6 +611,9 @@ export function projectWorkerEntryStatusResponse(
     cccd_valid: payload.cccd_valid,
     ui_state,
     can_provision: payload.can_provision,
+    ...(typeof payload.can_manage_username === "boolean"
+      ? { can_manage_username: payload.can_manage_username }
+      : {}),
     entry_linked: payload.entry_linked,
     reconciliation_reasons: payload.reconciliation_reasons.map((r) =>
       sanitizeWorkerSensitiveText(r),
@@ -627,6 +649,8 @@ export function projectWorkerProfileStatusResponse(
     typeof payload.cccd_valid !== "boolean" ||
     !ui_state ||
     typeof payload.can_provision !== "boolean" ||
+    (payload.can_manage_username !== undefined &&
+      typeof payload.can_manage_username !== "boolean") ||
     typeof payload.account_linked !== "boolean" ||
     !Array.isArray(payload.reconciliation_reasons) ||
     !payload.reconciliation_reasons.every((r) => typeof r === "string") ||
@@ -653,6 +677,9 @@ export function projectWorkerProfileStatusResponse(
     cccd_valid: payload.cccd_valid,
     ui_state,
     can_provision: payload.can_provision,
+    ...(typeof payload.can_manage_username === "boolean"
+      ? { can_manage_username: payload.can_manage_username }
+      : {}),
     account_linked: payload.account_linked,
     reconciliation_reasons: payload.reconciliation_reasons.map((r) =>
       sanitizeWorkerSensitiveText(r),
@@ -673,6 +700,10 @@ function projectProvisionEnvelope(
     p.mode === "PROVISION_AUTH" || p.mode === "ALREADY_ACTIVE" ? p.mode : null;
   const worker_account_id = readString(p.worker_account_id);
   const rootMeta = readOptionalRootProfileFields(p);
+  const login_username =
+    p.login_username !== undefined ? readNullableString(p.login_username) : undefined;
+  const initial_password =
+    p.initial_password !== undefined ? readString(p.initial_password) : undefined;
   const app_user_id = readString(p.app_user_id);
   const entry_id = readNullableString(p.entry_id);
   const link_id = readNullableString(p.link_id);
@@ -689,6 +720,8 @@ function projectProvisionEnvelope(
     !mode ||
     !worker_account_id ||
     !rootMeta.ok ||
+    (p.login_username !== undefined && login_username === undefined) ||
+    (p.initial_password !== undefined && !initial_password) ||
     !app_user_id ||
     entry_id === undefined ||
     link_id === undefined ||
@@ -708,6 +741,12 @@ function projectProvisionEnvelope(
     mode,
     worker_account_id,
     ...rootMeta.fields,
+    ...(p.login_username !== undefined
+      ? { login_username: login_username as string | null }
+      : {}),
+    ...(mode === "PROVISION_AUTH" && initial_password
+      ? { initial_password }
+      : {}),
     app_user_id,
     entry_id,
     link_id,
@@ -1058,6 +1097,14 @@ export async function submitWorkerAccountProvision(
         expected_entry_version: body.expected_entry_version,
         reason: body.reason ?? null,
         idempotency_key: body.idempotency_key,
+        ...(body.username !== undefined && body.username !== null && body.username.trim() !== ""
+          ? { username: body.username.trim().toLowerCase() }
+          : {}),
+        ...(body.initial_password !== undefined &&
+        body.initial_password !== null &&
+        body.initial_password.length > 0
+          ? { initial_password: body.initial_password }
+          : {}),
       }),
     },
     projectWorkerProvisionResponse,
@@ -1096,6 +1143,14 @@ export async function submitWorkerProfileAccountProvision(
         expected_profile_version: body.expected_profile_version,
         reason: body.reason ?? null,
         idempotency_key: body.idempotency_key,
+        ...(body.username !== undefined && body.username !== null && body.username.trim() !== ""
+          ? { username: body.username.trim().toLowerCase() }
+          : {}),
+        ...(body.initial_password !== undefined &&
+        body.initial_password !== null &&
+        body.initial_password.length > 0
+          ? { initial_password: body.initial_password }
+          : {}),
       }),
     },
     projectWorkerProfileProvisionResponse,
@@ -1161,6 +1216,42 @@ export async function submitAdminResetWorkerPassword(
       }),
     },
     projectWorkerAdminResetPasswordResponse,
+    fetchFn,
+  );
+}
+
+export function projectWorkerAdminSetUsernameResponse(
+  raw: unknown,
+): WorkerAdminSetUsernameResponseDto | null {
+  if (!isRecord(raw) || raw.ok !== true) return null;
+  const worker_account_id = readString(raw.worker_account_id);
+  const login_username = readNullableString(raw.login_username);
+  if (!worker_account_id || login_username === undefined) return null;
+  return {
+    worker_account_id,
+    login_username,
+  };
+}
+
+export async function submitAdminSetWorkerUsername(
+  workerAccountId: string,
+  username: string | null,
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerAdminSetUsernameResponseDto>> {
+  return performWorkerRequest(
+    `/api/admin/worker-accounts/${encodeURIComponent(workerAccountId)}/username`,
+    {
+      method: "PATCH",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        username: username !== null && username.trim() !== "" ? username.trim().toLowerCase() : null,
+      }),
+    },
+    projectWorkerAdminSetUsernameResponse,
     fetchFn,
   );
 }

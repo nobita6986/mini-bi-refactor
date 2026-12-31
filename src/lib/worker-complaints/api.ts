@@ -33,6 +33,7 @@ import type {
   ComplaintPhotoUploadRecord,
   WorkerComplaintsRepository,
 } from "./repository.ts";
+import { notifyWorkerComplaintReply } from "../worker-notifications/push-bridge.ts";
 import {
   sanitizeWorkerComplaintPhoto,
   verifyStoredComplaintPhotoBytes,
@@ -705,6 +706,15 @@ export async function handleBiUpdateComplaint(
     ...parsed.value,
   });
   if (!outcome.ok) return complaintError(outcome.code);
+
+  // Trigger #5a (fail-open): complaint status/resolution updated
+  void notifyWorkerComplaintReply({
+    complaint_id: complaintId.toLowerCase(),
+    kind: "STATUS_UPDATED",
+    status: outcome.data.complaint?.status,
+    dedupe_suffix: `status:${outcome.data.complaint?.version ?? parsed.value.idempotency_key}`,
+  }).catch(() => undefined);
+
   return complaintJson(outcome.data, 200);
 }
 
@@ -746,6 +756,16 @@ export async function handleBiAddComplaintMessage(
     ...parsed.value,
   });
   if (!outcome.ok) return complaintError(outcome.code);
+
+  // Trigger #5a (fail-open): staff replied to worker complaint
+  if (!outcome.data.idempotent_replay) {
+    void notifyWorkerComplaintReply({
+      complaint_id: complaintId.toLowerCase(),
+      kind: "MESSAGE",
+      dedupe_suffix: `msg:${parsed.value.idempotency_key}`,
+    }).catch(() => undefined);
+  }
+
   return complaintJson(outcome.data, outcome.data.idempotent_replay ? 200 : 201);
 }
 

@@ -405,3 +405,22 @@ test("PR #132 Borrowed CCCD: query parses borrowed_id_only and row projects borr
   assert.equal(projectWorkerDirectoryRow({ ...row, borrowed_holder_full_name: 123 }), null);
   assert.equal(projectWorkerDirectoryRow({ ...row, borrowed_holder_cccd_masked: 456 }), null);
 });
+
+test("PR #165: query parses has_worker_account_only strictly", () => {
+  const parsedTrue = query("scope=managed&has_worker_account_only=true");
+  assert.equal(parsedTrue.ok, true);
+  assert.equal(parsedTrue.value.has_worker_account_only, true);
+
+  const parsedOne = query("scope=managed&has_worker_account_only=1");
+  assert.equal(parsedOne.ok, true);
+  assert.equal(parsedOne.value.has_worker_account_only, true);
+
+  const parsedFalse = query("scope=managed&has_worker_account_only=false");
+  assert.equal(parsedFalse.ok, true);
+  assert.equal(parsedFalse.value.has_worker_account_only, false);
+
+  assert.deepEqual(query("scope=managed&has_worker_account_only=yes"), {
+    ok: false,
+    code: "WORKER_QUERY_INVALID",
+  });
+});

@@ -8,6 +8,7 @@ import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
+import { notifyWorkdayDisputeReply } from "../worker-notifications/push-bridge.ts";
 import {
   APPROVAL_ATTACHMENT_MAX_BYTES,
   ApprovalAttachmentStorageError,
@@ -606,6 +607,13 @@ export async function handleAddApprovalComment(
         note: parsed.value.note,
       });
       if (!res.ok) return res;
+
+      // Trigger #5b (fail-open): workday dispute comment reply (no-op for non-WORKER_DISPUTE approvals)
+      void notifyWorkdayDisputeReply({
+        request_id: requestId.toLowerCase(),
+        kind: "COMMENT",
+      }).catch(() => undefined);
+
       return { ok: true, data: { event: res.data } };
     },
     201,
@@ -656,6 +664,13 @@ export async function handleDecideApprovalTask(
     current_node_title: outcome.data.request.current_node_title,
     assignee_app_user_ids: outcome.data.new_task_assignee_ids,
   });
+
+  // Trigger #5b (fail-open): workday dispute decision reply (no-op for non-WORKER_DISPUTE approvals)
+  void notifyWorkdayDisputeReply({
+    request_id: outcome.data.request.request_id,
+    kind: "DECISION",
+    dedupe_suffix: `decision:${taskId.toLowerCase()}`,
+  }).catch(() => undefined);
 
   return approvalOk(outcome.data, 200);
 }

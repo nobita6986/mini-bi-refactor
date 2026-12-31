@@ -12,6 +12,8 @@ import {
 } from "./contract.ts";
 import type { WorkerPortalRepoOutcome, WorkerPortalRepository } from "./repository.ts";
 
+export const DEFAULT_WORKER_INITIAL_PASSWORD = "hrp12345";
+
 export { generateInitialAccountPassword };
 
 export type WorkerProvisionAuth = Pick<
@@ -40,6 +42,8 @@ export type ProvisionWorkerSuccess = {
     worker_account_id: string;
     worker_id?: string | null;
     worker_code?: string | null;
+    login_username?: string | null;
+    initial_password?: string;
     profile_version?: number | null;
     identity_status?: WorkerIdentityStatus | null;
     app_user_id: string;
@@ -67,9 +71,9 @@ export type ProvisionWorkerOutcome =
 async function resolveOrCreateProvisionAuthSubject(
   beginData: WorkerProvisionBeginData,
   auth: WorkerProvisioningDeps["auth"],
-  generateInitialPassword: () => string = generateInitialAccountPassword,
+  generateInitialPassword: () => string = () => DEFAULT_WORKER_INITIAL_PASSWORD,
 ): Promise<
-  | { ok: true; authSubject: string }
+  | { ok: true; authSubject: string; initialPassword: string }
   | { ok: false; code: WorkerPortalErrorCode }
 > {
   if (!beginData.intent_id || !beginData.intent_token) {
@@ -77,6 +81,7 @@ async function resolveOrCreateProvisionAuthSubject(
   }
 
   let createdAuthSubject: string | null = null;
+  let usedInitialPassword = DEFAULT_WORKER_INITIAL_PASSWORD;
   if (beginData.resumed) {
     const existing = await auth.findAuthUserByLoginId({
       login_id: beginData.internal_login_code,
@@ -93,6 +98,7 @@ async function resolveOrCreateProvisionAuthSubject(
 
   if (createdAuthSubject === null) {
     const initialPassword = generateInitialPassword();
+    usedInitialPassword = initialPassword;
     const created = await auth.createAuthAccount({
       login_id: beginData.internal_login_code,
       password: initialPassword,
@@ -128,18 +134,26 @@ async function resolveOrCreateProvisionAuthSubject(
     }
   }
 
-  return { ok: true, authSubject: createdAuthSubject };
+  return { ok: true, authSubject: createdAuthSubject, initialPassword: usedInitialPassword };
 }
 
 function buildAlreadyActiveFields(
   beginData: WorkerProvisionBeginData,
 ): Pick<
   ProvisionWorkerSuccess["provision"],
-  "worker_id" | "worker_code" | "profile_version" | "identity_status" | "auto_links_created_count"
+  | "worker_id"
+  | "worker_code"
+  | "login_username"
+  | "profile_version"
+  | "identity_status"
+  | "auto_links_created_count"
 > {
   return {
     ...(beginData.worker_id !== undefined ? { worker_id: beginData.worker_id } : {}),
     ...(beginData.worker_code !== undefined ? { worker_code: beginData.worker_code } : {}),
+    ...(beginData.login_username !== undefined
+      ? { login_username: beginData.login_username }
+      : {}),
     ...(beginData.profile_version !== undefined
       ? { profile_version: beginData.profile_version }
       : {}),
@@ -156,11 +170,19 @@ function buildFinalizedFields(
   finalized: WorkerProvisionFinalizeData,
 ): Pick<
   ProvisionWorkerSuccess["provision"],
-  "worker_id" | "worker_code" | "profile_version" | "identity_status" | "auto_links_created_count"
+  | "worker_id"
+  | "worker_code"
+  | "login_username"
+  | "profile_version"
+  | "identity_status"
+  | "auto_links_created_count"
 > {
   return {
     ...(finalized.worker_id !== undefined ? { worker_id: finalized.worker_id } : {}),
     ...(finalized.worker_code !== undefined ? { worker_code: finalized.worker_code } : {}),
+    ...(finalized.login_username !== undefined
+      ? { login_username: finalized.login_username }
+      : {}),
     ...(finalized.profile_version !== undefined
       ? { profile_version: finalized.profile_version }
       : {}),
@@ -250,6 +272,7 @@ async function runProvisionSaga(
       mode: "PROVISION_AUTH",
       worker_account_id: finalized.data.worker_account_id,
       ...buildFinalizedFields(finalized.data),
+      initial_password: authResult.initialPassword,
       app_user_id: finalized.data.app_user_id,
       entry_id: finalized.data.entry_id,
       link_id: finalized.data.link_id,

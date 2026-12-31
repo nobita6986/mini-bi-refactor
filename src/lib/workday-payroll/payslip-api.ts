@@ -30,6 +30,10 @@ import type {
   WorkdayActorRef,
   WorkdayPayrollRepository,
 } from "./repository.ts";
+import {
+  notifyPayslipPaid,
+  notifyPayslipPublished,
+} from "../worker-notifications/push-bridge.ts";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
@@ -636,6 +640,10 @@ export async function handlePublishPayslipBatch(
     payslip_batch_id: payslipBatchId,
   });
   if (!res.ok) return payslipError(res.code);
+
+  // Trigger #2 (fail-open): notify workers that payslips are published
+  void notifyPayslipPublished({ payslip_batch_id: payslipBatchId }).catch(() => undefined);
+
   return payslipOk({
     batch: sanitizePayslipBatch(res.data.batch),
     stale_batch_count: res.data.stale_batch_count,
@@ -844,6 +852,9 @@ export async function handleMarkPayslipBatchPaid(
     }
     return payslipError(res.code);
   }
+
+  // Trigger #3 (fail-open): notify workers that payslip batch is marked PAID
+  void notifyPayslipPaid({ payslip_batch_id: payslipBatchId }).catch(() => undefined);
 
   return payslipOk({
     batch: sanitizePayslipBatch(res.data.batch),

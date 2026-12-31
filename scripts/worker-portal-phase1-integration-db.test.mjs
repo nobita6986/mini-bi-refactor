@@ -859,9 +859,9 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       assert.equal(resPhotoProvision.data.mode, "PROVISION_AUTH");
       assert.equal(resPhotoProvision.data.cccd_masked, "********0111");
       assert.equal(resPhotoProvision.data.account_state, "ACTIVE");
+      assert.equal(resPhotoProvision.data.initial_password, WORKER_INITIAL_PASSWORD);
       const jsonStr = JSON.stringify(resPhotoProvision.data);
       assert.equal(jsonStr.includes(CCCD_PHOTO), false);
-      assert.equal(jsonStr.includes(WORKER_INITIAL_PASSWORD), false);
     }
 
     const ownerDirectory = await listWorkers(
@@ -1035,14 +1035,9 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       ) ?? null;
     assert.ok(workerAuthEntry);
 
-    // SEC-08: Provisioning generates distinct strong random passwords (never static WORKER_INITIAL_PASSWORD)
-    assert.equal(typeof workerAuthEntry.password, "string");
-    assert.ok(workerAuthEntry.password.length >= 14);
-    assert.notEqual(workerAuthEntry.password, WORKER_INITIAL_PASSWORD);
-    assert.equal(
-      JSON.stringify(resPhotoProvision.data).includes(workerAuthEntry.password),
-      false,
-    );
+    // Migration #419: Worker provisioning uses default initial password (hrp12345) returned on PROVISION_AUTH
+    assert.equal(workerAuthEntry.password, WORKER_INITIAL_PASSWORD);
+    assert.equal(resPhotoProvision.data.initial_password, WORKER_INITIAL_PASSWORD);
 
     const { rows: [waNoPhotoRowCheck] } = await setup.query(
       "select auth_subject::text from public.direct_entry_app_users where app_user_id = $1::uuid",
@@ -1053,11 +1048,10 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         (r) => r.email.startsWith("nld_") && r.id === waNoPhotoRowCheck?.auth_subject,
       ) ?? null;
     assert.ok(workerNoPhotoAuthEntry);
-    assert.notEqual(workerNoPhotoAuthEntry.password, WORKER_INITIAL_PASSWORD);
-    assert.notEqual(workerNoPhotoAuthEntry.password, workerAuthEntry.password);
+    assert.equal(workerNoPhotoAuthEntry.password, WORKER_INITIAL_PASSWORD);
 
-    // Old static weak password must be rejected with 401
-    const staticPwRes = await createAuthLoginResponse(
+    // Wrong password must be rejected with 401
+    const wrongPwRes = await createAuthLoginResponse(
       new Request("https://app.example/api/auth/login", {
         method: "POST",
         headers: {
@@ -1067,13 +1061,13 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         },
         body: JSON.stringify({
           email: CCCD_PHOTO,
-          password: WORKER_INITIAL_PASSWORD,
+          password: "wrong-password-123",
           login_mode: "worker",
         }),
       }),
       loginDeps,
     );
-    assert.equal(staticPwRes.status, 401);
+    assert.equal(wrongPwRes.status, 401);
 
     const loginRes = await createAuthLoginResponse(
       new Request("https://app.example/api/auth/login", {

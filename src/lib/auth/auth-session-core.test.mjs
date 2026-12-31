@@ -846,7 +846,8 @@ test("Login modes: legacy 2-key HRP payload works; invalid/NLĐ login_mode rejec
 
   for (const invalidBody of [
     { email: "vnd_alpha", password: "pw", login_mode: "nld" },
-    { email: "vnd_alpha", password: "pw", login_mode: "worker" },
+    { email: "nguyễn văn a", password: "pw", login_mode: "worker" },
+    { email: "worker@hrpartner.vn", password: "pw", login_mode: "worker" },
     { email: "vnd_alpha", password: "pw", login_mode: "" },
     { email: "vnd_alpha@hrpartner.vn", password: "pw", login_mode: "partner" },
     { email: "__system_vendor__", password: "pw", login_mode: "partner" },
@@ -1047,11 +1048,20 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
   );
   assert.equal(hrpWhileWorkerDisabled.status, 200);
 
-  // 1) Invalid CCCD formats fail before repository/Auth calls
-  for (const badCccd of ["123456789", "00109500123a", "0010 9500 1234", "0010950012345", ""]) {
+  // 1) Invalid worker identifier formats (spaces, Vietnamese diacritics, @, <3 chars, reserved) fail before repository/Auth calls
+  for (const badIdent of [
+    "",
+    "ab",
+    "0010 9500 1234",
+    "nguyễn.an",
+    "worker@hrpartner.vn",
+    "__system_vendor__",
+    "nld_0123456789abcdef0123456789abcdef",
+    "_leading_underscore",
+  ]) {
     let repoCalled = 0;
     const res = await createAuthLoginResponse(
-      request("/api/auth/login", { email: badCccd, password: "hrp12345", login_mode: "worker" }),
+      request("/api/auth/login", { email: badIdent, password: "hrp12345", login_mode: "worker" }),
       {
         ...baseDependencies(),
         workerPortalEnabled: true,
@@ -1064,9 +1074,53 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
         },
       },
     );
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 400, `expected 400 for bad worker identifier "${badIdent}"`);
     assert.deepEqual(await res.json(), { ok: false, code: "AUTH_REQUEST_INVALID" });
     assert.equal(repoCalled, 0);
+  }
+
+  // 1b) Worker multi-identifier login accepts trimmed lowercase worker_code, employee_code, and custom UID username
+  for (const [rawIdent, expectedForwarded] of [
+    [" NLD-0003433 ", "nld-0003433"],
+    [" HRP-2026-005362 ", "hrp-2026-005362"],
+    [" Nguyen.An_01 ", "nguyen.an_01"],
+  ]) {
+    let forwarded = null;
+    const res = await createAuthLoginResponse(
+      request("/api/auth/login", { email: rawIdent, password: "hrp12345", login_mode: "worker" }),
+      {
+        ...baseDependencies(),
+        workerPortalEnabled: true,
+        createClient: async () =>
+          successClient({
+            signInWithPassword: async ({ email }) => {
+              assert.equal(email, `${internalCode}@hrpartner.vn`);
+              return { data: { user: { id: workerAuth }, session: { access_token: "jwt-w" } }, error: null };
+            },
+            getClaims: async () => ({
+              data: { claims: { sub: workerAuth, session_id: sessionId } },
+              error: null,
+            }),
+          }),
+        repository: {
+          loadByAuthSubject: async () => activeWorkerRecord,
+          verifyWorkerSession: async () => ({ ok: true }),
+          resolveWorkerLoginIdentifier: async (ident) => {
+            forwarded = ident;
+            return {
+              ok: true,
+              internal_login_code: internalCode,
+              account_state: "ACTIVE",
+              enabled: true,
+            };
+          },
+        },
+        resolveActor,
+        now: () => "2026-12-01T10:00:00.000Z",
+      },
+    );
+    assert.equal(res.status, 200, `expected 200 for worker identifier "${rawIdent}"`);
+    assert.equal(forwarded, expectedForwarded);
   }
 
   // 2) Missing worker CCCD -> runs consistent dummy signInWithPassword path (SEC-29) & returns 401 AUTH_INVALID_CREDENTIALS
