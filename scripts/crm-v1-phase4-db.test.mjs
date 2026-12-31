@@ -1064,7 +1064,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(hrpDetail.cycle.previous_assigned_app_user_id, null);
     assert.equal(hrpDetail.cycle.reclaimed_to_pool_count, 0);
 
-    // 2.2 Missing phone -> Unified Pool: lands directly in Kho Lead chung (QUEUED, NEW, unassigned, NO X1 priority)
+    // 2.2 Missing phone -> Option A: MUST NOT create CRM / Kho Lead chung cycle
     const eNoPhone = await createSubmittedEntry({
       projectId: "PROJ_P4_A",
       displayName: "Trần Không Số ĐT",
@@ -1085,14 +1085,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         where ls.offboarding_entry_id = $1::uuid`,
       [eNoPhone.entryId],
     );
-    assert.equal(noPhoneCycles.length, 1, "missing-phone OFF must route into Kho Lead chung");
-    assert.equal(noPhoneCycles[0].queue_state, "QUEUED");
-    assert.equal(noPhoneCycles[0].stage, "NEW");
-    assert.equal(noPhoneCycles[0].assigned_app_user_id, null);
-    assert.equal(noPhoneCycles[0].priority_reclaim_due_at, null);
-    assert.equal(noPhoneCycles[0].archived_to_stop_care, false);
-    assert.equal(noPhoneCycles[0].offboarding_last_project_id, "PROJ_P4_A");
-    assert.equal(noPhoneCycles[0].offboarding_leave_reason, "Xin nghỉ cá nhân");
+    assert.equal(noPhoneCycles.length, 0, "Option A: missing-phone OFF must NOT create CRM / Kho Lead chung cycle");
 
     // 2.3 Vendor/CTV recruiter -> falls back to QUEUED (never priority-assigned to external/unlinked vendor)
     const wVend = await createWorkerProfile({ displayName: "Phạm Nguồn Vendor", phone: "0971000003", cccd: "079200040003" });
