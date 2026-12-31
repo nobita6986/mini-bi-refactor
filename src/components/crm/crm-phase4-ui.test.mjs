@@ -5469,4 +5469,80 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(leadsSource, /syncParam\("view", viewMode === "table" \? "table" : null\);/);
     assert.match(leadsSource, /if \(saved !== "table"\) return;/);
   });
+
+  it("renders offboarding last worked project on both Kanban cards and Table rows (HRP & Vendor)", () => {
+    const prevParams = globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    const offItems = [
+      {
+        care_cycle_id: "40000000-0000-4000-8000-000000000001",
+        contact_id: "30000000-0000-4000-8000-000000000011",
+        full_name: "Trần Offboarding Vendor",
+        primary_phone: "0901234568",
+        queue_state: "QUEUED",
+        stage: "NEW",
+        latest_source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        offboarding_partner_name: "VD HƯNG TD",
+        offboarding_last_project_name: "Luxshare Bắc Giang",
+        offboarding_last_off_date: "2026-12-20",
+        days_since_off: 11,
+        created_at: "2026-12-31T06:00:00.000Z",
+        latest_source_at: "2026-12-31T06:00:00.000Z",
+        version: 1,
+        tags: [],
+      },
+      {
+        care_cycle_id: "40000000-0000-4000-8000-000000000002",
+        contact_id: "30000000-0000-4000-8000-000000000012",
+        full_name: "Lê Offboarding HRP",
+        primary_phone: "0901234569",
+        queue_state: "ASSIGNED",
+        stage: "NEW",
+        latest_source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "HRP_DIRECT",
+        offboarding_last_project_name: "Anydo Vĩnh Phúc",
+        offboarding_last_off_date: "2026-12-25",
+        days_since_off: 6,
+        created_at: "2026-12-31T07:00:00.000Z",
+        latest_source_at: "2026-12-31T07:00:00.000Z",
+        version: 1,
+        tags: [],
+      },
+    ];
+    try {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = "";
+      const kanbanHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: {
+            canAccess: true,
+            canOperateLeads: true,
+            canManageCrm: true,
+            canViewBodAnalytics: false,
+          },
+          initialItems: offItems,
+        }),
+      );
+      assert.match(kanbanHtml, /data-testid="crm-leads-kanban-offboarding-project"/);
+      assert.match(kanbanHtml, /Dự án gần nhất: Luxshare Bắc Giang · Nghỉ 20\/12\/2026 \(11 ngày\)/);
+      assert.match(kanbanHtml, /Dự án gần nhất: Anydo Vĩnh Phúc · Nghỉ 25\/12\/2026 \(6 ngày\)/);
+
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = "view=table";
+      const tableHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: {
+            canAccess: true,
+            canOperateLeads: true,
+            canManageCrm: true,
+            canViewBodAnalytics: false,
+          },
+          initialItems: offItems,
+        }),
+      );
+      assert.match(tableHtml, /data-testid="crm-leads-table-offboarding-project"/);
+      assert.match(tableHtml, /Dự án gần nhất: Luxshare Bắc Giang · Nghỉ 20\/12\/2026 \(11 ngày\)/);
+      assert.match(tableHtml, /Dự án gần nhất: Anydo Vĩnh Phúc · Nghỉ 25\/12\/2026 \(6 ngày\)/);
+    } finally {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevParams;
+    }
+  });
 });

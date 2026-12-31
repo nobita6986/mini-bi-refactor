@@ -65,6 +65,7 @@ import {
   crmJsonRequest,
   formatCrmAdsSummary,
   formatCrmMatchNoteVi,
+  formatHcmDateOnly,
   formatHcmDateTime,
   formatHcmDateTimeFull,
   formatHcmRelativeAge,
@@ -2016,8 +2017,45 @@ export function CrmLeadsWorkspace({
                               </p>
                             ) : null}
 
+                            {item.offboarding_last_project_name ||
+                            item.offboarding_last_off_date ? (
+                              (() => {
+                                const offLabel = [
+                                  item.offboarding_last_project_name
+                                    ? `Dự án gần nhất: ${item.offboarding_last_project_name}`
+                                    : "NLĐ nghỉ việc",
+                                  item.offboarding_last_off_date
+                                    ? `Nghỉ ${formatHcmDateOnly(item.offboarding_last_off_date)}${
+                                        item.days_since_off !== null &&
+                                        item.days_since_off !== undefined
+                                          ? ` (${item.days_since_off} ngày)`
+                                          : ""
+                                      }`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ");
+                                return (
+                                  <p
+                                    title={offLabel}
+                                    data-testid="crm-leads-kanban-offboarding-project"
+                                    className={cn(
+                                      "text-[11px] font-medium text-foreground/85 truncate",
+                                      styles.tabular,
+                                    )}
+                                  >
+                                    {offLabel}
+                                  </p>
+                                );
+                              })()
+                            ) : null}
+
                             {item.target_project_name || item.target_industrial_park_name ? (
                               <p className="text-[11px] text-muted truncate">
+                                {item.offboarding_last_project_name ||
+                                item.offboarding_last_off_date
+                                  ? "Mục tiêu: "
+                                  : ""}
                                 {[item.target_project_name, item.target_industrial_park_name]
                                   .filter(Boolean)
                                   .join(" · ")}
@@ -2437,11 +2475,62 @@ export function CrmLeadsWorkspace({
                                 Quảng cáo: {adsSummary.headline}
                               </p>
                             ) : null}
-                            <p className="text-xs text-foreground">
-                              {item.target_project_name ??
-                                item.target_industrial_park_name ??
-                                "Chưa chọn dự án"}
-                            </p>
+                            {item.offboarding_last_project_name ||
+                            item.offboarding_last_off_date ? (
+                              (() => {
+                                const offLabel = [
+                                  item.offboarding_last_project_name
+                                    ? `Dự án gần nhất: ${item.offboarding_last_project_name}`
+                                    : "NLĐ nghỉ việc",
+                                  item.offboarding_last_off_date
+                                    ? `Nghỉ ${formatHcmDateOnly(item.offboarding_last_off_date)}${
+                                        item.days_since_off !== null &&
+                                        item.days_since_off !== undefined
+                                          ? ` (${item.days_since_off} ngày)`
+                                          : ""
+                                      }`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ");
+                                return (
+                                  <p
+                                    title={offLabel}
+                                    data-testid="crm-leads-table-offboarding-project"
+                                    className={cn(
+                                      "text-xs font-medium text-foreground",
+                                      styles.tabular,
+                                    )}
+                                  >
+                                    {offLabel}
+                                  </p>
+                                );
+                              })()
+                            ) : null}
+                            {item.target_project_name ||
+                            item.target_industrial_park_name ? (
+                              <p
+                                className={cn(
+                                  "text-xs",
+                                  item.offboarding_last_project_name ||
+                                    item.offboarding_last_off_date
+                                    ? "text-muted"
+                                    : "text-foreground",
+                                )}
+                              >
+                                {item.offboarding_last_project_name ||
+                                item.offboarding_last_off_date
+                                  ? "Mục tiêu: "
+                                  : ""}
+                                {item.target_project_name ??
+                                  item.target_industrial_park_name}
+                              </p>
+                            ) : !item.offboarding_last_project_name &&
+                              !item.offboarding_last_off_date ? (
+                              <p className="text-xs text-foreground">
+                                Chưa chọn dự án
+                              </p>
+                            ) : null}
                             {(() => {
                               const sourceIso = item.latest_source_at ?? item.created_at;
                               const sourceAge = formatHcmRelativeAge(sourceIso);

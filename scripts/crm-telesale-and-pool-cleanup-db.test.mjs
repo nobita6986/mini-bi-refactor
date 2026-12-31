@@ -962,31 +962,58 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     );
     assert.equal(dupCycleDb.assigned_app_user_id, existingOwner, "Protected ASSIGNED cycle must not be stolen");
 
-    // 2B. Zalo OA & Facebook Page inbound customer webhooks -> auto-assign cycle + conversation + push targets!
-    for (const [chKind, extAcc, extUser, mid] of [
-      ["ZALO_OA", "oa_tls_352", "zalo_cand_352", "mid_oa_352_1"],
-      ["FACEBOOK_PAGE", "fb_tls_352", "fb_cand_352", "mid_fb_352_1"],
+    // 2B. Zalo OA & Facebook Page inbound customer webhooks:
+    //     - Phone-less inbound chat MUST stay strictly in Omnichannel Inbox (care_cycle_id = null, unassigned).
+    //     - Follow-up message WITH phone MUST create a care_cycle with channel/branch provenance,
+    //       auto-assign to active Telesale, and resolve push target strictly to that Telesale.
+    for (const [chKind, extAcc, extUser, midNoPhone, midPhone, candPhone] of [
+      ["ZALO_OA", "oa_tls_352", "zalo_cand_352", "mid_oa_352_0", "mid_oa_352_1", "0982000352"],
+      ["FACEBOOK_PAGE", "fb_tls_352", "fb_cand_352", "mid_fb_352_0", "mid_fb_352_1", "0982000353"],
     ]) {
+      const whNoPhone = await rpcOn(
+        db,
+        "crm_ingest_webhook_event_v1",
+        [
+          chKind, extAcc, extUser, "INBOUND_CUSTOMER",
+          "TEXT", midNoPhone, "Em muốn xin việc ạ", "{}", `Ứng viên ${chKind}`, null, null, null, null, new Date().toISOString(),
+        ],
+        CASTS.ingestWebhook,
+      );
+      assert.equal(whNoPhone.has_phone, false, `${chKind} phone-less webhook must report has_phone=false`);
+      assert.equal(whNoPhone.care_cycle_id, null, `${chKind} phone-less webhook must stay inbox-only (no care_cycle)`);
+      assert.equal(whNoPhone.assigned_app_user_id, null, `${chKind} phone-less webhook must NOT auto-dispatch`);
+
+      const { rows: [convNoPhone] } = await db.query(
+        "select care_cycle_id::text, has_phone from public.crm_conversations where conversation_id = $1::uuid",
+        [whNoPhone.conversation_id],
+      );
+      assert.equal(convNoPhone.care_cycle_id, null);
+      assert.equal(convNoPhone.has_phone, false);
+
       const wh = await rpcOn(
         db,
         "crm_ingest_webhook_event_v1",
         [
           chKind, extAcc, extUser, "INBOUND_CUSTOMER",
-          "TEXT", mid, "Em muốn xin việc ạ", "{}", `Ứng viên ${chKind}`, null, null, null, null, new Date().toISOString(),
+          "TEXT", midPhone, `SĐT em là ${candPhone}`, "{}", `Ứng viên ${chKind}`, null, candPhone, null, null, new Date().toISOString(),
         ],
         CASTS.ingestWebhook,
       );
-      assert.ok(wh.assigned_app_user_id, `${chKind} inbound webhook must return assigned_app_user_id`);
+      assert.equal(wh.has_phone, true);
+      assert.ok(wh.care_cycle_id, `${chKind} webhook with phone must create care_cycle`);
+      assert.ok(wh.assigned_app_user_id, `${chKind} webhook with phone must return assigned_app_user_id`);
       assert.ok(
         wh.assigned_app_user_id === actors.plainStaffA.app ||
           wh.assigned_app_user_id === actors.plainStaffB.app,
         `${chKind} webhook assignee must be active Telesale`,
       );
 
-      // Verify cycle & conversation linkage
+      // Verify cycle & conversation linkage + channel provenance
       const { rows: [convCheck] } = await db.query(
-        `select cv.care_cycle_id::text, c.queue_state, c.assigned_app_user_id::text, c.assignment_origin
+        `select cv.care_cycle_id::text, c.queue_state, c.assigned_app_user_id::text,
+                c.assignment_origin, c.source_channel_account_id::text, ca.channel_account_id::text as expected_ca_id
            from public.crm_conversations cv
+           join public.crm_channel_accounts ca on ca.channel_account_id = cv.channel_account_id
            join public.crm_care_cycles c on c.care_cycle_id = cv.care_cycle_id
           where cv.conversation_id = $1::uuid`,
         [wh.conversation_id],
@@ -994,6 +1021,7 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       assert.equal(convCheck.queue_state, "ASSIGNED");
       assert.equal(convCheck.assigned_app_user_id, wh.assigned_app_user_id);
       assert.equal(convCheck.assignment_origin, "WEIGHTED_AUTO_DISPATCH");
+      assert.equal(convCheck.source_channel_account_id, convCheck.expected_ca_id);
 
       // Verify push target resolution finds ONLY that assigned Telesale!
       const pushRes = await rpcOn(
@@ -1010,17 +1038,57 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       extLeads.push(wh.care_cycle_id);
     }
 
-    // 2C. Toggle auto_assign_ads_lead_to_telesale = false -> new webhook chat stays unassigned
+    // 2B-branch. Cross-branch isolation: a branch-scoped channel whose branch has 0 Telesales MUST stay QUEUED
+    //            with source_branch_id populated (never leak to another branch's Telesale).
+    const emptyBranchId = nextUuid();
+    await db.query(
+      `insert into public.attendance_branches (
+         branch_id, branch_code, display_name, latitude, longitude, active,
+         branch_kind, lifecycle_status, created_by_user_id, updated_by_user_id
+       ) values ($1::uuid, 'BR_TLS_EMPTY_352', 'CN Trống 352', 21.0, 105.8, true, 'BRANCH', 'ACTIVE', $2::uuid, $2::uuid)`,
+      [emptyBranchId, OWNER.app],
+    );
+    const emptyBranchFbId = nextUuid();
+    await db.query(
+      `insert into public.crm_channel_accounts (
+         channel_account_id, channel_kind, external_account_id, display_name, app_id,
+         branch_id, routing_mode, route_by_project_branch, active
+       ) values ($1::uuid, 'FACEBOOK_PAGE', 'fb_empty_br_352', 'Page CN Trống', 'fb_empty_app_352', $2::uuid, 'BRANCH_WEIGHTED_POOL', false, true)`,
+      [emptyBranchFbId, emptyBranchId],
+    );
+    const whIsolated = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "FACEBOOK_PAGE", "fb_empty_br_352", "fb_cand_empty_br_352", "INBOUND_CUSTOMER",
+        "TEXT", "mid_fb_empty_br_352", "Số em 0982000399", "{}", "Ứng viên CN Trống", null, "0982000399", null, null, new Date().toISOString(),
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.ok(whIsolated.care_cycle_id);
+    assert.equal(whIsolated.assigned_app_user_id, null, "Branch with 0 Telesales must NEVER leak across branches");
+    const { rows: [isoCycle] } = await db.query(
+      `select queue_state, source_branch_id::text, source_channel_account_id::text
+         from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+      [whIsolated.care_cycle_id],
+    );
+    assert.equal(isoCycle.queue_state, "QUEUED");
+    assert.equal(isoCycle.source_branch_id, emptyBranchId);
+    assert.equal(isoCycle.source_channel_account_id, emptyBranchFbId);
+    extLeads.push(whIsolated.care_cycle_id);
+
+    // 2C. Toggle auto_assign_ads_lead_to_telesale = false -> new webhook chat WITH phone stays QUEUED unassigned
     await updatePolicyV3(actors.admin, { auto_assign_ads_lead_to_telesale: false });
     const whOff = await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
       [
         "ZALO_OA", "oa_tls_352", "zalo_cand_352_off", "INBOUND_CUSTOMER",
-        "TEXT", "mid_oa_352_off", "Xin chào", "{}", "Ứng viên Tắt Ads", null, null, null, null, new Date().toISOString(),
+        "TEXT", "mid_oa_352_off", "Xin chào 0982000354", "{}", "Ứng viên Tắt Ads", null, "0982000354", null, null, new Date().toISOString(),
       ],
       CASTS.ingestWebhook,
     );
+    assert.ok(whOff.care_cycle_id);
     assert.equal(whOff.assigned_app_user_id, null);
     extLeads.push(whOff.care_cycle_id);
 
@@ -1107,15 +1175,14 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     assert.equal(vnd0PmAfter.assigned_app_user_id, actors.plainStaffA.app);
     assert.equal(vnd0PmAfter.assignment_origin, "MANUAL_ASSIGN");
 
-    //  - Vendor OFF on 0-PM project WITHOUT phone -> MUST stay QUEUED!
+    //  - Vendor OFF on 0-PM project WITHOUT phone -> Option A: MUST NOT enter CRM / Kho Lead chung!
     const vndNoPhone = await triggerOffboarding({
       projectId: "PROJ_TLS_0PM",
       displayName: "Vendor NoPhone Stays Queued",
       phone: null,
       cccd: "001095003524",
     });
-    assert.equal(vndNoPhone.cycle.queue_state, "QUEUED", "Phone-less offboarding must NEVER auto-flow to Telesale");
-    assert.equal(vndNoPhone.cycle.assigned_app_user_id, null);
+    assert.equal(vndNoPhone.cycle ?? null, null, "Option A: phone-less offboarding must NOT create CRM care_cycle");
 
     // 3B. Seed expired X1 (HRP), X2 (Web), X3 (Vendor with phone), X3 (Vendor manual reclaim), and X1 (HRP no phone)
     const hrpExp = await triggerOffboarding({
@@ -1145,16 +1212,28 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       [webExp.care_cycle_id, actors.pmSingle.app],
     );
 
-    // Also create a phone-less priority-assigned cycle (edge case) to verify reclaim never pushes phone-less to Telesale
+    // Also verify Option A rejects a phone-less HRP offboarding, then seed a legacy phone-less
+    // priority-assigned cycle via SQL (removing phone) to confirm reclaim never pushes phone-less to Telesale.
+    const hrpNoPhoneSkip = await triggerOffboarding({
+      projectId: "PROJ_TLS_1PM",
+      displayName: "HRP NoPhone Skipped",
+      phone: null,
+      cccd: "001095003529",
+      providerType: "hrp",
+      recruiterId: recHrpActiveId,
+    });
+    assert.equal(hrpNoPhoneSkip.cycle ?? null, null, "Option A: phone-less HRP offboarding must NOT create CRM care_cycle");
+
     const hrpNoPhone = await triggerOffboarding({
       projectId: "PROJ_TLS_1PM",
       displayName: "HRP NoPhone Expired",
-      phone: null,
+      phone: "0983000398",
       cccd: "001095003526",
       providerType: "hrp",
       recruiterId: recHrpActiveId,
     });
-    // Force-assign it temporarily to simulate expired priority without phone
+    await db.query("delete from public.crm_contact_phones where contact_id = $1::uuid", [hrpNoPhone.cycle.contact_id]);
+    // Force-assign it temporarily to simulate expired legacy priority without phone
     await db.query(
       `update public.crm_care_cycles
           set queue_state = 'ASSIGNED',
@@ -1339,13 +1418,15 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       [cReclaimed.cycle.care_cycle_id, actors.plainStaffA.app],
     );
 
-    // (8) No-phone offboarding cycle -> Stop Care (UNREACHABLE_OR_WRONG_NUMBER, do_not_contact = false)
+    // (8) Legacy no-phone offboarding cycle (seed phone then remove to simulate legacy queued row)
+    //     -> Stop Care (UNREACHABLE_OR_WRONG_NUMBER, do_not_contact = false)
     const cNoPhone = await triggerOffboarding({
       projectId: "PROJ_TLS_1PM",
       displayName: "Pool No Phone Worker",
-      phone: null,
+      phone: "0983000508",
       cccd: "001095004508",
     });
+    await db.query("delete from public.crm_contact_phones where contact_id = $1::uuid", [cNoPhone.cycle.contact_id]);
 
     const allEight = [
       cHrp.cycle.care_cycle_id,
@@ -1626,9 +1707,10 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     const cNoPhoneSkip = await triggerOffboarding({
       projectId: "PROJ_TLS_2PM",
       displayName: "Pool NoPhone Unactionable",
-      phone: null,
+      phone: "0983000589",
       cccd: "001095004589",
     });
+    await db.query("delete from public.crm_contact_phones where contact_id = $1::uuid", [cNoPhoneSkip.cycle.contact_id]);
     assert.equal(cNoPhoneSkip.cycle.queue_state, "QUEUED");
 
     const edgeBatch = await rpcOn(
