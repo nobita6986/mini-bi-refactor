@@ -702,7 +702,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
     assert.equal(ev.metadata.priority_days, 7);
     assert.equal(ev.metadata.daily_cap, 15);
 
-    // 2. Vendor OFF without phone -> stays QUEUED (never auto-assigned to PM)
+    // 2. Vendor OFF without phone -> Option A: MUST NOT enter CRM / Kho Lead chung
     const resNoPhone = await triggerVendorOff({
       projectId: "PROJ_VPM_1PM",
       displayName: "Trần Vendor Không SĐT",
@@ -710,12 +710,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       cccd: "079200351002",
       createProfile: false,
     });
-    assert.ok(resNoPhone.cycle);
-    assert.equal(resNoPhone.cycle.queue_state, "QUEUED");
-    assert.equal(resNoPhone.cycle.assigned_app_user_id, null);
-    assert.equal(resNoPhone.cycle.assignment_origin, null);
-    assert.equal(resNoPhone.cycle.priority_reclaim_due_at, null);
-    assert.equal(resNoPhone.cycle.offboarding_origin_kind, "VENDOR");
+    assert.equal(resNoPhone.cycle, null, "Option A: phone-less Vendor offboarding must NOT create CRM care_cycle");
   });
 
   it("3 & 4. Daily cap brake (cap = 2) on 1-PM & 2-PM projects balances PMs and keeps excess in QUEUED (never WEIGHTED_AUTO_DISPATCH)", async () => {
@@ -1288,18 +1283,30 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       reason: "Test only_with_phone và nhãn non-Vendor + guard không SĐT hậu reclaim",
     });
 
-    // 1) Vendor OFF without phone on PROJ_VPM_1PM
+    // 1) Option A rejects fresh phone-less Vendor OFF; then seed a legacy phone-less Vendor cycle
+    //    (trigger with phone, strip crm_contact_phones, reset to QUEUED) to keep testing only_with_phone guards.
+    const vendNoPhoneSkip = await triggerVendorOff({
+      projectId: "PROJ_VPM_1PM",
+      displayName: "NoPhone351 Vendor Skipped",
+      phone: null,
+      cccd: "079200354099",
+      createProfile: false,
+    });
+    assert.equal(vendNoPhoneSkip.cycle, null, "Option A: phone-less Vendor OFF must NOT create CRM care_cycle");
+
     const vendNoPhone = await triggerVendorOff({
       projectId: "PROJ_VPM_1PM",
       displayName: "NoPhone351 Vendor",
-      phone: null,
+      phone: "0983540001",
       cccd: "079200354001",
       createProfile: false,
     });
+    await db.query("delete from public.crm_contact_phones where contact_id = $1::uuid", [vendNoPhone.cycle.contact_id]);
     assert.equal(vendNoPhone.cycle.queue_state, "QUEUED");
 
-    // 2) Two non-Vendor (HRP_DIRECT) OFF leads without phone on PROJ_VPM_1PM
+    // 2) Two legacy non-Vendor (HRP_DIRECT) OFF leads without phone on PROJ_VPM_1PM
     async function seedHrpNoPhoneOff(displayName, cccd) {
+      const seedPhone = `098354${String(1000 + seq).slice(-4)}`;
       const candId = nextUuid();
       const subId = nextUuid();
       const entryId = nextUuid();
@@ -1309,7 +1316,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
         date_of_birth: { state: "unknown" },
         national_id: { state: "provided", value: cccd },
         address: { state: "unknown" },
-        phone: { state: "unknown" },
+        phone: { state: "provided", value: seedPhone },
       };
       await db.query("begin");
       try {
@@ -1351,13 +1358,25 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
         throw err;
       }
       const { rows: [c] } = await db.query(
-        `select c.care_cycle_id::text, c.queue_state, c.offboarding_origin_kind
+        `select c.care_cycle_id::text, c.contact_id::text, c.queue_state, c.offboarding_origin_kind
            from public.crm_lead_sources ls
            join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
           where ls.offboarding_entry_id = $1::uuid`,
         [entryId],
       );
-      return c;
+      await db.query("delete from public.crm_contact_phones where contact_id = $1::uuid", [c.contact_id]);
+      await db.query(
+        `update public.crm_care_cycles
+            set queue_state = 'QUEUED',
+                assigned_app_user_id = null,
+                assigned_person_id = null,
+                assigned_at = null,
+                assignment_origin = null,
+                priority_reclaim_due_at = null
+          where care_cycle_id = $1::uuid`,
+        [c.care_cycle_id],
+      );
+      return { ...c, queue_state: "QUEUED" };
     }
 
     const hrpNoPhone1 = await seedHrpNoPhoneOff("NoPhone351 HRP 1", "079200354002");

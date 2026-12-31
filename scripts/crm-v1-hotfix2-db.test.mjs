@@ -3553,10 +3553,16 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       displayName: "Unif Vendor Phone", phone: "0978900003", cccd: "079200079003",
       projectId: "PROJ_P4_UNIF", providerType: "vendor", vendorId: "unif_vnd", offDate: off22Ago, leaveReason: "Hết đơn hàng vendor quý 4",
     });
+    // Option A skips phone-less offboarding; seed a legacy phone-less queued row (trigger with phone then remove phone)
+    // to keep testing only_with_phone filtering on legacy queued pool rows.
     const cVendNoPhone = await seedQueuedOff({
-      displayName: "Unif Vendor NoPhone", phone: null, cccd: "079200079004",
+      displayName: "Unif Vendor NoPhone", phone: "0978900099", cccd: "079200079004",
       projectId: "PROJ_P4_UNIF", providerType: "vendor", vendorId: "unif_vnd", offDate: off22Ago, leaveReason: "Vendor không có số liên hệ",
     });
+    await db.query(
+      "delete from public.crm_contact_phones where contact_id = (select contact_id from public.crm_care_cycles where care_cycle_id = $1::uuid)",
+      [cVendNoPhone],
+    );
     const cFbLead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
