@@ -710,7 +710,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       cccd: "079200351002",
       createProfile: false,
     });
-    assert.equal(resNoPhone.cycle, null, "Option A: phone-less Vendor offboarding must NOT create CRM care_cycle");
+    assert.equal(resNoPhone.cycle ?? null, null, "Option A: phone-less Vendor offboarding must NOT create CRM care_cycle");
   });
 
   it("3 & 4. Daily cap brake (cap = 2) on 1-PM & 2-PM projects balances PMs and keeps excess in QUEUED (never WEIGHTED_AUTO_DISPATCH)", async () => {
@@ -1292,7 +1292,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
       cccd: "079200354099",
       createProfile: false,
     });
-    assert.equal(vendNoPhoneSkip.cycle, null, "Option A: phone-less Vendor OFF must NOT create CRM care_cycle");
+    assert.equal(vendNoPhoneSkip.cycle ?? null, null, "Option A: phone-less Vendor OFF must NOT create CRM care_cycle");
 
     const vendNoPhone = await triggerVendorOff({
       projectId: "PROJ_VPM_1PM",

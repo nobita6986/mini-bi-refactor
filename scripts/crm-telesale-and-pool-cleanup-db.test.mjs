@@ -1043,9 +1043,10 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     const emptyBranchId = nextUuid();
     await db.query(
       `insert into public.attendance_branches (
-         branch_id, branch_code, display_name, latitude, longitude, active, branch_kind, lifecycle_status
-       ) values ($1::uuid, 'BR_TLS_EMPTY_352', 'CN Trống 352', 21.0, 105.8, true, 'BRANCH', 'ACTIVE')`,
-      [emptyBranchId],
+         branch_id, branch_code, display_name, latitude, longitude, active,
+         branch_kind, lifecycle_status, created_by_user_id, updated_by_user_id
+       ) values ($1::uuid, 'BR_TLS_EMPTY_352', 'CN Trống 352', 21.0, 105.8, true, 'BRANCH', 'ACTIVE', $2::uuid, $2::uuid)`,
+      [emptyBranchId, OWNER.app],
     );
     const emptyBranchFbId = nextUuid();
     await db.query(
@@ -1181,7 +1182,7 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       phone: null,
       cccd: "001095003524",
     });
-    assert.equal(vndNoPhone.cycle, null, "Option A: phone-less offboarding must NOT create CRM care_cycle");
+    assert.equal(vndNoPhone.cycle ?? null, null, "Option A: phone-less offboarding must NOT create CRM care_cycle");
 
     // 3B. Seed expired X1 (HRP), X2 (Web), X3 (Vendor with phone), X3 (Vendor manual reclaim), and X1 (HRP no phone)
     const hrpExp = await triggerOffboarding({
@@ -1221,7 +1222,7 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
       providerType: "hrp",
       recruiterId: recHrpActiveId,
     });
-    assert.equal(hrpNoPhoneSkip.cycle, null, "Option A: phone-less HRP offboarding must NOT create CRM care_cycle");
+    assert.equal(hrpNoPhoneSkip.cycle ?? null, null, "Option A: phone-less HRP offboarding must NOT create CRM care_cycle");
 
     const hrpNoPhone = await triggerOffboarding({
       projectId: "PROJ_TLS_1PM",
