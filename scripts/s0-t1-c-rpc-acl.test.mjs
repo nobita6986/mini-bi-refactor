@@ -345,6 +345,11 @@ import {
   WORKER_APP_NOTIFICATIONS_V2_MIGRATION_NAME,
   WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES,
   WORKER_APP_NOTIFICATIONS_V2_INTERNAL_SIGNATURES,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_ADDED_SIGNATURES,
+  WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1584,6 +1589,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_APP_NOTIFICATIONS_V2_MIGRATION_NAME)
           ? WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES
           : []),
+        ...(names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME)
+          ? WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1905,6 +1913,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WORKER_APP_NOTIFICATIONS_V2_MIGRATION_NAME)
             ? WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME)
+            ? WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -4620,6 +4631,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             assert.equal(retiredRow.oid, null, `${retiredSig} must be dropped when migration 374 is applied`);
           }
           for (const sig of WORKER_BORROWED_CCCD_ADDED_RPC_SIGNATURES) {
+            if (
+              names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME) &&
+              WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES.includes(sig)
+            ) {
+              continue;
+            }
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -4648,6 +4665,62 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             );
           }
           for (const internalSig of WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+          }
+        }
+
+        if (names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME)) {
+          for (const retiredSig of WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES) {
+            const { rows: [retiredRow] } = await client.query(
+              "select pg_catalog.to_regprocedure($1) as oid",
+              [retiredSig],
+            );
+            assert.equal(retiredRow.oid, null, `${retiredSig} must be dropped when migration 419 is applied`);
+          }
+          for (const sig of [
+            ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES,
+            ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_ADDED_SIGNATURES,
+          ]) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_INTERNAL_SIGNATURES) {
             const { rows: [internalRow] } = await client.query(
               `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
                       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
@@ -5699,6 +5772,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             assert.equal(retiredRow.oid, null, `${retiredSig} must be dropped when migration 374 is applied`);
           }
           for (const sig of WORKER_BORROWED_CCCD_ADDED_RPC_SIGNATURES) {
+            if (
+              names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME) &&
+              WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES.includes(sig)
+            ) {
+              continue;
+            }
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
                       ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
@@ -5727,6 +5806,62 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             );
           }
           for (const internalSig of WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+          }
+        }
+
+        if (names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME)) {
+          for (const retiredSig of WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES) {
+            const { rows: [retiredRow] } = await client.query(
+              "select pg_catalog.to_regprocedure($1) as oid",
+              [retiredSig],
+            );
+            assert.equal(retiredRow.oid, null, `${retiredSig} must be dropped when migration 419 is applied`);
+          }
+          for (const sig of [
+            ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES,
+            ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_ADDED_SIGNATURES,
+          ]) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_INTERNAL_SIGNATURES) {
             const { rows: [internalRow] } = await client.query(
               `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
                       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
@@ -7671,6 +7806,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   ...WORKER_BORROWED_CCCD_ADDED_RPC_SIGNATURES,
                   ...WORKER_BORROWED_CCCD_INTERNAL_SIGNATURES,
                 ]) {
+                  if (
+                    names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME) &&
+                    WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES.includes(sig)
+                  ) {
+                    continue;
+                  }
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 374 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
@@ -7906,6 +8047,23 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 ]) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 418 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME)) {
+                for (const sig of [
+                  ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES,
+                  ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_ADDED_SIGNATURES,
+                  ...WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_INTERNAL_SIGNATURES,
+                ]) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 419 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

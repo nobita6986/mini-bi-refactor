@@ -1596,6 +1596,22 @@ export const WORKER_APP_NOTIFICATIONS_V2_INTERNAL_SIGNATURES = Object.freeze([
   "public.worker_notification__internal_project_campaign(worker_notification_campaigns)",
   "public.worker_notification__internal_resolve_audience_devices(jsonb)",
 ]);
+export const WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME =
+  "20261231130000_worker_account_username_and_multi_login.sql";
+export const WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES = Object.freeze([
+  "public.worker_account_set_username_admin(uuid, uuid, text)",
+  "public.worker_account_check_username_available_admin(uuid, text, uuid, uuid)",
+]);
+export const WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_RETIRED_SIGNATURES = Object.freeze([
+  "public.worker_identity_list_workers_filtered(uuid, text, uuid, text, text, text, integer, date, uuid, text, text, date, date, text, text, boolean, boolean)",
+]);
+export const WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_DIRECTORY_ADDED_SIGNATURES = Object.freeze([
+  "public.worker_identity_list_workers_filtered(uuid, text, uuid, text, text, text, integer, date, uuid, text, text, date, date, text, text, boolean, boolean, boolean)",
+]);
+export const WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_account__internal_assert_admin_or_bod_actor(uuid)",
+  "public.worker_account__internal_assert_username_available(text, uuid, uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2291,6 +2307,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerAppNotificationsV2Applied: has(
       WORKER_APP_NOTIFICATIONS_V2_MIGRATION_NAME,
     ),
+    workerAccountUsernameAndMultiLoginApplied: has(
+      WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2443,6 +2462,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     projectPayrollPayslipsAndAdvanceReconcileApplied = false,
     accountingKpiQuantitativeEngineApplied = false,
     workerAppNotificationsV2Applied = false,
+    workerAccountUsernameAndMultiLoginApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2761,6 +2781,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(workerAppNotificationsV2Applied
       ? WORKER_APP_NOTIFICATIONS_V2_RPC_SIGNATURES
+      : []),
+    ...(workerAccountUsernameAndMultiLoginApplied
+      ? WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

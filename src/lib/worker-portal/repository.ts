@@ -5,6 +5,7 @@ import {
   isRecord,
   projectEntryWorkerAccountStatus,
   projectProfileWorkerAccountStatus,
+  projectWorkerCheckUsernameAvailable,
   projectWorkerCorrectCccd,
   projectWorkerPasswordResetBegin,
   projectWorkerPasswordResetFinalize,
@@ -21,7 +22,9 @@ import {
   projectWorkerProvisionFinalize,
   projectWorkerReconcileLink,
   projectWorkerSetLocked,
+  projectWorkerSetUsername,
   type ReconcileWorkerAction,
+  type WorkerCheckUsernameAvailableResult,
   type WorkerCorrectCccdResult,
   type WorkerEntryAccountStatusDto,
   type WorkerErrorDetails,
@@ -43,6 +46,7 @@ import {
   type WorkerProvisionFinalizeData,
   type WorkerReconcileLinkResult,
   type WorkerSetLockedResult,
+  type WorkerSetUsernameResult,
 } from "./contract.ts";
 
 export type WorkerPortalRpc = (
@@ -159,6 +163,17 @@ export type WorkerPortalRepository = {
     reason: string | null;
     idempotency_key: string;
   }): Promise<WorkerPortalRepoOutcome<WorkerCorrectCccdResult>>;
+  checkUsernameAvailableAdmin?(input: {
+    actor_app_user_id: string;
+    username: string;
+    exclude_worker_id?: string | null;
+    exclude_worker_account_id?: string | null;
+  }): Promise<WorkerPortalRepoOutcome<WorkerCheckUsernameAvailableResult>>;
+  setUsernameAdmin?(input: {
+    actor_app_user_id: string;
+    worker_account_id: string;
+    username: string | null;
+  }): Promise<WorkerPortalRepoOutcome<WorkerSetUsernameResult>>;
   getPortalProfile(input: {
     auth_subject: string;
     app_user_id: string;
@@ -345,6 +360,9 @@ export function classifyWorkerPortalRpcError(
     if (msg.includes("WORKER_ACCOUNT_ALREADY_PROVISIONED")) {
       return { code: "WORKER_ACCOUNT_ALREADY_PROVISIONED" };
     }
+    if (msg.includes("WORKER_USERNAME_TAKEN")) {
+      return { code: "WORKER_USERNAME_TAKEN" };
+    }
     if (msg.includes("WORKER_PASSWORD_RESET_INDETERMINATE")) {
       const pending_reset = parsePendingWorkerPasswordReset(error.details);
       return {
@@ -398,6 +416,9 @@ export function classifyWorkerPortalRpcError(
     }
     if (msg.includes("WORKER_CCCD_INVALID")) {
       return { code: "WORKER_CCCD_INVALID" };
+    }
+    if (msg.includes("WORKER_USERNAME_INVALID")) {
+      return { code: "WORKER_USERNAME_INVALID" };
     }
     if (msg.includes("idempotency key reused with different input")) {
       return { code: "WORKER_AUTH_CONFLICT" };
@@ -597,6 +618,29 @@ export function createWorkerPortalRepository(
           p_idempotency_key: input.idempotency_key,
         },
         projectWorkerCorrectCccd,
+      );
+    },
+    checkUsernameAvailableAdmin(input) {
+      return call(
+        "worker_account_check_username_available_admin",
+        {
+          p_actor_app_user_id: input.actor_app_user_id,
+          p_username: input.username,
+          p_exclude_worker_id: input.exclude_worker_id ?? null,
+          p_exclude_worker_account_id: input.exclude_worker_account_id ?? null,
+        },
+        projectWorkerCheckUsernameAvailable,
+      );
+    },
+    setUsernameAdmin(input) {
+      return call(
+        "worker_account_set_username_admin",
+        {
+          p_actor_app_user_id: input.actor_app_user_id,
+          p_worker_account_id: input.worker_account_id,
+          p_username: input.username,
+        },
+        projectWorkerSetUsername,
       );
     },
     getPortalProfile(input) {

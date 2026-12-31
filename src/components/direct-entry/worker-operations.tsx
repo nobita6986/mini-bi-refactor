@@ -19,8 +19,10 @@ import { useOrgBranding } from "@/lib/appearance/branding-context";
 import { WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT } from "@/components/app-shell/transfer-notifications-control";
 import {
   WORKER_LOCKED_NATIONAL_ID_HINT,
+  WorkerAccountProvisionDialog,
   WorkerAccountQuickCreate,
   WorkerAccountResetPasswordDialog,
+  type WorkerAccountProvisionDialogTarget,
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
 import { PermanentOver90dAuditDialog } from "@/components/direct-entry/permanent-over-90d-audit-dialog";
@@ -54,10 +56,8 @@ import { shortRef } from "@/lib/direct-entry/submission-lifecycle";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   fetchWorkerProfileAccountStatus,
-  submitWorkerProfileAccountProvision,
 } from "@/lib/worker-portal/client";
 import {
-  describeReconciliationReason,
   sanitizeWorkerSensitiveText,
 } from "@/lib/worker-portal/ui-helpers";
 import type {
@@ -398,6 +398,12 @@ export function WorkerOperations({
     "" | WorkerDirectoryIntakeConfirmationStatus
   >(() => initialIntakeConfirmationStatus ?? "");
   const [borrowedIdOnly, setBorrowedIdOnly] = useState(false);
+  const [hasWorkerAccountOnly, setHasWorkerAccountOnly] = useState(false);
+  const canManageWorkerUsername = Boolean(
+    canAuditPermanentOver90d || actor?.capabilities.includes("entry_admin") === true,
+  );
+  const [rootProvisionDialogTarget, setRootProvisionDialogTarget] =
+    useState<WorkerAccountProvisionDialogTarget | null>(null);
   const [reviewHoldsAccessDenied, setReviewHoldsAccessDenied] = useState(false);
   const [crmHandoffAccessDenied, setCrmHandoffAccessDenied] = useState(false);
   const [crmHandoffCount, setCrmHandoffCount] = useState<number | null>(null);
@@ -460,6 +466,7 @@ export function WorkerOperations({
     tab,
     activePageTab,
     onlyUnattached,
+    hasWorkerAccountOnly,
     filters,
     intakeConfirmationStatus,
     effectiveCanManageReviewHolds,
@@ -469,6 +476,7 @@ export function WorkerOperations({
   const intakeConfirmationFilterId = useId();
   const onlyUnattachedFilterId = useId();
   const borrowedIdOnlyFilterId = useId();
+  const hasWorkerAccountOnlyFilterId = useId();
   const [filterCatalogState, setFilterCatalogState] =
     useState<"loading" | "ready" | "denied" | "unavailable">(
       () => (mayReadCatalog ? "loading" : "denied"),
@@ -741,6 +749,7 @@ export function WorkerOperations({
     cursor: string | null,
     confirmationStatus: "" | WorkerDirectoryIntakeConfirmationStatus = "",
     borrowedOnly = false,
+    hasAccountOnly = false,
   ): Promise<FetchOutcome<WorkerDirectoryRow>> => {
     const dateError = validateWorkerDirectoryDateRange(workerFilters);
     if (dateError !== null) {
@@ -754,6 +763,9 @@ export function WorkerOperations({
     }
     if (borrowedOnly && !queryString.includes("borrowed_id_only=")) {
       queryString += "&borrowed_id_only=true";
+    }
+    if (hasAccountOnly && !queryString.includes("has_worker_account_only=")) {
+      queryString += "&has_worker_account_only=true";
     }
     const response = await fetch(API + "/workers" + queryString,
       { headers: { accept: "application/json" } });
@@ -919,12 +931,13 @@ export function WorkerOperations({
       tab,
       activePageTab,
       onlyUnattached,
+      hasWorkerAccountOnly,
       filters,
       intakeConfirmationStatus,
       effectiveCanManageReviewHolds,
       crmHandoffAccessDenied,
     };
-  }, [tab, activePageTab, onlyUnattached, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds, crmHandoffAccessDenied]);
+  }, [tab, activePageTab, onlyUnattached, hasWorkerAccountOnly, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds, crmHandoffAccessDenied]);
 
   useEffect(() => {
     const applyFromLocation = (event?: Event) => {
@@ -962,6 +975,14 @@ export function WorkerOperations({
               : snapshot.onlyUnattached);
       if (isPopState || parsed.legacyProfilesTab === true || parsed.onlyUnattached !== undefined) {
         setOnlyUnattached(nextOnlyUnattached);
+      }
+      const nextHasWorkerAccountOnly = isPopState
+        ? parsed.hasWorkerAccountOnly === true
+        : parsed.hasWorkerAccountOnly !== undefined
+          ? parsed.hasWorkerAccountOnly
+          : snapshot.hasWorkerAccountOnly;
+      if (isPopState || parsed.hasWorkerAccountOnly !== undefined) {
+        setHasWorkerAccountOnly(nextHasWorkerAccountOnly);
       }
       const nextIntakeConfirmationStatus = isPopState
         ? (parsed.intakeConfirmationStatus ?? "")
@@ -1005,6 +1026,7 @@ export function WorkerOperations({
         pageTab: effectivePageTab,
         tab: nextTab,
         onlyUnattached: nextOnlyUnattached,
+        hasWorkerAccountOnly: nextHasWorkerAccountOnly,
         projectId: nextFilters.projectId,
         entryId: nextFilters.entryId ?? "",
         workerId: nextFilters.workerId ?? "",
@@ -1037,6 +1059,7 @@ export function WorkerOperations({
       pageTab: activePageTab,
       tab,
       onlyUnattached,
+      hasWorkerAccountOnly,
       projectId: filters.projectId,
       entryId: filters.entryId ?? "",
       workerId: filters.workerId ?? "",
@@ -1055,6 +1078,7 @@ export function WorkerOperations({
     activePageTab,
     tab,
     onlyUnattached,
+    hasWorkerAccountOnly,
     filters.projectId,
     filters.entryId,
     filters.workerId,
@@ -1241,13 +1265,13 @@ export function WorkerOperations({
         return () => { active = false; };
       }
       const scope = tab as WorkerScopeTab;
-      fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly).then(
+      fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly, hasWorkerAccountOnly).then(
         (outcome) => { if (active) applyWorkerPage(scope, outcome, false); },
         () => { if (active) applyWorkerPage(scope, { ok: false, state: "unavailable", message: WORKER_LOAD_FAILED_MESSAGE }, false); },
       );
     }
     return () => { active = false; };
-  }, [activePageTab, onlyUnattached, tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, borrowedIdOnly, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
+  }, [activePageTab, onlyUnattached, tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, borrowedIdOnly, hasWorkerAccountOnly, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
 
   /* ---------- load more ---------- */
 
@@ -1286,6 +1310,7 @@ export function WorkerOperations({
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
     setBorrowedIdOnly(false);
+    setHasWorkerAccountOnly(false);
     setDateFilterResetSeq((seq) => seq + 1);
     setDateFilterValidity({ from: true, to: true });
     if (next === "uploader") {
@@ -1324,6 +1349,17 @@ export function WorkerOperations({
     cancelQuickOffboarding();
     setWorkerSummary(null);
     setBorrowedIdOnly(nextChecked);
+    setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
+  }
+
+  function toggleHasWorkerAccountOnly(nextChecked: boolean) {
+    if (quickOffboardingBusy || tab === null) return;
+    const scope = tabScope(tab);
+    if (scope === null) return;
+    workerQueryGeneration.current += 1;
+    cancelQuickOffboarding();
+    setWorkerSummary(null);
+    setHasWorkerAccountOnly(nextChecked);
     setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
   }
 
@@ -1380,6 +1416,7 @@ export function WorkerOperations({
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
     setBorrowedIdOnly(false);
+    setHasWorkerAccountOnly(false);
     setDateFilterResetSeq((seq) => seq + 1);
     setDateFilterValidity({ from: true, to: true });
     if (scope !== null) {
@@ -1421,7 +1458,7 @@ export function WorkerOperations({
       const generation = workerQueryGeneration.current;
       setWorkerSummary(null);
       setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
-      const outcome = await fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly).catch(
+      const outcome = await fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly, hasWorkerAccountOnly).catch(
         () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE }));
       if (generation === workerQueryGeneration.current) applyWorkerPage(scope, outcome, false);
     }
@@ -1524,6 +1561,7 @@ export function WorkerOperations({
     }
     setIntakeConfirmationStatus("");
     setBorrowedIdOnly(false);
+    setHasWorkerAccountOnly(false);
     setFilters(nextFilters);
     setWorkerPages((pages) => ({ ...pages, [targetScope]: resetTabPage() }));
     setPageTab("workers");
@@ -1557,7 +1595,7 @@ export function WorkerOperations({
       const currentScope = tab as WorkerScopeTab;
       workerQueryGeneration.current += 1;
       const generation = workerQueryGeneration.current;
-      void fetchWorkers(currentScope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly).then(
+      void fetchWorkers(currentScope, effectiveDirectoryFilters, null, intakeConfirmationStatus, borrowedIdOnly, hasWorkerAccountOnly).then(
         (outcome) => {
           if (workerQueryGeneration.current === generation) {
             applyWorkerPage(currentScope, outcome, false);
@@ -1852,48 +1890,25 @@ export function WorkerOperations({
     ) {
       return;
     }
-    setUnattachedProvisioningWorkerId(item.worker_id);
     let expectedVersion = item.version ?? null;
     if (expectedVersion === null) {
+      setUnattachedProvisioningWorkerId(item.worker_id);
       const statusRes = await fetchWorkerProfileAccountStatus(item.worker_id);
+      setUnattachedProvisioningWorkerId(null);
       if (!statusRes.ok) {
-        setUnattachedProvisioningWorkerId(null);
         notify.error({ title: sanitizeWorkerSensitiveText(statusRes.message) });
         return;
       }
       expectedVersion = statusRes.data.profile_version;
     }
-
-    const res = await submitWorkerProfileAccountProvision(item.worker_id, {
-      expected_profile_version: expectedVersion,
-      idempotency_key: makeStableKey(),
+    setRootProvisionDialogTarget({
+      mode: "profile",
+      workerId: item.worker_id,
+      expectedVersion,
+      displayName: item.display_name,
+      workerCode: item.worker_code,
+      cccdMasked: item.national_id_masked,
     });
-    setUnattachedProvisioningWorkerId(null);
-
-    if (res.ok) {
-      markAccountProvisioned("", true, item.worker_id);
-      notify.success({
-        title:
-          res.data.mode === "ALREADY_ACTIVE"
-            ? `Đã có tài khoản gắn với hồ sơ NLĐ ${item.worker_code}`
-            : `Đã tạo tài khoản NLĐ cho ${item.worker_code}`,
-      });
-      return;
-    }
-
-    if (res.kind === "already_provisioned" || res.kind === "account_locked") {
-      markAccountProvisioned("", false, item.worker_id);
-    }
-    if (res.kind === "stale_profile") {
-      notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại kết quả…" });
-      setRootSearchRefreshSeq((seq) => seq + 1);
-      return;
-    }
-    const errMsg =
-      res.kind === "reconciliation_required" && res.reasons.length > 0
-        ? res.reasons.map(describeReconciliationReason).join(" ")
-        : sanitizeWorkerSensitiveText(res.message);
-    notify.error({ title: errMsg });
   }
 
   const currentRowWorkerIds = useMemo(() => {
@@ -2428,6 +2443,7 @@ export function WorkerOperations({
                           </>
                         ) : null}
                         {borrowedIdOnly ? <> Đang lọc: Mượn CCCD.</> : null}
+                        {hasWorkerAccountOnly ? <> Đang lọc: Đã có tài khoản.</> : null}
                         {isSensitiveMainSearch
                           ? selectedCccdProfile
                             ? <> Hồ sơ: {selectedCccdProfile.worker_code}.</>
@@ -2446,6 +2462,7 @@ export function WorkerOperations({
                       disabled={
                         !onlyUnattached &&
                         !borrowedIdOnly &&
+                        !hasWorkerAccountOnly &&
                         !hasActiveWorkerDirectoryFilters(filters) &&
                         intakeConfirmationStatus === "" &&
                         dateFilterValidity.from &&
@@ -2693,6 +2710,23 @@ export function WorkerOperations({
                     <span>Đang mượn CCCD</span>
                   </label>
                 </div>
+                <div className="min-w-0 flex items-end sm:col-span-2 lg:col-span-5">
+                  <label
+                    htmlFor={hasWorkerAccountOnlyFilterId}
+                    className="inline-flex min-h-11 sm:min-h-10 w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-foreground transition-colors hover:border-primary/50"
+                  >
+                    <input
+                      id={hasWorkerAccountOnlyFilterId}
+                      type="checkbox"
+                      data-testid="worker-filter-has-worker-account-only"
+                      className="size-4 shrink-0 accent-primary"
+                      disabled={onlyUnattached}
+                      checked={hasWorkerAccountOnly}
+                      onChange={(event) => toggleHasWorkerAccountOnly(event.currentTarget.checked)}
+                    />
+                    <span>Đã có tài khoản (App Việc làm)</span>
+                  </label>
+                </div>
               </div>
             </FilterToolbar>
             {filterCatalog === undefined && filterCatalogState === "loading" ? (
@@ -2718,6 +2752,7 @@ export function WorkerOperations({
           <RootProfileSearchPanel
             canFilterDirectory={directoryTargetTab !== null}
             workerPortalEnabled={workerPortalEnabled}
+            canSetUsername={canManageWorkerUsername}
             openingDetailWorkerId={openingRootDetailWorkerId}
             externalRowPatches={rootProfileRowPatches}
             refreshSeq={rootSearchRefreshSeq}
@@ -2983,6 +3018,7 @@ export function WorkerOperations({
               actor={actor}
               focusedEntryId={(filters.entryId ?? "").trim()}
               workerPortalEnabled={workerPortalEnabled}
+              canSetUsername={canManageWorkerUsername}
               onAccountProvisioned={markAccountProvisioned}
               onResetPassword={(row, opener) => {
                 resetPasswordOpenerRef.current = opener;
@@ -3043,7 +3079,7 @@ export function WorkerOperations({
             <LoadMore state={workerPage.state} hasMore={workerPage.hasMore}
               busy={busyRequestId === "more"}
               onLoadMore={() => void loadMore(workerPage, (cursor) =>
-                fetchWorkers(tab as WorkerScopeTab, effectiveDirectoryFilters, cursor, intakeConfirmationStatus, borrowedIdOnly), (outcome, append) =>
+                fetchWorkers(tab as WorkerScopeTab, effectiveDirectoryFilters, cursor, intakeConfirmationStatus, borrowedIdOnly, hasWorkerAccountOnly), (outcome, append) =>
                 applyWorkerPage(tab as WorkerScopeTab, outcome, append),
               () => workerQueryGeneration.current === workerPageGeneration)} />
           </>
@@ -3275,6 +3311,31 @@ export function WorkerOperations({
         row={resetPasswordRow}
         openerRef={resetPasswordOpenerRef}
         onOpenChange={(open) => { if (!open) setResetPasswordRow(null); }}
+      />
+      <WorkerAccountProvisionDialog
+        target={rootProvisionDialogTarget}
+        canSetUsername={canManageWorkerUsername}
+        onOpenChange={(open) => { if (!open) setRootProvisionDialogTarget(null); }}
+        onSuccess={(result) => {
+          const targetWorkerId =
+            result.worker_id ??
+            (rootProvisionDialogTarget?.mode === "profile"
+              ? rootProvisionDialogTarget.workerId
+              : null);
+          markAccountProvisioned("", true, targetWorkerId);
+        }}
+        onAlreadyProvisionedOrLocked={() => {
+          const targetWorkerId =
+            rootProvisionDialogTarget?.mode === "profile"
+              ? rootProvisionDialogTarget.workerId
+              : null;
+          markAccountProvisioned("", false, targetWorkerId);
+        }}
+        onStaleProfile={() => {
+          setRootProvisionDialogTarget(null);
+          notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại kết quả…" });
+          setRootSearchRefreshSeq((seq) => seq + 1);
+        }}
       />
 
       <Dialog.Root open={quickOffboardingOpen}
@@ -3540,7 +3601,7 @@ function SubmissionTable({
 }
 
 function WorkerTable({
-  rows, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
+  rows, focusedEntryId, workerPortalEnabled, canSetUsername = false, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
   onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
   loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision, onCancelPendingIntake, onAdminDeleteEpisode,
 }: {
@@ -3548,6 +3609,7 @@ function WorkerTable({
   actor?: WorkerOperationsActor | null;
   focusedEntryId: string;
   workerPortalEnabled: boolean;
+  canSetUsername?: boolean;
   onAccountProvisioned: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
   onResetPassword: (
     row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">,
@@ -3820,6 +3882,7 @@ function WorkerTable({
                         <WorkerAccountQuickCreate
                           row={row}
                           className={rowPrimaryBtn}
+                          canSetUsername={canSetUsername}
                           onCreated={onAccountProvisioned}
                           onResetPassword={onResetPassword}
                         />
@@ -5679,6 +5742,7 @@ export function readWorkerDirectoryQueryFromSearch(search: string): {
   firstWorkDateTo?: string;
   tab?: string;
   onlyUnattached?: boolean;
+  hasWorkerAccountOnly?: boolean;
   legacyProfilesTab?: boolean;
   hasDirectoryParams: boolean;
 } {
@@ -5710,6 +5774,13 @@ export function readWorkerDirectoryQueryFromSearch(search: string): {
       : rawOnlyUnattached === "false"
         ? false
         : undefined;
+  const rawHasWorkerAccountOnly = params.get("has_worker_account_only")?.trim();
+  const hasWorkerAccountOnly =
+    rawHasWorkerAccountOnly === "true" || rawHasWorkerAccountOnly === "1"
+      ? true
+      : rawHasWorkerAccountOnly === "false" || rawHasWorkerAccountOnly === "0"
+        ? false
+        : undefined;
   const hasDirectoryParams =
     params.has("project_id") ||
     params.has("entry_id") ||
@@ -5726,6 +5797,7 @@ export function readWorkerDirectoryQueryFromSearch(search: string): {
     firstWorkDateTo,
     tab,
     ...(onlyUnattached !== undefined ? { onlyUnattached } : {}),
+    ...(hasWorkerAccountOnly !== undefined ? { hasWorkerAccountOnly } : {}),
     ...(legacyProfilesTab ? { legacyProfilesTab } : {}),
     hasDirectoryParams,
   };
@@ -5735,6 +5807,7 @@ export function buildWorkerDirectoryUrlSearch(input: {
   pageTab?: WorkerPageTab | "profiles";
   tab: WorkerOperationsTab | null;
   onlyUnattached?: boolean;
+  hasWorkerAccountOnly?: boolean;
   projectId: string;
   entryId: string;
   workerId: string;
@@ -5768,6 +5841,9 @@ export function buildWorkerDirectoryUrlSearch(input: {
   }
   if (input.onlyUnattached) {
     params.set("only_unattached", "true");
+  }
+  if (input.hasWorkerAccountOnly && !input.onlyUnattached) {
+    params.set("has_worker_account_only", "true");
   }
   if (
     input.pageTab === "crm-handoff" ||
@@ -6062,6 +6138,7 @@ function RootProfileAccountStatusBadge({
 function RootProfileSearchPanel({
   canFilterDirectory,
   workerPortalEnabled = false,
+  canSetUsername = false,
   openingDetailWorkerId = null,
   externalRowPatches,
   refreshSeq = 0,
@@ -6075,6 +6152,7 @@ function RootProfileSearchPanel({
 }: {
   canFilterDirectory: boolean;
   workerPortalEnabled?: boolean;
+  canSetUsername?: boolean;
   openingDetailWorkerId?: string | null;
   externalRowPatches?: Readonly<Record<string, Partial<RootProfileSearchResultItem>>>;
   refreshSeq?: number;
@@ -6101,6 +6179,8 @@ function RootProfileSearchPanel({
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(ROOT_PROFILE_PAGE_SIZE);
   const [provisioningWorkerId, setProvisioningWorkerId] = useState<string | null>(null);
+  const [provisionDialogTarget, setProvisionDialogTarget] =
+    useState<WorkerAccountProvisionDialogTarget | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const lastRefreshSeqRef = useRef(refreshSeq);
   const activeSearchRef = useRef({ state, activeSearch, offset });
@@ -6125,67 +6205,25 @@ function RootProfileSearchPanel({
 
   async function provisionRootProfile(item: RootProfileSearchResultItem): Promise<void> {
     if (provisioningWorkerId !== null || item.worker_account_state !== "AVAILABLE") return;
-    setProvisioningWorkerId(item.worker_id);
     let expectedVersion = item.version ?? null;
     if (expectedVersion === null) {
+      setProvisioningWorkerId(item.worker_id);
       const statusRes = await fetchWorkerProfileAccountStatus(item.worker_id);
+      setProvisioningWorkerId(null);
       if (!statusRes.ok) {
-        setProvisioningWorkerId(null);
         notify.error({ title: sanitizeWorkerSensitiveText(statusRes.message) });
         return;
       }
       expectedVersion = statusRes.data.profile_version;
     }
-
-    const res = await submitWorkerProfileAccountProvision(item.worker_id, {
-      expected_profile_version: expectedVersion,
-      idempotency_key: makeStableKey(),
+    setProvisionDialogTarget({
+      mode: "profile",
+      workerId: item.worker_id,
+      expectedVersion,
+      displayName: item.display_name,
+      workerCode: item.worker_code,
+      cccdMasked: item.national_id_masked,
     });
-    setProvisioningWorkerId(null);
-
-    if (res.ok) {
-      const nextVersion = res.data.profile_version ?? item.version;
-      setItems((curr) =>
-        curr.map((row) =>
-          row.worker_id === item.worker_id
-            ? {
-                ...row,
-                worker_account_state: "EXISTS",
-                worker_account_linked: true,
-                worker_account_id: res.data.worker_account_id,
-                ...(nextVersion !== undefined ? { version: nextVersion } : {}),
-              }
-            : row,
-        ),
-      );
-      onAccountProvisioned?.("", true, item.worker_id);
-      notify.success({
-        title:
-          res.data.mode === "ALREADY_ACTIVE"
-            ? `Đã có tài khoản gắn với hồ sơ NLĐ ${item.worker_code}`
-            : `Đã tạo tài khoản NLĐ cho ${item.worker_code}`,
-      });
-      return;
-    }
-
-    if (res.kind === "already_provisioned" || res.kind === "account_locked") {
-      setItems((curr) =>
-        curr.map((row) =>
-          row.worker_id === item.worker_id ? { ...row, worker_account_state: "EXISTS" } : row,
-        ),
-      );
-      onAccountProvisioned?.("", false, item.worker_id);
-    }
-    if (res.kind === "stale_profile") {
-      notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại danh sách hồ sơ NLĐ…" });
-      void runSearch(activeSearch.queryText, activeSearch.onlyUnassigned, offset);
-      return;
-    }
-    const errMsg =
-      res.kind === "reconciliation_required" && res.reasons.length > 0
-        ? res.reasons.map(describeReconciliationReason).join(" ")
-        : sanitizeWorkerSensitiveText(res.message);
-    notify.error({ title: errMsg });
   }
 
   const runSearch = useCallback(async (
@@ -6507,6 +6545,57 @@ function RootProfileSearchPanel({
           </div>
         </>
       ) : null}
+      <WorkerAccountProvisionDialog
+        target={provisionDialogTarget}
+        canSetUsername={canSetUsername}
+        onOpenChange={(open) => {
+          if (!open) setProvisionDialogTarget(null);
+        }}
+        onSuccess={(result) => {
+          const targetWorkerId =
+            result.worker_id ??
+            (provisionDialogTarget?.mode === "profile"
+              ? provisionDialogTarget.workerId
+              : null);
+          if (targetWorkerId) {
+            setItems((curr) =>
+              curr.map((row) =>
+                row.worker_id === targetWorkerId
+                  ? {
+                      ...row,
+                      worker_account_state: "EXISTS",
+                      worker_account_linked: true,
+                      worker_account_id: result.worker_account_id,
+                      ...(result.profile_version !== undefined && result.profile_version !== null
+                        ? { version: result.profile_version }
+                        : {}),
+                    }
+                  : row,
+              ),
+            );
+            onAccountProvisioned?.("", true, targetWorkerId);
+          }
+        }}
+        onAlreadyProvisionedOrLocked={() => {
+          const targetWorkerId =
+            provisionDialogTarget?.mode === "profile"
+              ? provisionDialogTarget.workerId
+              : null;
+          if (targetWorkerId) {
+            setItems((curr) =>
+              curr.map((row) =>
+                row.worker_id === targetWorkerId ? { ...row, worker_account_state: "EXISTS" } : row,
+              ),
+            );
+            onAccountProvisioned?.("", false, targetWorkerId);
+          }
+        }}
+        onStaleProfile={() => {
+          setProvisionDialogTarget(null);
+          notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại danh sách hồ sơ NLĐ…" });
+          void runSearch(activeSearch.queryText, activeSearch.onlyUnassigned, offset);
+        }}
+      />
     </section>
   );
 }

@@ -8,6 +8,8 @@
 import type { WorkerAccountState } from "../auth/direct-entry-v2.ts";
 import type { WorkerPortalErrorCode } from "./contract.ts";
 
+export const WORKER_DEFAULT_INITIAL_PASSWORD = "hrp12345";
+
 export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<
   Record<WorkerPortalErrorCode | "NETWORK_ERROR", string>
 > = Object.freeze({
@@ -26,6 +28,10 @@ export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<
     "Hồ sơ thiếu số CCCD 12 chữ số hợp lệ. Vui lòng cập nhật CCCD trước khi tạo tài khoản.",
   WORKER_CCCD_CONFIRMATION_REQUIRED: "Thiếu xác nhận đối chiếu CCCD.",
   WORKER_PASSWORD_INVALID: "Mật khẩu mới không hợp lệ.",
+  WORKER_USERNAME_INVALID:
+    "Username không hợp lệ (3–32 ký tự a-z, 0-9, ., _, -; không dấu cách, không dấu tiếng Việt).",
+  WORKER_USERNAME_TAKEN:
+    "Username này đã được sử dụng. Vui lòng chọn username khác.",
   WORKER_PROFILE_CHANGED:
     "Hồ sơ NLĐ vừa thay đổi trong lúc xem. Vui lòng tải lại hồ sơ và đối chiếu lại.",
   WORKER_RECONCILIATION_REQUIRED:
@@ -157,4 +163,71 @@ export function describeReconciliationReason(reason: string): string {
     WORKER_RECONCILIATION_REASON_LABELS[reason] ??
     sanitizeWorkerSensitiveText(reason)
   );
+}
+
+/**
+ * Client-side strict UID validation for custom worker login usernames.
+ * Empty/whitespace returns `{ ok: true, normalized: null }` (optional/clear).
+ */
+export function validateWorkerUsernameClient(raw: string):
+  | { ok: true; normalized: string | null }
+  | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: true, normalized: null };
+  }
+  if (/\s/.test(trimmed)) {
+    return { ok: false, message: "Username không được chứa dấu cách." };
+  }
+  if (/[^\x20-\x7e]/.test(trimmed)) {
+    return {
+      ok: false,
+      message: "Username không được chứa dấu tiếng Việt hoặc ký tự đặc biệt.",
+    };
+  }
+  const lowered = trimmed.toLowerCase();
+  if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(lowered)) {
+    return {
+      ok: false,
+      message:
+        "Username dài 3–32 ký tự, bắt đầu bằng chữ/số và chỉ gồm a-z, 0-9, ., _, -.",
+    };
+  }
+  if (/^[0-9]{12}$/.test(lowered)) {
+    return {
+      ok: false,
+      message: "Username không được trùng định dạng 12 số CCCD.",
+    };
+  }
+  if (lowered.startsWith("nld_")) {
+    return { ok: false, message: "Username không được bắt đầu bằng nld_." };
+  }
+  if (lowered === "__system_vendor__") {
+    return { ok: false, message: "Username này được hệ thống bảo lưu." };
+  }
+  return { ok: true, normalized: lowered };
+}
+
+export function buildWorkerCredentialsCopyText(input: {
+  displayName: string;
+  cccdMasked?: string | null;
+  workerCode?: string | null;
+  loginUsername?: string | null;
+  initialPassword?: string | null;
+}): string {
+  const lines: string[] = [
+    `Thông tin tài khoản NLĐ: ${sanitizeWorkerSensitiveText(input.displayName)}`,
+    `Cách đăng nhập (App Việc làm / hrpartner.vn/login -> mục NLĐ):`,
+    `- Số CCCD: 12 số CCCD của NLĐ${input.cccdMasked ? ` (${maskWorkerCccdClient(input.cccdMasked) ?? "********"})` : ""}`,
+  ];
+  if (input.workerCode) {
+    lines.push(`- Mã NLĐ: ${input.workerCode}`);
+  }
+  if (input.loginUsername) {
+    lines.push(`- Username: ${input.loginUsername}`);
+  }
+  if (input.initialPassword) {
+    lines.push(`Mật khẩu mặc định: ${input.initialPassword}`);
+  }
+  return lines.join("\n");
 }

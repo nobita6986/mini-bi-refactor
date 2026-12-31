@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Pencil,
+  RefreshCw,
+  ShieldAlert,
+  UserPlus,
+} from "lucide-react";
 import { Dialog } from "radix-ui";
 
 import { Alert } from "@/components/ui/alert";
@@ -14,6 +26,7 @@ import {
   fetchWorkerProfileAccountStatus,
   fetchWorkerProvisionStatus,
   submitAdminResetWorkerPassword,
+  submitAdminSetWorkerUsername,
   submitWorkerAccountProvision,
   submitWorkerProfileAccountProvision,
   type WorkerAccountState,
@@ -24,9 +37,12 @@ import {
   type WorkerProvisionResponseDto,
 } from "@/lib/worker-portal/client";
 import {
+  WORKER_DEFAULT_INITIAL_PASSWORD,
+  buildWorkerCredentialsCopyText,
   describeReconciliationReason,
   maskWorkerCccdClient,
   sanitizeWorkerSensitiveText,
+  validateWorkerUsernameClient,
 } from "@/lib/worker-portal/ui-helpers";
 import styles from "./direct-entry-shell.module.css";
 
@@ -77,6 +93,26 @@ type InlineNotice =
       message: string;
     };
 
+export type WorkerAccountProvisionDialogTarget =
+  | {
+      mode: "entry";
+      entryId: string;
+      expectedVersion: number;
+      displayName: string;
+      workerCode?: string | null;
+      cccdMasked?: string | null;
+      isLinkingExisting?: boolean;
+    }
+  | {
+      mode: "profile";
+      workerId: string;
+      expectedVersion: number;
+      displayName: string;
+      workerCode?: string | null;
+      cccdMasked?: string | null;
+      isLinkingExisting?: boolean;
+    };
+
 function mapClientStatusResult<T>(
   res: WorkerPortalClientResult<T>,
 ): CommonLoadFailure | { kind: "ready"; status: T } {
@@ -98,9 +134,420 @@ function mapClientStatusResult<T>(
   }
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  return false;
+}
+
+export function WorkerAccountProvisionDialog({
+  target,
+  canSetUsername = false,
+  onOpenChange,
+  onSuccess,
+  onStaleProfile,
+  onReconciliationRequired,
+  onAlreadyProvisionedOrLocked,
+}: {
+  target: WorkerAccountProvisionDialogTarget | null;
+  canSetUsername?: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSuccess: (result: WorkerProvisionResponseDto | WorkerProfileProvisionResponseDto) => void;
+  onStaleProfile?: (message: string, currentVersion?: number) => void;
+  onReconciliationRequired?: (message: string, reasons: string[]) => void;
+  onAlreadyProvisionedOrLocked?: () => void;
+}) {
+  const notify = useNotify();
+  const titleId = useId();
+  const descId = useId();
+  const usernameInputId = useId();
+
+  const [usernameInput, setUsernameInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorReasons, setErrorReasons] = useState<string[]>([]);
+  const [createdResult, setCreatedResult] = useState<
+    WorkerProvisionResponseDto | WorkerProfileProvisionResponseDto | null
+  >(null);
+  const [copied, setCopied] = useState(false);
+
+  const targetKey = target
+    ? `${target.mode}:${target.mode === "profile" ? target.workerId : target.entryId}:${target.expectedVersion}`
+    : null;
+  const lastTargetKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (targetKey !== lastTargetKeyRef.current) {
+      lastTargetKeyRef.current = targetKey;
+      setUsernameInput("");
+      setSubmitting(false);
+      setErrorMsg(null);
+      setErrorReasons([]);
+      setCreatedResult(null);
+      setCopied(false);
+    }
+  }, [targetKey]);
+
+  const usernameValidation = validateWorkerUsernameClient(usernameInput);
+  const isLinkingExisting = target?.isLinkingExisting === true;
+
+  async function handleConfirm(event: React.FormEvent) {
+    event.preventDefault();
+    if (!target || submitting) return;
+
+    const checkedUsername =
+      canSetUsername && !isLinkingExisting
+        ? validateWorkerUsernameClient(usernameInput)
+        : { ok: true as const, normalized: null };
+
+    if (!checkedUsername.ok) {
+      setErrorMsg(checkedUsername.message);
+      setErrorReasons([]);
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg(null);
+    setErrorReasons([]);
+
+    const res =
+      target.mode === "profile"
+        ? await submitWorkerProfileAccountProvision(target.workerId, {
+            expected_profile_version: target.expectedVersion,
+            reason: null,
+            idempotency_key: newIdempotencyKey(),
+            ...(checkedUsername.normalized ? { username: checkedUsername.normalized } : {}),
+          })
+        : await submitWorkerAccountProvision(target.entryId, {
+            expected_entry_version: target.expectedVersion,
+            reason: null,
+            idempotency_key: newIdempotencyKey(),
+            ...(checkedUsername.normalized ? { username: checkedUsername.normalized } : {}),
+          });
+
+    setSubmitting(false);
+
+    if (res.ok) {
+      setCreatedResult(res.data);
+      const workerCode = res.data.worker_code ?? target.workerCode ?? null;
+      const toastTitle =
+        res.data.mode === "ALREADY_ACTIVE" || isLinkingExisting
+          ? target.mode === "profile"
+            ? workerCode
+              ? `Tài khoản NLĐ đã gắn với hồ sơ gốc ${workerCode}`
+              : "Tài khoản NLĐ đã gắn với hồ sơ gốc"
+            : "Đã gắn đợt làm việc vào tài khoản NLĐ"
+          : "Đã tạo tài khoản NLĐ";
+      notify.success({ title: toastTitle });
+      onSuccess(res.data);
+      return;
+    }
+
+    if (res.kind === "already_provisioned" || res.kind === "account_locked") {
+      onAlreadyProvisionedOrLocked?.();
+    }
+    if (res.kind === "stale_profile") {
+      const msg = sanitizeWorkerSensitiveText(res.message);
+      setErrorMsg(msg);
+      onStaleProfile?.(msg, res.current_version);
+      return;
+    }
+    if (res.kind === "reconciliation_required") {
+      const msg = sanitizeWorkerSensitiveText(res.message);
+      setErrorMsg(msg);
+      setErrorReasons(res.reasons);
+      onReconciliationRequired?.(msg, res.reasons);
+      return;
+    }
+    const safeMsg = sanitizeWorkerSensitiveText(res.message);
+    setErrorMsg(safeMsg);
+    notify.error({ title: safeMsg });
+  }
+
+  async function handleCopyCredentials() {
+    if (!createdResult || !target) return;
+    const text = buildWorkerCredentialsCopyText({
+      displayName: createdResult.display_name,
+      cccdMasked: createdResult.cccd_masked,
+      workerCode: createdResult.worker_code ?? target.workerCode ?? null,
+      loginUsername: createdResult.login_username ?? null,
+      initialPassword:
+        createdResult.mode === "PROVISION_AUTH"
+          ? (createdResult.initial_password ?? WORKER_DEFAULT_INITIAL_PASSWORD)
+          : null,
+    });
+    const ok = await copyTextToClipboard(text);
+    setCopied(true);
+    notify.success({
+      title: ok ? "Đã sao chép thông tin tài khoản NLĐ" : "Đã chuẩn bị nội dung sao chép",
+    });
+    setTimeout(() => setCopied(false), 2500);
+  }
+
+  const displayWorkerCode =
+    createdResult?.worker_code ?? target?.workerCode ?? null;
+  const displayMaskedCccd = maskWorkerCccdClient(
+    createdResult?.cccd_masked ?? target?.cccdMasked ?? null,
+  );
+  const displayPassword =
+    createdResult && createdResult.mode === "PROVISION_AUTH"
+      ? (createdResult.initial_password ?? WORKER_DEFAULT_INITIAL_PASSWORD)
+      : null;
+
+  return (
+    <Dialog.Root
+      open={target !== null}
+      onOpenChange={(open) => {
+        if (!open && !submitting) onOpenChange(false);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className={styles.drawerOverlay} data-ui-overlay-motion="true" />
+        {target ? (
+          <Dialog.Content
+            className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface p-5 text-foreground shadow-[var(--shadow-dialog)] outline-none"
+            data-testid="worker-provision-dialog"
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border/70 pb-3">
+              <div className="min-w-0">
+                <Dialog.Title
+                  id={titleId}
+                  className="flex items-center gap-2 text-base font-semibold text-[var(--navy)]"
+                >
+                  {createdResult ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden />
+                      Thông tin tài khoản NLĐ
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="h-4 w-4 text-primary" aria-hidden />
+                      {isLinkingExisting ? "Gắn vào tài khoản NLĐ" : "Tạo tài khoản NLĐ"}
+                    </>
+                  )}
+                </Dialog.Title>
+                <Dialog.Description id={descId} className="mt-1 text-xs text-muted">
+                  <strong className="text-foreground">
+                    {sanitizeWorkerSensitiveText(createdResult?.display_name ?? target.displayName)}
+                  </strong>
+                  {displayWorkerCode ? (
+                    <>
+                      {" · "}
+                      <span className="font-mono">{displayWorkerCode}</span>
+                    </>
+                  ) : null}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={submitting}
+                >
+                  Đóng
+                </button>
+              </Dialog.Close>
+            </div>
+
+            {createdResult ? (
+              <div className="mt-4 space-y-3" data-testid="worker-provision-credentials-card">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-50/70 p-3.5 text-sm dark:bg-emerald-950/30">
+                  <dl className="space-y-2 text-xs">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted">Họ tên</dt>
+                      <dd className="font-semibold text-foreground">
+                        {sanitizeWorkerSensitiveText(createdResult.display_name)}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted">Đăng nhập bằng CCCD</dt>
+                      <dd className="font-mono font-medium text-foreground">
+                        {displayMaskedCccd ?? "12 số CCCD"}
+                      </dd>
+                    </div>
+                    {displayWorkerCode ? (
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted">Mã NLĐ</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {displayWorkerCode}
+                        </dd>
+                      </div>
+                    ) : null}
+                    {createdResult.login_username ? (
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted">Username</dt>
+                        <dd className="font-mono font-semibold text-primary">
+                          {createdResult.login_username}
+                        </dd>
+                      </div>
+                    ) : null}
+                    {displayPassword ? (
+                      <div className="flex items-baseline justify-between gap-2 border-t border-emerald-500/20 pt-2">
+                        <dt className="font-medium text-foreground">Mật khẩu mặc định</dt>
+                        <dd
+                          data-testid="worker-provision-created-password"
+                          className="rounded bg-surface px-2 py-0.5 font-mono text-sm font-bold text-foreground ring-1 ring-border"
+                        >
+                          {displayPassword}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </div>
+
+                {createdResult.resumed ? (
+                  <p className="flex items-center gap-1.5 text-xs text-muted">
+                    <ShieldAlert aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                    Đã khôi phục hoàn tất yêu cầu cấp tài khoản đang chờ trước đó.
+                  </p>
+                ) : null}
+
+                <div className="flex items-center justify-end gap-2 border-t border-border/70 pt-3">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="worker-provision-copy-btn"
+                    onClick={() => void handleCopyCredentials()}
+                  >
+                    {copied ? (
+                      <>
+                        <Check aria-hidden className="h-3.5 w-3.5" />
+                        Đã sao chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden className="h-3.5 w-3.5" />
+                        Sao chép thông tin
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => onOpenChange(false)}
+                  >
+                    Đóng
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <form className="mt-4 space-y-3" onSubmit={(e) => void handleConfirm(e)}>
+                {!isLinkingExisting ? (
+                  <div
+                    data-testid="worker-provision-default-password"
+                    className="flex items-center justify-between rounded-lg border border-border/70 bg-surface-muted/60 px-3 py-2 text-xs"
+                  >
+                    <span className="text-muted">Mật khẩu mặc định</span>
+                    <span className="font-mono text-sm font-semibold text-foreground">
+                      {WORKER_DEFAULT_INITIAL_PASSWORD}
+                    </span>
+                  </div>
+                ) : null}
+
+                {canSetUsername && !isLinkingExisting ? (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={usernameInputId}
+                      className="block text-sm font-medium text-foreground"
+                    >
+                      Username (tùy chọn)
+                    </label>
+                    <input
+                      id={usernameInputId}
+                      type="text"
+                      data-testid="worker-provision-username-input"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      disabled={submitting}
+                      maxLength={32}
+                      value={usernameInput}
+                      onChange={(e) => {
+                        setUsernameInput(e.target.value);
+                        setErrorMsg(null);
+                        setErrorReasons([]);
+                      }}
+                      placeholder="VD: nguyen.an_01"
+                      className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 font-mono text-sm text-foreground outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+                    />
+                    {usernameInput.trim() !== "" && !usernameValidation.ok ? (
+                      <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                        {usernameValidation.message}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted">
+                        Chỉ gồm a-z, 0-9, ., _, - (3–32 ký tự, không dấu, không khoảng trắng).
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+
+                {errorMsg ? (
+                  <Alert tone="error" role="alert" title="Không thể tạo tài khoản NLĐ">
+                    <p>{errorMsg}</p>
+                    {errorReasons.length > 0 ? (
+                      <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
+                        {errorReasons.map((reason) => (
+                          <li key={reason}>{describeReconciliationReason(reason)}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </Alert>
+                ) : null}
+
+                <div className="flex items-center justify-end gap-2 border-t border-border/70 pt-3">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => onOpenChange(false)}
+                  >
+                    Hủy
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    data-testid="worker-provision-confirm-btn"
+                    disabled={
+                      submitting ||
+                      (canSetUsername && !isLinkingExisting && !usernameValidation.ok)
+                    }
+                  >
+                    {submitting
+                      ? isLinkingExisting
+                        ? "Đang gắn…"
+                        : "Đang tạo…"
+                      : isLinkingExisting
+                        ? "Xác nhận gắn tài khoản"
+                        : "Xác nhận tạo tài khoản"}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </Dialog.Content>
+        ) : null}
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 export function WorkerAccountQuickCreate({
   row,
   className,
+  canSetUsername = false,
   onCreated,
   onResetPassword,
 }: {
@@ -112,14 +559,19 @@ export function WorkerAccountQuickCreate({
     | "worker_account_state"
     | "can_reset_worker_password"
     | "worker_id"
+    | "worker_code"
     | "worker_profile_version"
   >;
   className: string;
+  canSetUsername?: boolean;
   onCreated: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
-  onResetPassword?: (row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">, opener: HTMLElement | null) => void;
+  onResetPassword?: (
+    row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">,
+    opener: HTMLElement | null,
+  ) => void;
 }) {
-  const notify = useNotify();
-  const [submitting, setSubmitting] = useState(false);
+  const [dialogTarget, setDialogTarget] =
+    useState<WorkerAccountProvisionDialogTarget | null>(null);
   const state = row.worker_account_state;
 
   if (row.can_reset_worker_password === true) {
@@ -138,63 +590,56 @@ export function WorkerAccountQuickCreate({
   }
 
   if (state === undefined || state === "EXISTS") return null;
-  const label = state === "MISSING_CCCD"
-    ? "Thiếu CCCD"
-    : submitting ? "Đang tạo…" : "Tạo tài khoản";
+  const label = state === "MISSING_CCCD" ? "Thiếu CCCD" : "Tạo tài khoản";
 
-  async function createAccount() {
-    if (submitting || state !== "AVAILABLE") return;
-    setSubmitting(true);
-    const useRootProfile = Boolean(row.worker_id && row.worker_profile_version);
-    const result = useRootProfile
-      ? await submitWorkerProfileAccountProvision(row.worker_id as string, {
-          expected_profile_version: row.worker_profile_version as number,
-          idempotency_key: newIdempotencyKey(),
-        })
-      : await submitWorkerAccountProvision(row.entry_id, {
-          expected_entry_version: row.entry_version,
-          idempotency_key: newIdempotencyKey(),
-        });
-    setSubmitting(false);
-
-    if (result.ok) {
-      const targetWorkerId = result.data.worker_id ?? row.worker_id ?? null;
-      onCreated(row.entry_id, true, targetWorkerId);
-      const successTitle =
-        result.data.mode === "ALREADY_ACTIVE"
-          ? useRootProfile
-            ? result.data.worker_code
-              ? `Tài khoản NLĐ đã gắn với hồ sơ gốc ${result.data.worker_code}`
-              : "Tài khoản NLĐ đã gắn với hồ sơ gốc"
-            : "Đã gắn đợt làm việc vào tài khoản NLĐ"
-          : "Đã tạo tài khoản NLĐ";
-      notify.success({ title: successTitle });
+  function openProvisionDialog() {
+    if (state !== "AVAILABLE") return;
+    if (row.worker_id && row.worker_profile_version) {
+      setDialogTarget({
+        mode: "profile",
+        workerId: row.worker_id,
+        expectedVersion: row.worker_profile_version,
+        displayName: row.display_name,
+        workerCode: row.worker_code ?? null,
+      });
     } else {
-      if (result.kind === "already_provisioned" || result.kind === "account_locked") {
-        onCreated(row.entry_id, false, row.worker_id ?? null);
-      }
-      const errorTitle =
-        result.kind === "stale_profile"
-          ? "Hồ sơ vừa thay đổi. Tải lại danh sách rồi thử lại."
-          : result.kind === "reconciliation_required" && result.reasons.length > 0
-            ? result.reasons.map(describeReconciliationReason).join(" ")
-            : sanitizeWorkerSensitiveText(result.message);
-      notify.error({ title: errorTitle });
+      setDialogTarget({
+        mode: "entry",
+        entryId: row.entry_id,
+        expectedVersion: row.entry_version,
+        displayName: row.display_name,
+        workerCode: row.worker_code ?? null,
+      });
     }
   }
 
   return (
-    <button
-      type="button"
-      className={className}
-      disabled={state !== "AVAILABLE" || submitting}
-      data-account-action={state === "MISSING_CCCD" ? "missing-cccd" : "provision"}
-      aria-label={`${label} — ${row.display_name}`}
-      title={state === "AVAILABLE" ? "Tự đối chiếu CCCD trước khi tạo tài khoản" : undefined}
-      onClick={() => void createAccount()}
-    >
-      {label}
-    </button>
+    <>
+      <button
+        type="button"
+        className={className}
+        disabled={state !== "AVAILABLE"}
+        data-account-action={state === "MISSING_CCCD" ? "missing-cccd" : "provision"}
+        aria-label={`${label} — ${row.display_name}`}
+        title={state === "AVAILABLE" ? "Tạo tài khoản Cổng NLĐ" : undefined}
+        onClick={openProvisionDialog}
+      >
+        {label}
+      </button>
+      <WorkerAccountProvisionDialog
+        target={dialogTarget}
+        canSetUsername={canSetUsername}
+        onOpenChange={(open) => {
+          if (!open) setDialogTarget(null);
+        }}
+        onSuccess={(result) => {
+          onCreated(row.entry_id, true, result.worker_id ?? row.worker_id ?? null);
+        }}
+        onAlreadyProvisionedOrLocked={() => {
+          onCreated(row.entry_id, false, row.worker_id ?? null);
+        }}
+      />
+    </>
   );
 }
 
@@ -303,7 +748,6 @@ export function WorkerAccountResetPasswordDialog({
     }
 
     if (res.kind === "indeterminate") {
-      // Keep the same idempotency_key so retrying reconciles the pending Auth reset safely.
       setIndeterminateMsg(
         "Lần đặt lại mật khẩu trước chưa được xác nhận hoàn tất nên tài khoản đang tạm khóa đối soát. Bấm Đặt lại mật khẩu lại để đối soát trạng thái thực tế.",
       );
@@ -401,6 +845,11 @@ export function WorkerAccountResetPasswordDialog({
                     <span className="font-mono text-muted">
                       CCCD: {maskWorkerCccdClient(linkedAccount.cccd_masked) ?? "********"}
                     </span>
+                    {linkedAccount.login_username ? (
+                      <span className="font-mono text-foreground">
+                        Username: {linkedAccount.login_username}
+                      </span>
+                    ) : null}
                   </div>
 
                   {linkedAccount.account_state === "PROVISIONING" && !indeterminateMsg ? (
@@ -432,9 +881,26 @@ export function WorkerAccountResetPasswordDialog({
                   ) : null}
 
                   <div className="space-y-1.5">
-                    <label htmlFor={newPasswordId} className="block text-sm font-medium text-foreground">
-                      Mật khẩu mới
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor={newPasswordId} className="block text-sm font-medium text-foreground">
+                        Mật khẩu mới
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="worker-reset-use-default-pw"
+                        disabled={submitting}
+                        onClick={() => {
+                          setNewPassword(WORKER_DEFAULT_INITIAL_PASSWORD);
+                          setConfirmPassword(WORKER_DEFAULT_INITIAL_PASSWORD);
+                          setErrorMsg(null);
+                          setIndeterminateMsg(null);
+                          idempotencyKeyRef.current = null;
+                        }}
+                        className="text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50"
+                      >
+                        Dùng MK mặc định ({WORKER_DEFAULT_INITIAL_PASSWORD})
+                      </button>
+                    </div>
                     <div className="relative">
                       <input
                         id={newPasswordId}
@@ -530,6 +996,178 @@ export function WorkerAccountResetPasswordDialog({
   );
 }
 
+function WorkerUsernameInlineManager({
+  workerAccountId,
+  currentUsername,
+  canManage,
+  onUpdated,
+}: {
+  workerAccountId: string;
+  currentUsername: string | null;
+  canManage: boolean;
+  onUpdated: (nextUsername: string | null) => void;
+}) {
+  const notify = useNotify();
+  const inputId = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(currentUsername ?? "");
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const validation = validateWorkerUsernameClient(draft);
+
+  async function saveUsername(nextValue: string | null) {
+    if (saving) return;
+    setSaving(true);
+    setErrorMsg(null);
+    const res = await submitAdminSetWorkerUsername(workerAccountId, nextValue);
+    setSaving(false);
+    if (res.ok) {
+      setEditing(false);
+      setDraft(res.data.login_username ?? "");
+      onUpdated(res.data.login_username);
+      notify.success({
+        title: res.data.login_username
+          ? `Đã cập nhật username: ${res.data.login_username}`
+          : "Đã xóa username tài khoản NLĐ",
+      });
+      return;
+    }
+    const safeMsg = sanitizeWorkerSensitiveText(res.message);
+    setErrorMsg(safeMsg);
+    notify.error({ title: safeMsg });
+  }
+
+  return (
+    <div
+      className="rounded-lg border border-border/70 bg-surface-muted/40 px-3 py-2 text-xs"
+      data-testid="worker-account-username-row"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-muted">Username:</span>
+          {currentUsername ? (
+            <span
+              data-testid="worker-account-username-value"
+              className="font-mono font-semibold text-foreground"
+            >
+              {currentUsername}
+            </span>
+          ) : (
+            <span data-testid="worker-account-username-value" className="text-muted">
+              Chưa đặt
+            </span>
+          )}
+        </div>
+        {canManage && !editing ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="worker-username-edit-btn"
+            onClick={() => {
+              setDraft(currentUsername ?? "");
+              setErrorMsg(null);
+              setEditing(true);
+            }}
+          >
+            <Pencil aria-hidden className="h-3 w-3" />
+            {currentUsername ? "Đổi username" : "Đặt username"}
+          </Button>
+        ) : null}
+      </div>
+
+      {canManage && editing ? (
+        <form
+          className="mt-2 space-y-2 border-t border-border/60 pt-2"
+          data-testid="worker-username-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!validation.ok) {
+              setErrorMsg(validation.message);
+              return;
+            }
+            void saveUsername(validation.normalized);
+          }}
+        >
+          <div className="space-y-1">
+            <label htmlFor={inputId} className="sr-only">
+              Username tài khoản NLĐ
+            </label>
+            <input
+              id={inputId}
+              type="text"
+              data-testid="worker-username-input"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={saving}
+              maxLength={32}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setErrorMsg(null);
+              }}
+              placeholder="VD: nguyen.an_01"
+              className="min-h-9 w-full rounded-lg border border-border bg-surface px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+            />
+            {draft.trim() !== "" && !validation.ok ? (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                {validation.message}
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted">
+                3–32 ký tự a-z, 0-9, ., _, - (không dấu, không khoảng trắng).
+              </p>
+            )}
+          </div>
+          {errorMsg ? (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              {errorMsg}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {currentUsername ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="worker-username-clear-btn"
+                disabled={saving}
+                onClick={() => void saveUsername(null)}
+              >
+                Xóa username
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={saving}
+              onClick={() => {
+                setEditing(false);
+                setErrorMsg(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              data-testid="worker-username-save-btn"
+              disabled={saving || !validation.ok}
+            >
+              {saving ? "Đang lưu…" : "Lưu"}
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 export type WorkerAccountProvisionControlProps = {
   entryId?: string | null;
   entryVersion?: number | null;
@@ -552,8 +1190,10 @@ export function WorkerAccountProvisionControl({
 
   const [loadState, setLoadState] = useState<ProvisionLoadState>({ kind: "loading" });
   const [refreshTick, setRefreshTick] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<InlineNotice | null>(null);
+  const [dialogTarget, setDialogTarget] =
+    useState<WorkerAccountProvisionDialogTarget | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState(false);
 
   const resolvedWorkerId =
     typeof workerId === "string" && workerId.trim() !== "" ? workerId.trim() : null;
@@ -596,78 +1236,30 @@ export function WorkerAccountProvisionControl({
   const isProfileMode =
     loadState.kind === "ready" ? loadState.mode === "profile" : Boolean(resolvedWorkerId);
 
-  async function handleDirectProvision(expectedVersion: number, isLinkingExisting: boolean) {
-    if (submitting || (!resolvedWorkerId && !resolvedEntryId)) return;
-    setSubmitting(true);
+  function openProvisionDialog(expectedVersion: number, isLinkingExisting: boolean) {
+    if (!activeStatus || (!resolvedWorkerId && !resolvedEntryId)) return;
     setNotice(null);
-
-    const res = resolvedWorkerId
-      ? await submitWorkerProfileAccountProvision(resolvedWorkerId, {
-          expected_profile_version: expectedVersion,
-          reason: null,
-          idempotency_key: newIdempotencyKey(),
-        })
-      : await submitWorkerAccountProvision(resolvedEntryId as string, {
-          expected_entry_version: expectedVersion,
-          reason: null,
-          idempotency_key: newIdempotencyKey(),
-        });
-
-    setSubmitting(false);
-
-    if (res.ok) {
-      const targetWorkerCode =
-        res.data.worker_code ??
-        (loadState.kind === "ready" && loadState.mode === "profile"
-          ? loadState.status.worker_code
-          : null);
-      const toastTitle =
-        res.data.mode === "ALREADY_ACTIVE" || isLinkingExisting
-          ? resolvedWorkerId
-            ? targetWorkerCode
-              ? `Đã có tài khoản gắn với hồ sơ gốc ${targetWorkerCode}`
-              : "Đã có tài khoản NLĐ"
-            : "Đã gắn đợt làm việc vào tài khoản NLĐ"
-          : "Đã tạo tài khoản NLĐ";
-      notify.success({ title: toastTitle });
-      setNotice({ kind: "success", result: res.data });
-      onProvisioned?.(resolvedEntryId ?? "", resolvedWorkerId ?? res.data.worker_id ?? null);
-      onReloadProfile();
-      setRefreshTick((value) => value + 1);
-      return;
-    }
-
-    if (res.kind === "stale_profile") {
-      setNotice({
-        kind: "stale_profile",
-        message: sanitizeWorkerSensitiveText(res.message),
-        ...(res.current_version !== undefined
-          ? { currentVersion: res.current_version }
-          : {}),
+    if (resolvedWorkerId) {
+      setDialogTarget({
+        mode: "profile",
+        workerId: resolvedWorkerId,
+        expectedVersion,
+        displayName: activeStatus.display_name,
+        workerCode: profileStatus?.worker_code ?? entryStatus?.worker_code ?? null,
+        cccdMasked: activeStatus.existing_account?.cccd_masked ?? activeStatus.cccd_masked,
+        isLinkingExisting,
       });
-      return;
-    }
-
-    if (res.kind === "reconciliation_required") {
-      setNotice({
-        kind: "reconciliation",
-        message: sanitizeWorkerSensitiveText(res.message),
-        reasons: res.reasons,
+    } else if (resolvedEntryId) {
+      setDialogTarget({
+        mode: "entry",
+        entryId: resolvedEntryId,
+        expectedVersion,
+        displayName: activeStatus.display_name,
+        workerCode: entryStatus?.worker_code ?? null,
+        cccdMasked: activeStatus.existing_account?.cccd_masked ?? activeStatus.cccd_masked,
+        isLinkingExisting,
       });
-      setRefreshTick((value) => value + 1);
-      return;
     }
-
-    if (
-      res.kind === "already_provisioned" ||
-      res.kind === "account_locked"
-    ) {
-      setRefreshTick((value) => value + 1);
-    }
-
-    const safeMessage = sanitizeWorkerSensitiveText(res.message);
-    setNotice({ kind: "error", message: safeMessage });
-    notify.error({ title: safeMessage });
   }
 
   function handleReloadProfileClick() {
@@ -689,6 +1281,7 @@ export function WorkerAccountProvisionControl({
     : entryStatus
       ? entryStatus.entry_linked
       : false;
+  const canManageUsername = activeStatus?.can_manage_username === true;
   const safeMaskedCccd = activeStatus
     ? maskWorkerCccdClient(
         activeStatus.existing_account?.cccd_masked ?? activeStatus.cccd_masked,
@@ -841,6 +1434,13 @@ export function WorkerAccountProvisionControl({
                   </span>
                 ) : null}
               </div>
+              <WorkerUsernameInlineManager
+                key={`${existingAccount.worker_account_id}:${existingAccount.login_username ?? ""}`}
+                workerAccountId={existingAccount.worker_account_id}
+                currentUsername={existingAccount.login_username ?? null}
+                canManage={canManageUsername}
+                onUpdated={() => setRefreshTick((value) => value + 1)}
+              />
               <Alert tone="error" role="alert" title="Tài khoản NLĐ đang bị khóa">
                 <p>
                   {existingAccount.lock_reason
@@ -869,6 +1469,13 @@ export function WorkerAccountProvisionControl({
                   </span>
                 ) : null}
               </div>
+              <WorkerUsernameInlineManager
+                key={`${existingAccount.worker_account_id}:${existingAccount.login_username ?? ""}`}
+                workerAccountId={existingAccount.worker_account_id}
+                currentUsername={existingAccount.login_username ?? null}
+                canManage={canManageUsername}
+                onUpdated={() => setRefreshTick((value) => value + 1)}
+              />
               <p className={styles.documentStatus}>
                 Tài khoản NLĐ của{" "}
                 <strong className="font-medium text-foreground">
@@ -886,7 +1493,7 @@ export function WorkerAccountProvisionControl({
                   <>đã gắn {existingAccount.verified_episode_count} đợt làm việc xác minh.</>
                 )}{" "}
                 NLĐ đăng nhập tại <span className="font-mono font-medium">/login</span> (mục{" "}
-                <strong>NLĐ</strong>) bằng Số CCCD 12 số.
+                <strong>NLĐ</strong>) bằng Số CCCD, mã NLĐ hoặc username.
               </p>
             </div>
           ) : null}
@@ -913,24 +1520,26 @@ export function WorkerAccountProvisionControl({
                     type="button"
                     variant="primary"
                     size="sm"
-                    disabled={submitting}
-                    onClick={() =>
-                      void handleDirectProvision(expectedProvisionVersion, true)
-                    }
+                    onClick={() => openProvisionDialog(expectedProvisionVersion, true)}
                   >
                     <UserPlus aria-hidden className="h-3.5 w-3.5" />
-                    {submitting
-                      ? "Đang gắn…"
-                      : isProfileMode
-                        ? "Liên kết tài khoản với hồ sơ gốc"
-                        : "Gắn đợt này vào tài khoản NLĐ"}
+                    {isProfileMode
+                      ? "Liên kết tài khoản với hồ sơ gốc"
+                      : "Gắn đợt này vào tài khoản NLĐ"}
                   </Button>
                 ) : null}
               </div>
+              <WorkerUsernameInlineManager
+                key={`${existingAccount.worker_account_id}:${existingAccount.login_username ?? ""}`}
+                workerAccountId={existingAccount.worker_account_id}
+                currentUsername={existingAccount.login_username ?? null}
+                canManage={canManageUsername}
+                onUpdated={() => setRefreshTick((value) => value + 1)}
+              />
               {activeStatus.can_provision ? (
                 <p className={styles.documentStatus}>
                   CCCD này đã có tài khoản đang hoạt động ({existingAccount.verified_episode_count}{" "}
-                  đợt). Đối chiếu CCCD và bấm để{" "}
+                  đợt). Bấm để{" "}
                   {isProfileMode
                     ? "gắn tài khoản vào hồ sơ gốc hiện có."
                     : "gắn thêm đợt làm việc này vào tài khoản hiện có."}
@@ -962,13 +1571,10 @@ export function WorkerAccountProvisionControl({
                       type="button"
                       variant="primary"
                       size="sm"
-                      disabled={submitting}
-                      onClick={() =>
-                        void handleDirectProvision(expectedProvisionVersion, false)
-                      }
+                      onClick={() => openProvisionDialog(expectedProvisionVersion, false)}
                     >
                       <UserPlus aria-hidden className="h-3.5 w-3.5" />
-                      {submitting ? "Đang tạo…" : "Tạo tài khoản NLĐ"}
+                      Tạo tài khoản NLĐ
                     </Button>
                   </div>
                   <p className={styles.documentStatus}>
@@ -1047,68 +1653,81 @@ export function WorkerAccountProvisionControl({
 
       {notice?.kind === "success" ? (
         <div
-          className="mt-3 space-y-2.5 rounded-lg border border-status-success-border bg-status-success-bg p-3 text-sm text-status-success-text"
+          className="mt-3 space-y-2 rounded-lg border border-status-success-border bg-status-success-bg p-3 text-sm text-status-success-text"
           data-testid="worker-provision-handover"
           role="status"
         >
-          <div className="flex items-start gap-2">
-            <CheckCircle2 aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-            <div className="min-w-0 space-y-1">
-              <p className="font-semibold">
-                {notice.result.mode === "ALREADY_ACTIVE"
-                  ? isProfileMode
-                    ? notice.result.worker_code
-                      ? `Đã có tài khoản gắn với hồ sơ gốc ${notice.result.worker_code}`
-                      : "Đã có tài khoản NLĐ"
-                    : "Đã gắn đợt làm việc vào tài khoản NLĐ"
-                  : "Đã tạo tài khoản Cổng NLĐ thành công"}
-              </p>
-              <p className="text-xs">
-                Họ tên:{" "}
-                <strong>{sanitizeWorkerSensitiveText(notice.result.display_name)}</strong> ·
-                {notice.result.worker_code || profileStatus?.worker_code ? (
-                  <>
-                    {" "}Tài khoản gắn với hồ sơ gốc{" "}
-                    <strong className="font-mono">
-                      {notice.result.worker_code ?? profileStatus?.worker_code}
-                    </strong>{" "}
-                    ·
-                  </>
-                ) : null}{" "}
-                CCCD:{" "}
-                <span className="font-mono font-medium">
-                  {maskWorkerCccdClient(notice.result.cccd_masked) ?? "********"}
-                </span>
-              </p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <CheckCircle2 aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0 space-y-1">
+                <p className="font-semibold">
+                  {notice.result.mode === "ALREADY_ACTIVE"
+                    ? isProfileMode
+                      ? notice.result.worker_code
+                        ? `Đã có tài khoản gắn với hồ sơ gốc ${notice.result.worker_code}`
+                        : "Đã có tài khoản NLĐ"
+                      : "Đã gắn đợt làm việc vào tài khoản NLĐ"
+                    : "Đã tạo tài khoản Cổng NLĐ thành công"}
+                </p>
+                <p className="text-xs">
+                  Họ tên:{" "}
+                  <strong>{sanitizeWorkerSensitiveText(notice.result.display_name)}</strong>
+                  {notice.result.worker_code || profileStatus?.worker_code ? (
+                    <>
+                      {" · "}Mã NLĐ:{" "}
+                      <strong className="font-mono">
+                        {notice.result.worker_code ?? profileStatus?.worker_code}
+                      </strong>
+                    </>
+                  ) : null}
+                  {notice.result.login_username ? (
+                    <>
+                      {" · "}Username:{" "}
+                      <strong className="font-mono">{notice.result.login_username}</strong>
+                    </>
+                  ) : null}
+                  {" · "}CCCD:{" "}
+                  <span className="font-mono font-medium">
+                    {maskWorkerCccdClient(notice.result.cccd_masked) ?? "********"}
+                  </span>
+                  {notice.result.mode === "PROVISION_AUTH" ? (
+                    <>
+                      {" · "}MK mặc định:{" "}
+                      <strong className="font-mono">
+                        {notice.result.initial_password ?? WORKER_DEFAULT_INITIAL_PASSWORD}
+                      </strong>
+                    </>
+                  ) : null}
+                </p>
+              </div>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const text = buildWorkerCredentialsCopyText({
+                  displayName: notice.result.display_name,
+                  cccdMasked: notice.result.cccd_masked,
+                  workerCode:
+                    notice.result.worker_code ?? profileStatus?.worker_code ?? null,
+                  loginUsername: notice.result.login_username ?? null,
+                  initialPassword:
+                    notice.result.mode === "PROVISION_AUTH"
+                      ? (notice.result.initial_password ?? WORKER_DEFAULT_INITIAL_PASSWORD)
+                      : null,
+                });
+                void copyTextToClipboard(text).then(() => {
+                  setCopiedNotice(true);
+                  notify.success({ title: "Đã sao chép thông tin tài khoản NLĐ" });
+                  setTimeout(() => setCopiedNotice(false), 2500);
+                });
+              }}
+            >
+              {copiedNotice ? "Đã sao chép" : "Sao chép"}
+            </Button>
           </div>
-          <ol className="list-decimal space-y-1 pl-5 text-xs">
-            <li>
-              Hướng dẫn NLĐ mở màn <span className="font-mono font-medium">/login</span> và
-              chọn mục <strong>NLĐ</strong>.
-            </li>
-            <li>
-              {notice.result.mode === "PROVISION_AUTH" ? (
-                <>
-                  Mật khẩu khởi tạo được hệ thống sinh ngẫu nhiên (không dùng mật khẩu mặc
-                  định và không hiển thị tại đây). Hãy bấm{" "}
-                  <strong>Đặt lại mật khẩu</strong> để thiết lập mật khẩu bàn giao cho NLĐ
-                  trước khi đăng nhập bằng đủ <strong>12 số CCCD</strong> (giữ nguyên số{" "}
-                  <span className="font-mono">0</span> đầu).
-                </>
-              ) : (
-                <>
-                  Nhập đủ <strong>12 số CCCD</strong> (giữ nguyên số{" "}
-                  <span className="font-mono">0</span> đầu) và mật khẩu bàn giao nội bộ; hệ
-                  thống không hiển thị mật khẩu tại đây.
-                </>
-              )}
-            </li>
-            <li>
-              Nhắc NLĐ vào mục <strong>Tài khoản</strong> để chủ động đổi mật khẩu riêng khi sử
-              dụng lần đầu.
-            </li>
-          </ol>
           {notice.result.resumed ? (
             <p className="flex items-center gap-1.5 text-xs opacity-90">
               <ShieldAlert aria-hidden className="h-3.5 w-3.5 shrink-0" />
@@ -1117,6 +1736,35 @@ export function WorkerAccountProvisionControl({
           ) : null}
         </div>
       ) : null}
+
+      <WorkerAccountProvisionDialog
+        target={dialogTarget}
+        canSetUsername={canManageUsername}
+        onOpenChange={(open) => {
+          if (!open) setDialogTarget(null);
+        }}
+        onSuccess={(result) => {
+          setNotice({ kind: "success", result });
+          onProvisioned?.(resolvedEntryId ?? "", resolvedWorkerId ?? result.worker_id ?? null);
+          onReloadProfile();
+          setRefreshTick((value) => value + 1);
+        }}
+        onStaleProfile={(message, currentVersion) => {
+          setDialogTarget(null);
+          setNotice({
+            kind: "stale_profile",
+            message,
+            ...(currentVersion !== undefined ? { currentVersion } : {}),
+          });
+        }}
+        onReconciliationRequired={(message, reasons) => {
+          setNotice({ kind: "reconciliation", message, reasons });
+          setRefreshTick((value) => value + 1);
+        }}
+        onAlreadyProvisionedOrLocked={() => {
+          setRefreshTick((value) => value + 1);
+        }}
+      />
     </section>
   );
 }

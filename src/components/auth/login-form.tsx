@@ -85,10 +85,13 @@ export function LoginForm({
     setError(null);
     setRegisterNoticeOpen(false);
     try {
+      const trimmedIdentifier = identifier.trim();
       const submittedIdentifier =
         loginMode === "worker"
-          ? normalizeWorkerLoginCccd(identifier) ?? identifier.trim()
-          : identifier.trim();
+          ? /^[0-9\s]+$/.test(trimmedIdentifier)
+            ? normalizeWorkerLoginCccd(trimmedIdentifier) ?? trimmedIdentifier
+            : trimmedIdentifier.toLowerCase()
+          : trimmedIdentifier;
       const response = await fetch("/api/auth/login", {
         method: "POST",
         credentials: "same-origin",
@@ -149,7 +152,7 @@ export function LoginForm({
 
   const identifierLabel =
     loginMode === "worker"
-      ? "Tài khoản đăng nhập"
+      ? "CCCD, mã NLĐ hoặc username"
       : loginMode === "partner"
         ? "Mã Vendor/CTV"
         : "Mã đăng nhập hoặc Email";
@@ -198,8 +201,12 @@ export function LoginForm({
             name="email"
             type="text"
             autoComplete="username"
-            inputMode={loginMode === "worker" ? "numeric" : "text"}
-            placeholder={loginMode === "worker" ? "Nhập 12 số CCCD" : undefined}
+            inputMode="text"
+            placeholder={
+              loginMode === "worker"
+                ? "Nhập CCCD, mã NLĐ hoặc username"
+                : undefined
+            }
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
