@@ -295,14 +295,7 @@ export function WorkerNotificationsWorkspace({
   return (
     <PageShell dataTestId="worker-notifications-workspace">
       <PageHeader
-        eyebrow="Tuyển dụng · App Việc làm"
         title="Thông báo App Việc làm"
-        badge={
-          <StatusBadge tone="primary" dot>
-            Tách biệt với Bản tin nội bộ
-          </StatusBadge>
-        }
-        description="Gửi thông báo việc hot, phúc lợi và sự kiện tới người lao động & khách vãng lai trên App Việc làm. Theo dõi phễu chuyển đổi từ Đã gửi → Đã mở → Đã ứng tuyển."
         actions={
           <>
             <Button
@@ -333,11 +326,10 @@ export function WorkerNotificationsWorkspace({
         <StatusBanner
           tone="warning"
           dataTestId="worker-notif-global-quiet-hours"
-          title={`Đang trong khung giờ yên tĩnh (${quietHours.window_label})`}
+          title={`Giờ yên tĩnh (${quietHours.window_label})`}
         >
-          Các chiến dịch quảng bá bấm gửi ngay trong khung giờ này sẽ tự động hẹn giờ
-          vào <strong>{formatVnDateTime(quietHours.next_allowed_at)}</strong> (trừ khi
-          chọn bỏ qua giờ yên tĩnh). Thông báo cá nhân công–lương vẫn gửi tức thì.
+          Tin quảng bá gửi ngay sẽ tự hẹn đến{" "}
+          <strong>{formatVnDateTime(quietHours.next_allowed_at)}</strong>. Tin cá nhân vẫn gửi ngay.
         </StatusBanner>
       ) : null}
 
@@ -379,7 +371,7 @@ export function WorkerNotificationsWorkspace({
             {summary.total_opens.toLocaleString("vi-VN")}
             <span className="ml-2 text-sm font-semibold">({overallCtr})</span>
           </p>
-          <p className="mt-1 text-xs text-muted">Đo bằng sự kiện chạm mở trên App</p>
+          <p className="mt-1 text-xs text-muted">Tỷ lệ chạm mở trên App</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs font-medium text-muted">Lượt đã ứng tuyển</p>
@@ -389,7 +381,7 @@ export function WorkerNotificationsWorkspace({
           >
             {summary.total_applies.toLocaleString("vi-VN")}
           </p>
-          <p className="mt-1 text-xs text-muted">Gắn trực tiếp qua campaign_id</p>
+          <p className="mt-1 text-xs text-muted">Nộp đơn từ thông báo</p>
         </Card>
       </section>
 
@@ -402,7 +394,7 @@ export function WorkerNotificationsWorkspace({
               Hiển thị <strong className="text-foreground">{items.length}</strong> /{" "}
               <strong className="text-foreground">{total}</strong> chiến dịch
             </span>
-            <span>Giới hạn chống làm phiền: tối đa 2 tin quảng bá / ngày / thiết bị</span>
+            <span>Tối đa 2 tin quảng bá/ngày/thiết bị</span>
           </>
         }
       >

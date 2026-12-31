@@ -336,7 +336,7 @@ describe("BI Web Admin CMS — Thông báo App Việc làm UI", () => {
 
     assert.match(html, /data-testid="worker-notifications-workspace"/);
     assert.match(html, /Thông báo App Việc làm/);
-    assert.match(html, /Tách biệt với Bản tin nội bộ/);
+    assert.doesNotMatch(html, /Tách biệt với Bản tin nội bộ/);
     assert.match(html, /data-testid="worker-notif-create-button"/);
     assert.match(html, /data-testid="worker-notif-global-quiet-hours"/);
     assert.match(html, /21:30 - 07:30 \(GMT\+7\)/);
