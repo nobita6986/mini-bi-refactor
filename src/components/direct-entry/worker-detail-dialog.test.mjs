@@ -601,7 +601,12 @@ test("NLĐ: nút cấp tài khoản tại danh sách mở dialog xác nhận/cre
   assert.ok(dialogNode?.props?.target, "Bấm Tạo tài khoản phải mở WorkerAccountProvisionDialog");
   const dialogHandle = mount(WorkerAccountProvisionDialog, dialogNode.props);
   await dialogHandle.flush();
-  assert.match(textOf(dialogHandle.tree), /Mật khẩu mặc định[\s\S]*hrp12345/);
+  assert.match(textOf(dialogHandle.tree), /Mật khẩu[\s\S]*hrp12345/);
+  const passwordInput = collectNodes(dialogHandle.tree).find(
+    (n) => n.props?.["data-testid"] === "worker-provision-password-input",
+  );
+  assert.ok(passwordInput, "Admin/BoD phải thấy ô Mật khẩu ban đầu có thể đổi");
+  assert.equal(passwordInput.props.value, "hrp12345");
 
   const usernameInput = collectNodes(dialogHandle.tree).find(
     (n) => n.props?.["data-testid"] === "worker-provision-username-input",
@@ -626,6 +631,10 @@ test("NLĐ: nút cấp tài khoản tại danh sách mở dialog xác nhận/cre
   assert.match(credText, /NLD-0001234/);
   assert.match(credText, /nguyen\.an/);
   assert.match(credText, /hrp12345/);
+  assert.ok(
+    collectNodes(dialogHandle.tree).find((n) => n.props?.["data-testid"] === "worker-provision-copy-preview"),
+    "Popup sau tạo phải có khung text sẵn copy gửi NLĐ",
+  );
   assert.ok(
     collectNodes(dialogHandle.tree).find((n) => n.props?.["data-testid"] === "worker-provision-copy-btn"),
     "Phải có nút Sao chép thông tin",
@@ -980,12 +989,34 @@ test("NLĐ: cột Thao tác ẩn Đã có tài khoản, hiện Đặt lại mậ
     },
   });
   assert.equal(textOf(admin.tree), "Đặt lại mật khẩu");
-  assert.equal(admin.tree.props["data-account-action"], "reset-password");
+  const resetBtn = collectNodes(admin.tree).find(
+    (n) => n.props?.["data-account-action"] === "reset-password",
+  );
+  assert.ok(resetBtn, "Full Admin phải thấy nút Đặt lại mật khẩu");
   const fakeOpener = { isConnected: true };
-  admin.tree.props.onClick({ currentTarget: fakeOpener });
+  resetBtn.props.onClick({ currentTarget: fakeOpener });
   assert.equal(clickedRow?.entry_id, row.entry_id);
   assert.equal(clickedOpener, fakeOpener);
   admin.unmount();
+
+  let editedUsernameRow = null;
+  const adminWithUsername = mount(WorkerAccountQuickCreate, {
+    row: { ...row, can_reset_worker_password: true },
+    className: "btn",
+    canSetUsername: true,
+    onCreated: () => {},
+    onResetPassword: () => {},
+    onEditUsername: (r) => {
+      editedUsernameRow = r;
+    },
+  });
+  const editUsernameBtn = collectNodes(adminWithUsername.tree).find(
+    (n) => n.props?.["data-account-action"] === "edit-username",
+  );
+  assert.ok(editUsernameBtn, "Full Admin phải thấy nút Sửa username ngay trên dòng đã có tài khoản");
+  editUsernameBtn.props.onClick({ currentTarget: fakeOpener });
+  assert.equal(editedUsernameRow?.entry_id, row.entry_id);
+  adminWithUsername.unmount();
 
   const quickCreateSlice = provisionControlSource.slice(
     provisionControlSource.indexOf("export function WorkerAccountQuickCreate"),
