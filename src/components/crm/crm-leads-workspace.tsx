@@ -571,6 +571,9 @@ export function CrmLeadsWorkspace({
   const [recheckingCycleId, setRecheckingCycleId] = useState<string | null>(
     null,
   );
+  const [kanbanOverdueOnlyStages, setKanbanOverdueOnlyStages] = useState<
+    Record<string, boolean>
+  >({});
 
   const clearTransientDeepLinkParams = useCallback((keys: readonly string[]) => {
     if (typeof window === "undefined") return;
@@ -1749,12 +1752,18 @@ export function CrmLeadsWorkspace({
             <div className={styles.kanbanBoard}>
               {CRM_KANBAN_STAGES.map((stage) => {
                 const colItems = kanbanGroups.get(stage) ?? [];
-                const overdueInCol = colItems.filter(
+                const overdueColItems = colItems.filter(
                   (c) =>
                     c.queue_state === "ASSIGNED" &&
                     c.stage !== "PENDING_INTAKE" &&
                     isOverdueIso(c.next_action_due_at),
-                ).length;
+                );
+                const overdueInCol = overdueColItems.length;
+                const overdueFilterActive =
+                  Boolean(kanbanOverdueOnlyStages[stage]) && overdueInCol > 0;
+                const visibleColItems = overdueFilterActive
+                  ? overdueColItems
+                  : colItems;
 
                 return (
                   <div
@@ -1784,13 +1793,54 @@ export function CrmLeadsWorkspace({
                       </span>
                       <div className="flex items-center gap-1">
                         {overdueInCol > 0 ? (
-                          <StatusBadge tone="danger" className={styles.tabular}>
-                            {overdueInCol} trễ
-                          </StatusBadge>
+                          <button
+                            type="button"
+                            data-testid={`crm-kanban-overdue-toggle-${stage}`}
+                            aria-pressed={overdueFilterActive}
+                            title={
+                              overdueFilterActive
+                                ? "Đang chỉ hiện lead trễ — bấm để hiện tất cả"
+                                : "Bấm để chỉ hiển thị các lead đang bị trễ"
+                            }
+                            onClick={() =>
+                              setKanbanOverdueOnlyStages((prev) => ({
+                                ...prev,
+                                [stage]: !prev[stage],
+                              }))
+                            }
+                            className={cn(
+                              "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50",
+                              styles.tabular,
+                              overdueFilterActive
+                                ? "bg-red-600 text-white shadow-sm ring-1 ring-red-700/40"
+                                : "bg-red-500/12 text-red-700 hover:bg-red-500/20 dark:text-red-300",
+                            )}
+                          >
+                            <span>{overdueInCol} trễ</span>
+                          </button>
                         ) : null}
-                        <StatusBadge tone="neutral" className={styles.tabular}>
-                          {colItems.length}
-                        </StatusBadge>
+                        {overdueFilterActive ? (
+                          <button
+                            type="button"
+                            title="Hiện tất cả lead trong cột"
+                            onClick={() =>
+                              setKanbanOverdueOnlyStages((prev) => ({
+                                ...prev,
+                                [stage]: false,
+                              }))
+                            }
+                            className={cn(
+                              "inline-flex cursor-pointer items-center rounded-full bg-surface-muted px-2.5 py-0.5 text-xs font-semibold text-muted transition-colors hover:bg-border/60 hover:text-foreground",
+                              styles.tabular,
+                            )}
+                          >
+                            {colItems.length}
+                          </button>
+                        ) : (
+                          <StatusBadge tone="neutral" className={styles.tabular}>
+                            {colItems.length}
+                          </StatusBadge>
+                        )}
                       </div>
                     </div>
 
@@ -1798,12 +1848,12 @@ export function CrmLeadsWorkspace({
                       data-testid={`crm-kanban-column-body-${stage}`}
                       className={styles.kanbanColumnBody}
                     >
-                      {colItems.length === 0 ? (
+                      {visibleColItems.length === 0 ? (
                         <div className={styles.kanbanColumnEmpty}>
                           Chưa có hồ sơ ở giai đoạn này
                         </div>
                       ) : null}
-                      {colItems.map((item) => {
+                      {visibleColItems.map((item) => {
                         const overdue =
                           item.queue_state === "ASSIGNED" &&
                           item.stage !== "PENDING_INTAKE" &&
