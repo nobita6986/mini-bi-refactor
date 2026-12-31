@@ -119,6 +119,7 @@ export const SALARY_ADVANCE_WORKER_INELIGIBLE_REASONS = [
   "WORKER_MULTI_PROJECT_ON",
   "WORKER_DUPLICATE_CCCD",
   "WORKER_VENDOR_RECRUITED",
+  "WEEKLY_PAYROLL_WORKER",
 ] as const;
 
 export type SalaryAdvanceWorkerIneligibleReason =
@@ -178,6 +179,7 @@ export type SalaryAdvanceErrorCode =
   | "SALARY_ADVANCE_WORKER_MULTI_PROJECT_ON"
   | "SALARY_ADVANCE_WORKER_DUPLICATE_CCCD"
   | "SALARY_ADVANCE_WORKER_VENDOR_RECRUITED"
+  | "SALARY_ADVANCE_BLOCKED_WEEKLY_WORKER"
   | "SALARY_ADVANCE_PAYMENT_METHOD_INVALID"
   | "SALARY_ADVANCE_BANK_ACCOUNT_MISSING"
   | "SALARY_ADVANCE_BANK_ACCOUNT_NOT_SELF_OWNED"
@@ -236,6 +238,7 @@ export function salaryAdvanceHttpStatusForError(
     case "SALARY_ADVANCE_WORKER_MULTI_PROJECT_ON":
     case "SALARY_ADVANCE_WORKER_DUPLICATE_CCCD":
     case "SALARY_ADVANCE_WORKER_VENDOR_RECRUITED":
+    case "SALARY_ADVANCE_BLOCKED_WEEKLY_WORKER":
     case "SALARY_ADVANCE_BANK_ACCOUNT_MISSING":
     case "SALARY_ADVANCE_BANK_ACCOUNT_NOT_SELF_OWNED":
     case "SALARY_ADVANCE_STATE_CONFLICT":
@@ -370,7 +373,13 @@ export type SalaryAdvanceWorkerOption = {
   active_on_project_count?: number;
   has_duplicate_cccd?: boolean;
   is_eligible?: boolean;
+  eligible?: boolean;
   ineligible_reasons?: SalaryAdvanceWorkerIneligibleReason[];
+  ineligible_reason_code?: SalaryAdvanceWorkerIneligibleReason | string | null;
+  ineligible_detail?: string | null;
+  payroll_mode?: "AUTO" | "MONTHLY_ADVANCE" | "WEEKLY_PAYROLL" | string | null;
+  payroll_mode_effective_from?: string | null;
+  latest_weekly_period_label?: string | null;
   bank_transfer_eligible?: boolean;
   bank_ineligible_reason?: SalaryAdvanceBankIneligibleReason | null;
   bank_account?: SalaryAdvanceWorkerBankAccountInfo;

@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Banknote,
   CheckCircle2,
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Printer,
   Receipt,
   RefreshCw,
   Send,
@@ -31,8 +33,13 @@ import { DataTableContainer } from "@/components/ui/data-table";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { WorkerPayrollModeSwitchDialog } from "./worker-payroll-mode-switch-dialog";
+import { WorkdayPayrollEvidencePanel } from "./workday-payroll-evidence-panel";
 import {
+  buildPayslipPrintUrl,
+  buildPayslipSignSheetUrl,
   buildPayslipTemplateDownloadUrl,
+  canSwitchWorkerPayrollMode,
   formatVndDecimalText,
   formatWorkdayNumeric,
   isAdvanceReconcileMismatch,
@@ -112,10 +119,17 @@ export function WorkdayPayrollPayslipsTab({
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
-  // Mark-paid (DISBURSING_ACCOUNTANT) dialog
+  // Mark-paid (DISBURSING_ACCOUNTANT) dialog (supports multiple UNC files)
   const [markPaidOpen, setMarkPaidOpen] = useState(false);
-  const [uncFile, setUncFile] = useState<File | null>(null);
+  const [uncFiles, setUncFiles] = useState<File[]>([]);
   const [paymentNote, setPaymentNote] = useState("");
+
+  // Mode Switch Dialog target
+  const [modeSwitchTarget, setModeSwitchTarget] = useState<{
+    workerEntryId: string;
+    displayName: string;
+  } | null>(null);
+  const canSwitchMode = canSwitchWorkerPayrollMode(access);
 
   const activePeriod = useMemo(
     () => periods.find((p) => p.period_id === selectedPeriodId) ?? null,
@@ -362,7 +376,7 @@ export function WorkdayPayrollPayslipsTab({
     setErrorMsg(null);
     try {
       const fd = new FormData();
-      if (uncFile) fd.append("file", uncFile);
+      for (const f of uncFiles) fd.append("files", f);
       if (paymentNote.trim()) fd.append("payment_note", paymentNote.trim());
       const res = await fetch(
         `/api/workday-payroll/payslips/${encodeURIComponent(selectedBatch.payslip_batch_id)}/mark-paid`,
@@ -382,7 +396,7 @@ export function WorkdayPayrollPayslipsTab({
         return;
       }
       setMarkPaidOpen(false);
-      setUncFile(null);
+      setUncFiles([]);
       setPaymentNote("");
       if (uncInputRef.current) uncInputRef.current.value = "";
       notify.success({
@@ -591,6 +605,27 @@ export function WorkdayPayrollPayslipsTab({
 
             {selectedBatch ? (
               <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={buildPayslipSignSheetUrl(selectedBatch.payslip_batch_id)}
+                  download
+                  data-testid="wp-payslip-sign-sheet-link"
+                  className={buttonClasses({ variant: "outline", size: "sm" })}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Xuất Excel Bảng kê</span>
+                </a>
+
+                <a
+                  href={buildPayslipPrintUrl(selectedBatch.payslip_batch_id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="wp-payslip-print-a4-link"
+                  className={buttonClasses({ variant: "outline", size: "sm" })}
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>In Giấy ký nhận A4</span>
+                </a>
+
                 {selectedBatch.has_payment_evidence ? (
                   <a
                     href={`/api/workday-payroll/payslips/${encodeURIComponent(selectedBatch.payslip_batch_id)}/evidence`}
@@ -870,6 +905,24 @@ export function WorkdayPayrollPayslipsTab({
                               ) : row.confirmation_state === "DISPUTED" ? (
                                 <StatusBadge tone="danger">NLĐ báo sai lương</StatusBadge>
                               ) : null}
+                              {canSwitchMode && row.worker_entry_id ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  data-testid={`wp-payslip-row-switch-mode-${row.row_index}`}
+                                  onClick={() =>
+                                    setModeSwitchTarget({
+                                      workerEntryId: row.worker_entry_id!,
+                                      displayName:
+                                        row.resolved_worker_name || row.worker_name_raw,
+                                    })
+                                  }
+                                >
+                                  <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
+                                  <span>Đổi Tuần↔Tháng</span>
+                                </Button>
+                              ) : null}
                             </div>
                           </td>
                         </tr>
@@ -880,6 +933,19 @@ export function WorkdayPayrollPayslipsTab({
               </DataTableContainer>
             )}
           </section>
+
+          <WorkdayPayrollEvidencePanel
+            batch={selectedBatch}
+            rows={rows}
+            access={access}
+            onUpdated={() =>
+              loadBatches(
+                selectedPeriodId,
+                selectedProjectId,
+                selectedBatch.payslip_batch_id,
+              )
+            }
+          />
         </>
       ) : loadingList ? (
         <section className={styles.panelCard}>
@@ -959,10 +1025,11 @@ export function WorkdayPayrollPayslipsTab({
               ref={uncInputRef}
               id="wp-payslip-unc-input"
               type="file"
+              multiple
               accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
               disabled={busyAction}
               className={styles.control}
-              onChange={(e) => setUncFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => setUncFiles(Array.from(e.target.files ?? []))}
             />
           </div>
 
@@ -1005,6 +1072,20 @@ export function WorkdayPayrollPayslipsTab({
           </div>
         </div>
       </FormDialog>
+
+      <WorkerPayrollModeSwitchDialog
+        open={Boolean(modeSwitchTarget)}
+        onOpenChange={(next) => {
+          if (!next) setModeSwitchTarget(null);
+        }}
+        workerEntryId={modeSwitchTarget?.workerEntryId ?? null}
+        workerDisplayName={modeSwitchTarget?.displayName ?? null}
+        onSwitched={async () => {
+          if (selectedBatch?.payslip_batch_id) {
+            await loadDetail(selectedBatch.payslip_batch_id);
+          }
+        }}
+      />
     </div>
   );
 }

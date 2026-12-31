@@ -1633,6 +1633,30 @@ export const UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_INTERNAL_SIGNATURES = Object
   "public.workday_payroll__internal_pay_period_json(project_pay_periods)",
   "public.workday_payroll__internal_bcc_profile_json(project_bcc_import_profiles)",
 ]);
+export const WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_MIGRATION_NAME =
+  "20270102100000_weekly_payroll_mode_switch_and_two_tier_evidence.sql";
+export const WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES = Object.freeze([
+  "public.workday_payroll_list_weekly_candidates_v1(text, uuid, text, uuid, text)",
+  "public.workday_payroll_submit_weekly_nomination_v1(text, uuid, text, uuid, boolean, jsonb, jsonb, text)",
+  "public.workday_payroll_list_weekly_nominations_v1(text, uuid, text, uuid, uuid, text)",
+  "public.workday_payroll_return_weekly_nomination_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_create_weekly_payslip_batch_v1(text, uuid, text, uuid, uuid, text, text, text, text, bigint, jsonb)",
+  "public.worker_payroll_mode_get_switch_snapshot_v1(text, uuid, uuid)",
+  "public.worker_payroll_mode_switch_v1(text, uuid, uuid, text, date, text)",
+  "public.worker_payroll_mode_list_transitions_v1(text, uuid, text, uuid, integer)",
+  "public.workday_payroll_add_payment_evidence_v1(text, uuid, uuid, text, text, text, text, integer, text, text, uuid[])",
+  "public.workday_payroll_list_payment_evidences_v1(text, uuid, uuid)",
+  "public.workday_payroll_get_payment_evidence_context_v1(text, uuid, uuid)",
+  "public.workday_payroll_review_pm_proof_v1(text, uuid, uuid, text, uuid[], uuid, text)",
+]);
+export const WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_guard_mode_transition_immutable()",
+  "public.workday_payroll__internal_sync_nomination_row_active()",
+  "public.workday_payroll__internal_entry_weekly_activity(uuid)",
+  "public.workday_payroll__internal_eval_weekly_candidate(uuid, uuid, date)",
+  "public.workday_payroll__internal_build_mode_switch_snapshot(uuid)",
+  "public.workday_payroll__internal_batch_proof_progress(uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -1718,7 +1742,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|worker_notification_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|accounting_kpi_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|worker_notification_|worker_payroll_mode_|work_report_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|accounting_kpi_|user_appearance_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -2334,6 +2358,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     unifiedProjectPayCyclesBccAliasesApplied: has(
       UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_MIGRATION_NAME,
     ),
+    weeklyPayrollModeSwitchAndEvidenceApplied: has(
+      WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2488,6 +2515,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerAppNotificationsV2Applied = false,
     workerAccountUsernameAndMultiLoginApplied = false,
     unifiedProjectPayCyclesBccAliasesApplied = false,
+    weeklyPayrollModeSwitchAndEvidenceApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2813,6 +2841,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(unifiedProjectPayCyclesBccAliasesApplied
       ? UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_RPC_SIGNATURES
       : []),
+    ...(weeklyPayrollModeSwitchAndEvidenceApplied
+      ? WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -2954,7 +2985,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|branch_|asset_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_|worker_payroll_mode_|crm_|push_device_|project_hub_|public_jobs_|approval_|workday_payroll_|user_appearance_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

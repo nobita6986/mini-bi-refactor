@@ -10,9 +10,14 @@ import {
   WORKDAY_MATCH_TIERS,
   WORKDAY_POLICY_OPERATORS,
   type BccProfileArchetype,
+  type BatchProofProgress,
+  type PaymentEvidenceRole,
   type PayrollRecruiterAlias,
+  type PayslipBatchKind,
+  type PmProofStatus,
   type ProjectPayCycleConfig,
   type ProjectPayTrack,
+  type WeeklyNominationStatus,
   type WorkdayActorAccess,
   type WorkdayBatchStatus,
   type WorkdayBatchSummary,
@@ -24,15 +29,18 @@ import {
   type WorkdayMatchTier,
   type WorkdayMilestoneStatus,
   type WorkdayParseIssue,
+  type WorkdayPayslipBatch,
   type WorkdayPayslipBatchStatus,
   type WorkdayPolicyMetricKey,
   type WorkdayPolicyOperator,
   type WorkdayProjectCycleMatrixItem,
+  type WorkerPayrollMode,
 } from "../../lib/workday-payroll/contract.ts";
 
 export type WorkdayPayrollTabId =
   | "upload"
   | "project-cycles"
+  | "weekly-payroll"
   | "payslips"
   | "rows"
   | "kpi-snapshots"
@@ -46,6 +54,7 @@ export type WorkdayPayrollTabDef = {
   label: string;
   requiresManage: boolean;
   allowsScopedUpload?: boolean;
+  requiresWeeklyAccess?: boolean;
   requiresPayslipAccess?: boolean;
   requiresKpiAccess?: boolean;
 };
@@ -61,6 +70,12 @@ export const WORKDAY_PAYROLL_TABS: readonly WorkdayPayrollTabDef[] = [
     id: "project-cycles",
     label: "Tiến độ Công–Lương theo Dự án",
     requiresManage: false,
+  },
+  {
+    id: "weekly-payroll",
+    label: "Lương tuần & Chứng từ",
+    requiresManage: false,
+    requiresWeeklyAccess: true,
   },
   {
     id: "payslips",
@@ -101,8 +116,29 @@ export function canViewWorkdayPayslipsTab(
     canUploadWorkdayBatch(accessOrCanManage) ||
     accessOrCanManage.is_disbursing_accountant === true ||
     accessOrCanManage.can_disburse_payslip === true ||
+    accessOrCanManage.can_read_all_projects === true ||
+    accessOrCanManage.managed_project_ids.length > 0
+  );
+}
+
+export function canViewWeeklyPayrollTab(
+  accessOrCanManage: boolean | WorkdayActorAccess,
+): boolean {
+  if (typeof accessOrCanManage === "boolean") return accessOrCanManage;
+  return (
+    canUploadWorkdayBatch(accessOrCanManage) ||
+    accessOrCanManage.managed_project_ids.length > 0 ||
+    accessOrCanManage.is_disbursing_accountant === true ||
+    accessOrCanManage.can_disburse_payslip === true ||
     accessOrCanManage.can_read_all_projects === true
   );
+}
+
+export function canSwitchWorkerPayrollMode(
+  accessOrCanManage: boolean | WorkdayActorAccess,
+): boolean {
+  if (typeof accessOrCanManage === "boolean") return accessOrCanManage;
+  return canUploadWorkdayBatch(accessOrCanManage);
 }
 
 export function canViewWorkdayKpiTab(
@@ -123,10 +159,12 @@ export function getVisibleWorkdayTabs(
       ? accessOrCanManage
       : accessOrCanManage.can_manage_payroll === true;
   const canUpload = canUploadWorkdayBatch(accessOrCanManage);
+  const canSeeWeekly = canViewWeeklyPayrollTab(accessOrCanManage);
   const canSeePayslips = canViewWorkdayPayslipsTab(accessOrCanManage);
   const canSeeKpi = canViewWorkdayKpiTab(accessOrCanManage);
   return WORKDAY_PAYROLL_TABS.filter((tab) => {
     if (tab.allowsScopedUpload) return canUpload;
+    if (tab.requiresWeeklyAccess && !canSeeWeekly) return false;
     if (tab.requiresPayslipAccess && !canSeePayslips) return false;
     if (tab.requiresManage && !canManagePayroll) return false;
     if (tab.requiresKpiAccess && !canSeeKpi) return false;
@@ -879,4 +917,147 @@ export function filterRecruiterAliasesList(
       .toLowerCase();
     return hay.includes(q);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Wave 2: Weekly Payroll, Mode Switch & Two-Tier Evidence UI Model Helpers
+// ---------------------------------------------------------------------------
+
+export function payrollModeBadgeMeta(mode: WorkerPayrollMode | string | null | undefined): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (mode) {
+    case "WEEKLY_PAYROLL":
+      return { label: "Lương tuần", tone: "warning" };
+    case "MONTHLY_ADVANCE":
+      return { label: "Lương tháng · Ứng lương", tone: "primary" };
+    case "AUTO":
+    default:
+      return { label: "Chưa khóa (Tự động)", tone: "neutral" };
+  }
+}
+
+export function weeklyNominationStatusBadgeMeta(
+  status: WeeklyNominationStatus | string,
+): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (status) {
+    case "SUBMITTED_TO_ACCOUNTANT":
+      return { label: "Chờ Kế toán lập lương", tone: "warning" };
+    case "RETURNED_TO_PM":
+      return { label: "Trả lại QLDA", tone: "danger" };
+    case "CONVERTED_TO_PAYSLIP":
+      return { label: "Đã tạo bảng lương tuần", tone: "success" };
+    case "CANCELLED":
+    default:
+      return { label: "Đã hủy", tone: "neutral" };
+  }
+}
+
+export function pmProofStatusBadgeMeta(status: PmProofStatus | string): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (status) {
+    case "REVIEWED":
+      return { label: "Đã đối chiếu", tone: "success" };
+    case "PENDING_REVIEW":
+      return { label: "Chờ Kế toán duyệt", tone: "info" };
+    case "NEEDS_REUPLOAD":
+      return { label: "Yêu cầu gửi lại ảnh", tone: "danger" };
+    case "NOT_REQUIRED":
+      return { label: "CTY chuyển thẳng", tone: "neutral" };
+    case "PENDING_PROOF":
+    default:
+      return { label: "Chờ QLDA tải ảnh", tone: "warning" };
+  }
+}
+
+export function paymentEvidenceRoleMeta(role: PaymentEvidenceRole | string): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (role) {
+    case "DISBURSEMENT_BILL":
+      return { label: "UNC chi tổng", tone: "primary" };
+    case "PM_GROUP_SHEET":
+      return { label: "Giấy ký nhận chung", tone: "warning" };
+    case "PM_INDIVIDUAL_PROOF":
+    default:
+      return { label: "Bill phát lẻ (1-1)", tone: "success" };
+  }
+}
+
+export function buildPayslipSignSheetUrl(payslipBatchId: string): string {
+  return `/api/workday-payroll/payslips/${encodeURIComponent(payslipBatchId)}/sign-sheet`;
+}
+
+export function buildPayslipPrintUrl(payslipBatchId: string): string {
+  return `/finance/workday-payroll/payslips/${encodeURIComponent(payslipBatchId)}/print`;
+}
+
+export function buildPaymentEvidencePreviewUrl(
+  payslipBatchId: string,
+  evidenceId: string,
+): string {
+  return `/api/workday-payroll/payslips/${encodeURIComponent(payslipBatchId)}/evidences/${encodeURIComponent(evidenceId)}/preview`;
+}
+
+export function formatProofProgressLabel(
+  progress: BatchProofProgress | null | undefined,
+): string {
+  if (!progress) return "Đã có ảnh 0/0 · Đã đối chiếu 0/0";
+  const denom = progress.total_pm_handover_rows;
+  return `Đã có ảnh ${progress.uploaded_count}/${denom} · Đã đối chiếu ${progress.reviewed_count}/${denom}`;
+}
+
+export function isBatchNeedsAttention(batch: WorkdayPayslipBatch): boolean {
+  if (batch.is_stale || batch.status === "REJECTED") return false;
+  if (
+    batch.status === "DRAFT" ||
+    batch.status === "VALIDATED" ||
+    batch.status === "PUBLISHED"
+  ) {
+    return true;
+  }
+  const p = batch.proof_progress;
+  if (!p) return false;
+  return (
+    p.pending_proof_count > 0 ||
+    p.pending_review_count > 0 ||
+    p.needs_reupload_count > 0
+  );
+}
+
+export type PayslipQueueFilterState = {
+  onlyNeedsAction: boolean;
+  batchKind: "ALL" | PayslipBatchKind;
+  projectId: string;
+  status: "" | WorkdayPayslipBatchStatus;
+};
+
+export function filterPayslipBatchesForQueue(
+  batches: readonly WorkdayPayslipBatch[],
+  filters: PayslipQueueFilterState,
+): WorkdayPayslipBatch[] {
+  return batches.filter((b) => {
+    if (filters.onlyNeedsAction && !isBatchNeedsAttention(b)) return false;
+    const kind: PayslipBatchKind = b.batch_kind === "WEEKLY" ? "WEEKLY" : "MONTHLY";
+    if (filters.batchKind !== "ALL" && kind !== filters.batchKind) return false;
+    if (filters.projectId && b.project_id !== filters.projectId) return false;
+    if (filters.status && b.status !== filters.status) return false;
+    return true;
+  });
+}
+
+export function rotateLightboxDegrees(currentDeg: number): number {
+  return ((Math.round(currentDeg / 90) * 90 + 90) % 360 + 360) % 360;
+}
+
+export function clampLightboxZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(3, Math.max(0.5, Math.round(zoom * 100) / 100));
 }

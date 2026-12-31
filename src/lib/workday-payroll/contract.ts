@@ -665,6 +665,22 @@ export const WORKDAY_ERROR_CODES = [
   "WORKDAY_PAYSLIP_STALE",
   "WORKDAY_EVIDENCE_NOT_FOUND",
   "WORKDAY_EVIDENCE_INVALID",
+  "WORKDAY_EVIDENCE_VISIBILITY_FORBIDDEN",
+  "WORKDAY_INDIVIDUAL_PROOF_SINGLE_ROW_ONLY",
+  "WEEKLY_NOMINATION_PM_ONLY",
+  "WEEKLY_NOMINATION_NOT_FOUND",
+  "WEEKLY_NOMINATION_ACCURACY_CONFIRM_REQUIRED",
+  "WEEKLY_NOMINATION_PM_GUARANTEE_REQUIRED",
+  "WEEKLY_NOMINATION_VENDOR_BLOCKED",
+  "WEEKLY_NOMINATION_MONTHLY_WORKER_BLOCKED",
+  "WEEKLY_NOMINATION_DUPLICATE_SUBPERIOD",
+  "WEEKLY_NOMINATION_OVERLAPPING_SUBPERIOD",
+  "WEEKLY_PAYROLL_DISABLED",
+  "WEEKLY_SUBPERIOD_CLOSED",
+  "PAYROLL_MODE_SWITCH_FORBIDDEN",
+  "PAYROLL_MODE_ALREADY_TARGET",
+  "PAYROLL_MODE_SWITCH_BLOCKED_OPEN_ADVANCE",
+  "PAYROLL_MODE_SWITCH_BLOCKED_OPEN_WEEKLY_NOMINATION",
   "WORKDAY_ROW_NOT_FOUND",
   "WORKDAY_ROW_DISPUTED",
   "WORKDAY_CHECK_FINALIZED",
@@ -722,9 +738,40 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   WORKDAY_PAYSLIP_NOT_PUBLISHED: "Chỉ có thể xác nhận thanh toán cho bảng lương đã phát hành.",
   WORKDAY_PAYSLIP_ALREADY_PAID: "Bảng lương dự án kỳ này đã được xác nhận thanh toán.",
   WORKDAY_PAYSLIP_STALE: "Đợt bảng lương này đã cũ (stale), vui lòng thao tác trên phiên bản mới nhất.",
-  WORKDAY_EVIDENCE_NOT_FOUND: "Chưa có chứng từ chi lương (UNC) cho đợt bảng lương này.",
+  WORKDAY_EVIDENCE_NOT_FOUND: "Chưa có chứng từ chi lương / phát lương cho đợt này.",
   WORKDAY_EVIDENCE_INVALID:
-    "Tệp chứng từ chi lương (UNC) không hợp lệ (chỉ chấp nhận JPEG/PNG/WebP/PDF, tối đa 10MB).",
+    "Tệp chứng từ không hợp lệ (chỉ chấp nhận ảnh JPEG/PNG/WebP hoặc PDF, tối đa 10MB).",
+  WORKDAY_EVIDENCE_VISIBILITY_FORBIDDEN:
+    "Chứng từ tổng hoặc Giấy ký nhận chung bắt buộc là nội bộ (INTERNAL_ONLY), không được hiển thị công khai cho NLĐ.",
+  WORKDAY_INDIVIDUAL_PROOF_SINGLE_ROW_ONLY:
+    "Ảnh chứng từ lẻ (PM_INDIVIDUAL_PROOF) chỉ được gắn cho đúng 1 người lao động để bảo mật thông tin.",
+  WEEKLY_NOMINATION_PM_ONLY:
+    "Chỉ Quản lý dự án được phân công mới có quyền lập và gửi danh sách đề xuất Lương tuần.",
+  WEEKLY_NOMINATION_NOT_FOUND: "Không tìm thấy danh sách đề xuất Lương tuần.",
+  WEEKLY_NOMINATION_ACCURACY_CONFIRM_REQUIRED:
+    "Quản lý dự án bắt buộc xác nhận cam kết tính chính xác của bảng công trước khi gửi Kế toán.",
+  WEEKLY_NOMINATION_PM_GUARANTEE_REQUIRED:
+    "NLĐ có cảnh báo gối công bắt buộc phải được Quản lý dự án tích bảo lãnh và ghi chú trước khi gửi.",
+  WEEKLY_NOMINATION_VENDOR_BLOCKED:
+    "Người lao động do Vendor tuyển dụng không thuộc diện chi Lương tuần trực tiếp trên hệ thống.",
+  WEEKLY_NOMINATION_MONTHLY_WORKER_BLOCKED:
+    "NLĐ đang thuộc chế độ Lương tháng / Ứng lương. Nếu muốn chuyển sang Lương tuần, vui lòng báo Kế toán dự án chuyển chế độ.",
+  WEEKLY_NOMINATION_DUPLICATE_SUBPERIOD:
+    "NLĐ đã nằm trong danh sách đề xuất hoặc bảng lương tuần của kỳ tuần này (chống chi trùng kỳ).",
+  WEEKLY_NOMINATION_OVERLAPPING_SUBPERIOD:
+    "NLĐ đã có đợt Lương tuần có khoảng ngày chồng lấn với kỳ tuần đang chọn.",
+  WEEKLY_PAYROLL_DISABLED:
+    "Dự án này hiện đang tắt chế độ Lương tuần trong cấu hình chu kỳ.",
+  WEEKLY_SUBPERIOD_CLOSED:
+    "Kỳ tuần đã đóng, không thể gửi đề xuất hoặc lập bảng lương tuần mới.",
+  PAYROLL_MODE_SWITCH_FORBIDDEN:
+    "Chỉ Kế toán dự án trong phạm vi, Tài chính hoặc Ban Giám đốc mới có quyền chuyển chế độ lương (Tuần ↔ Tháng).",
+  PAYROLL_MODE_ALREADY_TARGET:
+    "Người lao động hiện đã ở đúng chế độ lương mục tiêu.",
+  PAYROLL_MODE_SWITCH_BLOCKED_OPEN_ADVANCE:
+    "Không thể chuyển chế độ vì NLĐ đang có đơn ứng lương chưa xử lý dứt điểm (OPEN / NEEDS_INFO).",
+  PAYROLL_MODE_SWITCH_BLOCKED_OPEN_WEEKLY_NOMINATION:
+    "Không thể chuyển chế độ vì NLĐ đang nằm trong danh sách đề xuất hoặc bảng lương tuần chưa hoàn tất.",
   WORKDAY_ROW_NOT_FOUND: "Không tìm thấy dòng bảng công.",
   WORKDAY_ROW_DISPUTED: "Dòng công này đang có khiếu nại, không thể xác nhận đúng.",
   WORKDAY_CHECK_FINALIZED: "Bảng công kỳ này đã được kế toán chốt sang làm lương.",
@@ -749,11 +796,15 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
     case "WORKDAY_FORBIDDEN":
     case "WORKDAY_DISBURSE_FORBIDDEN":
     case "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN":
+    case "WEEKLY_NOMINATION_PM_ONLY":
+    case "PAYROLL_MODE_SWITCH_FORBIDDEN":
+    case "WORKDAY_EVIDENCE_VISIBILITY_FORBIDDEN":
       return 403;
     case "WORKDAY_PAYSLIP_BATCH_NOT_FOUND":
     case "WORKDAY_EVIDENCE_NOT_FOUND":
     case "PROJECT_PAY_PERIOD_NOT_FOUND":
     case "WORKDAY_BCC_PROFILE_NOT_FOUND":
+    case "WEEKLY_NOMINATION_NOT_FOUND":
       return 404;
     case "WORKDAY_POLICY_IMMUTABLE":
     case "WORKDAY_BATCH_ALREADY_PUBLISHED":
@@ -765,6 +816,15 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
     case "WORKDAY_ROW_DISPUTED":
     case "WORKDAY_CHECK_FINALIZED":
     case "WORKDAY_SUBPERIOD_CLOSED_LOCKED":
+    case "WEEKLY_NOMINATION_DUPLICATE_SUBPERIOD":
+    case "WEEKLY_NOMINATION_OVERLAPPING_SUBPERIOD":
+    case "WEEKLY_NOMINATION_MONTHLY_WORKER_BLOCKED":
+    case "WEEKLY_NOMINATION_VENDOR_BLOCKED":
+    case "WEEKLY_PAYROLL_DISABLED":
+    case "WEEKLY_SUBPERIOD_CLOSED":
+    case "PAYROLL_MODE_ALREADY_TARGET":
+    case "PAYROLL_MODE_SWITCH_BLOCKED_OPEN_ADVANCE":
+    case "PAYROLL_MODE_SWITCH_BLOCKED_OPEN_WEEKLY_NOMINATION":
     case "VERSION_CONFLICT":
       return 409;
     case "CONTENT_TYPE_INVALID":
@@ -932,6 +992,16 @@ export type WorkdayPayslipBatch = {
   project_id: string;
   project_name: string | null;
   revision: number;
+  batch_kind?: PayslipBatchKind;
+  project_pay_period_id?: string | null;
+  subperiod_id?: string | null;
+  subperiod_label?: string | null;
+  subperiod_start_date?: string | null;
+  subperiod_end_date?: string | null;
+  nomination_id?: string | null;
+  nomination_code?: string | null;
+  submitted_by_name?: string | null;
+  payout_scope?: PayslipPayoutScope;
   source_workday_batch_id: string | null;
   status: WorkdayPayslipBatchStatus;
   is_stale: boolean;
@@ -958,6 +1028,8 @@ export type WorkdayPayslipBatch = {
   can_publish: boolean;
   can_reject: boolean;
   can_mark_paid: boolean;
+  can_add_disbursement_bill?: boolean;
+  proof_progress?: BatchProofProgress | null;
   created_at: string | null;
   updated_at: string | null;
 };
@@ -969,6 +1041,7 @@ export type WorkdayPayslipRowRecord = {
   project_id: string;
   row_index: number;
   source_workday_row_id: string | null;
+  worker_entry_id?: string | null;
   resolved_worker_id: string | null;
   resolved_worker_code: string | null;
   resolved_worker_name: string | null;
@@ -976,6 +1049,18 @@ export type WorkdayPayslipRowRecord = {
   employee_code_raw: string | null;
   worker_name_raw: string;
   total_workdays: number | string;
+  total_work_hours?: number | string | null;
+  recruiter_name_snapshot?: string | null;
+  hire_date_snapshot?: string | null;
+  payout_channel?: PayslipPayoutChannel;
+  holdback_warning_codes?: string[];
+  pm_guaranteed?: boolean;
+  pm_guarantee_note?: string | null;
+  mode_transition_note?: string | null;
+  pm_proof_status?: PmProofStatus;
+  pm_proof_reviewed_at?: string | null;
+  pm_proof_reviewed_by?: string | null;
+  pm_proof_review_note?: string | null;
   base_salary_vnd: string;
   overtime_salary_vnd: string;
   allowance_bonus_vnd: string;
@@ -993,6 +1078,359 @@ export type WorkdayPayslipRowRecord = {
   confirmation_state: WorkdayPayslipConfirmationState | null;
   worker_confirmed_at: string | null;
   dispute_request_id: string | null;
+};
+
+// ---------------------------------------------------------------------------
+// Wave 2: Weekly Payroll Nominations, Mode Switch & Two-Tier Evidence Contracts
+// ---------------------------------------------------------------------------
+
+export const WORKER_PAYROLL_MODES = [
+  "AUTO",
+  "MONTHLY_ADVANCE",
+  "WEEKLY_PAYROLL",
+] as const;
+export type WorkerPayrollMode = (typeof WORKER_PAYROLL_MODES)[number];
+
+export const PAYSLIP_BATCH_KINDS = ["MONTHLY", "WEEKLY"] as const;
+export type PayslipBatchKind = (typeof PAYSLIP_BATCH_KINDS)[number];
+
+export const PAYSLIP_PAYOUT_SCOPES = [
+  "PM_HANDOVER",
+  "COMPANY_DIRECT_TRANSFER",
+  "MIXED",
+] as const;
+export type PayslipPayoutScope = (typeof PAYSLIP_PAYOUT_SCOPES)[number];
+
+export const PAYSLIP_PAYOUT_CHANNELS = [
+  "PM_HANDOVER",
+  "COMPANY_DIRECT_TRANSFER",
+] as const;
+export type PayslipPayoutChannel = (typeof PAYSLIP_PAYOUT_CHANNELS)[number];
+
+export const PM_PROOF_STATUSES = [
+  "NOT_REQUIRED",
+  "PENDING_PROOF",
+  "PENDING_REVIEW",
+  "REVIEWED",
+  "NEEDS_REUPLOAD",
+] as const;
+export type PmProofStatus = (typeof PM_PROOF_STATUSES)[number];
+
+export const PAYMENT_EVIDENCE_ROLES = [
+  "DISBURSEMENT_BILL",
+  "PM_GROUP_SHEET",
+  "PM_INDIVIDUAL_PROOF",
+] as const;
+export type PaymentEvidenceRole = (typeof PAYMENT_EVIDENCE_ROLES)[number];
+
+export const PAYMENT_EVIDENCE_VISIBILITIES = [
+  "INTERNAL_ONLY",
+  "WORKER_VISIBLE",
+] as const;
+export type PaymentEvidenceVisibility = (typeof PAYMENT_EVIDENCE_VISIBILITIES)[number];
+
+export const WEEKLY_NOMINATION_STATUSES = [
+  "SUBMITTED_TO_ACCOUNTANT",
+  "RETURNED_TO_PM",
+  "CONVERTED_TO_PAYSLIP",
+  "CANCELLED",
+] as const;
+export type WeeklyNominationStatus = (typeof WEEKLY_NOMINATION_STATUSES)[number];
+
+export type WeeklyCandidateEligibilityGroup =
+  | "ELIGIBLE"
+  | "WARNING_HOLDBACK"
+  | "BLOCKED";
+
+export type WeeklyCandidateItem = {
+  worker_entry_id: string;
+  worker_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  display_name: string;
+  first_work_date: string | null;
+  recruiter_display_name: string | null;
+  provider_type: string | null;
+  employment_status: string | null;
+  payroll_mode: WorkerPayrollMode;
+  payroll_mode_effective_from: string | null;
+  eligibility_group: WeeklyCandidateEligibilityGroup;
+  block_reason_codes: string[];
+  block_reason_messages: string[];
+  holdback_warning_codes: string[];
+  holdback_warning_messages: string[];
+  bcc_subperiod_hours: number | null;
+  bcc_subperiod_workdays: number | null;
+  bcc_post_subperiod_workdays: number | null;
+  unpaid_advance_vnd: string | number;
+};
+
+export type WeeklyCandidatesListResult = {
+  project: {
+    project_id: string;
+    display_name: string;
+    weekly_payroll_enabled: boolean;
+    weekly_holdback_workdays: number;
+    weekly_payroll_allowed_weekdays: number[] | null;
+  };
+  pay_period: {
+    project_pay_period_id: string;
+    period_id: string;
+    labor_track: ProjectPayTrack;
+    period_month: string;
+    cycle_start_date: string;
+    cycle_end_date: string;
+    status: ProjectPayPeriodStatus;
+  };
+  subperiod: {
+    subperiod_id: string;
+    week_index: number;
+    label: string;
+    start_date: string;
+    end_date: string;
+    status: ProjectPaySubperiodStatus;
+  };
+  can_submit_nomination: boolean;
+  weekday_warning: boolean;
+  weekday_warning_message: string | null;
+  counts: {
+    eligible_count: number;
+    warning_holdback_count: number;
+    blocked_count: number;
+    total_count: number;
+  };
+  candidates: WeeklyCandidateItem[];
+};
+
+export type WeeklyNominationTimesheetAttachment = {
+  r2_object_key?: string;
+  file_name: string;
+  mime_type: string;
+  byte_size: number;
+  sha256?: string | null;
+};
+
+export type WeeklyNominationRowRecord = {
+  nomination_row_id: string;
+  nomination_id: string;
+  subperiod_id: string;
+  project_id: string;
+  worker_entry_id: string;
+  worker_id: string | null;
+  worker_code?: string | null;
+  employee_code?: string | null;
+  display_name?: string | null;
+  recruiter_display_name?: string | null;
+  first_work_date?: string | null;
+  submitted_work_hours: number | string;
+  submitted_workdays: number | string;
+  holdback_warning_codes: string[];
+  pm_guaranteed: boolean;
+  pm_guarantee_note: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type WeeklyNominationRecord = {
+  nomination_id: string;
+  nomination_code: string;
+  subperiod_id: string;
+  subperiod_label: string;
+  subperiod_start_date?: string | null;
+  subperiod_end_date?: string | null;
+  week_index?: number | null;
+  project_pay_period_id: string;
+  period_id?: string | null;
+  period_month?: string | null;
+  project_id: string;
+  project_name: string | null;
+  status: WeeklyNominationStatus;
+  pm_accuracy_confirmed: boolean;
+  timesheet_attachments_json: WeeklyNominationTimesheetAttachment[];
+  pm_note: string | null;
+  submitted_by_app_user_id: string | null;
+  submitted_by_name: string | null;
+  submitted_at: string | null;
+  reviewed_by_app_user_id?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
+  return_reason?: string | null;
+  payslip_batch_id?: string | null;
+  can_review?: boolean;
+  row_count: number;
+  guaranteed_row_count?: number;
+  total_work_hours?: number | string;
+  total_workdays?: number | string;
+  rows?: WeeklyNominationRowRecord[];
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type WeeklyNominationsListResult = {
+  nominations: WeeklyNominationRecord[];
+};
+
+export type WeeklyNominationSubmitResult = {
+  nomination: WeeklyNominationRecord;
+  rows: WeeklyNominationRowRecord[];
+};
+
+export type WeeklyNominationReturnResult = {
+  nomination: {
+    nomination_id: string;
+    nomination_code: string;
+    subperiod_id: string;
+    project_id: string;
+    status: "RETURNED_TO_PM";
+    reviewed_by_app_user_id: string | null;
+    reviewed_at: string | null;
+    return_reason: string;
+  };
+};
+
+export type WorkerPayrollModeSwitchBlocker = {
+  code: string;
+  message: string;
+};
+
+export type WorkerPayrollModeSwitchSnapshot = {
+  worker_entry_id: string;
+  worker_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  display_name: string;
+  project_id: string;
+  project_name: string | null;
+  first_work_date: string | null;
+  employment_status: string | null;
+  current_mode: WorkerPayrollMode;
+  payroll_mode_effective_from: string | null;
+  payroll_mode_updated_at: string | null;
+  open_salary_advances_count: number;
+  open_salary_advances: Array<Record<string, unknown>>;
+  approved_unpaid_advances_count: number;
+  approved_unpaid_advances_vnd: string | number;
+  approved_advances_recent_45d_vnd: string | number;
+  open_weekly_nominations_count: number;
+  open_weekly_nominations: Array<Record<string, unknown>>;
+  open_weekly_payslips_count: number;
+  latest_weekly_paid_period_label: string | null;
+  latest_weekly_paid_subperiod_end_date: string | null;
+  latest_weekly_paid_at: string | null;
+  weekly_paid_total_vnd: string | number;
+  can_switch: boolean;
+  blockers: WorkerPayrollModeSwitchBlocker[];
+  suggested_target_mode: "MONTHLY_ADVANCE" | "WEEKLY_PAYROLL";
+  suggested_effective_from_date: string;
+  captured_at: string;
+};
+
+export type WorkerPayrollModeTransitionRecord = {
+  transition_id: string;
+  worker_entry_id: string;
+  employee_code?: string | null;
+  worker_code?: string | null;
+  display_name?: string | null;
+  project_id: string;
+  project_name?: string | null;
+  from_mode: WorkerPayrollMode | string;
+  to_mode: "MONTHLY_ADVANCE" | "WEEKLY_PAYROLL";
+  effective_from_date: string;
+  reason_note: string;
+  status_snapshot_json: Record<string, unknown>;
+  changed_by_app_user_id: string;
+  changed_by_name: string | null;
+  created_at: string;
+};
+
+export type WorkerPayrollModeSnapshotResult = {
+  snapshot: WorkerPayrollModeSwitchSnapshot;
+  recent_transitions: WorkerPayrollModeTransitionRecord[];
+};
+
+export type WorkerPayrollModeSwitchResult = {
+  transition: WorkerPayrollModeTransitionRecord;
+  worker_entry: {
+    worker_entry_id: string;
+    project_id: string;
+    payroll_mode: "MONTHLY_ADVANCE" | "WEEKLY_PAYROLL";
+    payroll_mode_effective_from: string;
+    payroll_mode_updated_at: string;
+    payroll_mode_updated_by: string;
+  };
+};
+
+export type BatchProofProgress = {
+  total_rows: number;
+  total_pm_handover_rows: number;
+  not_required_count: number;
+  pending_proof_count: number;
+  pending_review_count: number;
+  reviewed_count: number;
+  needs_reupload_count: number;
+  uploaded_count: number;
+  disbursement_bill_count: number;
+};
+
+export type PaymentEvidenceLinkedRow = {
+  payslip_row_id: string;
+  worker_name_raw: string;
+  employee_code_raw: string | null;
+  net_pay_vnd: string;
+  pm_proof_status: PmProofStatus;
+  pm_proof_review_note: string | null;
+};
+
+export type PaymentEvidenceRecord = {
+  evidence_id: string;
+  payslip_batch_id: string;
+  project_id: string;
+  evidence_role: PaymentEvidenceRole;
+  visibility: PaymentEvidenceVisibility;
+  file_name: string;
+  mime_type: string;
+  byte_size: number;
+  sha256: string | null;
+  note: string | null;
+  uploaded_by_app_user_id: string | null;
+  uploaded_by_name: string | null;
+  created_at: string;
+  linked_rows?: PaymentEvidenceLinkedRow[];
+};
+
+export type PaymentEvidenceListResult = {
+  payslip_batch_id: string;
+  project_id: string;
+  batch_proof_progress: BatchProofProgress;
+  evidences: PaymentEvidenceRecord[];
+};
+
+export type PaymentEvidenceAddResult = {
+  evidence: PaymentEvidenceRecord;
+  linked_row_ids: string[];
+  batch_proof_progress: BatchProofProgress;
+};
+
+export type PaymentEvidenceContextRecord = {
+  evidence_id: string;
+  payslip_batch_id: string;
+  project_id: string;
+  evidence_role: PaymentEvidenceRole;
+  visibility: PaymentEvidenceVisibility;
+  storage_key: string;
+  file_name: string;
+  mime_type: string;
+  byte_size: number;
+  sha256: string | null;
+};
+
+export type PmProofReviewResult = {
+  payslip_batch_id: string;
+  decision: "APPROVE" | "NEEDS_REUPLOAD";
+  pm_proof_status: PmProofStatus;
+  updated_row_ids: string[];
+  updated_count: number;
+  batch_proof_progress: BatchProofProgress;
 };
 
 export type WorkdayPayslipCycleSummary = {
