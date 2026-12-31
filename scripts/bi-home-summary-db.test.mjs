@@ -1396,7 +1396,8 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     assert.equal(res.cards_status.card_attendance_self, "ok");
     assert.equal(res.card_attendance_self.today_checkin.checked_in, true);
     assert.equal(res.card_attendance_self.month_attendance.checked_in_days, 1);
-    assert.equal(res.card_attendance_self.leave.available_units, 44);
+    const expectedOfficeLeaveUnits = 20 + Number(todayVn.slice(5, 7)) * 2;
+    assert.equal(res.card_attendance_self.leave.available_units, expectedOfficeLeaveUnits);
     assert.ok(res.card_attendance_self.bulletins.unread_count >= 1);
 
     for (const key of [
