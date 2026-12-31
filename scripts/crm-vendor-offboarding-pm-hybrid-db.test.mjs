@@ -355,7 +355,7 @@ describe("Migration #351: CRM Vendor Offboarding -> Nearest PM Hybrid Dispatch (
     }
 
     const { rows: [cycle] } = await db.query(
-      `select c.care_cycle_id::text, c.queue_state, c.stage,
+      `select c.care_cycle_id::text, c.contact_id::text, c.queue_state, c.stage,
               c.assigned_app_user_id::text, c.assigned_at, c.assignment_origin,
               c.priority_reclaim_due_at, c.offboarding_origin_kind,
               c.offboarding_last_project_id, c.archived_to_stop_care,

@@ -1051,9 +1051,9 @@ describe("Migration #352: CRM Telesale Role, Auto-Dispatch & Standard Rule Pool 
     const emptyBranchFbId = nextUuid();
     await db.query(
       `insert into public.crm_channel_accounts (
-         channel_account_id, channel_kind, external_account_id, display_name,
+         channel_account_id, channel_kind, external_account_id, display_name, app_id,
          branch_id, routing_mode, route_by_project_branch, active
-       ) values ($1::uuid, 'FACEBOOK_PAGE', 'fb_empty_br_352', 'Page CN Trống', $2::uuid, 'BRANCH_WEIGHTED_POOL', false, true)`,
+       ) values ($1::uuid, 'FACEBOOK_PAGE', 'fb_empty_br_352', 'Page CN Trống', 'fb_empty_app_352', $2::uuid, 'BRANCH_WEIGHTED_POOL', false, true)`,
       [emptyBranchFbId, emptyBranchId],
     );
     const whIsolated = await rpcOn(
