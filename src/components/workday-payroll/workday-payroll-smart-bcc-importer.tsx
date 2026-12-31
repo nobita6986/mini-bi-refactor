@@ -834,7 +834,7 @@ export function WorkdayPayrollSmartBccImporter({
                       <tr className="border-b border-border text-[11px] uppercase text-muted">
                         <th className="px-2 py-1.5">Tên trên BCC</th>
                         <th className="px-2 py-1.5">Gợi ý Top 3 (1-click)</th>
-                        <th className="px-2 py-1.5">Chọn thủ công (HRP / Vendor)</th>
+                        <th className="px-2 py-1.5">Chọn thủ công (Nội bộ / Vendor)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/70">
@@ -893,14 +893,14 @@ export function WorkdayPayrollSmartBccImporter({
                                     }))
                                   }
                                 >
-                                  <option value="">-- Chọn HRP / Vendor --</option>
+                                  <option value="">-- Chọn Nội bộ / Vendor --</option>
                                   <option value="__SYSTEM_POOL__">
                                     SYSTEM_POOL (Nguồn chung)
                                   </option>
                                   {inspectData.recruiter_resolution.recruiter_options.map(
                                     (opt) => (
                                       <option key={opt.recruiter_id} value={opt.recruiter_id}>
-                                        {opt.provider_type === "vendor" ? "[Vendor] " : "[HRP] "}
+                                        {opt.provider_type === "vendor" ? "[Vendor] " : "[Nội bộ] "}
                                         {opt.display_name}
                                         {opt.personnel_code ? ` (${opt.personnel_code})` : ""}
                                       </option>

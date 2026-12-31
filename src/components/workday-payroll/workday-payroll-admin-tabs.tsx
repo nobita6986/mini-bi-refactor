@@ -478,7 +478,7 @@ export function WorkdayRecruiterAliasesTab({
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [providerFilter, setProviderFilter] = useState<
-    "ALL" | "HRP" | "VENDOR" | "SYSTEM_POOL"
+    "ALL" | "INTERNAL" | "VENDOR" | "SYSTEM_POOL"
   >("ALL");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -528,7 +528,7 @@ export function WorkdayRecruiterAliasesTab({
     }
     const useDirectory = recruiterDirectory.length > 0;
     if (mode === "RECRUITER" && useDirectory && !targetRecruiterId.trim()) {
-      setErr("Vui lòng chọn đích HRP hoặc Vendor (hoặc chuyển sang SYSTEM_POOL).");
+      setErr("Vui lòng chọn đích Nội bộ hoặc Vendor (hoặc chuyển sang SYSTEM_POOL).");
       return;
     }
     if (mode === "RECRUITER" && !useDirectory && !targetUserId.trim()) {
@@ -606,7 +606,7 @@ export function WorkdayRecruiterAliasesTab({
     <div className="space-y-4" data-testid="workday-recruiter-aliases-tab">
       <form onSubmit={handleAdd} className={styles.panelCard}>
         <h3 className="mb-3 text-sm font-bold text-[var(--navy)]">
-          Từ điển Người tuyển &amp; Vendor (HRP nội bộ + Vendor + SYSTEM_POOL)
+          Từ điển Người tuyển &amp; Vendor ({shortName} nội bộ + Vendor + SYSTEM_POOL)
         </h3>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_13rem_minmax(0,18rem)_auto] lg:items-end">
           <div className={styles.field}>
@@ -636,7 +636,7 @@ export function WorkdayRecruiterAliasesTab({
                 setMode(e.target.value === "SYSTEM_POOL" ? "SYSTEM_POOL" : "RECRUITER")
               }
             >
-              <option value="RECRUITER">Người tuyển (HRP / Vendor)</option>
+              <option value="RECRUITER">Người tuyển (Nội bộ / Vendor)</option>
               <option value="SYSTEM_POOL">SYSTEM_POOL (HR/MKT/CTV)</option>
             </select>
           </div>
@@ -657,10 +657,10 @@ export function WorkdayRecruiterAliasesTab({
                   value={targetRecruiterId}
                   onChange={(e) => setTargetRecruiterId(e.target.value)}
                 >
-                  <option value="">-- Chọn đích HRP hoặc Vendor --</option>
+                  <option value="">-- Chọn đích Nội bộ hoặc Vendor --</option>
                   {recruiterDirectory.map((opt) => (
                     <option key={opt.recruiter_id} value={opt.recruiter_id}>
-                      {opt.provider_type === "vendor" ? "[Vendor] " : "[HRP] "}
+                      {opt.provider_type === "vendor" ? "[Vendor] " : `[${shortName}] `}
                       {opt.display_name}
                       {opt.personnel_code ? ` (${opt.personnel_code})` : ""}
                     </option>
@@ -709,7 +709,7 @@ export function WorkdayRecruiterAliasesTab({
             {(
               [
                 { id: "ALL", label: `Tất cả (${aliases.length})` },
-                { id: "HRP", label: "HRP nội bộ" },
+                { id: "INTERNAL", label: `${shortName} nội bộ` },
                 { id: "VENDOR", label: "Vendor" },
                 { id: "SYSTEM_POOL", label: "SYSTEM_POOL" },
               ] as const
@@ -738,7 +738,7 @@ export function WorkdayRecruiterAliasesTab({
             <input
               type="search"
               data-testid="wp-recruiter-alias-search"
-              placeholder="Tìm alias, tên HRP, Vendor..."
+              placeholder="Tìm alias, tên nhân sự, Vendor..."
               className="h-8 w-full rounded-lg border border-border bg-surface pl-8 pr-2.5 text-xs"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -749,7 +749,7 @@ export function WorkdayRecruiterAliasesTab({
         {filteredAliases.length === 0 ? (
           <EmptyState
             title="Không tìm thấy ánh xạ phù hợp"
-            description="Khai báo bí danh tuyển dụng (HRP/Vendor/SYSTEM_POOL) hoặc điều chỉnh bộ lọc tìm kiếm."
+            description="Khai báo bí danh tuyển dụng (Nội bộ/Vendor/SYSTEM_POOL) hoặc điều chỉnh bộ lọc tìm kiếm."
           />
         ) : (
           <DataTableContainer>
@@ -758,7 +758,7 @@ export function WorkdayRecruiterAliasesTab({
                 <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted">
                   <th className="px-3 py-2">Tên / Mã gốc</th>
                   <th className="px-3 py-2">Khóa chuẩn hóa</th>
-                  <th className="px-3 py-2">Đích chuẩn (HRP / Vendor)</th>
+                  <th className="px-3 py-2">Đích chuẩn (Nội bộ / Vendor)</th>
                   <th className="px-3 py-2">Nguồn</th>
                   <th className="px-3 py-2 text-right">Xóa</th>
                 </tr>
@@ -778,7 +778,7 @@ export function WorkdayRecruiterAliasesTab({
                           <StatusBadge
                             tone={a.provider_type === "vendor" ? "warning" : "info"}
                           >
-                            {a.provider_type === "vendor" ? "Vendor" : "HRP"}
+                            {a.provider_type === "vendor" ? "Vendor" : shortName}
                           </StatusBadge>
                           <span className="font-semibold text-[var(--navy)]">
                             {formatRecruiterAliasTargetLabel(a)}

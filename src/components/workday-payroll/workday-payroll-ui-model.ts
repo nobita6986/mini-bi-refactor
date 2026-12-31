@@ -843,7 +843,7 @@ export function formatRecruiterAliasTargetLabel(alias: PayrollRecruiterAlias): s
     return `[Vendor] ${baseName}`;
   }
   if (alias.personnel_code) {
-    return `[HRP] ${baseName} (${alias.personnel_code})`;
+    return `[Nội bộ] ${baseName} (${alias.personnel_code})`;
   }
   return baseName;
 }
@@ -852,7 +852,7 @@ export function filterRecruiterAliasesList(
   aliases: readonly PayrollRecruiterAlias[],
   options: {
     search?: string;
-    providerFilter?: "ALL" | "HRP" | "VENDOR" | "SYSTEM_POOL";
+    providerFilter?: "ALL" | "INTERNAL" | "VENDOR" | "SYSTEM_POOL";
   },
 ): PayrollRecruiterAlias[] {
   const q = (options.search ?? "").trim().toLowerCase();
@@ -861,7 +861,7 @@ export function filterRecruiterAliasesList(
     if (provider === "SYSTEM_POOL" && a.pool_code !== "SYSTEM_POOL") return false;
     if (provider === "VENDOR" && a.provider_type !== "vendor") return false;
     if (
-      provider === "HRP" &&
+      provider === "INTERNAL" &&
       (a.pool_code === "SYSTEM_POOL" || a.provider_type === "vendor")
     ) {
       return false;

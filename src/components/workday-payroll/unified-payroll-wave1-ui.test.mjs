@@ -287,7 +287,7 @@ describe("Unified Payroll Wave 1 UI Model & SSR Surfaces", () => {
       filterRecruiterAliasesList(aliases, { providerFilter: "VENDOR" }).length,
       1,
     );
-    assert.match(formatRecruiterAliasTargetLabel(aliases[0]), /\[HRP\] Đỗ Tuấn Anh 3/);
+    assert.match(formatRecruiterAliasTargetLabel(aliases[0]), /\[Nội bộ\] Đỗ Tuấn Anh 3/);
     assert.match(formatRecruiterAliasTargetLabel(aliases[1]), /\[Vendor\] Công ty Vendor BN/);
   });
 
