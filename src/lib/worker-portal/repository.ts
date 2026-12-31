@@ -13,6 +13,7 @@ import {
   projectWorkerPortalConfirmWorkdayResult,
   projectWorkerPortalEpisodeDetail,
   projectWorkerPortalEpisodeList,
+  projectWorkerPortalPayslipEvidenceContext,
   projectWorkerPortalPayslipList,
   projectWorkerPortalProfile,
   projectWorkerPortalSalaryAdvanceEvidencePreviewContext,
@@ -36,6 +37,7 @@ import {
   type WorkerPortalEpisodeList,
   type WorkerPortalErrorCode,
   type WorkerPortalPayslipAction,
+  type WorkerPortalPayslipEvidenceContext,
   type WorkerPortalPayslipList,
   type WorkerPortalProfile,
   type WorkerPortalSalaryAdvanceEvidencePreviewContext,
@@ -215,6 +217,11 @@ export type WorkerPortalRepository = {
     auth_subject: string;
     period_id: string | null;
   }): Promise<WorkerPortalRepoOutcome<WorkerPortalPayslipList>>;
+  getPortalPayslipEvidenceContext?(input: {
+    auth_subject: string;
+    payslip_row_id: string;
+    evidence_id: string;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPortalPayslipEvidenceContext>>;
   confirmPortalPayslip?(input: {
     auth_subject: string;
     payslip_row_id: string;
@@ -737,6 +744,18 @@ export function createWorkerPortalRepository(
           p_period_id: input.period_id,
         },
         projectWorkerPortalPayslipList,
+        { portalContext: true },
+      );
+    },
+    getPortalPayslipEvidenceContext(input) {
+      return call(
+        "worker_portal_get_payslip_evidence_context_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_payslip_row_id: input.payslip_row_id,
+          p_evidence_id: input.evidence_id,
+        },
+        projectWorkerPortalPayslipEvidenceContext,
         { portalContext: true },
       );
     },

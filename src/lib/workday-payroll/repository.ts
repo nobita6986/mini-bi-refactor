@@ -2,12 +2,19 @@ import "server-only";
 
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import type {
+  AdvanceRecoveryDisposition,
+  BankPayoutListResult,
   BccProfileArchetype,
+  NegativeCarryoverDisposition,
   PaymentEvidenceAddResult,
   PaymentEvidenceContextRecord,
   PaymentEvidenceListResult,
   PaymentEvidenceRole,
   PayrollCompanyAlias,
+  PayrollDeductionItemType,
+  PayrollDeductionItemsListResult,
+  PayrollDeductionItemsUpsertResult,
+  PayrollDeductionRoutingTarget,
   PayrollRecruiterAlias,
   PayslipPayoutScope,
   PmProofReviewResult,
@@ -20,6 +27,10 @@ import type {
   ProjectPaySubperiodStatus,
   ProjectPayTrack,
   RecruiterAliasResolveResult,
+  SaveNegativeCarryoverDispositionResult,
+  SetAdvanceDeductPeriodResult,
+  UnifiedLedgerFrameResult,
+  VendorSettlementSummaryResult,
   WeeklyCandidatesListResult,
   WeeklyNominationReturnResult,
   WeeklyNominationStatus,
@@ -272,6 +283,24 @@ export type ReviewPmProofInput = {
   review_note?: string | null;
 };
 
+export type UpsertDeductionItemInput = {
+  deduction_item_id?: string | null;
+  worker_entry_id: string;
+  item_type: PayrollDeductionItemType;
+  amount_vnd: number;
+  note?: string | null;
+};
+
+export type ImportUnifiedPayslipBatchV2Input = {
+  project_pay_period_id: string;
+  source_workday_batch_id?: string | null;
+  file_name?: string | null;
+  file_sha256?: string | null;
+  r2_object_key?: string | null;
+  file_size_bytes?: number | null;
+  rows: ReadonlyArray<Record<string, unknown>>;
+};
+
 export type WorkdayPayrollRepository = {
   getActorAccess(actor: WorkdayActorRef): Promise<WorkdayOutcome<WorkdayActorAccess>>;
   listPeriods(
@@ -481,6 +510,60 @@ export type WorkdayPayrollRepository = {
   reviewPmProof?(
     input: WorkdayActorRef & ReviewPmProofInput,
   ): Promise<WorkdayOutcome<PmProofReviewResult>>;
+  getUnifiedLedgerFrameV2?(
+    input: WorkdayActorRef & { project_pay_period_id: string },
+  ): Promise<WorkdayOutcome<UnifiedLedgerFrameResult>>;
+  listDeductionItems?(
+    input: WorkdayActorRef & {
+      project_pay_period_id: string;
+      routing_target?: PayrollDeductionRoutingTarget | null;
+    },
+  ): Promise<WorkdayOutcome<PayrollDeductionItemsListResult>>;
+  upsertDeductionItems?(
+    input: WorkdayActorRef & {
+      project_pay_period_id: string;
+      items: readonly UpsertDeductionItemInput[];
+    },
+  ): Promise<WorkdayOutcome<PayrollDeductionItemsUpsertResult>>;
+  deleteDeductionItem?(
+    input: WorkdayActorRef & { deduction_item_id: string },
+  ): Promise<
+    WorkdayOutcome<{
+      deleted: boolean;
+      deduction_item_id: string;
+      project_pay_period_id: string;
+    }>
+  >;
+  setAdvanceDeductPeriod?(
+    input: WorkdayActorRef & {
+      request_id: string;
+      deduct_in_period_month: string | null;
+      recovery_disposition?: AdvanceRecoveryDisposition;
+      note?: string | null;
+    },
+  ): Promise<WorkdayOutcome<SetAdvanceDeductPeriodResult>>;
+  saveNegativeCarryoverDisposition?(
+    input: WorkdayActorRef & {
+      payslip_row_id: string;
+      disposition: NegativeCarryoverDisposition;
+      note?: string | null;
+    },
+  ): Promise<WorkdayOutcome<SaveNegativeCarryoverDispositionResult>>;
+  importUnifiedPayslipBatchV2?(
+    input: WorkdayActorRef & ImportUnifiedPayslipBatchV2Input,
+  ): Promise<WorkdayOutcome<WorkdayPayslipBatchDetailResult>>;
+  getVendorSettlementSummary?(
+    input: WorkdayActorRef & {
+      project_pay_period_id: string;
+      payslip_batch_id?: string | null;
+    },
+  ): Promise<WorkdayOutcome<VendorSettlementSummaryResult>>;
+  getBankPayoutList?(
+    input: WorkdayActorRef & {
+      payslip_batch_id: string;
+      include_vendor?: boolean;
+    },
+  ): Promise<WorkdayOutcome<BankPayoutListResult>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
@@ -541,6 +624,13 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
   ["WORKDAY_ROW_DISPUTED", "WORKDAY_ROW_DISPUTED"],
   ["WORKDAY_CHECK_FINALIZED", "WORKDAY_CHECK_FINALIZED"],
   ["WORKDAY_WORKER_NOT_FOUND", "WORKDAY_WORKER_NOT_FOUND"],
+  ["WORKDAY_WORKER_ENTRY_NOT_FOUND", "WORKDAY_WORKER_ENTRY_NOT_FOUND"],
+  ["WORKDAY_DEDUCTION_ITEM_NOT_FOUND", "WORKDAY_DEDUCTION_ITEM_NOT_FOUND"],
+  ["SALARY_ADVANCE_NOT_FOUND", "SALARY_ADVANCE_NOT_FOUND"],
+  ["SALARY_ADVANCE_NOT_APPROVED", "SALARY_ADVANCE_NOT_APPROVED"],
+  ["WORKDAY_PAYSLIP_ROW_NOT_FOUND", "WORKDAY_PAYSLIP_ROW_NOT_FOUND"],
+  ["WORKDAY_ROW_NOT_NEGATIVE", "WORKDAY_ROW_NOT_NEGATIVE"],
+  ["WORKDAY_ROW_UNMATCHED_WORKER", "WORKDAY_ROW_UNMATCHED_WORKER"],
   ["WORKDAY_INVALID_INPUT", "WORKDAY_INVALID_INPUT"],
 ];
 
@@ -1398,6 +1488,228 @@ export function createWorkdayPayrollRepository(
           p_review_note: input.review_note ?? null,
         },
         (d) => d as PmProofReviewResult,
+      );
+    },
+
+    getUnifiedLedgerFrameV2(input) {
+      return invoke(
+        "workday_payroll_get_unified_ledger_frame_v2",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_pay_period_id: input.project_pay_period_id,
+        },
+        (d) => {
+          const raw = asObject(d);
+          const t = asObject(raw.totals);
+          const hrpUniform = Number(t.sum_hrp_uniform_gear_vnd ?? 0) || 0;
+          const hrpLate = Number(t.sum_hrp_late_penalty_vnd ?? 0) || 0;
+          return {
+            ...(raw as unknown as UnifiedLedgerFrameResult),
+            totals: {
+              total_workers: Number(t.total_workers ?? t.total_rows ?? 0),
+              hrp_workers: Number(t.hrp_workers ?? t.hrp_count ?? 0),
+              vendor_workers: Number(t.vendor_workers ?? t.vendor_count ?? 0),
+              missing_bank_count: Number(t.missing_bank_count ?? 0),
+              overpaid_weekly_warning_count: Number(
+                t.overpaid_weekly_warning_count ?? t.overpaid_weekly_count ?? 0,
+              ),
+              total_system_advance_vnd: String(
+                t.total_system_advance_vnd ?? t.sum_advance_vnd ?? "0",
+              ),
+              total_weekly_paid_vnd: String(
+                t.total_weekly_paid_vnd ?? t.sum_weekly_paid_vnd ?? "0",
+              ),
+              total_prev_negative_carryover_vnd: String(
+                t.total_prev_negative_carryover_vnd ??
+                  t.sum_prev_negative_carryover_vnd ??
+                  "0",
+              ),
+              total_hrp_deductions_vnd: String(
+                t.total_hrp_deductions_vnd ?? String(hrpUniform + hrpLate),
+              ),
+              total_vendor_deductions_vnd: String(
+                t.total_vendor_deductions_vnd ??
+                  t.sum_vendor_routed_deduction_vnd ??
+                  "0",
+              ),
+            },
+          };
+        },
+      );
+    },
+
+    listDeductionItems(input) {
+      return invoke(
+        "workday_payroll_list_deduction_items_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_pay_period_id: input.project_pay_period_id,
+          p_routing_target: input.routing_target ?? null,
+        },
+        (d) => d as PayrollDeductionItemsListResult,
+      );
+    },
+
+    upsertDeductionItems(input) {
+      return invoke(
+        "workday_payroll_upsert_deduction_items_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_pay_period_id: input.project_pay_period_id,
+          p_items: input.items,
+        },
+        (d) => d as PayrollDeductionItemsUpsertResult,
+      );
+    },
+
+    deleteDeductionItem(input) {
+      return invoke(
+        "workday_payroll_delete_deduction_item_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_deduction_item_id: input.deduction_item_id,
+        },
+        (d) =>
+          d as {
+            deleted: boolean;
+            deduction_item_id: string;
+            project_pay_period_id: string;
+          },
+      );
+    },
+
+    setAdvanceDeductPeriod(input) {
+      return invoke(
+        "workday_payroll_set_advance_deduct_period_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_request_id: input.request_id,
+          p_deduct_in_period_month: input.deduct_in_period_month ?? null,
+          p_recovery_disposition: input.recovery_disposition ?? "NORMAL_DEDUCT",
+          p_note: input.note ?? null,
+        },
+        (d) => d as SetAdvanceDeductPeriodResult,
+      );
+    },
+
+    saveNegativeCarryoverDisposition(input) {
+      return invoke(
+        "workday_payroll_save_negative_carryover_disposition_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_payslip_row_id: input.payslip_row_id,
+          p_disposition: input.disposition,
+          p_note: input.note ?? null,
+        },
+        (d) => d as SaveNegativeCarryoverDispositionResult,
+      );
+    },
+
+    importUnifiedPayslipBatchV2(input) {
+      return invoke(
+        "workday_payroll_import_unified_payslip_batch_v2",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_pay_period_id: input.project_pay_period_id,
+          p_source_workday_batch_id: input.source_workday_batch_id ?? null,
+          p_file_name: input.file_name ?? null,
+          p_file_sha256: input.file_sha256 ?? null,
+          p_r2_object_key: input.r2_object_key ?? null,
+          p_file_size_bytes: input.file_size_bytes ?? null,
+          p_rows: input.rows,
+        },
+        (d) => d as WorkdayPayslipBatchDetailResult,
+      );
+    },
+
+    getVendorSettlementSummary(input) {
+      return invoke(
+        "workday_payroll_get_vendor_settlement_summary_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_pay_period_id: input.project_pay_period_id,
+          p_payslip_batch_id: input.payslip_batch_id ?? null,
+        },
+        (d) => {
+          const raw = asObject(d);
+          const rawVendors = Array.isArray(raw.vendors) ? raw.vendors : [];
+          const vendors = rawVendors.map((vRaw) => {
+            const v = asObject(vRaw);
+            const rawRows = Array.isArray(v.rows) ? v.rows : [];
+            const rows = rawRows.map((rRaw) => {
+              const r = asObject(rRaw);
+              const adv = Number(r.imported_advance_deduction_vnd ?? 0) || 0;
+              const wk = Number(r.system_weekly_paid_total_vnd ?? 0) || 0;
+              return {
+                payslip_row_id: String(r.payslip_row_id ?? ""),
+                worker_id: (r.worker_id ?? r.resolved_worker_id ?? null) as string | null,
+                worker_entry_id: (r.worker_entry_id ?? null) as string | null,
+                worker_code: (r.worker_code ?? r.worker_code_raw ?? null) as string | null,
+                employee_code: (r.employee_code ?? r.employee_code_raw ?? null) as
+                  | string
+                  | null,
+                full_name: String(r.full_name ?? r.worker_name_raw ?? ""),
+                total_work_hours: Number(r.total_work_hours ?? 0),
+                total_workdays: Number(r.total_workdays ?? 0),
+                gross_income_vnd: String(r.gross_income_vnd ?? "0"),
+                advances_and_weekly_vnd: String(
+                  r.advances_and_weekly_vnd ?? String(adv + wk),
+                ),
+                other_deduction_vnd: String(r.other_deduction_vnd ?? "0"),
+                net_pay_vnd: String(r.net_pay_vnd ?? "0"),
+                ...(r.vendor_deduction_vnd !== undefined
+                  ? { vendor_deduction_vnd: String(r.vendor_deduction_vnd) }
+                  : {}),
+                note_raw: (r.note_raw ?? null) as string | null,
+              };
+            });
+            return {
+              ...(v as unknown as VendorSettlementSummaryResult["vendors"][number]),
+              rows,
+            };
+          });
+          return {
+            ...(raw as unknown as VendorSettlementSummaryResult),
+            vendors,
+          };
+        },
+      );
+    },
+
+    getBankPayoutList(input) {
+      return invoke(
+        "workday_payroll_get_bank_payout_list_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_payslip_batch_id: input.payslip_batch_id,
+          p_include_vendor: Boolean(input.include_vendor),
+        },
+        (d) => {
+          const raw = asObject(d);
+          const t = asObject(raw.totals);
+          return {
+            ...(raw as unknown as BankPayoutListResult),
+            totals: {
+              payable_with_bank_count: Number(t.payable_with_bank_count ?? 0),
+              payable_with_bank_vnd: String(
+                t.payable_with_bank_vnd ?? t.payable_with_bank_total_vnd ?? "0",
+              ),
+              missing_bank_count: Number(t.missing_bank_count ?? 0),
+              missing_bank_vnd: String(
+                t.missing_bank_vnd ?? t.missing_bank_total_vnd ?? "0",
+              ),
+            },
+          };
+        },
       );
     },
   };

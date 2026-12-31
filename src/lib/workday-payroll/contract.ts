@@ -685,6 +685,13 @@ export const WORKDAY_ERROR_CODES = [
   "WORKDAY_ROW_DISPUTED",
   "WORKDAY_CHECK_FINALIZED",
   "WORKDAY_WORKER_NOT_FOUND",
+  "WORKDAY_WORKER_ENTRY_NOT_FOUND",
+  "WORKDAY_DEDUCTION_ITEM_NOT_FOUND",
+  "SALARY_ADVANCE_NOT_FOUND",
+  "SALARY_ADVANCE_NOT_APPROVED",
+  "WORKDAY_PAYSLIP_ROW_NOT_FOUND",
+  "WORKDAY_ROW_NOT_NEGATIVE",
+  "WORKDAY_ROW_UNMATCHED_WORKER",
   "WORKDAY_POLICY_IMMUTABLE",
   "WORKDAY_FILE_INVALID",
   "WORKDAY_STORAGE_UNAVAILABLE",
@@ -776,6 +783,13 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   WORKDAY_ROW_DISPUTED: "Dòng công này đang có khiếu nại, không thể xác nhận đúng.",
   WORKDAY_CHECK_FINALIZED: "Bảng công kỳ này đã được kế toán chốt sang làm lương.",
   WORKDAY_WORKER_NOT_FOUND: "Không tìm thấy hồ sơ công nhân được chọn.",
+  WORKDAY_WORKER_ENTRY_NOT_FOUND: "Không tìm thấy hồ sơ vào làm của NLĐ trong dự án.",
+  WORKDAY_DEDUCTION_ITEM_NOT_FOUND: "Không tìm thấy khoản khấu trừ đồ/thẻ/phạt yêu cầu.",
+  SALARY_ADVANCE_NOT_FOUND: "Không tìm thấy phiếu ứng lương yêu cầu.",
+  SALARY_ADVANCE_NOT_APPROVED: "Chỉ có thể điều chỉnh kỳ khấu trừ cho phiếu ứng lương đã duyệt.",
+  WORKDAY_PAYSLIP_ROW_NOT_FOUND: "Không tìm thấy dòng phiếu lương yêu cầu.",
+  WORKDAY_ROW_NOT_NEGATIVE: "Dòng phiếu lương này không có số dư âm để phân loại xử lý.",
+  WORKDAY_ROW_UNMATCHED_WORKER: "Dòng phiếu lương chưa khớp hồ sơ NLĐ trên hệ thống.",
   WORKDAY_POLICY_IMMUTABLE: "Phiên bản chính sách đã phát hành là bất biến; hãy tạo phiên bản mới.",
   WORKDAY_FILE_INVALID: "Tệp bảng công Excel không hợp lệ hoặc sai cấu trúc 13 cột A:M.",
   WORKDAY_STORAGE_UNAVAILABLE: "Kho lưu trữ tệp bảng công tạm thời không khả dụng.",
@@ -805,7 +819,13 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
     case "PROJECT_PAY_PERIOD_NOT_FOUND":
     case "WORKDAY_BCC_PROFILE_NOT_FOUND":
     case "WEEKLY_NOMINATION_NOT_FOUND":
+    case "WORKDAY_DEDUCTION_ITEM_NOT_FOUND":
+    case "SALARY_ADVANCE_NOT_FOUND":
+    case "WORKDAY_PAYSLIP_ROW_NOT_FOUND":
+    case "WORKDAY_WORKER_ENTRY_NOT_FOUND":
       return 404;
+    case "SALARY_ADVANCE_NOT_APPROVED":
+      return 409;
     case "WORKDAY_POLICY_IMMUTABLE":
     case "WORKDAY_BATCH_ALREADY_PUBLISHED":
     case "WORKDAY_BATCH_STALE":
@@ -1072,6 +1092,26 @@ export type WorkdayPayslipRowRecord = {
   advance_reconcile_diff_vnd: string;
   other_deduction_vnd: string;
   net_pay_vnd: string;
+  carryover_prev_hours?: number | string;
+  carryover_prev_pay_vnd?: string;
+  weekly_paid_w1_vnd?: string;
+  weekly_paid_w2_vnd?: string;
+  weekly_paid_w3_vnd?: string;
+  weekly_paid_w4_vnd?: string;
+  weekly_paid_w5_vnd?: string;
+  system_weekly_paid_total_vnd?: string;
+  uniform_gear_deduction_vnd?: string;
+  late_penalty_deduction_vnd?: string;
+  prev_negative_carryover_vnd?: string;
+  weekly_vs_bcc_diff_hours?: number | string | null;
+  overpaid_weekly_warning?: boolean;
+  net_disposition?: PayrollNetDisposition;
+  provider_type_snapshot?: "hrp" | "vendor";
+  vendor_id_snapshot?: string | null;
+  vendor_name_snapshot?: string | null;
+  negative_carryover_id?: string | null;
+  negative_carryover_disposition?: NegativeCarryoverDisposition | null;
+  negative_carryover_note?: string | null;
   payment_status: WorkdayPayslipPaymentStatus;
   note_raw: string | null;
   is_stale: boolean;
@@ -1667,6 +1707,342 @@ export type WorkdayWorkerSearchItem = {
 export type WorkdayWorkerSearchResult = {
   project_id: string;
   workers: WorkdayWorkerSearchItem[];
+};
+
+// ---------------------------------------------------------------------------
+// Wave 3: Unified Ledger, Template 2.0, Deductions, Carryover, Bank & Vendor
+// ---------------------------------------------------------------------------
+
+export const PAYROLL_NET_DISPOSITIONS = [
+  "PAYABLE",
+  "ZERO_SETTLED",
+  "NEGATIVE_CARRYOVER_NEXT",
+  "PM_RECOVERY",
+] as const;
+export type PayrollNetDisposition = (typeof PAYROLL_NET_DISPOSITIONS)[number];
+
+export const PAYROLL_DEDUCTION_ITEM_TYPES = [
+  "UNIFORM",
+  "IC_CARD",
+  "LOCKER_KEY",
+  "UNDER_3_DAYS_PENALTY",
+  "LATE_EARLY",
+  "OTHER",
+] as const;
+export type PayrollDeductionItemType = (typeof PAYROLL_DEDUCTION_ITEM_TYPES)[number];
+
+export const PAYROLL_DEDUCTION_ROUTING_TARGETS = [
+  "WORKER_PAYSLIP_HRP",
+  "VENDOR_SETTLEMENT_DEDUCTION",
+] as const;
+export type PayrollDeductionRoutingTarget = (typeof PAYROLL_DEDUCTION_ROUTING_TARGETS)[number];
+
+export const ADVANCE_RECOVERY_DISPOSITIONS = [
+  "NORMAL_DEDUCT",
+  "CARRYOVER_NEXT_PERIOD",
+  "PM_RECOVERY",
+] as const;
+export type AdvanceRecoveryDisposition = (typeof ADVANCE_RECOVERY_DISPOSITIONS)[number];
+
+export const NEGATIVE_CARRYOVER_DISPOSITIONS = [
+  "CARRYOVER_NEXT_PERIOD",
+  "PM_RECOVERY",
+  "SETTLED",
+] as const;
+export type NegativeCarryoverDisposition = (typeof NEGATIVE_CARRYOVER_DISPOSITIONS)[number];
+
+export type UnifiedLedgerAdvanceItem = {
+  request_id: string;
+  worker_entry_id: string;
+  requested_amount_vnd: string;
+  deduct_in_period_month: string | null;
+  recovery_disposition: AdvanceRecoveryDisposition;
+  deduct_period_note: string | null;
+  is_disbursed: boolean;
+  disbursed_at: string | null;
+  decided_at: string | null;
+};
+
+export type UnifiedLedgerFrameRow = {
+  row_index: number;
+  worker_id: string | null;
+  worker_entry_id: string;
+  source_workday_row_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  full_name: string;
+  recruiter_id: string | null;
+  recruiter_name: string | null;
+  provider_type: "hrp" | "vendor";
+  vendor_id: string | null;
+  vendor_name: string | null;
+  hire_date: string | null;
+  leave_date: string | null;
+  employment_status: string | null;
+  bank_account_number: string | null;
+  bank_name: string | null;
+  bank_account_holder_name: string | null;
+  has_valid_bank: boolean;
+  bcc_total_workdays: number | null;
+  bcc_total_hours: number | null;
+  bcc_hc_workdays: number | null;
+  bcc_cn_workdays: number | null;
+  bcc_holiday_workdays: number | null;
+  bcc_prev_month_workdays: number | null;
+  bcc_shift_hours: Record<string, number | null> | null;
+  bcc_confirmation_state: WorkdayConfirmationState | null;
+  system_advance_deduction_vnd: string;
+  system_advance_disbursed_vnd: string;
+  system_advance_approved_unpaid_vnd: string;
+  approved_advance_count: number;
+  advances: UnifiedLedgerAdvanceItem[];
+  weekly_paid_w1_vnd: string;
+  weekly_paid_w2_vnd: string;
+  weekly_paid_w3_vnd: string;
+  weekly_paid_w4_vnd: string;
+  weekly_paid_w5_vnd: string;
+  system_weekly_paid_total_vnd: string;
+  weekly_published_unpaid_vnd: string;
+  weekly_paid_hours: number;
+  weekly_vs_bcc_diff_hours: number | null;
+  overpaid_weekly_warning: boolean;
+  prev_negative_carryover_vnd: string;
+  prev_negative_carryover_ids: string[];
+  uniform_gear_deduction_vnd: string;
+  late_penalty_deduction_vnd: string;
+  vendor_routed_deduction_vnd: string;
+};
+
+export type UnifiedLedgerFrameResult = {
+  project_pay_period: {
+    project_pay_period_id: string;
+    period_id: string;
+    project_id: string;
+    project_name: string | null;
+    labor_track: ProjectPayTrack;
+    period_month: string;
+    cycle_start_date: string;
+    cycle_end_date: string;
+    status: ProjectPayPeriodStatus;
+  };
+  period: WorkdayReconPeriod;
+  subperiods: ProjectPaySubperiod[];
+  source_workday_batch_id: string | null;
+  latest_monthly_payslip_batch_id: string | null;
+  latest_monthly_payslip_status: WorkdayPayslipBatchStatus | null;
+  rows: UnifiedLedgerFrameRow[];
+  vendor_deductions_summary: Array<{
+    vendor_id: string | null;
+    vendor_name: string;
+    item_count: number;
+    total_amount_vnd: string;
+  }>;
+  totals: {
+    total_workers: number;
+    hrp_workers: number;
+    vendor_workers: number;
+    missing_bank_count: number;
+    overpaid_weekly_warning_count: number;
+    total_system_advance_vnd: string;
+    total_weekly_paid_vnd: string;
+    total_prev_negative_carryover_vnd: string;
+    total_hrp_deductions_vnd: string;
+    total_vendor_deductions_vnd: string;
+  };
+};
+
+export type PayrollDeductionItemRecord = {
+  deduction_item_id: string;
+  project_pay_period_id: string;
+  project_id: string;
+  worker_entry_id: string;
+  resolved_worker_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  worker_name: string | null;
+  item_type: PayrollDeductionItemType;
+  amount_vnd: string;
+  routing_target: PayrollDeductionRoutingTarget;
+  provider_type_snapshot: "hrp" | "vendor";
+  vendor_id_snapshot: string | null;
+  vendor_name_snapshot: string | null;
+  note: string | null;
+  created_by_app_user_id: string | null;
+  created_by_name: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type PayrollDeductionItemsSummary = {
+  hrp_total_vnd: string;
+  hrp_count: number;
+  vendor_total_vnd: string;
+  vendor_count: number;
+  by_vendor: Array<{
+    vendor_id: string | null;
+    vendor_name: string;
+    item_count: number;
+    total_amount_vnd: string;
+  }>;
+};
+
+export type PayrollDeductionItemsListResult = {
+  project_pay_period_id: string;
+  project_id: string;
+  items: PayrollDeductionItemRecord[];
+  summary: PayrollDeductionItemsSummary;
+};
+
+export type PayrollDeductionItemsUpsertResult = {
+  upserted_count: number;
+  project_pay_period_id: string;
+  items: PayrollDeductionItemRecord[];
+  summary: PayrollDeductionItemsSummary;
+};
+
+export type SetAdvanceDeductPeriodResult = {
+  request_id: string;
+  project_id: string;
+  worker_entry_id: string;
+  requested_amount_vnd: string;
+  deduct_in_period_month: string | null;
+  recovery_disposition: AdvanceRecoveryDisposition;
+  deduct_period_note: string | null;
+  deduct_period_updated_at: string | null;
+};
+
+export type SaveNegativeCarryoverDispositionResult = {
+  carryover_id: string;
+  payslip_row_id: string;
+  payslip_batch_id: string;
+  project_id: string;
+  source_period_month: string;
+  amount_vnd: string;
+  disposition: NegativeCarryoverDisposition;
+  net_disposition: PayrollNetDisposition;
+  settled_at: string | null;
+  note: string | null;
+};
+
+export type BankPayoutPayableItem = {
+  stt: number;
+  payslip_row_id: string;
+  worker_id: string | null;
+  worker_entry_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  full_name: string;
+  account_holder_name: string | null;
+  account_number: string;
+  bank_name: string;
+  amount_vnd: string;
+  transfer_content: string;
+  provider_type_snapshot: "hrp" | "vendor";
+};
+
+export type BankPayoutMissingWarningItem = {
+  payslip_row_id: string;
+  worker_id: string | null;
+  worker_entry_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  full_name: string;
+  recruiter_name: string | null;
+  amount_vnd: string;
+  account_number: string | null;
+  bank_name: string | null;
+  missing_fields: string[];
+  provider_type_snapshot: "hrp" | "vendor";
+};
+
+export type BankPayoutListResult = {
+  payslip_batch_id: string;
+  project_id: string;
+  project_name: string | null;
+  period_id: string;
+  period_code: string;
+  period_label: string;
+  batch_status: WorkdayPayslipBatchStatus;
+  revision: number;
+  payable_with_bank: BankPayoutPayableItem[];
+  missing_bank_warnings: BankPayoutMissingWarningItem[];
+  excluded_non_payable_count: number;
+  excluded_vendor_count: number;
+  totals: {
+    payable_with_bank_count: number;
+    payable_with_bank_vnd: string;
+    missing_bank_count: number;
+    missing_bank_vnd: string;
+  };
+};
+
+export type VendorSettlementRowItem = {
+  payslip_row_id: string;
+  worker_id: string | null;
+  worker_entry_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  full_name: string;
+  total_work_hours: number;
+  total_workdays: number;
+  gross_income_vnd: string;
+  advances_and_weekly_vnd: string;
+  other_deduction_vnd: string;
+  net_pay_vnd: string;
+  vendor_deduction_vnd?: string;
+  note_raw: string | null;
+};
+
+export type VendorSettlementVendorSummary = {
+  vendor_id: string | null;
+  vendor_name: string;
+  worker_count: number;
+  total_work_hours: number;
+  total_workdays: number;
+  gross_lcn_vnd: string;
+  vendor_deduction_items_vnd: string;
+  vendor_deduction_item_count: number;
+  advances_and_weekly_vnd: string;
+  row_other_deduction_vnd: string;
+  net_payable_vnd: string;
+  deduction_items: Array<{
+    deduction_item_id: string;
+    worker_entry_id: string;
+    worker_name: string | null;
+    item_type: PayrollDeductionItemType;
+    amount_vnd: string;
+    note: string | null;
+  }>;
+  rows: VendorSettlementRowItem[];
+};
+
+export type VendorSettlementSummaryResult = {
+  project_pay_period: {
+    project_pay_period_id: string;
+    period_id: string;
+    project_id: string;
+    project_name: string | null;
+    labor_track: ProjectPayTrack;
+    period_month: string;
+    cycle_start_date: string;
+    cycle_end_date: string;
+    status: ProjectPayPeriodStatus;
+  };
+  payslip_batch: {
+    payslip_batch_id: string;
+    revision: number;
+    status: WorkdayPayslipBatchStatus;
+  } | null;
+  vendors: VendorSettlementVendorSummary[];
+  totals: {
+    vendor_count: number;
+    worker_count: number;
+    total_work_hours: number;
+    gross_lcn_vnd: string;
+    vendor_deduction_items_vnd: string;
+    advances_and_weekly_vnd: string;
+    net_payable_vnd: string;
+  };
 };
 
 /**

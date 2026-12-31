@@ -356,6 +356,9 @@ import {
   WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_MIGRATION_NAME,
   WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES,
   WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_INTERNAL_SIGNATURES,
+  UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME,
+  UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES,
+  UNIFIED_PAYROLL_LEDGER_WAVE3_INTERNAL_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1604,6 +1607,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_MIGRATION_NAME)
           ? WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES
           : []),
+        ...(names.includes(UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME)
+          ? UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1934,6 +1940,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_MIGRATION_NAME)
             ? WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES
+            : []),
+          ...(names.includes(UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME)
+            ? UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -4847,6 +4856,52 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        if (names.includes(UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME)) {
+          for (const sig of UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of UNIFIED_PAYROLL_LEDGER_WAVE3_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+          }
+        }
+
         if (names.includes(HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_MIGRATION_NAME)) {
           const hrpSelfEditMigration = await readFile(
             path.join(MIGRATION_DIR, HRP_SELF_PROFILE_BIO_AND_HOME_BANNER_MIGRATION_NAME),
@@ -6064,6 +6119,52 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             );
           }
           for (const internalSig of WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_INTERNAL_SIGNATURES) {
+            const { rows: [internalRow] } = await client.query(
+              `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [internalSig],
+            );
+            assert.equal(internalRow.pub_exec, false, `${internalSig} denies PUBLIC EXECUTE`);
+            assert.equal(internalRow.anon_exec, false, `${internalSig} denies anon EXECUTE`);
+            assert.equal(internalRow.auth_exec, false, `${internalSig} denies authenticated EXECUTE`);
+            assert.equal(internalRow.svc_exec, false, `${internalSig} denies service_role EXECUTE`);
+          }
+        }
+
+        if (names.includes(UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME)) {
+          for (const sig of UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must preserve SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          for (const internalSig of UNIFIED_PAYROLL_LEDGER_WAVE3_INTERNAL_SIGNATURES) {
             const { rows: [internalRow] } = await client.query(
               `select pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
                       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
@@ -8298,6 +8399,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 ]) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse migration 422 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (names.includes(UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME)) {
+                for (const sig of [
+                  ...UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES,
+                  ...UNIFIED_PAYROLL_LEDGER_WAVE3_INTERNAL_SIGNATURES,
+                ]) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse migration 423 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

@@ -2316,6 +2316,8 @@ export type WorkerPortalWorkdayCheckItem = {
   holiday_workdays: number | null;
   prev_month_workdays: number | null;
   total_hours: number | null;
+  daily_breakdown_json?: Record<string, Record<string, unknown>> | null;
+  shift_hours_json?: Record<string, number | null> | null;
   match_tier: "AUTO_DETERMINISTIC" | "CONFIRMED_MANUAL";
   published_at: string | null;
   check_opened_at: string | null;
@@ -2453,10 +2455,17 @@ function workdayConfirmationStateVal(
     : null;
 }
 
-function exactObjectKeys(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+function exactObjectKeys(
+  obj: Record<string, unknown>,
+  requiredKeys: readonly string[],
+  optionalKeys: readonly string[] = [],
+): boolean {
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
   const actual = Object.keys(obj);
-  if (actual.length !== keys.length) return false;
-  for (const k of keys) {
+  for (const k of actual) {
+    if (!allowed.has(k)) return false;
+  }
+  for (const k of requiredKeys) {
     if (!Object.hasOwn(obj, k)) return false;
   }
   return true;
@@ -2564,9 +2573,14 @@ export function projectWorkerPortalWorkdayCheckList(
     "can_dispute",
   ] as const;
 
+  const optionalItemKeys = [
+    "daily_breakdown_json",
+    "shift_hours_json",
+  ] as const;
+
   const items: WorkerPortalWorkdayCheckItem[] = [];
   for (const it of raw.items) {
-    if (!isRecord(it) || !exactObjectKeys(it, itemKeys)) {
+    if (!isRecord(it) || !exactObjectKeys(it, itemKeys, optionalItemKeys)) {
       return null;
     }
     const row_id = isUuid(it.row_id) ? it.row_id : null;
@@ -2606,6 +2620,32 @@ export function projectWorkerPortalWorkdayCheckList(
     const can_confirm = typeof it.can_confirm === "boolean" ? it.can_confirm : null;
     const can_dispute = typeof it.can_dispute === "boolean" ? it.can_dispute : null;
 
+    const daily_breakdown_json =
+      it.daily_breakdown_json === undefined || it.daily_breakdown_json === null
+        ? null
+        : isRecord(it.daily_breakdown_json)
+          ? (it.daily_breakdown_json as Record<string, Record<string, unknown>>)
+          : undefined;
+    let shift_hours_json: Record<string, number | null> | null | undefined = null;
+    if (it.shift_hours_json !== undefined && it.shift_hours_json !== null) {
+      if (!isRecord(it.shift_hours_json)) {
+        shift_hours_json = undefined;
+      } else {
+        const cleanShift: Record<string, number | null> = {};
+        for (const [k, v] of Object.entries(it.shift_hours_json)) {
+          const parsedNum = nullableFiniteNumeric(v);
+          if (parsedNum === undefined) {
+            shift_hours_json = undefined;
+            break;
+          }
+          cleanShift[k] = parsedNum;
+        }
+        if (shift_hours_json !== undefined) {
+          shift_hours_json = cleanShift;
+        }
+      }
+    }
+
     if (
       !row_id ||
       !batch_id ||
@@ -2622,6 +2662,8 @@ export function projectWorkerPortalWorkdayCheckList(
       holiday_workdays === undefined ||
       prev_month_workdays === undefined ||
       total_hours === undefined ||
+      daily_breakdown_json === undefined ||
+      shift_hours_json === undefined ||
       !match_tier ||
       published_at === undefined ||
       check_opened_at === undefined ||
@@ -2657,6 +2699,8 @@ export function projectWorkerPortalWorkdayCheckList(
       holiday_workdays,
       prev_month_workdays,
       total_hours,
+      ...(it.daily_breakdown_json !== undefined ? { daily_breakdown_json } : {}),
+      ...(it.shift_hours_json !== undefined ? { shift_hours_json } : {}),
       match_tier,
       published_at,
       check_opened_at,
@@ -2744,6 +2788,41 @@ export function projectWorkerPortalConfirmWorkdayResult(
 export type WorkerPortalPayslipPaymentStatus = "UNPAID" | "PAID";
 export type WorkerPortalPayslipConfirmationState = "CONFIRMED_BY_WORKER" | "DISPUTED";
 export type WorkerPortalPayslipAction = "CONFIRM" | "DISPUTE";
+export type WorkerPortalPayslipBatchKind = "MONTHLY" | "WEEKLY";
+export type WorkerPortalPayslipBatchKindFilter = "ALL" | "WEEKLY" | "MONTHLY";
+export type WorkerPortalPayslipNetDisposition =
+  | "PAYABLE"
+  | "ZERO_SETTLED"
+  | "NEGATIVE_CARRYOVER_NEXT"
+  | "PM_RECOVERY";
+
+export type WorkerPortalPayslipVisibleEvidence = {
+  evidence_id: string;
+  file_name: string;
+  mime_type: string;
+  byte_size: number;
+  created_at: string | null;
+};
+
+export type WorkerPortalPayslipEvidenceContext = {
+  evidence_id: string;
+  payslip_row_id: string;
+  payslip_batch_id: string;
+  project_id: string;
+  evidence_role: "PM_INDIVIDUAL_PROOF";
+  visibility: "WORKER_VISIBLE";
+  storage_key: string;
+  file_name: string;
+  mime_type: string;
+  byte_size: number;
+  sha256: string | null;
+};
+
+export type WorkerPortalPayslipsQuery = {
+  period_id: string | null;
+  batch_kind: WorkerPortalPayslipBatchKindFilter;
+  period_month: string | null;
+};
 
 export type WorkerPortalConfirmPayslipBody = {
   action: WorkerPortalPayslipAction;
@@ -2755,22 +2834,40 @@ export type WorkerPortalConfirmPayslipBody = {
 export type WorkerPortalPayslipItem = {
   payslip_row_id: string;
   payslip_batch_id: string;
+  batch_kind?: WorkerPortalPayslipBatchKind;
+  project_pay_period_id?: string | null;
+  subperiod_id?: string | null;
+  subperiod_label?: string | null;
   period_id: string;
   period_code: string;
   period_label: string;
+  period_month?: string | null;
   project_id: string;
   project_name: string;
   entry_id: string;
   employee_code: string;
+  total_work_hours?: number | null;
   total_workdays: number | null;
+  carryover_prev_hours?: number | null;
+  carryover_prev_pay_vnd?: string;
   base_salary_vnd: string;
   overtime_salary_vnd: string;
   allowance_bonus_vnd: string;
   gross_income_vnd: string;
   advance_deduction_vnd: string;
   system_advance_deduction_vnd: string;
+  weekly_paid_w1_vnd?: string;
+  weekly_paid_w2_vnd?: string;
+  weekly_paid_w3_vnd?: string;
+  weekly_paid_w4_vnd?: string;
+  weekly_paid_w5_vnd?: string;
+  system_weekly_paid_total_vnd?: string;
+  uniform_gear_deduction_vnd?: string;
+  late_penalty_deduction_vnd?: string;
+  prev_negative_carryover_vnd?: string;
   other_deduction_vnd: string;
   net_pay_vnd: string;
+  net_disposition?: WorkerPortalPayslipNetDisposition;
   payment_status: WorkerPortalPayslipPaymentStatus;
   published_at: string | null;
   paid_at: string | null;
@@ -2782,6 +2879,7 @@ export type WorkerPortalPayslipItem = {
   dispute_status: string | null;
   can_confirm: boolean;
   can_dispute: boolean;
+  worker_visible_evidences?: WorkerPortalPayslipVisibleEvidence[];
 };
 
 export type WorkerPortalPayslipList = {
@@ -2823,10 +2921,60 @@ const PAYSLIP_CONFIRM_ALLOWED_KEYS = new Set([
   "idempotency_key",
 ]);
 
+const PAYSLIP_QUERY_KEYS = new Set(["period_id", "batch_kind", "period_month"]);
+const PAYSLIP_PERIOD_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 export function parseWorkerPortalPayslipsQuery(
   url: URL,
-): WorkerParseResult<WorkerPortalWorkdayCheckQuery> {
-  return parseWorkerPortalWorkdayCheckQuery(url);
+): WorkerParseResult<WorkerPortalPayslipsQuery> {
+  const seenKeys = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    const normalized = key.replace(/[-_]/g, "").toLowerCase();
+    if (
+      FORBIDDEN_WORKER_OVERRIDE_KEYS.has(normalized) ||
+      normalized === "appuserid" ||
+      normalized === "actorid" ||
+      normalized === "authsubject"
+    ) {
+      return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN", status: 400 };
+    }
+    if (!PAYSLIP_QUERY_KEYS.has(key) || seenKeys.has(key)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    seenKeys.add(key);
+  }
+
+  let period_id: string | null = null;
+  const rawPeriodId = url.searchParams.get("period_id");
+  if (rawPeriodId !== null && rawPeriodId.trim() !== "") {
+    const trimmed = rawPeriodId.trim();
+    if (!isUuid(trimmed)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    period_id = trimmed;
+  }
+
+  let batch_kind: WorkerPortalPayslipBatchKindFilter = "ALL";
+  const rawKind = url.searchParams.get("batch_kind");
+  if (rawKind !== null && rawKind.trim() !== "") {
+    const upper = rawKind.trim().toUpperCase();
+    if (upper !== "ALL" && upper !== "WEEKLY" && upper !== "MONTHLY") {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    batch_kind = upper;
+  }
+
+  let period_month: string | null = null;
+  const rawMonth = url.searchParams.get("period_month");
+  if (rawMonth !== null && rawMonth.trim() !== "") {
+    const trimmed = rawMonth.trim();
+    if (!PAYSLIP_PERIOD_MONTH_PATTERN.test(trimmed)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    period_month = trimmed;
+  }
+
+  return { ok: true, value: { period_id, batch_kind, period_month } };
 }
 
 export function parseWorkerPortalConfirmPayslipBody(
@@ -3016,9 +3164,31 @@ export function projectWorkerPortalPayslipList(
     "can_dispute",
   ] as const;
 
+  const optionalItemKeys = [
+    "batch_kind",
+    "project_pay_period_id",
+    "subperiod_id",
+    "subperiod_label",
+    "period_month",
+    "total_work_hours",
+    "carryover_prev_hours",
+    "carryover_prev_pay_vnd",
+    "weekly_paid_w1_vnd",
+    "weekly_paid_w2_vnd",
+    "weekly_paid_w3_vnd",
+    "weekly_paid_w4_vnd",
+    "weekly_paid_w5_vnd",
+    "system_weekly_paid_total_vnd",
+    "uniform_gear_deduction_vnd",
+    "late_penalty_deduction_vnd",
+    "prev_negative_carryover_vnd",
+    "net_disposition",
+    "worker_visible_evidences",
+  ] as const;
+
   const items: WorkerPortalPayslipItem[] = [];
   for (const it of raw.items) {
-    if (!isRecord(it) || !exactObjectKeys(it, itemKeys)) {
+    if (!isRecord(it) || !exactObjectKeys(it, itemKeys, optionalItemKeys)) {
       return null;
     }
     const payslip_row_id = isUuid(it.payslip_row_id) ? it.payslip_row_id : null;
@@ -3057,9 +3227,128 @@ export function projectWorkerPortalPayslipList(
     const can_confirm = typeof it.can_confirm === "boolean" ? it.can_confirm : null;
     const can_dispute = typeof it.can_dispute === "boolean" ? it.can_dispute : null;
 
+    const batch_kind =
+      it.batch_kind === undefined
+        ? undefined
+        : it.batch_kind === "MONTHLY" || it.batch_kind === "WEEKLY"
+          ? it.batch_kind
+          : null;
+    const project_pay_period_id =
+      it.project_pay_period_id === undefined
+        ? undefined
+        : nullableUuid(it.project_pay_period_id);
+    const subperiod_id =
+      it.subperiod_id === undefined ? undefined : nullableUuid(it.subperiod_id);
+    const subperiod_label =
+      it.subperiod_label === undefined ? undefined : nullableStr(it.subperiod_label);
+    const period_month =
+      it.period_month === undefined ? undefined : nullableStr(it.period_month);
+    const total_work_hours =
+      it.total_work_hours === undefined
+        ? undefined
+        : nullableFiniteNumeric(it.total_work_hours);
+    const carryover_prev_hours =
+      it.carryover_prev_hours === undefined
+        ? undefined
+        : nullableFiniteNumeric(it.carryover_prev_hours);
+    const carryover_prev_pay_vnd =
+      it.carryover_prev_pay_vnd === undefined
+        ? undefined
+        : vndDecimalStr(it.carryover_prev_pay_vnd);
+    const weekly_paid_w1_vnd =
+      it.weekly_paid_w1_vnd === undefined ? undefined : vndDecimalStr(it.weekly_paid_w1_vnd);
+    const weekly_paid_w2_vnd =
+      it.weekly_paid_w2_vnd === undefined ? undefined : vndDecimalStr(it.weekly_paid_w2_vnd);
+    const weekly_paid_w3_vnd =
+      it.weekly_paid_w3_vnd === undefined ? undefined : vndDecimalStr(it.weekly_paid_w3_vnd);
+    const weekly_paid_w4_vnd =
+      it.weekly_paid_w4_vnd === undefined ? undefined : vndDecimalStr(it.weekly_paid_w4_vnd);
+    const weekly_paid_w5_vnd =
+      it.weekly_paid_w5_vnd === undefined ? undefined : vndDecimalStr(it.weekly_paid_w5_vnd);
+    const system_weekly_paid_total_vnd =
+      it.system_weekly_paid_total_vnd === undefined
+        ? undefined
+        : vndDecimalStr(it.system_weekly_paid_total_vnd);
+    const uniform_gear_deduction_vnd =
+      it.uniform_gear_deduction_vnd === undefined
+        ? undefined
+        : vndDecimalStr(it.uniform_gear_deduction_vnd);
+    const late_penalty_deduction_vnd =
+      it.late_penalty_deduction_vnd === undefined
+        ? undefined
+        : vndDecimalStr(it.late_penalty_deduction_vnd);
+    const prev_negative_carryover_vnd =
+      it.prev_negative_carryover_vnd === undefined
+        ? undefined
+        : vndDecimalStr(it.prev_negative_carryover_vnd);
+    const net_disposition =
+      it.net_disposition === undefined
+        ? undefined
+        : it.net_disposition === "PAYABLE" ||
+            it.net_disposition === "ZERO_SETTLED" ||
+            it.net_disposition === "NEGATIVE_CARRYOVER_NEXT" ||
+            it.net_disposition === "PM_RECOVERY"
+          ? it.net_disposition
+          : null;
+
+    let worker_visible_evidences: WorkerPortalPayslipVisibleEvidence[] | undefined;
+    if (it.worker_visible_evidences !== undefined) {
+      if (!Array.isArray(it.worker_visible_evidences)) {
+        return null;
+      }
+      worker_visible_evidences = [];
+      for (const ev of it.worker_visible_evidences) {
+        if (
+          !isRecord(ev) ||
+          !exactObjectKeys(ev, [
+            "evidence_id",
+            "file_name",
+            "mime_type",
+            "byte_size",
+            "created_at",
+          ])
+        ) {
+          return null;
+        }
+        const evidence_id = isUuid(ev.evidence_id) ? ev.evidence_id : null;
+        const file_name = nonEmptyStr(ev.file_name);
+        const mime_type = nonEmptyStr(ev.mime_type);
+        const byte_size = posInt(ev.byte_size);
+        const created_at = nullableStr(ev.created_at);
+        if (!evidence_id || !file_name || !mime_type || byte_size === null || created_at === undefined) {
+          return null;
+        }
+        worker_visible_evidences.push({
+          evidence_id,
+          file_name,
+          mime_type,
+          byte_size,
+          created_at,
+        });
+      }
+    }
+
     if (
       !payslip_row_id ||
       !payslip_batch_id ||
+      batch_kind === null ||
+      (it.project_pay_period_id !== undefined && project_pay_period_id === undefined) ||
+      (it.subperiod_id !== undefined && subperiod_id === undefined) ||
+      (it.subperiod_label !== undefined && subperiod_label === undefined) ||
+      (it.period_month !== undefined && period_month === undefined) ||
+      (it.total_work_hours !== undefined && total_work_hours === undefined) ||
+      (it.carryover_prev_hours !== undefined && carryover_prev_hours === undefined) ||
+      carryover_prev_pay_vnd === null ||
+      weekly_paid_w1_vnd === null ||
+      weekly_paid_w2_vnd === null ||
+      weekly_paid_w3_vnd === null ||
+      weekly_paid_w4_vnd === null ||
+      weekly_paid_w5_vnd === null ||
+      system_weekly_paid_total_vnd === null ||
+      uniform_gear_deduction_vnd === null ||
+      late_penalty_deduction_vnd === null ||
+      prev_negative_carryover_vnd === null ||
+      net_disposition === null ||
       !period_id ||
       !period_code ||
       !period_label ||
@@ -3094,22 +3383,44 @@ export function projectWorkerPortalPayslipList(
     items.push({
       payslip_row_id,
       payslip_batch_id,
+      ...(batch_kind !== undefined ? { batch_kind } : {}),
+      ...(it.project_pay_period_id !== undefined ? { project_pay_period_id } : {}),
+      ...(it.subperiod_id !== undefined ? { subperiod_id } : {}),
+      ...(it.subperiod_label !== undefined ? { subperiod_label } : {}),
       period_id,
       period_code,
       period_label,
+      ...(it.period_month !== undefined ? { period_month } : {}),
       project_id,
       project_name,
       entry_id,
       employee_code,
+      ...(it.total_work_hours !== undefined ? { total_work_hours } : {}),
       total_workdays,
+      ...(it.carryover_prev_hours !== undefined ? { carryover_prev_hours } : {}),
+      ...(carryover_prev_pay_vnd !== undefined ? { carryover_prev_pay_vnd } : {}),
       base_salary_vnd,
       overtime_salary_vnd,
       allowance_bonus_vnd,
       gross_income_vnd,
       advance_deduction_vnd,
       system_advance_deduction_vnd,
+      ...(weekly_paid_w1_vnd !== undefined ? { weekly_paid_w1_vnd } : {}),
+      ...(weekly_paid_w2_vnd !== undefined ? { weekly_paid_w2_vnd } : {}),
+      ...(weekly_paid_w3_vnd !== undefined ? { weekly_paid_w3_vnd } : {}),
+      ...(weekly_paid_w4_vnd !== undefined ? { weekly_paid_w4_vnd } : {}),
+      ...(weekly_paid_w5_vnd !== undefined ? { weekly_paid_w5_vnd } : {}),
+      ...(system_weekly_paid_total_vnd !== undefined
+        ? { system_weekly_paid_total_vnd }
+        : {}),
+      ...(uniform_gear_deduction_vnd !== undefined ? { uniform_gear_deduction_vnd } : {}),
+      ...(late_penalty_deduction_vnd !== undefined ? { late_penalty_deduction_vnd } : {}),
+      ...(prev_negative_carryover_vnd !== undefined
+        ? { prev_negative_carryover_vnd }
+        : {}),
       other_deduction_vnd,
       net_pay_vnd,
+      ...(net_disposition !== undefined ? { net_disposition } : {}),
       payment_status,
       published_at,
       paid_at,
@@ -3121,6 +3432,7 @@ export function projectWorkerPortalPayslipList(
       dispute_status,
       can_confirm,
       can_dispute,
+      ...(worker_visible_evidences !== undefined ? { worker_visible_evidences } : {}),
     });
   }
 
@@ -3216,6 +3528,78 @@ export function projectWorkerPortalConfirmPayslipResult(
     },
     already_confirmed: raw.already_confirmed,
     dispute,
+  };
+}
+
+/**
+ * Ironclad Worker Evidence PII Guard projection:
+ * Accepts ONLY `visibility === "WORKER_VISIBLE"` AND `evidence_role === "PM_INDIVIDUAL_PROOF"`.
+ * Rejects `PM_GROUP_SHEET`, `DISBURSEMENT_BILL`, or `INTERNAL_ONLY` unconditionally.
+ */
+export function projectWorkerPortalPayslipEvidenceContext(
+  raw: unknown,
+): WorkerPortalPayslipEvidenceContext | null {
+  if (
+    !isRecord(raw) ||
+    !exactObjectKeys(raw, [
+      "evidence_id",
+      "payslip_row_id",
+      "payslip_batch_id",
+      "project_id",
+      "evidence_role",
+      "visibility",
+      "storage_key",
+      "file_name",
+      "mime_type",
+      "byte_size",
+      "sha256",
+    ])
+  ) {
+    return null;
+  }
+  const evidence_id = isUuid(raw.evidence_id) ? raw.evidence_id : null;
+  const payslip_row_id = isUuid(raw.payslip_row_id) ? raw.payslip_row_id : null;
+  const payslip_batch_id = isUuid(raw.payslip_batch_id) ? raw.payslip_batch_id : null;
+  const project_id = nonEmptyStr(raw.project_id);
+  const storage_key = nonEmptyStr(raw.storage_key);
+  const file_name = nonEmptyStr(raw.file_name);
+  const mime_type = nonEmptyStr(raw.mime_type);
+  const byte_size = posInt(raw.byte_size);
+  const sha256 = nullableStr(raw.sha256);
+
+  if (
+    raw.evidence_role !== "PM_INDIVIDUAL_PROOF" ||
+    raw.visibility !== "WORKER_VISIBLE"
+  ) {
+    return null;
+  }
+
+  if (
+    !evidence_id ||
+    !payslip_row_id ||
+    !payslip_batch_id ||
+    !project_id ||
+    !storage_key ||
+    !file_name ||
+    !mime_type ||
+    byte_size === null ||
+    sha256 === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    evidence_id,
+    payslip_row_id,
+    payslip_batch_id,
+    project_id,
+    evidence_role: "PM_INDIVIDUAL_PROOF",
+    visibility: "WORKER_VISIBLE",
+    storage_key,
+    file_name,
+    mime_type,
+    byte_size,
+    sha256,
   };
 }
 

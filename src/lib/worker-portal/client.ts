@@ -36,12 +36,16 @@ import type {
   WorkerPortalConfirmPayslipBody,
   WorkerPortalConfirmPayslipResult,
   WorkerPortalPayslipAction,
+  WorkerPortalPayslipBatchKind,
+  WorkerPortalPayslipBatchKindFilter,
   WorkerPortalPayslipConfirmation,
   WorkerPortalPayslipConfirmationState,
   WorkerPortalPayslipDisputeSummary,
   WorkerPortalPayslipItem,
   WorkerPortalPayslipList,
+  WorkerPortalPayslipNetDisposition,
   WorkerPortalPayslipPaymentStatus,
+  WorkerPortalPayslipVisibleEvidence,
   WorkerProfileAccountStatusDto,
 } from "./contract.ts";
 import {
@@ -79,12 +83,16 @@ export type {
   WorkerPortalConfirmPayslipBody,
   WorkerPortalConfirmPayslipResult,
   WorkerPortalPayslipAction,
+  WorkerPortalPayslipBatchKind,
+  WorkerPortalPayslipBatchKindFilter,
   WorkerPortalPayslipConfirmation,
   WorkerPortalPayslipConfirmationState,
   WorkerPortalPayslipDisputeSummary,
   WorkerPortalPayslipItem,
   WorkerPortalPayslipList,
+  WorkerPortalPayslipNetDisposition,
   WorkerPortalPayslipPaymentStatus,
+  WorkerPortalPayslipVisibleEvidence,
   WorkerProfileAccountStatusDto,
 };
 

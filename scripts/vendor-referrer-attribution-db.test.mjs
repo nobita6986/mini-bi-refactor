@@ -131,6 +131,7 @@ import {
   WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES,
   UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_RPC_SIGNATURES,
   WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES,
+  UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1944,6 +1945,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.weeklyPayrollModeSwitchAndEvidenceApplied
         ? WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.unifiedPayrollLedgerWave3Applied
+        ? UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
