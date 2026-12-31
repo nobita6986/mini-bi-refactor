@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   RefreshCw,
   Send,
   Sparkles,
@@ -30,15 +32,18 @@ import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
   extractAiMatchSuggestions,
+  extractDailyBreakdownEntries,
   formatWorkdayBorrowedIdBadge,
   formatWorkdayNumeric,
   matchTierBadgeMeta,
   sanitizeRowForDisplay,
   summarizeBatchHighlights,
+  summarizeShiftBuckets,
   unwrapWorkdayApiData,
   type WorkdayProjectOption,
   type WorkdayUserOption,
 } from "./workday-payroll-ui-model";
+import { WorkdayPayrollSmartBccImporter } from "./workday-payroll-smart-bcc-importer";
 import styles from "./workday-payroll.module.css";
 
 const PREVIEW_PAGE_SIZE = 30;
@@ -109,6 +114,7 @@ export function WorkdayPayrollUploadPanel({
   const [manualWorkerId, setManualWorkerId] = useState("");
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  const [expandedRowIds, setExpandedRowIds] = useState<Record<string, boolean>>({});
 
   const activePeriod = useMemo(
     () => periods.find((p) => p.period_id === selectedPeriodId) ?? null,
@@ -532,7 +538,20 @@ export function WorkdayPayrollUploadPanel({
 
   return (
     <div className="space-y-4" data-testid="workday-upload-panel">
-      {/* Upload Card */}
+      {/* 3-Step Smart Factory BCC Importer (.xls / .xlsx) */}
+      <WorkdayPayrollSmartBccImporter
+        periods={periods}
+        selectedPeriodId={selectedPeriodId}
+        projects={effectiveManageableProjects}
+        initialProjectId={scopeProjectId}
+        onImportCompleted={async (batchId) => {
+          setRowsOffset(0);
+          await onReloadBatchesAndAliases(batchId);
+          await loadPreviewRows(batchId, 0, tierFilter);
+        }}
+      />
+
+      {/* Legacy 13-Col Standard Template Upload Card */}
       <section className={styles.panelCard}>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,13rem)_minmax(0,15rem)_minmax(0,1fr)_auto] lg:items-end">
           <div className={styles.field}>
@@ -1046,10 +1065,41 @@ export function WorkdayPayrollUploadPanel({
                         const tierMeta = matchTierBadgeMeta(row.match_tier);
                         const aiSuggestions = extractAiMatchSuggestions(row);
                         const topAi = aiSuggestions[0] ?? null;
+                        const shiftBuckets = summarizeShiftBuckets(row);
+                        const dailyEntries = extractDailyBreakdownEntries(
+                          row.daily_breakdown_json,
+                        );
+                        const hasShiftBreakdown =
+                          shiftBuckets.length > 0 || dailyEntries.length > 0;
+                        const isExpanded = Boolean(expandedRowIds[row.row_id]);
                         return (
-                          <tr key={row.row_id} data-testid={`wp-preview-row-${row.row_index}`}>
+                          <Fragment key={row.row_id}>
+                            <tr data-testid={`wp-preview-row-${row.row_index}`}>
                             <td className="px-3 py-2 font-mono text-muted">
-                              {row.row_index}
+                              <div className="flex items-center gap-1">
+                                {hasShiftBreakdown ? (
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    aria-label={`Xem chi tiết ca/ngày dòng ${row.row_index}`}
+                                    data-testid={`wp-row-expand-shifts-${row.row_index}`}
+                                    onClick={() =>
+                                      setExpandedRowIds((prev) => ({
+                                        ...prev,
+                                        [row.row_id]: !prev[row.row_id],
+                                      }))
+                                    }
+                                    className="rounded p-0.5 text-muted hover:text-primary"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                    ) : (
+                                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                ) : null}
+                                <span>{row.row_index}</span>
+                              </div>
                             </td>
                             <td className="px-3 py-2">
                               <div className="font-medium text-foreground">
@@ -1072,6 +1122,11 @@ export function WorkdayPayrollUploadPanel({
                                   {display.isBorrowedId
                                     ? `${row.resolved_worker_code} · Bảng công: ${row.worker_name_raw}`
                                     : `→ ${row.resolved_worker_name} (${row.resolved_worker_code})`}
+                                </div>
+                              ) : null}
+                              {row.employee_code_raw ? (
+                                <div className="font-mono text-[11px] text-muted">
+                                  Mã NV: {row.employee_code_raw}
                                 </div>
                               ) : null}
                               {display.borrowedIdBadgeLabel ? (
@@ -1099,7 +1154,26 @@ export function WorkdayPayrollUploadPanel({
                                 </div>
                               ) : null}
                             </td>
-                            <td className="px-3 py-2">{display.recruiterLabel}</td>
+                            <td className="px-3 py-2">
+                              <div>{display.recruiterLabel}</div>
+                              {row.recruiter_mismatch ? (
+                                <div className="mt-1 space-y-0.5">
+                                  <StatusBadge
+                                    tone="warning"
+                                    dataTestId={`wp-row-recruiter-mismatch-${row.row_index}`}
+                                  >
+                                    RECRUITER_MISMATCH
+                                  </StatusBadge>
+                                  <div className="text-[11px] text-muted">
+                                    BCC:{" "}
+                                    {row.bcc_recruiter_display_name ||
+                                      row.bcc_recruiter_name ||
+                                      row.recruiter_raw ||
+                                      "—"}
+                                  </div>
+                                </div>
+                              ) : null}
+                            </td>
                             <td className="px-3 py-2">
                               <StatusBadge tone={tierMeta.tone}>{tierMeta.label}</StatusBadge>
                               {row.match_tier === "AI_SUGGESTED" && topAi ? (
@@ -1165,6 +1239,48 @@ export function WorkdayPayrollUploadPanel({
                               </div>
                             </td>
                           </tr>
+                            {isExpanded && hasShiftBreakdown ? (
+                              <tr
+                                data-testid={`wp-row-shift-detail-${row.row_index}`}
+                                className="bg-surface-subtle/60"
+                              >
+                                <td colSpan={8} className="px-4 py-2.5">
+                                  <div className="space-y-2">
+                                    {shiftBuckets.length > 0 ? (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {shiftBuckets.map((b) => (
+                                          <span
+                                            key={b.key}
+                                            className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px]"
+                                          >
+                                            <span className="text-muted">{b.label}: </span>
+                                            <strong className="font-mono text-foreground">
+                                              {b.value}
+                                            </strong>
+                                          </span>
+                                        ))}
+                                      </div>
+                                    ) : null}
+                                    {dailyEntries.length > 0 ? (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {dailyEntries.map((d) => (
+                                          <span
+                                            key={d.date}
+                                            className="rounded-md border border-border/80 bg-surface px-2 py-0.5 font-mono text-[10px] text-muted"
+                                          >
+                                            <strong className="text-foreground">
+                                              {d.date.slice(8, 10)}/{d.date.slice(5, 7)}
+                                            </strong>{" "}
+                                            {d.summary}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                </td>
+                              </tr>
+                            ) : null}
+                          </Fragment>
                         );
                       })}
                     </tbody>

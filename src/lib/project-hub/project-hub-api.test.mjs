@@ -1060,3 +1060,44 @@ test("route handlers & contract stay server-safe and free of direct table access
     assert.doesNotMatch(src, /\.from\s*\(/, routeFile);
   }
 });
+
+test("projectProjectHubDetail accepts and projects all 9 Wave 1 pay-cycle config fields from migration #421", async () => {
+  const { projectProjectHubDetail } = await import("./project-hub-contract.ts");
+  const base = makeDetailPayload();
+  const withPayCycle = {
+    ...base,
+    profile: {
+      ...base.profile,
+      temp_cycle_type: "CALENDAR_MONTH",
+      temp_cycle_anchor_day: 1,
+      perm_cycle_type: "CUSTOM_ANCHOR_DAY",
+      perm_cycle_anchor_day: 26,
+      perm_fee_duration_days: 180,
+      weekly_payroll_enabled: true,
+      weekly_holdback_workdays: 3,
+      advance_allowed_weekdays: [2, 4, 6],
+      weekly_payroll_allowed_weekdays: [3, 5],
+    },
+  };
+  const projected = projectProjectHubDetail(withPayCycle);
+  assert.ok(projected, "Detail payload with #421 pay-cycle fields must project cleanly");
+  assert.equal(projected.profile.temp_cycle_type, "CALENDAR_MONTH");
+  assert.equal(projected.profile.temp_cycle_anchor_day, 1);
+  assert.equal(projected.profile.perm_cycle_type, "CUSTOM_ANCHOR_DAY");
+  assert.equal(projected.profile.perm_cycle_anchor_day, 26);
+  assert.equal(projected.profile.perm_fee_duration_days, 180);
+  assert.equal(projected.profile.weekly_payroll_enabled, true);
+  assert.equal(projected.profile.weekly_holdback_workdays, 3);
+  assert.deepEqual(projected.profile.advance_allowed_weekdays, [2, 4, 6]);
+  assert.deepEqual(projected.profile.weekly_payroll_allowed_weekdays, [3, 5]);
+
+  // Invalid weekday (>7) fails closed
+  const invalid = {
+    ...base,
+    profile: {
+      ...base.profile,
+      advance_allowed_weekdays: [8],
+    },
+  };
+  assert.equal(projectProjectHubDetail(invalid), null);
+});

@@ -9,10 +9,15 @@ import {
   WORKDAY_LABOR_TYPES,
   WORKDAY_MATCH_TIERS,
   WORKDAY_POLICY_OPERATORS,
+  type BccProfileArchetype,
+  type PayrollRecruiterAlias,
+  type ProjectPayCycleConfig,
+  type ProjectPayTrack,
   type WorkdayActorAccess,
   type WorkdayBatchStatus,
   type WorkdayBatchSummary,
   type WorkdayCycleStatus,
+  type WorkdayDailyBreakdownEntry,
   type WorkdayImportBatch,
   type WorkdayImportRowRecord,
   type WorkdayLaborType,
@@ -685,4 +690,193 @@ export function formatKpiRecruiterLabel(snap: WorkdayKpiSnapshotRecord): string 
     return "Pool hệ thống (HR/MKT/CTV/Vendor)";
   }
   return snap.recruiter_name || snap.recruiter_app_user_id || "—";
+}
+
+// ---------------------------------------------------------------------------
+// Wave 1: Project Pay Cycles, Smart BCC Importer & Recruiter Aliases Helpers
+// ---------------------------------------------------------------------------
+
+export const BCC_ARCHETYPE_LABELS: Readonly<Record<BccProfileArchetype, string>> = {
+  MULTI_ROW_SHIFT_MATRIX: "Ma trận nhiều dòng/ca (Jahwa / Value / Shinsung)",
+  DAILY_PUNCH_LOG: "Nhật ký bấm thẻ theo ngày (DKT / Sheet2)",
+  DAILY_TRIPLE_COL_MATRIX: "Ma trận 3 cột/ngày (Partron)",
+  FLAT_SUMMARY_ROW: "Bảng tổng hợp 1 dòng/người (Haesung / Chuẩn)",
+};
+
+export function formatBccConfidencePercent(confidence: number | null | undefined): string {
+  if (confidence === null || confidence === undefined || !Number.isFinite(confidence)) {
+    return "0%";
+  }
+  const normalized = confidence > 0 && confidence <= 1 ? confidence * 100 : confidence;
+  const clamped = Math.max(0, Math.min(100, Math.round(normalized)));
+  return `${clamped}%`;
+}
+
+export const ISO_WEEKDAY_OPTIONS: ReadonlyArray<{ value: number; short: string; label: string }> = [
+  { value: 1, short: "T2", label: "Thứ 2" },
+  { value: 2, short: "T3", label: "Thứ 3" },
+  { value: 3, short: "T4", label: "Thứ 4" },
+  { value: 4, short: "T5", label: "Thứ 5" },
+  { value: 5, short: "T6", label: "Thứ 6" },
+  { value: 6, short: "T7", label: "Thứ 7" },
+  { value: 7, short: "CN", label: "Chủ nhật" },
+];
+
+export function toggleWeekdaySelection(
+  current: readonly number[] | null | undefined,
+  day: number,
+): number[] | null {
+  if (!Number.isInteger(day) || day < 1 || day > 7) {
+    return current ? [...current] : null;
+  }
+  const set = new Set<number>(current ?? []);
+  if (set.has(day)) {
+    set.delete(day);
+  } else {
+    set.add(day);
+  }
+  if (set.size === 0) return null;
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+export function formatWeekdaysSummary(days: readonly number[] | null | undefined): string {
+  if (!days || days.length === 0) return "Mọi ngày";
+  const byValue = new Map(ISO_WEEKDAY_OPTIONS.map((opt) => [opt.value, opt.short]));
+  return [...days]
+    .sort((a, b) => a - b)
+    .map((d) => byValue.get(d) ?? `T${d + 1}`)
+    .join(", ");
+}
+
+export function formatProjectCycleTrackSummary(
+  config: ProjectPayCycleConfig | null | undefined,
+  track: ProjectPayTrack,
+): string {
+  if (!config) return "Chưa cấu hình";
+  const cycleType =
+    track === "TEMPORARY" ? config.temp_cycle_type : config.perm_cycle_type;
+  const anchor =
+    track === "TEMPORARY" ? config.temp_cycle_anchor_day : config.perm_cycle_anchor_day;
+  if (cycleType === "CALENDAR_MONTH") {
+    return "Tháng dương lịch (01 → cuối tháng)";
+  }
+  return `Chốt ngày ${anchor} (ngày ${anchor} tháng trước → ${anchor - 1 || 28} tháng này)`;
+}
+
+export function summarizeShiftBuckets(
+  row: Pick<
+    WorkdayImportRowRecord,
+    | "regular_day_100_h"
+    | "regular_night_130_h"
+    | "ot_day_150_h"
+    | "ot_night_150_h"
+    | "ot_night_200_h"
+    | "sunday_day_200_h"
+    | "sunday_night_270_h"
+    | "holiday_day_300_h"
+    | "holiday_night_390_h"
+    | "night_allowance_30_h"
+    | "paid_leave_h"
+    | "unpaid_leave_h"
+    | "absent_h"
+    | "late_minutes"
+    | "early_leave_minutes"
+    | "meal_count"
+  >,
+): Array<{ key: string; label: string; value: string }> {
+  const specs: Array<{ key: string; label: string; val: number | null | undefined; unit: string }> = [
+    { key: "regular_day_100_h", label: "HC ngày 100%", val: row.regular_day_100_h, unit: "h" },
+    { key: "regular_night_130_h", label: "Ca đêm 130%", val: row.regular_night_130_h, unit: "h" },
+    { key: "ot_day_150_h", label: "TC ngày 150%", val: row.ot_day_150_h, unit: "h" },
+    { key: "ot_night_150_h", label: "TC đêm 150%", val: row.ot_night_150_h, unit: "h" },
+    { key: "ot_night_200_h", label: "TC đêm 200%", val: row.ot_night_200_h, unit: "h" },
+    { key: "sunday_day_200_h", label: "CN ngày 200%", val: row.sunday_day_200_h, unit: "h" },
+    { key: "sunday_night_270_h", label: "CN đêm 270%", val: row.sunday_night_270_h, unit: "h" },
+    { key: "holiday_day_300_h", label: "Lễ ngày 300%", val: row.holiday_day_300_h, unit: "h" },
+    { key: "holiday_night_390_h", label: "Lễ đêm 390%", val: row.holiday_night_390_h, unit: "h" },
+    { key: "night_allowance_30_h", label: "PC đêm 30%", val: row.night_allowance_30_h, unit: "h" },
+    { key: "paid_leave_h", label: "Phép năm", val: row.paid_leave_h, unit: "h" },
+    { key: "unpaid_leave_h", label: "Nghỉ KP", val: row.unpaid_leave_h, unit: "h" },
+    { key: "absent_h", label: "Vắng", val: row.absent_h, unit: "h" },
+    { key: "late_minutes", label: "Đi muộn", val: row.late_minutes, unit: "p" },
+    { key: "early_leave_minutes", label: "Về sớm", val: row.early_leave_minutes, unit: "p" },
+    { key: "meal_count", label: "Suất ăn", val: row.meal_count, unit: "suất" },
+  ];
+  const out: Array<{ key: string; label: string; value: string }> = [];
+  for (const s of specs) {
+    const n = s.val === null || s.val === undefined ? 0 : Number(s.val);
+    if (Number.isFinite(n) && n > 0) {
+      out.push({ key: s.key, label: s.label, value: formatWorkdayNumeric(n, s.unit) });
+    }
+  }
+  return out;
+}
+
+export function extractDailyBreakdownEntries(
+  daily: Record<string, WorkdayDailyBreakdownEntry> | null | undefined,
+): Array<{ date: string; summary: string; leaveCode: string | null }> {
+  if (!daily || typeof daily !== "object") return [];
+  return Object.entries(daily)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, entry]) => {
+      const parts: string[] = [];
+      if (entry.regular_day > 0) parts.push(`N:${formatWorkdayNumeric(entry.regular_day)}h`);
+      if (entry.regular_night > 0) parts.push(`Đ:${formatWorkdayNumeric(entry.regular_night)}h`);
+      if (entry.ot_150 > 0) parts.push(`TC1.5:${formatWorkdayNumeric(entry.ot_150)}h`);
+      if (entry.ot_200 > 0) parts.push(`TC2.0:${formatWorkdayNumeric(entry.ot_200)}h`);
+      if (entry.sunday > 0) parts.push(`CN:${formatWorkdayNumeric(entry.sunday)}h`);
+      if (entry.holiday > 0) parts.push(`L:${formatWorkdayNumeric(entry.holiday)}h`);
+      if (entry.leave_code) parts.push(entry.leave_code);
+      return {
+        date,
+        summary: parts.length > 0 ? parts.join(" · ") : "0h",
+        leaveCode: entry.leave_code ?? null,
+      };
+    });
+}
+
+export function formatRecruiterAliasTargetLabel(alias: PayrollRecruiterAlias): string {
+  if (alias.pool_code === "SYSTEM_POOL") return "SYSTEM_POOL";
+  const baseName =
+    alias.recruiter_display_name || alias.display_name || alias.vendor_display_name || "—";
+  if (alias.provider_type === "vendor") {
+    return `[Vendor] ${baseName}`;
+  }
+  if (alias.personnel_code) {
+    return `[HRP] ${baseName} (${alias.personnel_code})`;
+  }
+  return baseName;
+}
+
+export function filterRecruiterAliasesList(
+  aliases: readonly PayrollRecruiterAlias[],
+  options: {
+    search?: string;
+    providerFilter?: "ALL" | "HRP" | "VENDOR" | "SYSTEM_POOL";
+  },
+): PayrollRecruiterAlias[] {
+  const q = (options.search ?? "").trim().toLowerCase();
+  const provider = options.providerFilter ?? "ALL";
+  return aliases.filter((a) => {
+    if (provider === "SYSTEM_POOL" && a.pool_code !== "SYSTEM_POOL") return false;
+    if (provider === "VENDOR" && a.provider_type !== "vendor") return false;
+    if (
+      provider === "HRP" &&
+      (a.pool_code === "SYSTEM_POOL" || a.provider_type === "vendor")
+    ) {
+      return false;
+    }
+    if (!q) return true;
+    const hay = [
+      a.raw_alias,
+      a.normalized_alias,
+      a.display_name ?? "",
+      a.recruiter_display_name ?? "",
+      a.vendor_display_name ?? "",
+      a.personnel_code ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
 }

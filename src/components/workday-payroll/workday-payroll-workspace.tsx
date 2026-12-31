@@ -407,6 +407,9 @@ export function WorkdayPayrollWorkspace({
           selectedPeriodId={selectedPeriodId}
           onSelectPeriodId={handleSelectPeriod}
           initialCycles={initialProjectCycles}
+          projects={scopedProjects}
+          canManageCycles={canUpload}
+          initialProjectId={initialProjectId ?? ""}
           onBatchFinalized={async () => {
             if (selectedPeriodId) {
               await reloadBatchesForPeriod(selectedPeriodId);
@@ -665,7 +668,19 @@ export function WorkdayPayrollWorkspace({
                                 </div>
                               ) : null}
                             </td>
-                            <td className="px-3 py-2">{display.recruiterLabel}</td>
+                            <td className="px-3 py-2">
+                              <div>{display.recruiterLabel}</div>
+                              {row.recruiter_mismatch ? (
+                                <div className="mt-1">
+                                  <StatusBadge
+                                    tone="warning"
+                                    dataTestId={`wp-lookup-recruiter-mismatch-${row.row_index}`}
+                                  >
+                                    RECRUITER_MISMATCH
+                                  </StatusBadge>
+                                </div>
+                              ) : null}
+                            </td>
                             <td className="px-3 py-2">
                               <StatusBadge tone={tierMeta.tone}>{tierMeta.label}</StatusBadge>
                             </td>

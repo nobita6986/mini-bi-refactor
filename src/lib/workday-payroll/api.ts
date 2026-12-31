@@ -8,16 +8,28 @@ import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
 import {
+  BCC_PROFILE_ARCHETYPES,
   normalizePayrollAliasKey,
+  PROJECT_CYCLE_TYPES,
+  PROJECT_PAY_PERIOD_STATUSES,
+  PROJECT_PAY_SUBPERIOD_STATUSES,
+  PROJECT_PAY_TRACKS,
   SYSTEM_POOL_RECRUITER_KEYS,
   WORKDAY_LABOR_TYPES,
   WORKDAY_MATCH_TIERS,
   WORKDAY_MAX_IMPORT_XLSX_BYTES,
+  WORKDAY_MAX_UNIVERSAL_BCC_BYTES,
   WORKDAY_POLICY_OPERATORS,
   WORKDAY_SCHEMA_VERSION,
+  WORKDAY_UNIVERSAL_BCC_SCHEMA_VERSION,
   workdayErrorMessage,
   workdayHttpStatusForError,
+  type BccProfileArchetype,
   type ParsedPayrollRow,
+  type ProjectCycleType,
+  type ProjectPayPeriodStatus,
+  type ProjectPaySubperiodStatus,
+  type ProjectPayTrack,
   type WorkdayActorAccess,
   type WorkdayErrorCode,
   type WorkdayImportBatch,
@@ -27,6 +39,12 @@ import {
   type WorkdayReconPolicyRule,
   type WorkdayRowListResult,
 } from "./contract.ts";
+import {
+  FACTORY_BCC_MAX_FILE_BYTES,
+  inspectFactoryBccWorkbook,
+  parseFactoryBccWorkbook,
+  type BccProfileConfig,
+} from "./factory-bcc-engine.ts";
 import { matchPayrollRowsTier1 } from "./matcher-tier1.ts";
 import { parseWorkdayPayrollWorkbook } from "./parser.ts";
 import {
@@ -68,6 +86,61 @@ const POLICY_METRICS = new Set<WorkdayPolicyMetricKey>([
 ]);
 
 const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+const PERIOD_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+const XLS_CONTENT_TYPE = "application/vnd.ms-excel";
+
+function asPeriodMonth(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const t = val.trim();
+  return PERIOD_MONTH_PATTERN.test(t) ? t : null;
+}
+
+function parseAllowedWeekdays(
+  val: unknown,
+): { ok: true; value: number[] | null } | { ok: false } {
+  if (val === undefined || val === null) {
+    return { ok: true, value: null };
+  }
+  if (!Array.isArray(val)) return { ok: false };
+  if (val.length === 0) return { ok: true, value: null };
+  const set = new Set<number>();
+  for (const item of val) {
+    const num = Number(item);
+    if (!Number.isInteger(num) || num < 1 || num > 7) {
+      return { ok: false };
+    }
+    set.add(num);
+  }
+  return { ok: true, value: Array.from(set).sort((a, b) => a - b) };
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function validateBccProfileConfig(val: unknown): val is BccProfileConfig {
+  if (!isPlainObject(val)) return false;
+  if (
+    typeof val.archetype !== "string" ||
+    !(BCC_PROFILE_ARCHETYPES as readonly string[]).includes(val.archetype)
+  ) {
+    return false;
+  }
+  if (!isPlainObject(val.columns)) return false;
+  const headerRow = Number(val.header_row);
+  const dataStartRow = Number(val.data_start_row);
+  if (
+    !Number.isInteger(headerRow) ||
+    headerRow < 1 ||
+    headerRow > 200 ||
+    !Number.isInteger(dataStartRow) ||
+    dataStartRow < 1 ||
+    dataStartRow > 250
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function resolveManageableProjectIds(access: WorkdayActorAccess): string[] {
   if (Array.isArray(access.manageable_project_ids)) {
@@ -456,11 +529,50 @@ export async function handleListRecruiterAliases(
 
   const url = parseUrl(request);
   const includeInactive = url?.searchParams.get("include_inactive") === "true";
+  const includeDirectory = url?.searchParams.get("include_directory") === "true";
+  const projectIdRaw = url?.searchParams.get("project_id")?.trim() || null;
+  if (projectIdRaw !== null && !PROJECT_ID_PATTERN.test(projectIdRaw)) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const rawAliasesParams = url?.searchParams.getAll("raw_aliases") ?? [];
+  const rawAliases: string[] = [];
+  for (const part of rawAliasesParams) {
+    for (const token of part.split(",")) {
+      const clean = token.trim();
+      if (clean.length > 0 && rawAliases.length < 100) {
+        rawAliases.push(clean);
+      }
+    }
+  }
+
   const res = await dependencies.repository.listRecruiterAliases({
     ...actorRes.actor,
     include_inactive: includeInactive,
   });
   if (!res.ok) return workdayError(res.code);
+
+  if (
+    (includeDirectory || rawAliases.length > 0) &&
+    dependencies.repository.resolveRecruiterAliases
+  ) {
+    const resolved = await dependencies.repository.resolveRecruiterAliases({
+      ...actorRes.actor,
+      raw_aliases: rawAliases,
+      project_id: projectIdRaw,
+      include_directory: includeDirectory,
+    });
+    if (resolved.ok) {
+      return workdayOk({
+        aliases: res.data,
+        suggestions: resolved.data.results,
+        mapped_count: resolved.data.mapped_count,
+        unmapped_count: resolved.data.unmapped_count,
+        recruiter_options: resolved.data.recruiter_options,
+      });
+    }
+  }
+
   return workdayOk({ aliases: res.data });
 }
 
@@ -481,32 +593,64 @@ export async function handleUpsertRecruiterAlias(
 
   const rawAlias = asTrimmedString(body.raw_alias);
   const normalizedAlias = asTrimmedString(body.normalized_alias);
+  const targetRecruiterId = asTrimmedString(body.target_recruiter_id);
+  const targetVendorId = asTrimmedString(body.target_vendor_id);
   const targetAppUserId = asTrimmedString(body.target_app_user_id ?? body.app_user_id);
   const recruiterId = asTrimmedString(body.recruiter_id);
   const rawPool = asTrimmedString(body.pool_code)?.toUpperCase() ?? null;
+  const rawSource = asTrimmedString(body.alias_source)?.toUpperCase() ?? "MANUAL";
   const active = typeof body.active === "boolean" ? body.active : true;
 
   if (!rawAlias) return workdayError("WORKDAY_INVALID_INPUT");
   if (rawPool !== null && rawPool !== "SYSTEM_POOL") {
     return workdayError("WORKDAY_INVALID_INPUT");
   }
+  if (
+    rawSource !== "MANUAL" &&
+    rawSource !== "IMPORT_QUICK_MAP" &&
+    rawSource !== "SEED_EXACT"
+  ) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+  if (targetRecruiterId !== null && !isUuid(targetRecruiterId)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
   if (targetAppUserId !== null && !isUuid(targetAppUserId)) {
     return workdayError("WORKDAY_INVALID_INPUT");
   }
-  if (targetAppUserId === null && rawPool !== "SYSTEM_POOL") {
+  if (
+    targetRecruiterId === null &&
+    targetVendorId === null &&
+    targetAppUserId === null &&
+    rawPool !== "SYSTEM_POOL"
+  ) {
     return workdayError("WORKDAY_INVALID_INPUT");
   }
 
-  const res = await dependencies.repository.upsertRecruiterAlias({
-    ...actorRes.actor,
-    alias_id: aliasId ?? null,
-    raw_alias: rawAlias,
-    normalized_alias: normalizedAlias,
-    target_app_user_id: targetAppUserId,
-    recruiter_id: recruiterId,
-    pool_code: rawPool,
-    active,
-  });
+  const useV2 = Boolean(dependencies.repository.upsertRecruiterAliasV2);
+  const res = useV2
+    ? await dependencies.repository.upsertRecruiterAliasV2!({
+        ...actorRes.actor,
+        alias_id: aliasId ?? null,
+        raw_alias: rawAlias,
+        normalized_alias: normalizedAlias,
+        target_recruiter_id: targetRecruiterId,
+        target_vendor_id: targetVendorId,
+        target_app_user_id: targetAppUserId,
+        pool_code: rawPool,
+        alias_source: rawSource as "SEED_EXACT" | "MANUAL" | "IMPORT_QUICK_MAP",
+        active,
+      })
+    : await dependencies.repository.upsertRecruiterAlias({
+        ...actorRes.actor,
+        alias_id: aliasId ?? null,
+        raw_alias: rawAlias,
+        normalized_alias: normalizedAlias,
+        target_app_user_id: targetAppUserId,
+        recruiter_id: recruiterId ?? targetRecruiterId,
+        pool_code: rawPool,
+        active,
+      });
   if (!res.ok) return workdayError(res.code);
   return workdayOk({ alias: res.data }, aliasId ? 200 : 201);
 }
@@ -716,7 +860,8 @@ export async function handleUploadWorkdayBatch(
 
   const bounded = await readBoundedMultipartBody(
     request,
-    WORKDAY_MAX_IMPORT_XLSX_BYTES + MULTIPART_OVERHEAD_BYTES,
+    Math.max(WORKDAY_MAX_IMPORT_XLSX_BYTES, WORKDAY_MAX_UNIVERSAL_BCC_BYTES) +
+      MULTIPART_OVERHEAD_BYTES,
   );
   if (!bounded.ok) {
     return workdayError("BODY_INVALID");
@@ -736,7 +881,24 @@ export async function handleUploadWorkdayBatch(
 
   const periodIdRaw = formData.get("period_id");
   const periodId = typeof periodIdRaw === "string" ? periodIdRaw.trim() : "";
-  const rawScopeProject = formData.get("scope_project_id");
+  const projectPayPeriodIdRaw = formData.get("project_pay_period_id");
+  const projectPayPeriodId =
+    typeof projectPayPeriodIdRaw === "string" ? projectPayPeriodIdRaw.trim() : "";
+  const bccProfileIdRaw = formData.get("bcc_profile_id");
+  const bccProfileId =
+    typeof bccProfileIdRaw === "string" ? bccProfileIdRaw.trim() : "";
+  const bccConfigJsonRaw = formData.get("bcc_config_json");
+  const bccConfigJsonStr =
+    typeof bccConfigJsonRaw === "string" ? bccConfigJsonRaw.trim() : "";
+  const modeRaw = formData.get("mode");
+  const uploadMode = typeof modeRaw === "string" ? modeRaw.trim().toLowerCase() : "";
+  const invoiceSplitRaw = formData.get("invoice_split_label");
+  const invoiceSplitLabel =
+    typeof invoiceSplitRaw === "string" && invoiceSplitRaw.trim()
+      ? invoiceSplitRaw.trim().slice(0, 80)
+      : null;
+
+  const rawScopeProject = formData.get("scope_project_id") ?? formData.get("project_id");
   let scopeProjectId: string | null = null;
   if (rawScopeProject !== null) {
     if (typeof rawScopeProject !== "string") {
@@ -756,7 +918,237 @@ export async function handleUploadWorkdayBatch(
   }
 
   const fileEntry = formData.get("file");
-  if (!isUuid(periodId) || !(fileEntry instanceof File)) {
+  if (!(fileEntry instanceof File)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+
+  const fileName = (fileEntry.name || "workday_payroll.xlsx").trim().slice(0, 180);
+  const isLegacyXlsExt = fileName.toLowerCase().endsWith(".xls");
+  const useUniversalBcc =
+    uploadMode !== "legacy_schema_v1" &&
+    (uploadMode === "universal_bcc" ||
+      projectPayPeriodId.length > 0 ||
+      bccProfileId.length > 0 ||
+      bccConfigJsonStr.length > 0 ||
+      isLegacyXlsExt);
+
+  if (useUniversalBcc) {
+    if (!dependencies.repository.createBccBatchV2) {
+      return workdayError("WORKDAY_UNAVAILABLE");
+    }
+    if (
+      (periodId.length > 0 && !isUuid(periodId)) ||
+      (projectPayPeriodId.length > 0 && !isUuid(projectPayPeriodId)) ||
+      (bccProfileId.length > 0 && !isUuid(bccProfileId)) ||
+      (periodId.length === 0 && projectPayPeriodId.length === 0)
+    ) {
+      return workdayError("WORKDAY_INVALID_INPUT");
+    }
+    if (fileEntry.size === 0 || fileEntry.size > FACTORY_BCC_MAX_FILE_BYTES) {
+      return workdayError("WORKDAY_FILE_INVALID");
+    }
+
+    const fileBytes = new Uint8Array(await fileEntry.arrayBuffer());
+    const fileSha256 = createHash("sha256").update(fileBytes).digest("hex");
+
+    const targetPeriodMonthRaw = formData.get("target_period_month");
+    const targetPeriodMonth = asPeriodMonth(targetPeriodMonthRaw);
+    const sheetNameRaw = formData.get("sheet_name");
+    const sheetName =
+      typeof sheetNameRaw === "string" && sheetNameRaw.trim()
+        ? sheetNameRaw.trim()
+        : null;
+    const dateOrderRaw = formData.get("date_order");
+    const dateOrder =
+      typeof dateOrderRaw === "string" && dateOrderRaw.trim().toUpperCase() === "MDY"
+        ? ("MDY" as const)
+        : ("DMY" as const);
+
+    let effectiveConfig: BccProfileConfig | null = null;
+    if (bccConfigJsonStr.length > 0) {
+      let parsedCfg: unknown;
+      try {
+        parsedCfg = JSON.parse(bccConfigJsonStr) as unknown;
+      } catch {
+        return workdayError("WORKDAY_INVALID_INPUT");
+      }
+      if (!validateBccProfileConfig(parsedCfg)) {
+        return workdayError("WORKDAY_INVALID_INPUT");
+      }
+      effectiveConfig = parsedCfg;
+    } else if (bccProfileId.length > 0 && dependencies.repository.listBccProfiles) {
+      const profilesRes = await dependencies.repository.listBccProfiles({
+        ...actorRes.actor,
+        project_id: scopeProjectId,
+        include_inactive: false,
+      });
+      if (!profilesRes.ok) return workdayError(profilesRes.code);
+      const found = profilesRes.data.find((p) => p.profile_id === bccProfileId);
+      if (!found) return workdayError("WORKDAY_BCC_PROFILE_NOT_FOUND");
+      if (!validateBccProfileConfig(found.config_json)) {
+        return workdayError("WORKDAY_INVALID_INPUT");
+      }
+      effectiveConfig = found.config_json;
+    }
+
+    if (!effectiveConfig) {
+      const inspected = await inspectFactoryBccWorkbook(fileBytes, fileName, {
+        target_period_month: targetPeriodMonth,
+        sheet_name: sheetName,
+        date_order: dateOrder,
+      });
+      if (!inspected.ok) {
+        return workdayError("WORKDAY_FILE_INVALID", {
+          error_code: inspected.error_code,
+          message: inspected.error,
+        });
+      }
+      effectiveConfig = inspected.proposed_config;
+    }
+
+    const parsedBcc = await parseFactoryBccWorkbook(
+      fileBytes,
+      fileName,
+      effectiveConfig,
+      {
+        target_period_month: targetPeriodMonth,
+        sheet_name: sheetName ?? effectiveConfig.sheet_name ?? null,
+        date_order: effectiveConfig.date_order ?? dateOrder,
+      },
+    );
+    if (!parsedBcc.ok) {
+      return workdayError("WORKDAY_FILE_INVALID", {
+        error_code: parsedBcc.error_code,
+        message: parsedBcc.error,
+      });
+    }
+
+    const storage = dependencies.storage;
+    if (!storage || !storage.available()) {
+      return workdayError("WORKDAY_STORAGE_UNAVAILABLE");
+    }
+
+    const batchRef = randomUUID();
+    const r2ScopeUuid = periodId || projectPayPeriodId;
+    let objectKey: string;
+    try {
+      objectKey = storage.buildObjectKey(
+        r2ScopeUuid,
+        batchRef,
+        fileSha256,
+        parsedBcc.file_ext,
+      );
+      await storage.putWorkbook({
+        objectKey,
+        bytes: fileBytes,
+        sha256: fileSha256,
+        contentType: parsedBcc.file_ext === "xls" ? XLS_CONTENT_TYPE : undefined,
+      });
+    } catch (err) {
+      if (err instanceof WorkdayStorageError) {
+        return workdayError("WORKDAY_STORAGE_UNAVAILABLE");
+      }
+      return workdayError("WORKDAY_STORAGE_UNAVAILABLE");
+    }
+
+    const rpcRows = parsedBcc.rows.map((row) => ({
+      row_index: row.row_index,
+      sheet_name: parsedBcc.sheet_name,
+      company_raw: row.company_raw ?? "",
+      project_id: scopeProjectId,
+      worker_name_raw: row.worker_name_raw,
+      worker_name_norm: row.worker_name_norm,
+      employee_code_raw: row.employee_code_raw,
+      factory_worker_code_raw: row.employee_code_raw,
+      extracted_cccd_hash: row.extracted_cccd_hash,
+      join_date: row.join_date_iso,
+      leave_date: row.leave_date_iso,
+      recruiter_raw: row.recruiter_raw ?? "",
+      total_workdays: row.total_workdays,
+      total_hours: row.total_hours,
+      regular_day_100_h: row.regular_day_100_h,
+      regular_night_130_h: row.regular_night_130_h,
+      ot_day_150_h: row.ot_day_150_h,
+      ot_night_150_h: row.ot_night_150_h,
+      ot_night_200_h: row.ot_night_200_h,
+      sunday_day_200_h: row.sunday_day_200_h,
+      sunday_night_270_h: row.sunday_night_270_h,
+      holiday_day_300_h: row.holiday_day_300_h,
+      holiday_night_390_h: row.holiday_night_390_h,
+      night_allowance_30_h: row.night_allowance_30_h,
+      paid_leave_h: row.paid_leave_h,
+      unpaid_leave_h: row.unpaid_leave_h,
+      absent_h: row.absent_h,
+      late_minutes: row.late_minutes,
+      early_leave_minutes: row.early_leave_minutes,
+      meal_count: row.meal_count,
+      daily_breakdown_json: row.daily_breakdown_json,
+      note_raw: row.note_raw ?? "",
+      parse_issues: row.warnings.map((msg) => ({
+        code: "MISSING_REQUIRED_FIELD",
+        severity: "WARNING",
+        column: null,
+        message: msg,
+      })),
+      raw_row: {
+        source_excel_row: row.source_excel_row,
+        department_raw: row.department_raw,
+        cccd_masked: row.cccd_masked,
+      },
+    }));
+
+    const summaryJson = {
+      ...(scopeProjectId ? { scope_project_id: scopeProjectId } : {}),
+      archetype: parsedBcc.archetype,
+      sheet_name: parsedBcc.sheet_name,
+      total_source_rows_scanned: parsedBcc.total_source_rows_scanned,
+      detected_date_range: parsedBcc.detected_date_range,
+      warnings: parsedBcc.warnings,
+    };
+
+    const created = await dependencies.repository.createBccBatchV2({
+      ...actorRes.actor,
+      period_id: periodId || null,
+      project_pay_period_id: projectPayPeriodId || null,
+      scope_project_id: scopeProjectId,
+      bcc_profile_id: bccProfileId || null,
+      file_name: fileName,
+      file_sha256: fileSha256,
+      r2_object_key: objectKey,
+      file_size_bytes: fileBytes.byteLength,
+      source_file_ext: parsedBcc.file_ext,
+      invoice_split_label: invoiceSplitLabel,
+      schema_version: WORKDAY_UNIVERSAL_BCC_SCHEMA_VERSION,
+      summary_json: summaryJson,
+      rows: rpcRows,
+    });
+
+    if (!created.ok) {
+      await storage.deleteWorkbook(objectKey).catch(() => undefined);
+      return workdayError(created.code);
+    }
+
+    return workdayOk(
+      {
+        batch: sanitizeBatch(created.data.batch),
+        matching_summary: created.data.matching_summary,
+        preview: {
+          sheet_name: parsedBcc.sheet_name,
+          archetype: parsedBcc.archetype,
+          file_ext: parsedBcc.file_ext,
+          total_workers: parsedBcc.total_workers,
+          total_source_rows_scanned: parsedBcc.total_source_rows_scanned,
+          detected_date_range: parsedBcc.detected_date_range,
+          distinct_recruiters: parsedBcc.distinct_recruiters,
+          warnings: parsedBcc.warnings,
+        },
+      },
+      201,
+    );
+  }
+
+  // Legacy schema_v1 path (100% backward compatible)
+  if (!isUuid(periodId)) {
     return workdayError("WORKDAY_INVALID_INPUT");
   }
   if (fileEntry.size === 0 || fileEntry.size > WORKDAY_MAX_IMPORT_XLSX_BYTES) {
@@ -764,7 +1156,6 @@ export async function handleUploadWorkdayBatch(
   }
 
   const fileBytes = new Uint8Array(await fileEntry.arrayBuffer());
-  const fileName = (fileEntry.name || "workday_payroll.xlsx").trim().slice(0, 180);
   const fileSha256 = createHash("sha256").update(fileBytes).digest("hex");
 
   const ctxRes = await dependencies.repository.getMatchingContext({
@@ -1288,4 +1679,523 @@ export async function handleSearchWorkdayWorkers(
   });
   if (!res.ok) return workdayError(res.code);
   return workdayOk(res.data);
+}
+
+// ---------------------------------------------------------------------------
+// Wave 1: Project Pay Cycles, Subperiods, BCC Profiles & Read-Only Inspect
+// ---------------------------------------------------------------------------
+
+export async function handleListProjectPayPeriods(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+  if (!dependencies.repository.listProjectPayPeriods) {
+    return workdayError("WORKDAY_UNAVAILABLE");
+  }
+
+  const url = parseUrl(request);
+  if (!url) return workdayError("WORKDAY_INVALID_QUERY");
+
+  const projectIdRaw = url.searchParams.get("project_id")?.trim() || null;
+  if (projectIdRaw !== null && !PROJECT_ID_PATTERN.test(projectIdRaw)) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const periodMonthParam = url.searchParams.get("period_month");
+  const periodMonth =
+    periodMonthParam && periodMonthParam.trim() !== ""
+      ? asPeriodMonth(periodMonthParam)
+      : null;
+  if (periodMonthParam && periodMonthParam.trim() !== "" && !periodMonth) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const laborTrackParam = url.searchParams.get("labor_track")?.trim().toUpperCase() || "";
+  if (
+    laborTrackParam !== "" &&
+    !(PROJECT_PAY_TRACKS as readonly string[]).includes(laborTrackParam)
+  ) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const statusParam = url.searchParams.get("status")?.trim().toUpperCase() || "";
+  if (
+    statusParam !== "" &&
+    !(PROJECT_PAY_PERIOD_STATUSES as readonly string[]).includes(statusParam)
+  ) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+
+  const res = await dependencies.repository.listProjectPayPeriods({
+    ...actorRes.actor,
+    project_id: projectIdRaw,
+    period_month: periodMonth,
+    labor_track: (laborTrackParam || null) as ProjectPayTrack | null,
+    status: (statusParam || null) as ProjectPayPeriodStatus | null,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk(res.data);
+}
+
+export async function handleUpsertProjectPayPeriodOrConfig(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+  method: "POST" | "PATCH" = "POST",
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+
+  const parsed = await parseMutationJson(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body;
+
+  const isConfigUpdate =
+    body.config_update === true ||
+    (method === "PATCH" && body.expected_version !== undefined);
+
+  if (isConfigUpdate) {
+    if (!dependencies.repository.updateProjectPayCycleConfig) {
+      return workdayError("WORKDAY_UNAVAILABLE");
+    }
+    const projectId = asTrimmedString(body.project_id);
+    if (!projectId || !PROJECT_ID_PATTERN.test(projectId)) {
+      return workdayError("PROJECT_PAY_CYCLE_CONFIG_INVALID");
+    }
+    const expectedVersion = Number(body.expected_version);
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      return workdayError("PROJECT_PAY_CYCLE_CONFIG_INVALID");
+    }
+
+    const tempCycleType =
+      (asTrimmedString(body.temp_cycle_type)?.toUpperCase() as ProjectCycleType | undefined) ??
+      "CALENDAR_MONTH";
+    const permCycleType =
+      (asTrimmedString(body.perm_cycle_type)?.toUpperCase() as ProjectCycleType | undefined) ??
+      "CUSTOM_ANCHOR_DAY";
+    if (
+      !(PROJECT_CYCLE_TYPES as readonly string[]).includes(tempCycleType) ||
+      !(PROJECT_CYCLE_TYPES as readonly string[]).includes(permCycleType)
+    ) {
+      return workdayError("PROJECT_PAY_CYCLE_CONFIG_INVALID");
+    }
+
+    const tempAnchor =
+      body.temp_cycle_anchor_day === undefined ? 1 : Number(body.temp_cycle_anchor_day);
+    const permAnchor =
+      body.perm_cycle_anchor_day === undefined ? 26 : Number(body.perm_cycle_anchor_day);
+    const permFeeDays =
+      body.perm_fee_duration_days === undefined ? 90 : Number(body.perm_fee_duration_days);
+    const holdbackDays =
+      body.weekly_holdback_workdays === undefined ? 3 : Number(body.weekly_holdback_workdays);
+
+    if (
+      !Number.isInteger(tempAnchor) ||
+      tempAnchor < 1 ||
+      tempAnchor > 28 ||
+      !Number.isInteger(permAnchor) ||
+      permAnchor < 1 ||
+      permAnchor > 28 ||
+      !Number.isInteger(permFeeDays) ||
+      permFeeDays < 30 ||
+      permFeeDays > 365 ||
+      !Number.isInteger(holdbackDays) ||
+      holdbackDays < 0 ||
+      holdbackDays > 14
+    ) {
+      return workdayError("PROJECT_PAY_CYCLE_CONFIG_INVALID");
+    }
+
+    const advWeekdays = parseAllowedWeekdays(body.advance_allowed_weekdays);
+    const weeklyWeekdays = parseAllowedWeekdays(body.weekly_payroll_allowed_weekdays);
+    if (!advWeekdays.ok || !weeklyWeekdays.ok) {
+      return workdayError("PROJECT_PAY_CYCLE_CONFIG_INVALID");
+    }
+
+    const reason =
+      asTrimmedString(body.reason)?.slice(0, 300) ??
+      "Cập nhật cấu hình chu kỳ công–lương dự án";
+    const idempotencyKey =
+      asTrimmedString(request.headers.get("idempotency-key")) ??
+      asTrimmedString(body.idempotency_key) ??
+      randomUUID();
+
+    const res = await dependencies.repository.updateProjectPayCycleConfig({
+      ...actorRes.actor,
+      project_id: projectId,
+      expected_version: expectedVersion,
+      temp_cycle_type: tempCycleType,
+      temp_cycle_anchor_day: tempAnchor,
+      perm_cycle_type: permCycleType,
+      perm_cycle_anchor_day: permAnchor,
+      perm_fee_duration_days: permFeeDays,
+      weekly_payroll_enabled:
+        typeof body.weekly_payroll_enabled === "boolean"
+          ? body.weekly_payroll_enabled
+          : true,
+      weekly_holdback_workdays: holdbackDays,
+      advance_allowed_weekdays: advWeekdays.value,
+      weekly_payroll_allowed_weekdays: weeklyWeekdays.value,
+      reason,
+      idempotency_key: idempotencyKey,
+    });
+    if (!res.ok) return workdayError(res.code);
+    return workdayOk({ config: res.data }, 200);
+  }
+
+  if (!dependencies.repository.upsertProjectPayPeriod) {
+    return workdayError("WORKDAY_UNAVAILABLE");
+  }
+
+  const projectPayPeriodId = asTrimmedString(body.project_pay_period_id);
+  if (projectPayPeriodId !== null && !isUuid(projectPayPeriodId)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+  const projectId = asTrimmedString(body.project_id);
+  const laborTrack = asTrimmedString(body.labor_track)?.toUpperCase() ?? "";
+  const periodMonth = asPeriodMonth(body.period_month);
+  if (
+    !projectId ||
+    !PROJECT_ID_PATTERN.test(projectId) ||
+    !(PROJECT_PAY_TRACKS as readonly string[]).includes(laborTrack) ||
+    !periodMonth
+  ) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+
+  const cycleStart =
+    body.cycle_start_date === undefined || body.cycle_start_date === null || body.cycle_start_date === ""
+      ? null
+      : asIsoDate(body.cycle_start_date);
+  const cycleEnd =
+    body.cycle_end_date === undefined || body.cycle_end_date === null || body.cycle_end_date === ""
+      ? null
+      : asIsoDate(body.cycle_end_date);
+  if (
+    (body.cycle_start_date !== undefined &&
+      body.cycle_start_date !== null &&
+      body.cycle_start_date !== "" &&
+      cycleStart === null) ||
+    (body.cycle_end_date !== undefined &&
+      body.cycle_end_date !== null &&
+      body.cycle_end_date !== "" &&
+      cycleEnd === null) ||
+    (cycleStart && cycleEnd && cycleEnd < cycleStart)
+  ) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+
+  const rawStatus = asTrimmedString(body.status)?.toUpperCase() ?? "OPEN";
+  if (!(PROJECT_PAY_PERIOD_STATUSES as readonly string[]).includes(rawStatus)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+
+  const res = await dependencies.repository.upsertProjectPayPeriod({
+    ...actorRes.actor,
+    project_pay_period_id: projectPayPeriodId,
+    project_id: projectId,
+    labor_track: laborTrack as ProjectPayTrack,
+    period_month: periodMonth,
+    cycle_start_date: cycleStart,
+    cycle_end_date: cycleEnd,
+    status: rawStatus as ProjectPayPeriodStatus,
+    auto_generate_subperiods: body.auto_generate_subperiods === true,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk({ period: res.data }, method === "POST" && !projectPayPeriodId ? 201 : 200);
+}
+
+export async function handleUpsertProjectPaySubperiods(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+  projectPayPeriodId: string,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+  if (!isUuid(projectPayPeriodId)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+  if (!dependencies.repository.upsertProjectPaySubperiods) {
+    return workdayError("WORKDAY_UNAVAILABLE");
+  }
+
+  const parsed = await parseMutationJson(request);
+  if (!parsed.ok) return parsed.response;
+  const rawList = parsed.body.subperiods;
+  if (!Array.isArray(rawList) || rawList.length === 0 || rawList.length > 6) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+
+  const seenWeeks = new Set<number>();
+  const subperiods: Array<{
+    subperiod_id?: string | null;
+    week_index: number;
+    label: string;
+    start_date: string;
+    end_date: string;
+    status: ProjectPaySubperiodStatus;
+  }> = [];
+
+  for (const item of rawList) {
+    if (!isPlainObject(item)) return workdayError("WORKDAY_INVALID_INPUT");
+    const weekIndex = Number(item.week_index);
+    const label = asTrimmedString(item.label);
+    const startDate = asIsoDate(item.start_date);
+    const endDate = asIsoDate(item.end_date);
+    const statusRaw = asTrimmedString(item.status)?.toUpperCase() ?? "OPEN";
+    const subperiodId = asTrimmedString(item.subperiod_id);
+
+    if (
+      !Number.isInteger(weekIndex) ||
+      weekIndex < 1 ||
+      weekIndex > 6 ||
+      seenWeeks.has(weekIndex) ||
+      !label ||
+      label.length > 120 ||
+      !startDate ||
+      !endDate ||
+      endDate < startDate ||
+      !(PROJECT_PAY_SUBPERIOD_STATUSES as readonly string[]).includes(statusRaw) ||
+      (subperiodId !== null && !isUuid(subperiodId))
+    ) {
+      return workdayError("WORKDAY_INVALID_INPUT");
+    }
+    seenWeeks.add(weekIndex);
+    subperiods.push({
+      ...(subperiodId ? { subperiod_id: subperiodId } : {}),
+      week_index: weekIndex,
+      label,
+      start_date: startDate,
+      end_date: endDate,
+      status: statusRaw as ProjectPaySubperiodStatus,
+    });
+  }
+
+  const res = await dependencies.repository.upsertProjectPaySubperiods({
+    ...actorRes.actor,
+    project_pay_period_id: projectPayPeriodId,
+    subperiods,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk({ period: res.data }, 200);
+}
+
+export async function handleListBccProfiles(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+  if (!dependencies.repository.listBccProfiles) {
+    return workdayError("WORKDAY_UNAVAILABLE");
+  }
+
+  const url = parseUrl(request);
+  if (!url) return workdayError("WORKDAY_INVALID_QUERY");
+
+  const projectId = url.searchParams.get("project_id")?.trim() || null;
+  if (projectId !== null && !PROJECT_ID_PATTERN.test(projectId)) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+  const laborTrackRaw = url.searchParams.get("labor_track")?.trim().toUpperCase() || "";
+  if (
+    laborTrackRaw !== "" &&
+    !(WORKDAY_LABOR_TYPES as readonly string[]).includes(laborTrackRaw)
+  ) {
+    return workdayError("WORKDAY_INVALID_QUERY");
+  }
+  const includeInactive = url.searchParams.get("include_inactive") === "true";
+
+  const res = await dependencies.repository.listBccProfiles({
+    ...actorRes.actor,
+    project_id: projectId,
+    labor_track: (laborTrackRaw || null) as WorkdayLaborType | null,
+    include_inactive: includeInactive,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk({ profiles: res.data });
+}
+
+export async function handleUpsertBccProfile(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+  method: "POST" | "PATCH" = "POST",
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+  if (!dependencies.repository.upsertBccProfile) {
+    return workdayError("WORKDAY_UNAVAILABLE");
+  }
+
+  const parsed = await parseMutationJson(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body;
+
+  const profileId = asTrimmedString(body.profile_id);
+  if (profileId !== null && !isUuid(profileId)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+  const projectId = asTrimmedString(body.project_id);
+  const laborTrack = asTrimmedString(body.labor_track)?.toUpperCase() ?? "TEMPORARY";
+  const profileName = asTrimmedString(body.profile_name);
+  const archetype = asTrimmedString(body.archetype)?.toUpperCase() ?? "";
+
+  if (
+    !projectId ||
+    !PROJECT_ID_PATTERN.test(projectId) ||
+    !(WORKDAY_LABOR_TYPES as readonly string[]).includes(laborTrack) ||
+    !profileName ||
+    profileName.length > 120 ||
+    !(BCC_PROFILE_ARCHETYPES as readonly string[]).includes(archetype) ||
+    !isPlainObject(body.config_json)
+  ) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+
+  const res = await dependencies.repository.upsertBccProfile({
+    ...actorRes.actor,
+    profile_id: profileId,
+    project_id: projectId,
+    labor_track: laborTrack as WorkdayLaborType,
+    profile_name: profileName,
+    archetype: archetype as BccProfileArchetype,
+    config_json: body.config_json,
+    is_default: typeof body.is_default === "boolean" ? body.is_default : true,
+    active: typeof body.active === "boolean" ? body.active : true,
+  });
+  if (!res.ok) return workdayError(res.code);
+  return workdayOk({ profile: res.data }, method === "POST" && !profileId ? 201 : 200);
+}
+
+export async function handleInspectWorkdayBatch(
+  request: Request,
+  dependencies: WorkdayPayrollApiDependencies,
+): Promise<Response> {
+  const actorRes = await resolveActor(request, dependencies);
+  if (!actorRes.ok) return actorRes.response;
+  if (!isSameOriginAuthRequest(request)) return workdayError("CSRF_REJECTED");
+
+  const accessRes = await dependencies.repository.getActorAccess(actorRes.actor);
+  if (!accessRes.ok) return workdayError(accessRes.code);
+  if (!canManageAnyPayroll(accessRes.data)) {
+    return workdayError("WORKDAY_FORBIDDEN");
+  }
+
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("multipart/form-data")) {
+    return workdayError("CONTENT_TYPE_INVALID");
+  }
+
+  const bounded = await readBoundedMultipartBody(
+    request,
+    FACTORY_BCC_MAX_FILE_BYTES + MULTIPART_OVERHEAD_BYTES,
+  );
+  if (!bounded.ok) {
+    return workdayError("BODY_INVALID");
+  }
+
+  let formData: FormData;
+  try {
+    const reconstructed = new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: Buffer.from(bounded.bytes),
+    });
+    formData = await reconstructed.formData();
+  } catch {
+    return workdayError("BODY_INVALID");
+  }
+
+  const rawProjectId = formData.get("project_id") ?? formData.get("scope_project_id");
+  let projectId: string | null = null;
+  if (rawProjectId !== null) {
+    if (typeof rawProjectId !== "string") {
+      return workdayError("WORKDAY_INVALID_INPUT");
+    }
+    const trimmed = rawProjectId.trim();
+    if (trimmed.length > 0) {
+      if (!PROJECT_ID_PATTERN.test(trimmed)) {
+        return workdayError("WORKDAY_INVALID_INPUT");
+      }
+      projectId = trimmed;
+    }
+  }
+  if (!canManageScopeProject(accessRes.data, projectId)) {
+    return workdayError("WORKDAY_FORBIDDEN");
+  }
+
+  const fileEntry = formData.get("file");
+  if (!(fileEntry instanceof File)) {
+    return workdayError("WORKDAY_INVALID_INPUT");
+  }
+  if (fileEntry.size === 0 || fileEntry.size > FACTORY_BCC_MAX_FILE_BYTES) {
+    return workdayError("WORKDAY_FILE_INVALID");
+  }
+
+  const fileBytes = new Uint8Array(await fileEntry.arrayBuffer());
+  const fileName = (fileEntry.name || "bcc.xlsx").trim().slice(0, 180);
+  const targetPeriodMonth = asPeriodMonth(formData.get("target_period_month"));
+  const sheetNameRaw = formData.get("sheet_name");
+  const sheetName =
+    typeof sheetNameRaw === "string" && sheetNameRaw.trim()
+      ? sheetNameRaw.trim()
+      : null;
+  const dateOrderRaw = formData.get("date_order");
+  const dateOrder =
+    typeof dateOrderRaw === "string" && dateOrderRaw.trim().toUpperCase() === "MDY"
+      ? ("MDY" as const)
+      : ("DMY" as const);
+  const laborTrackRaw = formData.get("labor_track");
+  const laborTrack =
+    typeof laborTrackRaw === "string" &&
+    (WORKDAY_LABOR_TYPES as readonly string[]).includes(laborTrackRaw.trim().toUpperCase())
+      ? (laborTrackRaw.trim().toUpperCase() as WorkdayLaborType)
+      : null;
+
+  const inspected = await inspectFactoryBccWorkbook(fileBytes, fileName, {
+    target_period_month: targetPeriodMonth,
+    sheet_name: sheetName,
+    date_order: dateOrder,
+  });
+  if (!inspected.ok) {
+    return workdayError("WORKDAY_FILE_INVALID", {
+      error_code: inspected.error_code,
+      message: inspected.error,
+    });
+  }
+
+  const rawRecruiterLabels = inspected.distinct_recruiters.map((r) => r.raw_label);
+
+  const [profilesOutcome, recruiterOutcome] = await Promise.all([
+    projectId && dependencies.repository.listBccProfiles
+      ? dependencies.repository.listBccProfiles({
+          ...actorRes.actor,
+          project_id: projectId,
+          labor_track: laborTrack,
+          include_inactive: false,
+        })
+      : Promise.resolve(null),
+    dependencies.repository.resolveRecruiterAliases
+      ? dependencies.repository.resolveRecruiterAliases({
+          ...actorRes.actor,
+          raw_aliases: rawRecruiterLabels,
+          project_id: projectId,
+          include_directory: true,
+        })
+      : Promise.resolve(null),
+  ]);
+
+  return workdayOk({
+    inspection: inspected,
+    saved_profiles: profilesOutcome?.ok ? profilesOutcome.data : [],
+    recruiter_resolution: recruiterOutcome?.ok
+      ? recruiterOutcome.data
+      : {
+          results: [],
+          mapped_count: 0,
+          unmapped_count: rawRecruiterLabels.length,
+          recruiter_options: [],
+        },
+  });
 }

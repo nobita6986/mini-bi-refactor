@@ -2,8 +2,18 @@ import "server-only";
 
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import type {
+  BccProfileArchetype,
   PayrollCompanyAlias,
   PayrollRecruiterAlias,
+  ProjectBccProfile,
+  ProjectCycleType,
+  ProjectPayCycleConfig,
+  ProjectPayPeriod,
+  ProjectPayPeriodStatus,
+  ProjectPayPeriodsListResult,
+  ProjectPaySubperiodStatus,
+  ProjectPayTrack,
+  RecruiterAliasResolveResult,
   WorkdayActorAccess,
   WorkdayErrorCode,
   WorkdayFinalizeBatchResult,
@@ -64,10 +74,88 @@ export type UpsertRecruiterAliasInput = {
   alias_id?: string | null;
   raw_alias: string;
   normalized_alias?: string | null;
+  target_recruiter_id?: string | null;
   target_app_user_id?: string | null;
+  target_vendor_id?: string | null;
   recruiter_id?: string | null;
   pool_code?: "SYSTEM_POOL" | null;
+  alias_source?: "SEED_EXACT" | "MANUAL" | "IMPORT_QUICK_MAP";
   active?: boolean;
+};
+
+export type UpdateProjectPayCycleConfigInput = {
+  project_id: string;
+  expected_version: number;
+  temp_cycle_type?: ProjectCycleType;
+  temp_cycle_anchor_day?: number;
+  perm_cycle_type?: ProjectCycleType;
+  perm_cycle_anchor_day?: number;
+  perm_fee_duration_days?: number;
+  weekly_payroll_enabled?: boolean;
+  weekly_holdback_workdays?: number;
+  advance_allowed_weekdays?: number[] | null;
+  weekly_payroll_allowed_weekdays?: number[] | null;
+  reason: string;
+  idempotency_key: string;
+};
+
+export type UpsertProjectPayPeriodInput = {
+  project_pay_period_id?: string | null;
+  project_id: string;
+  labor_track: ProjectPayTrack;
+  period_month: string;
+  cycle_start_date?: string | null;
+  cycle_end_date?: string | null;
+  status?: ProjectPayPeriodStatus;
+  auto_generate_subperiods?: boolean;
+};
+
+export type UpsertProjectPaySubperiodItem = {
+  subperiod_id?: string | null;
+  week_index: number;
+  label: string;
+  start_date: string;
+  end_date: string;
+  status?: ProjectPaySubperiodStatus;
+};
+
+export type UpsertBccProfileInput = {
+  profile_id?: string | null;
+  project_id: string;
+  labor_track?: "TEMPORARY" | "PERMANENT" | "ALL";
+  profile_name: string;
+  archetype: BccProfileArchetype;
+  config_json: Record<string, unknown>;
+  is_default?: boolean;
+  active?: boolean;
+};
+
+export type CreateBccBatchV2Input = {
+  period_id?: string | null;
+  project_pay_period_id?: string | null;
+  scope_project_id?: string | null;
+  bcc_profile_id?: string | null;
+  file_name: string;
+  file_sha256: string;
+  r2_object_key: string;
+  file_size_bytes: number;
+  source_file_ext: "xlsx" | "xls" | "csv";
+  invoice_split_label?: string | null;
+  schema_version?: string;
+  summary_json: Record<string, unknown>;
+  rows: ReadonlyArray<Record<string, unknown>>;
+};
+
+export type CreateBccBatchV2Result = {
+  batch: WorkdayImportBatch;
+  matching_summary: {
+    total_rows?: number;
+    auto_deterministic_count?: number;
+    ambiguous_count?: number;
+    unmatched_count?: number;
+    recruiter_mismatch_count?: number;
+    borrowed_cccd_match_count?: number;
+  };
 };
 
 export type CreatePolicyVersionInput = {
@@ -225,11 +313,55 @@ export type WorkdayPayrollRepository = {
   searchWorkers(
     input: WorkdayActorRef & { project_id: string; search?: string | null; limit?: number },
   ): Promise<WorkdayOutcome<WorkdayWorkerSearchResult>>;
+  listProjectPayPeriods?(
+    input: WorkdayActorRef & {
+      project_id?: string | null;
+      period_month?: string | null;
+      labor_track?: ProjectPayTrack | null;
+      status?: ProjectPayPeriodStatus | null;
+    },
+  ): Promise<WorkdayOutcome<ProjectPayPeriodsListResult>>;
+  upsertProjectPayPeriod?(
+    input: WorkdayActorRef & UpsertProjectPayPeriodInput,
+  ): Promise<WorkdayOutcome<ProjectPayPeriod>>;
+  upsertProjectPaySubperiods?(
+    input: WorkdayActorRef & {
+      project_pay_period_id: string;
+      subperiods: readonly UpsertProjectPaySubperiodItem[];
+    },
+  ): Promise<WorkdayOutcome<ProjectPayPeriod>>;
+  updateProjectPayCycleConfig?(
+    input: WorkdayActorRef & UpdateProjectPayCycleConfigInput,
+  ): Promise<WorkdayOutcome<ProjectPayCycleConfig & { revision_id?: string }>>;
+  listBccProfiles?(
+    input: WorkdayActorRef & {
+      project_id?: string | null;
+      labor_track?: "TEMPORARY" | "PERMANENT" | "ALL" | null;
+      include_inactive?: boolean;
+    },
+  ): Promise<WorkdayOutcome<ProjectBccProfile[]>>;
+  upsertBccProfile?(
+    input: WorkdayActorRef & UpsertBccProfileInput,
+  ): Promise<WorkdayOutcome<ProjectBccProfile>>;
+  resolveRecruiterAliases?(
+    input: WorkdayActorRef & {
+      raw_aliases: readonly string[];
+      project_id?: string | null;
+      include_directory?: boolean;
+    },
+  ): Promise<WorkdayOutcome<RecruiterAliasResolveResult>>;
+  upsertRecruiterAliasV2?(
+    input: WorkdayActorRef & UpsertRecruiterAliasInput,
+  ): Promise<WorkdayOutcome<PayrollRecruiterAlias>>;
+  createBccBatchV2?(
+    input: WorkdayActorRef & CreateBccBatchV2Input,
+  ): Promise<WorkdayOutcome<CreateBccBatchV2Result>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
   ["WORKDAY_DISBURSE_FORBIDDEN", "WORKDAY_DISBURSE_FORBIDDEN"],
   ["WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN", "WORKDAY_CROSS_PROJECT_ROW_FORBIDDEN"],
+  ["PROJECT_PAYROLL_SCHEDULE_DENIED", "WORKDAY_FORBIDDEN"],
   ["WORKDAY_FORBIDDEN", "WORKDAY_FORBIDDEN"],
   ["APPROVAL_FORBIDDEN", "WORKDAY_FORBIDDEN"],
   ["Direct entry actor mapping", "ACTOR_NOT_AVAILABLE"],
@@ -237,9 +369,20 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
   ["WORKDAY_POLICY_IMMUTABLE", "WORKDAY_POLICY_IMMUTABLE"],
   ["WORKDAY_INVALID_POLICY", "WORKDAY_INVALID_POLICY"],
   ["WORKDAY_INVALID_QUERY", "WORKDAY_INVALID_QUERY"],
+  ["PROJECT_PAY_PERIOD_NOT_FOUND", "PROJECT_PAY_PERIOD_NOT_FOUND"],
+  ["SUBPERIOD_OUT_OF_PARENT_BOUNDS", "SUBPERIOD_OUT_OF_PARENT_BOUNDS"],
+  ["SUBPERIOD_DATE_OVERLAP", "SUBPERIOD_DATE_OVERLAP"],
+  ["WORKDAY_SUBPERIOD_CLOSED_LOCKED", "WORKDAY_SUBPERIOD_CLOSED_LOCKED"],
+  ["WORKDAY_BCC_PROFILE_NOT_FOUND", "WORKDAY_BCC_PROFILE_NOT_FOUND"],
+  ["WORKDAY_RECRUITER_NOT_FOUND", "WORKDAY_RECRUITER_NOT_FOUND"],
+  ["WORKDAY_VENDOR_NOT_FOUND", "WORKDAY_VENDOR_NOT_FOUND"],
+  ["PROJECT_PAY_CYCLE_CONFIG_INVALID", "PROJECT_PAY_CYCLE_CONFIG_INVALID"],
+  ["VERSION_CONFLICT", "VERSION_CONFLICT"],
+  ["PROJECT_PROFILE_UNCHANGED", "WORKDAY_INVALID_INPUT"],
   ["WORKDAY_PERIOD_CLOSED", "WORKDAY_PERIOD_CLOSED"],
   ["WORKDAY_PERIOD_NOT_FOUND", "WORKDAY_PERIOD_NOT_FOUND"],
   ["WORKDAY_PROJECT_NOT_FOUND", "WORKDAY_PROJECT_NOT_FOUND"],
+  ["PROJECT_NOT_FOUND", "WORKDAY_PROJECT_NOT_FOUND"],
   ["WORKDAY_ALIAS_NOT_FOUND", "WORKDAY_ALIAS_NOT_FOUND"],
   ["WORKDAY_PAYSLIP_BATCH_NOT_FOUND", "WORKDAY_PAYSLIP_BATCH_NOT_FOUND"],
   ["WORKDAY_PAYSLIP_NOT_PUBLISHED", "WORKDAY_PAYSLIP_NOT_PUBLISHED"],
@@ -752,6 +895,183 @@ export function createWorkdayPayrollRepository(
           p_limit: input.limit ?? 20,
         },
         (d) => d as WorkdayWorkerSearchResult,
+      );
+    },
+
+    listProjectPayPeriods(input) {
+      return invoke(
+        "workday_payroll_list_project_pay_periods_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id ?? null,
+          p_period_month: input.period_month ?? null,
+          p_labor_track: input.labor_track ?? null,
+          p_status: input.status ?? null,
+        },
+        (d) => {
+          const obj = asObject(d);
+          return {
+            periods: (obj.periods as ProjectPayPeriod[]) ?? [],
+            can_manage_scoped_payroll: Boolean(obj.can_manage_scoped_payroll),
+          };
+        },
+      );
+    },
+
+    upsertProjectPayPeriod(input) {
+      return invoke(
+        "workday_payroll_upsert_project_pay_period_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_labor_track: input.labor_track,
+          p_period_month: input.period_month,
+          p_cycle_start_date: input.cycle_start_date ?? null,
+          p_cycle_end_date: input.cycle_end_date ?? null,
+          p_status: input.status ?? "OPEN",
+          p_auto_generate_subperiods: Boolean(input.auto_generate_subperiods),
+          p_project_pay_period_id: input.project_pay_period_id ?? null,
+        },
+        (d) => asObject(d).period as ProjectPayPeriod,
+      );
+    },
+
+    upsertProjectPaySubperiods(input) {
+      return invoke(
+        "workday_payroll_upsert_project_pay_subperiods_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_pay_period_id: input.project_pay_period_id,
+          p_subperiods: input.subperiods,
+        },
+        (d) => asObject(d).period as ProjectPayPeriod,
+      );
+    },
+
+    updateProjectPayCycleConfig(input) {
+      return invoke(
+        "project_hub_update_pay_cycle_config_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_expected_version: input.expected_version,
+          p_temp_cycle_type: input.temp_cycle_type ?? "CALENDAR_MONTH",
+          p_temp_cycle_anchor_day: input.temp_cycle_anchor_day ?? 1,
+          p_perm_cycle_type: input.perm_cycle_type ?? "CUSTOM_ANCHOR_DAY",
+          p_perm_cycle_anchor_day: input.perm_cycle_anchor_day ?? 26,
+          p_perm_fee_duration_days: input.perm_fee_duration_days ?? 90,
+          p_weekly_payroll_enabled: input.weekly_payroll_enabled ?? true,
+          p_weekly_holdback_workdays: input.weekly_holdback_workdays ?? 3,
+          p_advance_allowed_weekdays: input.advance_allowed_weekdays ?? null,
+          p_weekly_payroll_allowed_weekdays: input.weekly_payroll_allowed_weekdays ?? null,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+        },
+        (d) => d as ProjectPayCycleConfig & { revision_id?: string },
+      );
+    },
+
+    listBccProfiles(input) {
+      return invoke(
+        "workday_payroll_list_bcc_profiles_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id ?? null,
+          p_labor_track: input.labor_track ?? null,
+          p_include_inactive: Boolean(input.include_inactive),
+        },
+        (d) => (asObject(d).profiles as ProjectBccProfile[]) ?? [],
+      );
+    },
+
+    upsertBccProfile(input) {
+      return invoke(
+        "workday_payroll_upsert_bcc_profile_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_profile_id: input.profile_id ?? null,
+          p_project_id: input.project_id,
+          p_labor_track: input.labor_track ?? "TEMPORARY",
+          p_profile_name: input.profile_name,
+          p_archetype: input.archetype,
+          p_config_json: input.config_json,
+          p_is_default: input.is_default ?? true,
+          p_active: input.active ?? true,
+        },
+        (d) => asObject(d).profile as ProjectBccProfile,
+      );
+    },
+
+    resolveRecruiterAliases(input) {
+      return invoke(
+        "workday_payroll_resolve_recruiter_aliases_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_raw_aliases: input.raw_aliases,
+          p_project_id: input.project_id ?? null,
+          p_include_directory: Boolean(input.include_directory),
+        },
+        (d) => {
+          const obj = asObject(d);
+          return {
+            results: (obj.results as RecruiterAliasResolveResult["results"]) ?? [],
+            mapped_count: Number(obj.mapped_count ?? 0),
+            unmapped_count: Number(obj.unmapped_count ?? 0),
+            recruiter_options:
+              (obj.recruiter_options as RecruiterAliasResolveResult["recruiter_options"]) ?? [],
+          };
+        },
+      );
+    },
+
+    upsertRecruiterAliasV2(input) {
+      return invoke(
+        "workday_payroll_upsert_recruiter_alias_v2",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_alias_id: input.alias_id ?? null,
+          p_raw_alias: input.raw_alias,
+          p_normalized_alias: input.normalized_alias ?? null,
+          p_target_recruiter_id: input.target_recruiter_id ?? null,
+          p_target_app_user_id: input.target_app_user_id ?? null,
+          p_target_vendor_id: input.target_vendor_id ?? null,
+          p_pool_code: input.pool_code ?? null,
+          p_alias_source: input.alias_source ?? "MANUAL",
+          p_active: input.active ?? true,
+        },
+        (d) => asObject(d).alias as PayrollRecruiterAlias,
+      );
+    },
+
+    createBccBatchV2(input) {
+      return invoke(
+        "workday_payroll_create_bcc_batch_v2",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id ?? null,
+          p_project_pay_period_id: input.project_pay_period_id ?? null,
+          p_scope_project_id: input.scope_project_id ?? null,
+          p_bcc_profile_id: input.bcc_profile_id ?? null,
+          p_file_name: input.file_name,
+          p_file_sha256: input.file_sha256,
+          p_r2_object_key: input.r2_object_key,
+          p_file_size_bytes: input.file_size_bytes,
+          p_source_file_ext: input.source_file_ext,
+          p_invoice_split_label: input.invoice_split_label ?? null,
+          p_schema_version: input.schema_version ?? "bcc_universal_v2",
+          p_summary_json: input.summary_json,
+          p_rows: input.rows,
+        },
+        (d) => d as CreateBccBatchV2Result,
       );
     },
   };
