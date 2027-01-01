@@ -290,7 +290,7 @@ export async function handleDownloadCanonicalTemplateV2(
         worker_id: r.worker_id,
         worker_entry_id: r.worker_entry_id,
         worker_code: r.worker_code,
-        employee_code: r.employee_code,
+        employee_code: r.factory_employee_code || r.employee_code,
         worker_name: r.full_name,
         recruiter_name: r.recruiter_name,
         provider_type: r.provider_type,
@@ -541,6 +541,9 @@ export async function handleImportUnifiedPayslipBatchV2(
       }
       if (fr.employee_code) {
         frameByEmployeeCode.set(fr.employee_code.trim().toLowerCase(), ref);
+      }
+      if (fr.factory_employee_code) {
+        frameByEmployeeCode.set(fr.factory_employee_code.trim().toLowerCase(), ref);
       }
       const normName = normalizePayrollAliasKey(fr.full_name);
       if (normName) {

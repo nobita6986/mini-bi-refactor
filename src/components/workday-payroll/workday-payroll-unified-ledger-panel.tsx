@@ -39,7 +39,9 @@ import {
   formatVndDecimalText,
   formatWorkdayNumeric,
   PAYROLL_DEDUCTION_TYPE_LABELS,
+  type WorkdayProjectOption,
 } from "./workday-payroll-ui-model";
+import { WorkdayPayrollBankBackfillDialog } from "./workday-payroll-bank-backfill-dialog";
 import styles from "./workday-payroll.module.css";
 
 export type Wave3LedgerSubTab = "ledger" | "bank-order" | "vendor-settlement";
@@ -57,6 +59,7 @@ export function WorkdayPayrollUnifiedLedgerPanel({
   selectedProjectId,
   selectedPayslipBatchId,
   canEdit,
+  projects = [],
   initialSubTab = "ledger",
   initialProjectPayPeriods = null,
   initialLedgerFrame = null,
@@ -68,6 +71,7 @@ export function WorkdayPayrollUnifiedLedgerPanel({
   selectedProjectId: string;
   selectedPayslipBatchId: string | null;
   canEdit: boolean;
+  projects?: readonly WorkdayProjectOption[];
   initialSubTab?: Wave3LedgerSubTab;
   initialProjectPayPeriods?: ProjectPayPeriod[] | null;
   initialLedgerFrame?: UnifiedLedgerFrameResult | null;
@@ -104,6 +108,7 @@ export function WorkdayPayrollUnifiedLedgerPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [v2File, setV2File] = useState<File | null>(null);
   const [uploadingV2, setUploadingV2] = useState(false);
+  const [bankBackfillOpen, setBankBackfillOpen] = useState(false);
 
   // Deduction Items Drawer
   const [deductionDrawerOpen, setDeductionDrawerOpen] = useState(false);
@@ -673,6 +678,14 @@ export function WorkdayPayrollUnifiedLedgerPanel({
                               <span className="font-mono">
                                 {row.employee_code || row.worker_code || "—"}
                               </span>
+                              {row.factory_employee_code ? (
+                                <span
+                                  data-testid={`wp-w3-factory-code-badge-${row.row_index}`}
+                                  className="rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary"
+                                >
+                                  NM: {row.factory_employee_code}
+                                </span>
+                              ) : null}
                               <StatusBadge
                                 tone={row.provider_type === "vendor" ? "warning" : "primary"}
                               >
@@ -794,15 +807,29 @@ export function WorkdayPayrollUnifiedLedgerPanel({
                 <div className="text-xs text-muted">
                   Lệnh chuyển khoản chuẩn 6 cột (`STT | Họ và tên | Số tài khoản | Số tiền | Nội dung chuyển tiền | Ngân hàng`)
                 </div>
-                <a
-                  href={buildBankPayoutOrderUrl(effectiveBatchId, "xlsx")}
-                  download
-                  data-testid="wp-w3-download-bank-order-link"
-                  className={buttonClasses({ variant: "primary", size: "sm" })}
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Tải Lệnh Ngân hàng (.xlsx)</span>
-                </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canEdit && selectedProjectId ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="wp-w4-open-bank-backfill-btn"
+                      onClick={() => setBankBackfillOpen(true)}
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Nạp STK hàng loạt</span>
+                    </Button>
+                  ) : null}
+                  <a
+                    href={buildBankPayoutOrderUrl(effectiveBatchId, "xlsx")}
+                    download
+                    data-testid="wp-w3-download-bank-order-link"
+                    className={buttonClasses({ variant: "primary", size: "sm" })}
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Tải Lệnh Ngân hàng (.xlsx)</span>
+                  </a>
+                </div>
               </div>
 
               {bankPayout ? (
@@ -840,15 +867,29 @@ export function WorkdayPayrollUnifiedLedgerPanel({
                       title={`Cảnh báo ${bankPayout.missing_bank_warnings.length} NLĐ thiếu STK / Ngân hàng`}
                       dataTestId="wp-w3-missing-stk-banner"
                     >
-                      <ul className="mt-1 space-y-1 text-xs">
-                        {bankPayout.missing_bank_warnings.map((w) => (
-                          <li key={w.payslip_row_id}>
-                            <strong>{w.full_name}</strong> ({w.employee_code || w.worker_code || "—"}) ·{" "}
-                            {formatVndDecimalText(w.amount_vnd)} · Thiếu:{" "}
-                            {w.missing_fields.join(", ")}
-                          </li>
-                        ))}
-                      </ul>
+                      <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
+                        <ul className="space-y-1 text-xs">
+                          {bankPayout.missing_bank_warnings.map((w) => (
+                            <li key={w.payslip_row_id}>
+                              <strong>{w.full_name}</strong> ({w.employee_code || w.worker_code || "—"}) ·{" "}
+                              {formatVndDecimalText(w.amount_vnd)} · Thiếu:{" "}
+                              {w.missing_fields.join(", ")}
+                            </li>
+                          ))}
+                        </ul>
+                        {canEdit && selectedProjectId ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            data-testid="wp-w4-banner-bank-backfill-btn"
+                            onClick={() => setBankBackfillOpen(true)}
+                          >
+                            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Nạp STK từ Excel</span>
+                          </Button>
+                        ) : null}
+                      </div>
                     </StatusBanner>
                   ) : null}
 
@@ -1183,6 +1224,31 @@ export function WorkdayPayrollUnifiedLedgerPanel({
           </form>
         ) : null}
       </FormDialog>
+      {/* Wave 4: Bulk Bank STK Backfill Dialog */}
+      {canEdit && (projects.length > 0 || selectedProjectId) ? (
+        <WorkdayPayrollBankBackfillDialog
+          open={bankBackfillOpen}
+          onOpenChange={setBankBackfillOpen}
+          projects={
+            projects.length > 0
+              ? projects
+              : [
+                  {
+                    project_id: selectedProjectId,
+                    project_name:
+                      bankPayout?.project_name ||
+                      ledger?.project_pay_period.project_name ||
+                      selectedProjectId,
+                  },
+                ]
+          }
+          initialProjectId={selectedProjectId}
+          onApplied={async () => {
+            if (effectiveBatchId) await loadBankPayout(effectiveBatchId);
+            if (selectedPayPeriodId) await loadUnifiedLedger(selectedPayPeriodId);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

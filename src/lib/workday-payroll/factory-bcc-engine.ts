@@ -271,6 +271,14 @@ const EMPTY_CELL: RawCell = { kind: "empty" };
 const EXCEL_ERR_RE = /^#(REF!|VALUE!|N\/A|DIV\/0!|NAME\?|NUM!|NULL!|GETTING_DATA)$/i;
 const CCCD_12_GLOBAL_RE = /(?<!\d)(\d{12})(?!\d)/g;
 const CCCD_12_SINGLE_RE = /(?<!\d)(\d{12})(?!\d)/;
+const JAHWA_CCCD_GLOBAL_RE = /(?<![A-Za-z0-9])R\s*(\d{3,8})\s*[-–—.]\s*(\d{4,9})(?![A-Za-z0-9])/gi;
+const JAHWA_CCCD_SINGLE_RE = /(?<![A-Za-z0-9])R\s*(\d{3,8})\s*[-–—.]\s*(\d{4,9})(?![A-Za-z0-9])/i;
+const APOS_CCCD_GLOBAL_RE = /['‘’](\d{9,12})(?!\d)/g;
+const CMND_9_GLOBAL_RE = /(?<!\d)(\d{9})(?!\d)/g;
+const CMND_9_IN_NAME_GLOBAL_RE = /(^|[\s([{'‘’\-–—])['‘’]?(\d{9})(?!\d)/g;
+const BORROWED_ID_HYPHEN_RE =
+  /^([A-Za-zÀ-ỹ]+(?:\s+[A-Za-zÀ-ỹ]+)+)\s+[-–—]\s*([A-Za-zÀ-ỹ]+(?:\s+[A-Za-zÀ-ỹ]+){0,2})$/;
+const NOISE_EMP_CODE_RE = /^(?:0+(?:\.0+)?|[-–—_./\\*+=]+|n\/?a|null|none)$/i;
 const HANZI_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u3000-\u303F]+/g;
 const ZIP_MAGIC_0 = 0x50;
 const ZIP_MAGIC_1 = 0x4b;
@@ -337,7 +345,36 @@ function sha256Hex(value: string): string {
 
 function maskCccdInText(text: string): string {
   if (!text) return text;
-  return text.replace(CCCD_12_GLOBAL_RE, (_full, digits: string) => `***${digits.slice(-4)}`);
+  return text
+    .replace(JAHWA_CCCD_GLOBAL_RE, (full, p1: string, p2: string) => {
+      const digits = `${p1}${p2}`;
+      return digits.length >= 9 && digits.length <= 12 ? `***${digits.slice(-4)}` : full;
+    })
+    .replace(APOS_CCCD_GLOBAL_RE, (_full, digits: string) => `***${digits.slice(-4)}`)
+    .replace(CCCD_12_GLOBAL_RE, (_full, digits: string) => `***${digits.slice(-4)}`);
+}
+
+function normalizeEmployeeCode(rawEmpCodeText: string): string | null {
+  let empCode = stripLeadingApostrophe(rawEmpCodeText).replace(/\s+/g, " ").trim() || null;
+  if (!empCode) return null;
+  if (EXCEL_ERR_RE.test(empCode) || NOISE_EMP_CODE_RE.test(empCode)) return null;
+  empCode = maskCccdInText(empCode);
+  return empCode || null;
+}
+
+function extractJahwaCccdDigits(raw: string): string | null {
+  const m = JAHWA_CCCD_SINGLE_RE.exec(raw);
+  if (!m) return null;
+  const digits = `${m[1]}${m[2]}`;
+  return digits.length >= 9 && digits.length <= 12 ? digits : null;
+}
+
+function extractPrimaryWorkerName(cleanName: string): string {
+  const borrowed = BORROWED_ID_HYPHEN_RE.exec(cleanName);
+  if (borrowed && borrowed[1].trim().length >= 4) {
+    return borrowed[1].trim();
+  }
+  return cleanName;
 }
 
 function colNumberToLetter(col: number): string {
@@ -959,47 +996,81 @@ function extractIdentityFromCells(
   extracted_cccd_hash: string | null;
   cccd_masked: string | null;
 } {
-  let empCode = stripLeadingApostrophe(rawEmpCodeText).replace(/\s+/g, " ").trim() || null;
-  if (empCode && EXCEL_ERR_RE.test(empCode)) empCode = null;
-  if (empCode) empCode = maskCccdInText(empCode);
+  const empCode = normalizeEmployeeCode(rawEmpCodeText);
 
   const nameNfc = stripLeadingApostrophe(rawNameText).normalize("NFC");
   const firstLine = (nameNfc.split(/\r?\n/)[0] ?? "").trim();
 
-  // Extract 12-digit CCCD from dedicated CCCD column first, else embedded inside worker_name
+  // Extract CCCD/CMND from dedicated CCCD column first (including Jahwa `R02630-0006122`),
+  // else embedded inside worker_name (standard 12-digit, Jahwa `R...-....`, or Shinsung `'026186...` 9-12 digits).
   let cccdDigits: string | null = null;
-  const cccdClean = stripLeadingApostrophe(rawCccdText).replace(/[\s.-]+/g, "");
-  if (/^\d{12}$/.test(cccdClean)) {
-    cccdDigits = cccdClean;
+  const rawCccdStripped = stripLeadingApostrophe(rawCccdText).trim();
+  const jahwaCol = extractJahwaCccdDigits(rawCccdStripped);
+  if (jahwaCol) {
+    cccdDigits = jahwaCol;
   } else {
-    const embeddedCccd = CCCD_12_SINGLE_RE.exec(nameNfc);
-    if (embeddedCccd) {
-      cccdDigits = embeddedCccd[1];
+    const cccdClean = rawCccdStripped.replace(/[\s.\-–—]+/g, "");
+    if (/^\d{9,12}$/.test(cccdClean)) {
+      cccdDigits = cccdClean;
+    }
+  }
+
+  if (!cccdDigits) {
+    const jahwaInName = extractJahwaCccdDigits(nameNfc);
+    if (jahwaInName) {
+      cccdDigits = jahwaInName;
+    } else {
+      const aposInName = /['‘’](\d{9,12})(?!\d)/.exec(nameNfc);
+      if (aposInName) {
+        cccdDigits = aposInName[1];
+      } else {
+        const embedded12 = CCCD_12_SINGLE_RE.exec(nameNfc);
+        if (embedded12) {
+          cccdDigits = embedded12[1];
+        } else {
+          const embedded9 = /(?:^|[\s([{'‘’\-–—])['‘’]?(\d{9})(?!\d)/.exec(nameNfc);
+          if (embedded9) {
+            cccdDigits = embedded9[1];
+          }
+        }
+      }
     }
   }
 
   const extracted_cccd_hash = cccdDigits ? sha256Hex(cccdDigits) : null;
   const cccd_masked = cccdDigits ? `***${cccdDigits.slice(-4)}` : null;
 
-  // Strip any 12-digit CCCD, Hanzi characters, and extra separators from worker_name_raw
+  // Strip any CCCD (Jahwa R...-...., optional apostrophe + 9-12 digits, bare 12-digit or 9-digit CMND),
+  // Hanzi characters, and stray delimiters from worker_name_raw.
   let cleanName = firstLine
-    .replace(/\(\s*\d{12}\s*\)/g, " ")
-    .replace(/\[\s*\d{12}\s*\]/g, " ")
+    .replace(/\(\s*(?:R\s*\d{3,8}\s*[-–—.]\s*\d{4,9}|['‘’]?\d{9,12})\s*\)/gi, " ")
+    .replace(/\[\s*(?:R\s*\d{3,8}\s*[-–—.]\s*\d{4,9}|['‘’]?\d{9,12})\s*\]/gi, " ")
+    .replace(JAHWA_CCCD_GLOBAL_RE, (full, p1: string, p2: string) => {
+      const digits = `${p1}${p2}`;
+      return digits.length >= 9 && digits.length <= 12 ? " " : full;
+    })
+    .replace(APOS_CCCD_GLOBAL_RE, " ")
     .replace(CCCD_12_GLOBAL_RE, " ")
+    .replace(CMND_9_IN_NAME_GLOBAL_RE, "$1 ")
     .replace(HANZI_RE, " ")
     .replace(/\(\s*\)|\[\s*\]/g, " ")
-    .replace(/[-–—:|/]\s*$/, "")
-    .replace(/^[-–—:|/]\s*/, "")
+    .replace(/['‘’]+\s*$/g, "")
+    .replace(/[-–—:|/,]\s*$/, "")
+    .replace(/^[-–—:|/,]\s*/, "")
     .replace(/\s+/g, " ")
     .trim();
 
-  // Double-safety: guarantee no 12-digit token remains
+  // Double-safety: guarantee no 12-digit, Jahwa, or apostrophe CCCD token remains
   cleanName = maskCccdInText(cleanName);
+
+  // Shinsung borrowed-ID hyphen name (`Phùng Thị Sang -Loan`):
+  // Keep readable raw label while normalizing the clean primary name for matching.
+  const primaryName = extractPrimaryWorkerName(cleanName);
 
   return {
     employee_code_raw: empCode,
     worker_name_raw: cleanName,
-    worker_name_norm: normalizePayrollAliasKey(cleanName),
+    worker_name_norm: normalizePayrollAliasKey(primaryName),
     extracted_cccd_hash,
     cccd_masked,
   };
@@ -1248,9 +1319,11 @@ function readXlsxZipMetadata(bytes: Uint8Array): XlsxZipMeta {
     const slice = bytes.subarray(dataStart, dataEnd);
     try {
       if (method === 0) {
-        wantedBuffers.set(normName, Buffer.from(slice));
+        if (slice.byteLength <= maxAllowed) {
+          wantedBuffers.set(normName, Buffer.from(slice));
+        }
       } else if (method === 8) {
-        wantedBuffers.set(normName, inflateRawSync(slice));
+        wantedBuffers.set(normName, inflateRawSync(slice, { maxOutputLength: maxAllowed }));
       }
     } catch {
       // Ignore malformed metadata entry and fall back gracefully
@@ -1581,7 +1654,7 @@ function matchHeaderKeyword(rawText: string): HeaderMatchKind | null {
   }
   if (
     /\b(cccd|cmnd|so\s*cccd|so\s*cmnd|cmt|national\s*id|id\s*card)\b/.test(norm) ||
-    /身份证/.test(trimmed)
+    /(身份证|주민)/.test(trimmed)
   ) {
     return "cccd";
   }
@@ -2396,7 +2469,16 @@ export async function inspectFactoryBccWorkbook(
     const cells: string[] = [];
     for (let c = 1; c <= previewMaxCols; c += 1) {
       const cell = row.get(c) ?? EMPTY_CELL;
-      cells.push(maskCccdInText(cellToPlainString(cell)));
+      let cellText = maskCccdInText(cellToPlainString(cell));
+      if (c === selectedAnalysis.config.columns.cccd_col) {
+        cellText = cellText.replace(CMND_9_GLOBAL_RE, (_full, digits: string) => `***${digits.slice(-4)}`);
+      } else if (c === selectedAnalysis.config.columns.worker_name_col) {
+        cellText = cellText.replace(
+          CMND_9_IN_NAME_GLOBAL_RE,
+          (_full, prefix: string, digits: string) => `${prefix}***${digits.slice(-4)}`,
+        );
+      }
+      cells.push(cellText);
     }
     previewRows.push({ row_number: rNum, cells });
   }
@@ -2846,15 +2928,24 @@ export async function parseFactoryBccWorkbook(
     }
 
     const hasIdentity = Boolean(id.worker_name_raw || id.employee_code_raw);
+    const hasConflictingCccd = Boolean(
+      currentMatrixWorker &&
+        id.extracted_cccd_hash &&
+        currentMatrixWorker.extracted_cccd_hash &&
+        id.extracted_cccd_hash !== currentMatrixWorker.extracted_cccd_hash,
+    );
     const isSameWorkerAsCurrent =
       currentMatrixWorker !== null &&
       hasIdentity &&
+      !hasConflictingCccd &&
       ((id.employee_code_raw &&
         currentMatrixWorker.employee_code_raw &&
         id.employee_code_raw === currentMatrixWorker.employee_code_raw) ||
         (!id.employee_code_raw &&
           id.worker_name_norm &&
-          id.worker_name_norm === currentMatrixWorker.worker_name_norm));
+          id.worker_name_norm === currentMatrixWorker.worker_name_norm &&
+          normalizePayrollAliasKey(id.worker_name_raw) ===
+            normalizePayrollAliasKey(currentMatrixWorker.worker_name_raw)));
 
     if (hasIdentity && !isSameWorkerAsCurrent) {
       flushMatrixWorker();
