@@ -133,6 +133,7 @@ import {
   WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES,
   UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES,
   BCC_RECONCILIATION_WAVE4_RPC_SIGNATURES,
+  WORKER_GUEST_SELF_REGISTRATION_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1952,6 +1953,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.bccReconciliationWave4Applied
         ? BCC_RECONCILIATION_WAVE4_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.workerGuestSelfRegistrationApplied
+        ? WORKER_GUEST_SELF_REGISTRATION_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

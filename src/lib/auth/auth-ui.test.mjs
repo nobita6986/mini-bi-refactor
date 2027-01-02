@@ -232,11 +232,11 @@ test("worker portal destinations & worker login error messages stay isolated and
 
   assert.equal(
     authUiLoginErrorMessage("AUTH_INVALID_CREDENTIALS", "worker"),
-    "CCCD, mã NLĐ, username hoặc mật khẩu không đúng.",
+    "CCCD, SĐT, mã NLĐ, username hoặc mật khẩu không đúng.",
   );
   assert.equal(
     authUiLoginErrorMessage("AUTH_REQUEST_INVALID", "worker"),
-    "CCCD, mã NLĐ hoặc username chưa hợp lệ (không dấu, không khoảng trắng).",
+    "CCCD, SĐT, mã NLĐ hoặc username chưa hợp lệ (không dấu, không khoảng trắng).",
   );
   for (const code of [
     "WORKER_PORTAL_DISABLED",

@@ -358,6 +358,10 @@ export type WorkerSearchItem = {
   worker_account_linked?: boolean;
   can_reset_worker_password?: boolean;
   worker_account_state?: WorkerSearchAccountState | null;
+  worker_account_origin?: string | null;
+  worker_registration_phone?: string | null;
+  worker_login_username?: string | null;
+  worker_account_has_cccd?: boolean;
   episode_count: number;
   active_episode_count?: number;
   off_episode_count?: number;
@@ -1751,6 +1755,12 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       (raw.can_reset_worker_password !== undefined &&
         typeof raw.can_reset_worker_password !== "boolean") ||
       (raw.worker_account_state !== undefined && searchAccountState === undefined) ||
+      (raw.worker_account_origin !== undefined && !isNullableString(raw.worker_account_origin)) ||
+      (raw.worker_registration_phone !== undefined &&
+        !isNullableString(raw.worker_registration_phone)) ||
+      (raw.worker_login_username !== undefined && !isNullableString(raw.worker_login_username)) ||
+      (raw.worker_account_has_cccd !== undefined &&
+        typeof raw.worker_account_has_cccd !== "boolean") ||
       !isNonNegativeSafeInt(raw.episode_count) ||
       (raw.active_episode_count !== undefined && !isNonNegativeSafeInt(raw.active_episode_count)) ||
       (raw.off_episode_count !== undefined && !isNonNegativeSafeInt(raw.off_episode_count)) ||
@@ -1793,6 +1803,18 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
         : {}),
       ...(raw.worker_account_state !== undefined
         ? { worker_account_state: searchAccountState as WorkerSearchAccountState | null }
+        : {}),
+      ...(raw.worker_account_origin !== undefined
+        ? { worker_account_origin: raw.worker_account_origin as string | null }
+        : {}),
+      ...(raw.worker_registration_phone !== undefined
+        ? { worker_registration_phone: raw.worker_registration_phone as string | null }
+        : {}),
+      ...(raw.worker_login_username !== undefined
+        ? { worker_login_username: raw.worker_login_username as string | null }
+        : {}),
+      ...(raw.worker_account_has_cccd !== undefined
+        ? { worker_account_has_cccd: raw.worker_account_has_cccd }
         : {}),
       episode_count: raw.episode_count,
       ...(raw.active_episode_count !== undefined

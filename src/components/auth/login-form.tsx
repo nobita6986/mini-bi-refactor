@@ -16,7 +16,11 @@ import {
   resolvePostLoginDestination,
   type PostLoginActorInput,
 } from "@/lib/auth/auth-ui";
-import { normalizeWorkerLoginCccd } from "@/lib/worker-portal/ui-helpers";
+import {
+  normalizeWorkerLoginCccd,
+  normalizeWorkerLoginPhone,
+} from "@/lib/worker-portal/ui-helpers";
+import { WorkerRegisterForm } from "./worker-register-form";
 
 export type LoginMode = "hrp" | "partner" | "worker";
 
@@ -76,21 +80,22 @@ export function LoginForm({
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [registerNoticeOpen, setRegisterNoticeOpen] = useState(false);
+  const [registerOpen, setRegisterOpen] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
     setError(null);
-    setRegisterNoticeOpen(false);
+    setRegisterOpen(false);
     try {
       const trimmedIdentifier = identifier.trim();
       const submittedIdentifier =
         loginMode === "worker"
-          ? /^[0-9\s]+$/.test(trimmedIdentifier)
-            ? normalizeWorkerLoginCccd(trimmedIdentifier) ?? trimmedIdentifier
-            : trimmedIdentifier.toLowerCase()
+          ? normalizeWorkerLoginPhone(trimmedIdentifier) ??
+            (/^[0-9\s]+$/.test(trimmedIdentifier)
+              ? normalizeWorkerLoginCccd(trimmedIdentifier) ?? trimmedIdentifier
+              : trimmedIdentifier.toLowerCase())
           : trimmedIdentifier;
       const response = await fetch("/api/auth/login", {
         method: "POST",
@@ -152,10 +157,22 @@ export function LoginForm({
 
   const identifierLabel =
     loginMode === "worker"
-      ? "CCCD, mã NLĐ hoặc username"
+      ? "CCCD, SĐT, mã NLĐ hoặc username"
       : loginMode === "partner"
         ? "Mã Vendor/CTV"
         : "Mã đăng nhập hoặc Email";
+
+  if (loginMode === "worker" && registerOpen) {
+    return (
+      <WorkerRegisterForm
+        onBackToLogin={() => {
+          setRegisterOpen(false);
+          setError(null);
+        }}
+        onError={onError}
+      />
+    );
+  }
 
   return (
     <form method="post" onSubmit={submit} className="xmas-form" noValidate={effectiveModes.length > 1}>
@@ -175,7 +192,7 @@ export function LoginForm({
                 if (busy || loginMode === mode) return;
                 setLoginMode(mode);
                 setError(null);
-                setRegisterNoticeOpen(false);
+                setRegisterOpen(false);
               }}
               className="xmas-mode-tab"
             >
@@ -204,7 +221,7 @@ export function LoginForm({
             inputMode="text"
             placeholder={
               loginMode === "worker"
-                ? "Nhập CCCD, mã NLĐ hoặc username"
+                ? "CCCD, SĐT, mã NLĐ hoặc username"
                 : undefined
             }
             autoCorrect="off"
@@ -286,18 +303,16 @@ export function LoginForm({
           <button
             type="button"
             disabled={busy}
-            onClick={() => setRegisterNoticeOpen((value) => !value)}
-            aria-expanded={registerNoticeOpen}
+            onClick={() => {
+              setError(null);
+              setRegisterOpen(true);
+            }}
+            aria-expanded={registerOpen}
             className="xmas-register-btn"
           >
             Đăng ký
           </button>
         </div>
-      )}
-      {loginMode === "worker" && registerNoticeOpen && (
-        <p role="status" aria-live="polite" className="xmas-info-notice">
-          Tính năng đăng ký tài khoản NLĐ sẽ sớm được mở. Hiện tại vui lòng liên hệ quản lý để được cấp tài khoản.
-        </p>
       )}
     </form>
   );

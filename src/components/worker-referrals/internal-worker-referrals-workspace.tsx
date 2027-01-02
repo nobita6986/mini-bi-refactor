@@ -370,14 +370,20 @@ export function InternalWorkerReferralsWorkspace({
                     return (
                       <tr key={item.referral_id} className="hover:bg-surface-muted/35">
                         <td className="px-3.5 py-2.5">
-                          <div className="font-medium text-foreground">
-                            {item.referred_by_worker_name}
+                          <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+                            <span>{item.referred_by_worker_name}</span>
+                            {item.referred_by_account_origin === "SELF_REGISTERED" ? (
+                              <StatusBadge tone="info">Tự đăng ký</StatusBadge>
+                            ) : null}
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-muted">
                             <span>{item.referred_by_worker_code ?? "—"}</span>
                             <span className="rounded bg-primary/10 px-1.5 py-0.5 font-semibold text-primary">
                               {item.referral_code_used}
                             </span>
+                            {item.referred_by_registration_phone ? (
+                              <span>{item.referred_by_registration_phone}</span>
+                            ) : null}
                           </div>
                         </td>
                         <td className="px-3.5 py-2.5">

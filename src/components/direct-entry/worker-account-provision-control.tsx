@@ -26,6 +26,7 @@ import { newIdempotencyKey } from "@/lib/direct-entry/project-operations-model";
 import {
   fetchWorkerProfileAccountStatus,
   fetchWorkerProvisionStatus,
+  submitAdminCorrectWorkerCccd,
   submitAdminResetWorkerPassword,
   submitAdminSetWorkerUsername,
   submitWorkerAccountProvision,
@@ -42,6 +43,7 @@ import {
   buildWorkerCredentialsCopyText,
   describeReconciliationReason,
   maskWorkerCccdClient,
+  normalizeWorkerLoginCccd,
   sanitizeWorkerSensitiveText,
   validateWorkerUsernameClient,
 } from "@/lib/worker-portal/ui-helpers";
@@ -1611,6 +1613,148 @@ function WorkerUsernameInlineManager({
   );
 }
 
+function WorkerCccdInlineAdder({
+  workerAccountId,
+  canManage,
+  onUpdated,
+}: {
+  workerAccountId: string;
+  canManage: boolean;
+  onUpdated: () => void;
+}) {
+  const notify = useNotify();
+  const inputId = useId();
+  const reasonId = useId();
+  const [editing, setEditing] = useState(false);
+  const [cccdInput, setCccdInput] = useState("");
+  const [reasonInput, setReasonInput] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (!canManage) return null;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    const normalized = normalizeWorkerLoginCccd(cccdInput);
+    if (!normalized || normalized === "000000000000") {
+      setErrorMsg("Số CCCD phải gồm đúng 12 chữ số hợp lệ.");
+      return;
+    }
+    setSaving(true);
+    setErrorMsg(null);
+    const res = await submitAdminCorrectWorkerCccd(workerAccountId, {
+      new_cccd: normalized,
+      reason: reasonInput.trim() || "Bổ sung CCCD cho tài khoản tự đăng ký",
+      idempotency_key: newIdempotencyKey(),
+    });
+    setSaving(false);
+    if (res.ok) {
+      notify.success({ title: `Đã bổ sung CCCD (${res.data.cccd_masked})` });
+      setEditing(false);
+      setCccdInput("");
+      setReasonInput("");
+      onUpdated();
+      return;
+    }
+    setErrorMsg(sanitizeWorkerSensitiveText(res.message));
+  }
+
+  return (
+    <div
+      className="rounded-lg border border-amber-500/35 bg-amber-50/60 px-2.5 py-2 text-xs dark:bg-amber-950/30"
+      data-testid="worker-cccd-inline-adder"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-amber-900 dark:text-amber-100">
+          Chưa cập nhật CCCD
+        </span>
+        {!editing ? (
+          <button
+            type="button"
+            data-testid="worker-cccd-add-open-btn"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary hover:underline"
+            onClick={() => {
+              setEditing(true);
+              setErrorMsg(null);
+            }}
+          >
+            <Pencil className="h-3 w-3" aria-hidden />
+            Bổ sung CCCD
+          </button>
+        ) : null}
+      </div>
+      {editing ? (
+        <form className="mt-2 space-y-2" onSubmit={(e) => void handleSubmit(e)}>
+          <div className="space-y-1">
+            <label htmlFor={inputId} className="block font-medium text-foreground">
+              Số CCCD 12 số
+            </label>
+            <input
+              id={inputId}
+              type="text"
+              inputMode="numeric"
+              maxLength={16}
+              disabled={saving}
+              data-testid="worker-cccd-add-input"
+              placeholder="Ví dụ: 001200012345"
+              value={cccdInput}
+              onChange={(e) => {
+                setCccdInput(e.target.value);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              className="min-h-9 w-full rounded-md border border-border bg-surface px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={reasonId} className="block font-medium text-muted">
+              Lý do (tùy chọn)
+            </label>
+            <input
+              id={reasonId}
+              type="text"
+              maxLength={200}
+              disabled={saving}
+              value={reasonInput}
+              onChange={(e) => setReasonInput(e.target.value)}
+              placeholder="Bổ sung CCCD cho tài khoản tự đăng ký"
+              className="min-h-9 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-foreground outline-none focus:border-primary"
+            />
+          </div>
+          {errorMsg ? (
+            <p role="alert" className="text-red-600 dark:text-red-400">
+              {errorMsg}
+            </p>
+          ) : null}
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={saving}
+              onClick={() => {
+                setEditing(false);
+                setErrorMsg(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              data-testid="worker-cccd-add-save-btn"
+              disabled={saving}
+            >
+              {saving ? "Đang lưu…" : "Lưu CCCD"}
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 export type WorkerAccountProvisionControlProps = {
   entryId?: string | null;
   entryVersion?: number | null;
@@ -1730,13 +1874,19 @@ export function WorkerAccountProvisionControl({
         activeStatus.existing_account?.cccd_masked ?? activeStatus.cccd_masked,
       )
     : null;
+  const existingAccount = activeStatus?.existing_account ?? null;
+  const isSelfRegisteredAccount =
+    existingAccount?.account_origin === "SELF_REGISTERED";
+  const accountMissingCccd = Boolean(
+    existingAccount && (!existingAccount.cccd_masked || existingAccount.cccd_masked.trim() === ""),
+  );
   const missingOrInvalidCccd = Boolean(
     activeStatus &&
+      !existingAccount &&
       (!activeStatus.cccd_valid ||
         activeStatus.reconciliation_reasons.includes("MISSING_CCCD") ||
         activeStatus.reconciliation_reasons.includes("INVALID_CCCD")),
   );
-  const existingAccount = activeStatus?.existing_account ?? null;
   const isLocked = existingAccount?.account_state === "LOCKED";
   const isAlreadyLinked = Boolean(
     activeStatus &&
@@ -1906,12 +2056,31 @@ export function WorkerAccountProvisionControl({
                 <StatusBadge tone="success">
                   {profileStatus ? "Đã có tài khoản" : "Đã có tài khoản & đã gắn đợt"}
                 </StatusBadge>
-                {safeMaskedCccd ? (
+                {isSelfRegisteredAccount ? (
+                  <StatusBadge tone="info" dataTestId="worker-account-origin-self-registered">
+                    Tự đăng ký
+                  </StatusBadge>
+                ) : null}
+                {safeMaskedCccd && !accountMissingCccd ? (
                   <span className="font-mono text-xs text-muted">
                     CCCD: {safeMaskedCccd}
                   </span>
-                ) : null}
+                ) : (
+                  <StatusBadge tone="warning" dataTestId="worker-account-missing-cccd-badge">
+                    Chưa cập nhật CCCD
+                  </StatusBadge>
+                )}
               </div>
+              {accountMissingCccd ? (
+                <WorkerCccdInlineAdder
+                  workerAccountId={existingAccount.worker_account_id}
+                  canManage={canManageUsername}
+                  onUpdated={() => {
+                    setRefreshTick((value) => value + 1);
+                    onReloadProfile();
+                  }}
+                />
+              ) : null}
               <WorkerUsernameInlineManager
                 key={`${existingAccount.worker_account_id}:${existingAccount.login_username ?? ""}`}
                 workerAccountId={existingAccount.worker_account_id}
