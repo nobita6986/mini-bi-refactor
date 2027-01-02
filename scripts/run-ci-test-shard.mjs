@@ -124,6 +124,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-app-notifications-db.test.mjs",
   "scripts/worker-account-username-multi-login-db.test.mjs",
   "scripts/unified-payroll-wave1-db.test.mjs",
+  "scripts/unified-payroll-wave2-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);

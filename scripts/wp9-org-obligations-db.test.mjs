@@ -917,17 +917,26 @@ test("WP9 [2/4]: Attendance day-boundary matrix (joined_on, INACTIVE pre/on/post
     const pExitLate = await createLinkedPerson(db, E_EXIT_LATE, { code: "WP9-EXLATE", fullName: E_EXIT_LATE.name, joinedOn: "2026-10-01", deptId: mktDept.department_id });
     const pExitAmLeave = await createLinkedPerson(db, E_EXIT_AM_LEAVE, { code: "WP9-EXAML", fullName: E_EXIT_AM_LEAVE.name, joinedOn: "2026-10-01", deptId: mktDept.department_id });
 
-    // Seed late check-in (08:05 -> SLOT_1 OUT_OF_GRACE) for E_EXIT_LATE and approved AM leave for E_EXIT_AM_LEAVE BEFORE deactivation
+    // Seed late check-in (08:05 -> SLOT_1 OUT_OF_GRACE) for E_EXIT_LATE and approved historical AM leave for E_EXIT_AM_LEAVE BEFORE deactivation
     await seedCheckin(db, E_EXIT_LATE.app, "2026-10-10", "08:05");
-    const amLeaveReq = await serviceRpc(db, "leave_management_create_request", [
-      E_EXIT_AM_LEAVE.auth, E_EXIT_AM_LEAVE.app,
-      JSON.stringify([{ leave_date: "2026-10-10", session_code: "AM", leave_type: "UNPAID" }]),
-      "Nghỉ phép buổi sáng ngày bàn giao", nextKey("am-lv-req"), sha256("am-lv-req"),
-    ]);
-    await serviceRpc(db, "leave_management_decide_request", [
-      OWNER.auth, OWNER.app, amLeaveReq.request.request_id, "APPROVE", amLeaveReq.request.row_version,
-      "Duyệt phép sáng", nextKey("am-lv-app"), sha256("am-lv-app"),
-    ]);
+    const amLeaveReqId = nextUuid();
+    await db.query(
+      `insert into public.leave_requests (
+         request_id, app_user_id, status, pay_treatment, employment_status_snapshot, unit_kind_snapshot,
+         profile_configured_at_submit, requested_units, reason, route_kind, primary_approver_app_user_id,
+         routed_department_id, decided_by_app_user_id, decided_at
+       ) values (
+         $1::uuid, $2::uuid, 'APPROVED', 'UNPAID_LEAVE', 'OFFICIAL', 'MARKETING',
+         true, 1, 'Nghỉ phép buổi sáng ngày bàn giao', 'ADMIN_BOD_DIRECT', $3::uuid,
+         $4::uuid, $3::uuid, '2026-10-09 10:00:00+07'::timestamptz
+       )`,
+      [amLeaveReqId, E_EXIT_AM_LEAVE.app, OWNER.app, mktDept.department_id],
+    );
+    await db.query(
+      `insert into public.leave_request_days (request_id, app_user_id, leave_date, session_code, half_day_units)
+       values ($1::uuid, $2::uuid, '2026-10-10'::date, 'AM', 1)`,
+      [amLeaveReqId, E_EXIT_AM_LEAVE.app],
+    );
 
     // Deactivate all 4 via canonical org_department_update_person_admin, then pin local timestamps
     const deactivateAt = async (person, code, name, joinedOn, tsLocal) => {

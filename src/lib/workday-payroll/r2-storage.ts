@@ -34,6 +34,11 @@ export type WorkdayPayrollStorage = {
     uploadId: string,
     ext: string,
   ): string;
+  buildWeeklyTimesheetKey?(
+    subperiodId: string,
+    uploadId: string,
+    ext: string,
+  ): string;
   putObject?(input: {
     objectKey: string;
     bytes: Uint8Array;
@@ -168,6 +173,17 @@ export function createR2WorkdayPayrollStorage(dependencies: {
         throw new WorkdayStorageError("Invalid parameters for payslip evidence key");
       }
       return `${env}/workday-payroll/payslip-evidence/${payslipBatchId.toLowerCase()}/${uploadId.toLowerCase()}.${cleanExt}`;
+    },
+    buildWeeklyTimesheetKey(subperiodId, uploadId, ext) {
+      const env = resolveConfig()?.environment;
+      if (!env) {
+        throw new WorkdayStorageError("R2 storage is not configured");
+      }
+      const cleanExt = ext.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!UUID_RE.test(subperiodId) || !UUID_RE.test(uploadId) || !cleanExt) {
+        throw new WorkdayStorageError("Invalid parameters for weekly timesheet key");
+      }
+      return `${env}/workday-payroll/weekly-timesheets/${subperiodId.toLowerCase()}/${uploadId.toLowerCase()}.${cleanExt}`;
     },
     async putObject({ objectKey, bytes, contentType, sha256 }) {
       const { config, client } = requireReady();

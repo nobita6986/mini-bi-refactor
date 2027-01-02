@@ -1082,6 +1082,7 @@ test("WP10 Cross-Department Recruitment (PG18): Cases 1-5 (Direct Entry, Negativ
                end)::text as d2
          from d`,
     );
+    await setBusinessDate(setup, todayVn);
 
     // Direct routing snapshot checks
     const { rows: [mktSnap] } = await observer.query(

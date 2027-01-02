@@ -3,8 +3,14 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import type {
   BccProfileArchetype,
+  PaymentEvidenceAddResult,
+  PaymentEvidenceContextRecord,
+  PaymentEvidenceListResult,
+  PaymentEvidenceRole,
   PayrollCompanyAlias,
   PayrollRecruiterAlias,
+  PayslipPayoutScope,
+  PmProofReviewResult,
   ProjectBccProfile,
   ProjectCycleType,
   ProjectPayCycleConfig,
@@ -14,6 +20,12 @@ import type {
   ProjectPaySubperiodStatus,
   ProjectPayTrack,
   RecruiterAliasResolveResult,
+  WeeklyCandidatesListResult,
+  WeeklyNominationReturnResult,
+  WeeklyNominationStatus,
+  WeeklyNominationSubmitResult,
+  WeeklyNominationTimesheetAttachment,
+  WeeklyNominationsListResult,
   WorkdayActorAccess,
   WorkdayErrorCode,
   WorkdayFinalizeBatchResult,
@@ -34,6 +46,9 @@ import type {
   WorkdayReconPolicyRule,
   WorkdayRowListResult,
   WorkdayWorkerSearchResult,
+  WorkerPayrollModeSnapshotResult,
+  WorkerPayrollModeSwitchResult,
+  WorkerPayrollModeTransitionRecord,
 } from "./contract.ts";
 
 export type WorkdayActorRef = {
@@ -210,6 +225,53 @@ export type MarkPayslipBatchPaidInput = {
   payment_note?: string | null;
 };
 
+export type SubmitWeeklyNominationInput = {
+  project_id: string;
+  subperiod_id: string;
+  pm_accuracy_confirmed: boolean;
+  rows: ReadonlyArray<{
+    worker_entry_id: string;
+    submitted_work_hours: number;
+    submitted_workdays: number;
+    pm_guaranteed?: boolean;
+    pm_guarantee_note?: string | null;
+  }>;
+  timesheet_attachments?: ReadonlyArray<WeeklyNominationTimesheetAttachment>;
+  pm_note?: string | null;
+};
+
+export type CreateWeeklyPayslipBatchInput = {
+  project_id: string;
+  subperiod_id: string;
+  nomination_id?: string | null;
+  payout_scope?: PayslipPayoutScope;
+  file_name?: string | null;
+  file_sha256?: string | null;
+  r2_object_key?: string | null;
+  file_size_bytes?: number | null;
+  rows: ReadonlyArray<Record<string, unknown>>;
+};
+
+export type AddPaymentEvidenceInput = {
+  payslip_batch_id: string;
+  evidence_role: PaymentEvidenceRole;
+  r2_object_key: string;
+  file_name: string;
+  mime_type: string;
+  byte_size: number;
+  sha256?: string | null;
+  note?: string | null;
+  payslip_row_ids?: readonly string[] | null;
+};
+
+export type ReviewPmProofInput = {
+  payslip_batch_id: string;
+  decision: "APPROVE" | "NEEDS_REUPLOAD";
+  payslip_row_ids?: readonly string[] | null;
+  evidence_id?: string | null;
+  review_note?: string | null;
+};
+
 export type WorkdayPayrollRepository = {
   getActorAccess(actor: WorkdayActorRef): Promise<WorkdayOutcome<WorkdayActorAccess>>;
   listPeriods(
@@ -356,6 +418,69 @@ export type WorkdayPayrollRepository = {
   createBccBatchV2?(
     input: WorkdayActorRef & CreateBccBatchV2Input,
   ): Promise<WorkdayOutcome<CreateBccBatchV2Result>>;
+  listWeeklyCandidates?(
+    input: WorkdayActorRef & {
+      project_id: string;
+      subperiod_id: string;
+      search?: string | null;
+    },
+  ): Promise<WorkdayOutcome<WeeklyCandidatesListResult>>;
+  submitWeeklyNomination?(
+    input: WorkdayActorRef & SubmitWeeklyNominationInput,
+  ): Promise<WorkdayOutcome<WeeklyNominationSubmitResult>>;
+  listWeeklyNominations?(
+    input: WorkdayActorRef & {
+      project_id?: string | null;
+      project_pay_period_id?: string | null;
+      subperiod_id?: string | null;
+      status?: WeeklyNominationStatus | null;
+    },
+  ): Promise<WorkdayOutcome<WeeklyNominationsListResult>>;
+  returnWeeklyNomination?(
+    input: WorkdayActorRef & {
+      nomination_id: string;
+      return_reason: string;
+    },
+  ): Promise<WorkdayOutcome<WeeklyNominationReturnResult>>;
+  createWeeklyPayslipBatch?(
+    input: WorkdayActorRef & CreateWeeklyPayslipBatchInput,
+  ): Promise<WorkdayOutcome<{ batch: WorkdayPayslipBatch; rows: WorkdayPayslipRowRecord[] }>>;
+  getWorkerPayrollModeSwitchSnapshot?(
+    input: WorkdayActorRef & {
+      worker_entry_id: string;
+    },
+  ): Promise<WorkdayOutcome<WorkerPayrollModeSnapshotResult>>;
+  switchWorkerPayrollMode?(
+    input: WorkdayActorRef & {
+      worker_entry_id: string;
+      to_mode: "MONTHLY_ADVANCE" | "WEEKLY_PAYROLL";
+      effective_from_date: string;
+      reason_note: string;
+    },
+  ): Promise<WorkdayOutcome<WorkerPayrollModeSwitchResult>>;
+  listWorkerPayrollModeTransitions?(
+    input: WorkdayActorRef & {
+      project_id?: string | null;
+      worker_entry_id?: string | null;
+      limit?: number;
+    },
+  ): Promise<WorkdayOutcome<{ transitions: WorkerPayrollModeTransitionRecord[] }>>;
+  addPaymentEvidence?(
+    input: WorkdayActorRef & AddPaymentEvidenceInput,
+  ): Promise<WorkdayOutcome<PaymentEvidenceAddResult>>;
+  listPaymentEvidences?(
+    input: WorkdayActorRef & {
+      payslip_batch_id: string;
+    },
+  ): Promise<WorkdayOutcome<PaymentEvidenceListResult>>;
+  getPaymentEvidenceContext?(
+    input: WorkdayActorRef & {
+      evidence_id: string;
+    },
+  ): Promise<WorkdayOutcome<PaymentEvidenceContextRecord>>;
+  reviewPmProof?(
+    input: WorkdayActorRef & ReviewPmProofInput,
+  ): Promise<WorkdayOutcome<PmProofReviewResult>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
@@ -389,6 +514,22 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
   ["WORKDAY_PAYSLIP_ALREADY_PAID", "WORKDAY_PAYSLIP_ALREADY_PAID"],
   ["WORKDAY_PAYSLIP_STALE", "WORKDAY_PAYSLIP_STALE"],
   ["WORKDAY_EVIDENCE_NOT_FOUND", "WORKDAY_EVIDENCE_NOT_FOUND"],
+  ["WORKDAY_INDIVIDUAL_PROOF_SINGLE_ROW_ONLY", "WORKDAY_INDIVIDUAL_PROOF_SINGLE_ROW_ONLY"],
+  ["WORKDAY_EVIDENCE_VISIBILITY_FORBIDDEN", "WORKDAY_EVIDENCE_VISIBILITY_FORBIDDEN"],
+  ["WEEKLY_NOMINATION_PM_ONLY", "WEEKLY_NOMINATION_PM_ONLY"],
+  ["WEEKLY_NOMINATION_NOT_FOUND", "WEEKLY_NOMINATION_NOT_FOUND"],
+  ["WEEKLY_NOMINATION_ACCURACY_CONFIRM_REQUIRED", "WEEKLY_NOMINATION_ACCURACY_CONFIRM_REQUIRED"],
+  ["WEEKLY_NOMINATION_PM_GUARANTEE_REQUIRED", "WEEKLY_NOMINATION_PM_GUARANTEE_REQUIRED"],
+  ["WEEKLY_NOMINATION_VENDOR_BLOCKED", "WEEKLY_NOMINATION_VENDOR_BLOCKED"],
+  ["WEEKLY_NOMINATION_MONTHLY_WORKER_BLOCKED", "WEEKLY_NOMINATION_MONTHLY_WORKER_BLOCKED"],
+  ["WEEKLY_NOMINATION_DUPLICATE_SUBPERIOD", "WEEKLY_NOMINATION_DUPLICATE_SUBPERIOD"],
+  ["WEEKLY_NOMINATION_OVERLAPPING_SUBPERIOD", "WEEKLY_NOMINATION_OVERLAPPING_SUBPERIOD"],
+  ["WEEKLY_PAYROLL_DISABLED", "WEEKLY_PAYROLL_DISABLED"],
+  ["WEEKLY_SUBPERIOD_CLOSED", "WEEKLY_SUBPERIOD_CLOSED"],
+  ["PAYROLL_MODE_SWITCH_FORBIDDEN", "PAYROLL_MODE_SWITCH_FORBIDDEN"],
+  ["PAYROLL_MODE_ALREADY_TARGET", "PAYROLL_MODE_ALREADY_TARGET"],
+  ["PAYROLL_MODE_SWITCH_BLOCKED_OPEN_ADVANCE", "PAYROLL_MODE_SWITCH_BLOCKED_OPEN_ADVANCE"],
+  ["PAYROLL_MODE_SWITCH_BLOCKED_OPEN_WEEKLY_NOMINATION", "PAYROLL_MODE_SWITCH_BLOCKED_OPEN_WEEKLY_NOMINATION"],
   ["WORKDAY_BATCH_NOT_FOUND", "WORKDAY_BATCH_NOT_FOUND"],
   ["WORKDAY_BATCH_NOT_PUBLISHED", "WORKDAY_BATCH_NOT_PUBLISHED"],
   ["WORKDAY_BATCH_STALE", "WORKDAY_BATCH_STALE"],
@@ -1072,6 +1213,191 @@ export function createWorkdayPayrollRepository(
           p_rows: input.rows,
         },
         (d) => d as CreateBccBatchV2Result,
+      );
+    },
+
+    listWeeklyCandidates(input) {
+      return invoke(
+        "workday_payroll_list_weekly_candidates_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_subperiod_id: input.subperiod_id,
+          p_search: input.search ?? null,
+        },
+        (d) => d as WeeklyCandidatesListResult,
+      );
+    },
+
+    submitWeeklyNomination(input) {
+      return invoke(
+        "workday_payroll_submit_weekly_nomination_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_subperiod_id: input.subperiod_id,
+          p_pm_accuracy_confirmed: input.pm_accuracy_confirmed,
+          p_rows: input.rows,
+          p_timesheet_attachments: input.timesheet_attachments ?? [],
+          p_pm_note: input.pm_note ?? null,
+        },
+        (d) => d as WeeklyNominationSubmitResult,
+      );
+    },
+
+    listWeeklyNominations(input) {
+      return invoke(
+        "workday_payroll_list_weekly_nominations_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id ?? null,
+          p_project_pay_period_id: input.project_pay_period_id ?? null,
+          p_subperiod_id: input.subperiod_id ?? null,
+          p_status: input.status ?? null,
+        },
+        (d) => ({
+          nominations: (asObject(d).nominations as WeeklyNominationsListResult["nominations"]) ?? [],
+        }),
+      );
+    },
+
+    returnWeeklyNomination(input) {
+      return invoke(
+        "workday_payroll_return_weekly_nomination_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_nomination_id: input.nomination_id,
+          p_return_reason: input.return_reason,
+        },
+        (d) => d as WeeklyNominationReturnResult,
+      );
+    },
+
+    createWeeklyPayslipBatch(input) {
+      return invoke(
+        "workday_payroll_create_weekly_payslip_batch_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_subperiod_id: input.subperiod_id,
+          p_nomination_id: input.nomination_id ?? null,
+          p_payout_scope: input.payout_scope ?? "PM_HANDOVER",
+          p_file_name: input.file_name ?? null,
+          p_file_sha256: input.file_sha256 ?? null,
+          p_r2_object_key: input.r2_object_key ?? null,
+          p_file_size_bytes: input.file_size_bytes ?? null,
+          p_rows: input.rows,
+        },
+        (d) => d as { batch: WorkdayPayslipBatch; rows: WorkdayPayslipRowRecord[] },
+      );
+    },
+
+    getWorkerPayrollModeSwitchSnapshot(input) {
+      return invoke(
+        "worker_payroll_mode_get_switch_snapshot_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_worker_entry_id: input.worker_entry_id,
+        },
+        (d) => d as WorkerPayrollModeSnapshotResult,
+      );
+    },
+
+    switchWorkerPayrollMode(input) {
+      return invoke(
+        "worker_payroll_mode_switch_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_worker_entry_id: input.worker_entry_id,
+          p_to_mode: input.to_mode,
+          p_effective_from_date: input.effective_from_date,
+          p_reason_note: input.reason_note,
+        },
+        (d) => d as WorkerPayrollModeSwitchResult,
+      );
+    },
+
+    listWorkerPayrollModeTransitions(input) {
+      return invoke(
+        "worker_payroll_mode_list_transitions_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id ?? null,
+          p_worker_entry_id: input.worker_entry_id ?? null,
+          p_limit: input.limit ?? 50,
+        },
+        (d) => ({
+          transitions:
+            (asObject(d).transitions as WorkerPayrollModeTransitionRecord[]) ?? [],
+        }),
+      );
+    },
+
+    addPaymentEvidence(input) {
+      return invoke(
+        "workday_payroll_add_payment_evidence_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_payslip_batch_id: input.payslip_batch_id,
+          p_evidence_role: input.evidence_role,
+          p_r2_object_key: input.r2_object_key,
+          p_file_name: input.file_name,
+          p_mime_type: input.mime_type,
+          p_byte_size: input.byte_size,
+          p_sha256: input.sha256 ?? null,
+          p_note: input.note ?? null,
+          p_payslip_row_ids: input.payslip_row_ids ?? null,
+        },
+        (d) => d as PaymentEvidenceAddResult,
+      );
+    },
+
+    listPaymentEvidences(input) {
+      return invoke(
+        "workday_payroll_list_payment_evidences_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_payslip_batch_id: input.payslip_batch_id,
+        },
+        (d) => d as PaymentEvidenceListResult,
+      );
+    },
+
+    getPaymentEvidenceContext(input) {
+      return invoke(
+        "workday_payroll_get_payment_evidence_context_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_evidence_id: input.evidence_id,
+        },
+        (d) => d as PaymentEvidenceContextRecord,
+      );
+    },
+
+    reviewPmProof(input) {
+      return invoke(
+        "workday_payroll_review_pm_proof_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_payslip_batch_id: input.payslip_batch_id,
+          p_decision: input.decision,
+          p_payslip_row_ids: input.payslip_row_ids ?? null,
+          p_evidence_id: input.evidence_id ?? null,
+          p_review_note: input.review_note ?? null,
+        },
+        (d) => d as PmProofReviewResult,
       );
     },
   };

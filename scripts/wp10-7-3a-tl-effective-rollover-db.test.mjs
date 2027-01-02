@@ -499,6 +499,19 @@ test("WP10-7 Slice 3A (PG18): Preflight block/ready, catalog & ACL, preserved ef
           ],
           ["uuid", "uuid", "uuid", "text", "text", "date", "date", "date", "int", "int", "text", "text", "text"],
         );
+        await setup.query(
+          `insert into public.leave_lots (
+             lot_id, app_user_id, leave_year, lot_kind, granted_units, reserved_units, consumed_units, expired_units,
+             usable_from_date, source_ref
+           ) values (
+             $1::uuid, $2::uuid,
+             extract(year from public.direct_entry_authorization_date())::integer,
+             'OPENING_CURRENT_YEAR', 12, 0, 0, 0,
+             date_trunc('year', public.direct_entry_authorization_date())::date,
+             $3
+           )`,
+          [nextUuid(), acc.app, `wp1073a-opening-${tag}`],
+        );
       }
       return { ...acc, personId: person.person_id, recruiterId };
     }

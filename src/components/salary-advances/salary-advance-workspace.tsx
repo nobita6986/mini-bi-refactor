@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowLeftRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -56,6 +57,7 @@ import {
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { WorkerPayrollModeSwitchDialog } from "@/components/workday-payroll/worker-payroll-mode-switch-dialog";
 import { VnDateField } from "@/components/ui/vn-date-field";
 import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typeahead";
 import { uploadDirectEditDocument } from "@/lib/direct-entry/worker-operations-model";
@@ -318,6 +320,17 @@ export function SalaryAdvanceWorkspace() {
   const [selectedBatchRequestIds, setSelectedBatchRequestIds] = useState<
     string[]
   >([]);
+  // Worker payroll mode switch dialog (Tuần ↔ Tháng — Project Accountant / Admin / BoD)
+  const [modeSwitchWorker, setModeSwitchWorker] = useState<{
+    workerEntryId: string;
+    displayName: string;
+  } | null>(null);
+  const canSwitchPayrollMode = Boolean(
+    context &&
+      (context.is_project_accountant ||
+        context.is_full_admin ||
+        context.is_bod)
+  );
   const [createBatchModalOpen, setCreateBatchModalOpen] = useState(false);
   const [batchesManagerOpen, setBatchesManagerOpen] = useState(false);
   const [batchesManagerFocusId, setBatchesManagerFocusId] = useState<
@@ -4865,13 +4878,36 @@ export function SalaryAdvanceWorkspace() {
                         tone="error"
                         title="Cảnh báo: Người lao động hiện không còn đủ điều kiện ứng lương"
                       >
-                        {
-                          describeWorkerEligibility(
-                            activeDetail.request.worker_eligibility
-                          ).blockingMessage
-                        }{" "}
-                        Không thể chấp thuận (phê duyệt) yêu cầu này khi NLĐ
-                        không đủ điều kiện.
+                        <div className="space-y-2">
+                          <p>
+                            {
+                              describeWorkerEligibility(
+                                activeDetail.request.worker_eligibility
+                              ).blockingMessage
+                            }{" "}
+                            Không thể chấp thuận (phê duyệt) yêu cầu này khi NLĐ
+                            không đủ điều kiện.
+                          </p>
+                          {canSwitchPayrollMode ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid="salary-advance-detail-switch-mode-btn"
+                              onClick={() =>
+                                setModeSwitchWorker({
+                                  workerEntryId:
+                                    activeDetail.request.worker_entry_id,
+                                  displayName:
+                                    activeDetail.request.worker_display_name,
+                                })
+                              }
+                            >
+                              <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Chuyển chế độ lương (Tuần ↔ Tháng)</span>
+                            </Button>
+                          ) : null}
+                        </div>
                       </StatusBanner>
                     </div>
                   ) : null}
@@ -7345,10 +7381,26 @@ export function SalaryAdvanceWorkspace() {
                                   Đã nghỉ ≤ 31 ngày
                                 </StatusBadge>
                               ) : null}
+                              {worker.ineligible_reason_code ===
+                                "WEEKLY_PAYROLL_WORKER" ||
+                              worker.payroll_mode === "WEEKLY_PAYROLL" ? (
+                                <StatusBadge
+                                  tone="warning"
+                                  dataTestId={`salary-advance-worker-weekly-badge-${worker.worker_entry_id}`}
+                                >
+                                  Lương tuần
+                                </StatusBadge>
+                              ) : null}
                               <StatusBadge
                                 tone={eligibility.isEligible ? "success" : "danger"}
                               >
-                                {eligibility.isEligible ? "Đủ ĐK" : "Không đủ ĐK"}
+                                {eligibility.isEligible
+                                  ? "Đủ ĐK"
+                                  : eligibility.reasonCodes.includes(
+                                        "WEEKLY_PAYROLL_WORKER"
+                                      )
+                                    ? "Không thể ứng"
+                                    : "Không đủ ĐK"}
                               </StatusBadge>
                             </div>
                           </div>
@@ -7522,16 +7574,50 @@ export function SalaryAdvanceWorkspace() {
           !selectedCreateWorkerEligibility.isEligible ? (
             <div data-testid="salary-advance-worker-eligibility-banner">
               <StatusBanner
-                tone="error"
-                title={selectedCreateWorkerEligibility.statusLabel}
+                tone={
+                  selectedCreateWorkerEligibility.reasonCodes.includes(
+                    "WEEKLY_PAYROLL_WORKER"
+                  )
+                    ? "warning"
+                    : "error"
+                }
+                title={
+                  selectedCreateWorkerEligibility.reasonCodes.includes(
+                    "WEEKLY_PAYROLL_WORKER"
+                  )
+                    ? "Không thể ứng lương — NLĐ đang hưởng Lương tuần"
+                    : selectedCreateWorkerEligibility.statusLabel
+                }
               >
-                <ul className="list-disc pl-4 text-xs">
-                  {selectedCreateWorkerEligibility.reasonLabels.map(
-                    (reason) => (
-                      <li key={reason}>{reason}</li>
-                    )
-                  )}
-                </ul>
+                <div className="space-y-2">
+                  <ul className="list-disc pl-4 text-xs">
+                    {selectedCreateWorkerEligibility.reasonLabels.map(
+                      (reason) => (
+                        <li key={reason}>{reason}</li>
+                      )
+                    )}
+                  </ul>
+                  {canSwitchPayrollMode &&
+                  selectedCreateWorkerEligibility.reasonCodes.includes(
+                    "WEEKLY_PAYROLL_WORKER"
+                  ) ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="salary-advance-create-switch-mode-btn"
+                      onClick={() =>
+                        setModeSwitchWorker({
+                          workerEntryId: selectedCreateWorker.worker_entry_id,
+                          displayName: selectedCreateWorker.display_name,
+                        })
+                      }
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Chuyển chế độ lương (Tuần ↔ Tháng)</span>
+                    </Button>
+                  ) : null}
+                </div>
               </StatusBanner>
             </div>
           ) : null}
@@ -9713,6 +9799,23 @@ export function SalaryAdvanceWorkspace() {
       <ImageLightboxDialog
         target={lightboxImage}
         onClose={() => setLightboxImage(null)}
+      />
+
+      <WorkerPayrollModeSwitchDialog
+        open={Boolean(modeSwitchWorker)}
+        onOpenChange={(next) => {
+          if (!next) setModeSwitchWorker(null);
+        }}
+        workerEntryId={modeSwitchWorker?.workerEntryId ?? null}
+        workerDisplayName={modeSwitchWorker?.displayName ?? null}
+        onSwitched={async () => {
+          if (createProjectId) {
+            await loadProjectWorkers(createProjectId, workerSearchInput);
+          }
+          if (selectedRequestId) {
+            await loadRequestDetail(selectedRequestId);
+          }
+        }}
       />
     </PageShell>
   );

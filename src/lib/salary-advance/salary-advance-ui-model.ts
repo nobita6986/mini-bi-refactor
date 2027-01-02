@@ -714,6 +714,8 @@ const WORKER_INELIGIBLE_REASON_LABELS: Record<
     "Người lao động do Vendor tuyển dụng không thuộc diện ứng lương trên BI",
   WORKER_MULTI_PROJECT_ON: "NLĐ đang ON tại từ 2 dự án trở lên",
   WORKER_DUPLICATE_CCCD: "Hồ sơ thuộc nhóm trùng CCCD cần rà soát",
+  WEEKLY_PAYROLL_WORKER:
+    "Không thể ứng lương — NLĐ đang hưởng Lương tuần. Nếu cần đổi sang Lương tháng, vui lòng báo Kế toán dự án chuyển chế độ",
 };
 
 const BANK_INELIGIBLE_REASON_LABELS: Record<
@@ -775,7 +777,12 @@ export function describeWorkerEligibility(
         | "active_on_project_count"
         | "has_duplicate_cccd"
         | "is_eligible"
+        | "eligible"
         | "ineligible_reasons"
+        | "ineligible_reason_code"
+        | "ineligible_detail"
+        | "payroll_mode"
+        | "latest_weekly_period_label"
       > & {
         provider_type?: SalaryAdvanceWorkerProviderType | null;
       })
@@ -841,18 +848,49 @@ export function describeWorkerEligibility(
   ) {
     derivedReasons.push("WORKER_DUPLICATE_CCCD");
   }
+  const hasWeeklyReason =
+    (worker &&
+      "ineligible_reason_code" in worker &&
+      worker.ineligible_reason_code === "WEEKLY_PAYROLL_WORKER") ||
+    (worker &&
+      "payroll_mode" in worker &&
+      worker.payroll_mode === "WEEKLY_PAYROLL");
+  if (hasWeeklyReason && !derivedReasons.includes("WEEKLY_PAYROLL_WORKER")) {
+    derivedReasons.push("WEEKLY_PAYROLL_WORKER");
+  }
 
   const isEligible =
-    worker?.is_eligible === false ? false : derivedReasons.length === 0;
+    worker?.is_eligible === false ||
+    (worker && "eligible" in worker && worker.eligible === false)
+      ? false
+      : derivedReasons.length === 0;
   const vendorRecruiterName =
     worker &&
     "recruiter_display_name" in worker &&
     typeof worker.recruiter_display_name === "string"
       ? worker.recruiter_display_name.trim()
       : "";
+  const weeklyDetail =
+    worker &&
+    "ineligible_detail" in worker &&
+    typeof worker.ineligible_detail === "string"
+      ? worker.ineligible_detail.trim()
+      : "";
+  const weeklyPeriodLabel =
+    worker &&
+    "latest_weekly_period_label" in worker &&
+    typeof worker.latest_weekly_period_label === "string"
+      ? worker.latest_weekly_period_label.trim()
+      : "";
   const reasonLabels = derivedReasons.map((code) => {
     if (code === "WORKER_VENDOR_RECRUITED" && vendorRecruiterName.length > 0) {
       return `Người lao động do Vendor tuyển dụng (${vendorRecruiterName}) không thuộc diện ứng lương trên BI`;
+    }
+    if (code === "WEEKLY_PAYROLL_WORKER") {
+      if (weeklyDetail.length > 0) return weeklyDetail;
+      if (weeklyPeriodLabel.length > 0) {
+        return `Không thể ứng lương — NLĐ đang hưởng Lương tuần (${weeklyPeriodLabel}). Nếu cần đổi sang Lương tháng, vui lòng báo Kế toán dự án chuyển chế độ.`;
+      }
     }
     return getWorkerIneligibleReasonLabel(code);
   });
@@ -862,16 +900,23 @@ export function describeWorkerEligibility(
       reasonLabels.length > 0
         ? reasonLabels.join("; ")
         : "Không đủ điều kiện nghiệp vụ";
+    const isWeeklyOnly =
+      derivedReasons.length === 1 &&
+      derivedReasons[0] === "WEEKLY_PAYROLL_WORKER";
     return {
       employmentStatus,
       activeOnProjectCount,
       hasDuplicateCccd,
       isEligible: false,
-      statusLabel: "Không đủ điều kiện",
+      statusLabel: isWeeklyOnly
+        ? "Đang hưởng Lương tuần"
+        : "Không đủ điều kiện",
       tone: "danger",
       reasonCodes: derivedReasons,
       reasonLabels,
-      blockingMessage: `Không thể ứng lương cho NLĐ này: ${joinedReasons}.`,
+      blockingMessage: isWeeklyOnly
+        ? reasonLabels[0] ?? WORKER_INELIGIBLE_REASON_LABELS.WEEKLY_PAYROLL_WORKER
+        : `Không thể ứng lương cho NLĐ này: ${joinedReasons}.`,
     };
   }
 
@@ -2069,6 +2114,7 @@ export function filterSelectableProjectWorkers<
   > & {
     provider_type?: SalaryAdvanceWorkerProviderType | null;
     is_eligible?: boolean | null;
+    eligible?: boolean | null;
     is_recent_off_eligible?: boolean;
   },
 >(
@@ -2080,7 +2126,7 @@ export function filterSelectableProjectWorkers<
     const ineligibleAfter: T[] = [];
     for (const worker of workers) {
       const hidden = isProjectWorkerHiddenFromPicker(worker);
-      if (!hidden && worker.is_eligible !== false) {
+      if (!hidden && worker.is_eligible !== false && worker.eligible !== false) {
         eligibleFirst.push(worker);
       } else {
         ineligibleAfter.push(worker);
@@ -3241,6 +3287,8 @@ export function salaryAdvanceErrorMessage(
       return "Người lao động hiện không ở trạng thái đang làm việc (ON) nên không đủ điều kiện ứng lương.";
     case "SALARY_ADVANCE_WORKER_VENDOR_RECRUITED":
       return "Người lao động do Vendor tuyển dụng không thuộc diện tạo yêu cầu ứng lương trên hệ thống.";
+    case "SALARY_ADVANCE_BLOCKED_WEEKLY_WORKER":
+      return "Không thể ứng lương — NLĐ đang hưởng Lương tuần. Nếu cần đổi sang Lương tháng, vui lòng báo Kế toán dự án chuyển chế độ.";
     case "SALARY_ADVANCE_WORKER_MULTI_PROJECT_ON":
       return "Người lao động đang ở trạng thái làm việc (ON) tại từ 2 dự án trở lên nên không đủ điều kiện ứng lương.";
     case "SALARY_ADVANCE_WORKER_DUPLICATE_CCCD":

@@ -519,15 +519,21 @@ test("WP7B real PostgreSQL concurrency: HEAD replace/revoke & dept transfer vs a
       }
     }
 
+    const leaveYear = Number(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        year: "numeric",
+      }).format(new Date()),
+    );
     const leaveReqKey = nextUuid();
     const race3 = await Promise.all([
       asSettled(runReadOnlyProbe(w1)),
       asSettled(runReadOnlyProbe(w2)),
-      asSettled(serviceRpc(w3, "leave_management_get_my_summary", [EMP_LEAVE.auth, EMP_LEAVE.app, 2026])),
+      asSettled(serviceRpc(w3, "leave_management_get_my_summary", [EMP_LEAVE.auth, EMP_LEAVE.app, leaveYear])),
       asSettled(serviceRpc(w4, "leave_management_create_request", [
         EMP_LEAVE.auth,
         EMP_LEAVE.app,
-        JSON.stringify([{ leave_date: "2026-11-25", session_code: "FULL" }]),
+        JSON.stringify([{ leave_date: `${leaveYear}-11-25`, session_code: "FULL" }]),
         "ANNUAL",
         "Nghỉ phép race WP7B",
         leaveReqKey,

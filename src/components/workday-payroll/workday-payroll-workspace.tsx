@@ -33,10 +33,12 @@ import {
 import { WorkdayPayrollCyclesTab } from "./workday-payroll-cycles-tab";
 import { WorkdayPayrollKpiTab } from "./workday-payroll-kpi-tab";
 import { WorkdayPayrollPayslipsTab } from "./workday-payroll-payslips-tab";
+import { WorkdayPayrollWeeklyTab } from "./workday-payroll-weekly-tab";
 import {
   batchStatusBadgeMeta,
   buildWorkdayRowsApiUrl,
   canUploadWorkdayBatch,
+  canViewWeeklyPayrollTab,
   canViewWorkdayKpiTab,
   canViewWorkdayPayslipsTab,
   filterProjectOptionsForActor,
@@ -94,6 +96,7 @@ export function WorkdayPayrollWorkspace({
 }) {
   const canManage = access.can_manage_payroll === true;
   const canUpload = canUploadWorkdayBatch(access);
+  const canViewWeekly = canViewWeeklyPayrollTab(access);
   const canViewPayslips = canViewWorkdayPayslipsTab(access);
   const canViewKpi = canViewWorkdayKpiTab(access);
   const visibleTabs = useMemo(() => getVisibleWorkdayTabs(access), [access]);
@@ -415,6 +418,20 @@ export function WorkdayPayrollWorkspace({
               await reloadBatchesForPeriod(selectedPeriodId);
             }
           }}
+        />
+      ) : null}
+
+      {/* Tab: Lương tuần & Chứng từ */}
+      {activeTab === "weekly-payroll" && canViewWeekly ? (
+        <WorkdayPayrollWeeklyTab
+          access={access}
+          periods={periods}
+          selectedPeriodId={selectedPeriodId}
+          onSelectPeriodId={handleSelectPeriod}
+          projects={scopedProjects}
+          initialProjectId={initialProjectId}
+          initialBatches={initialPayslipBatches}
+          initialDetail={initialPayslipDetail}
         />
       ) : null}
 

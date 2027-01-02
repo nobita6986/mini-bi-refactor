@@ -156,9 +156,11 @@ export const ClipboardList = makeIcon("ClipboardList");
 export const Clock = makeIcon("Clock");
 export const Download = makeIcon("Download");
 export const ExternalLink = makeIcon("ExternalLink");
+export const Eye = makeIcon("Eye");
 export const Factory = makeIcon("Factory");
 export const FileCheck2 = makeIcon("FileCheck2");
 export const FileDiff = makeIcon("FileDiff");
+export const FileImage = makeIcon("FileImage");
 export const FileSpreadsheet = makeIcon("FileSpreadsheet");
 export const GitCompareArrows = makeIcon("GitCompareArrows");
 export const HeartHandshake = makeIcon("HeartHandshake");
@@ -168,6 +170,7 @@ export const Landmark = makeIcon("Landmark");
 export const LayoutDashboard = makeIcon("LayoutDashboard");
 export const LayoutTemplate = makeIcon("LayoutTemplate");
 export const ListChecks = makeIcon("ListChecks");
+export const Lock = makeIcon("Lock");
 export const MapPin = makeIcon("MapPin");
 export const MessageSquareWarning = makeIcon("MessageSquareWarning");
 export const MessagesSquare = makeIcon("MessagesSquare");
@@ -178,12 +181,16 @@ export const Palette = makeIcon("Palette");
 export const Pencil = makeIcon("Pencil");
 export const PhoneCall = makeIcon("PhoneCall");
 export const Plus = makeIcon("Plus");
+export const Printer = makeIcon("Printer");
 export const Receipt = makeIcon("Receipt");
 export const RefreshCw = makeIcon("RefreshCw");
+export const RotateCcw = makeIcon("RotateCcw");
+export const RotateCw = makeIcon("RotateCw");
 export const ScanSearch = makeIcon("ScanSearch");
 export const Search = makeIcon("Search");
 export const Send = makeIcon("Send");
 export const Settings = makeIcon("Settings");
+export const ShieldAlert = makeIcon("ShieldAlert");
 export const ShieldCheck = makeIcon("ShieldCheck");
 export const SlidersHorizontal = makeIcon("SlidersHorizontal");
 export const Sparkles = makeIcon("Sparkles");
@@ -195,7 +202,9 @@ export const UserCheck = makeIcon("UserCheck");
 export const UserPlus = makeIcon("UserPlus");
 export const Users = makeIcon("Users");
 export const X = makeIcon("X");
-export const XCircle = makeIcon("XCircle");`,
+export const XCircle = makeIcon("XCircle");
+export const ZoomIn = makeIcon("ZoomIn");
+export const ZoomOut = makeIcon("ZoomOut");`,
         shortCircuit: true,
       };
     }
@@ -432,9 +441,10 @@ function makeSampleRow(overrides = {}) {
 describe("Workday Payroll Phase 3 UI Model", () => {
   it("gates tabs & scoped project lists cleanly between managers and read-only Recruiter/QLDA", () => {
     const managerTabs = getVisibleWorkdayTabs(true);
-    assert.equal(managerTabs.length, 9);
+    assert.equal(managerTabs.length, 10);
     assert.equal(parseWorkdayTabParam("policies", true), "policies");
     assert.equal(parseWorkdayTabParam("project-cycles", true), "project-cycles");
+    assert.equal(parseWorkdayTabParam("weekly-payroll", true), "weekly-payroll");
     assert.equal(parseWorkdayTabParam("payslips", true), "payslips");
 
     const readonlyTabs = getVisibleWorkdayTabs(false);
@@ -961,7 +971,7 @@ describe("PR 1 Project-Scoped Accountant Upload & Project Cycles Matrix", () => 
     assert.equal(canUploadWorkdayBatch(accountantAccess), true);
     assert.deepEqual(
       getVisibleWorkdayTabs(accountantAccess).map((t) => t.id),
-      ["upload", "project-cycles", "payslips", "rows"],
+      ["upload", "project-cycles", "weekly-payroll", "payslips", "rows"],
     );
     assert.equal(parseWorkdayTabParam(undefined, accountantAccess), "upload");
     assert.deepEqual(

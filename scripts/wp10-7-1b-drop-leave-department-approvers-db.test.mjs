@@ -402,6 +402,19 @@ async function onboardOrgUser(engine, tag, deptId, displayName, { withRecruiter 
     `lp-${tag}-${seq++}`,
     sha256(`lp-${tag}-${acc.app}`),
   ]);
+  await engine.query(
+    `insert into public.leave_lots (
+       lot_id, app_user_id, leave_year, lot_kind, granted_units, reserved_units, consumed_units, expired_units,
+       usable_from_date, source_ref
+     ) values (
+       $1::uuid, $2::uuid,
+       extract(year from (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date)::integer,
+       'OPENING_CURRENT_YEAR', 12, 0, 0, 0,
+       date_trunc('year', (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date)::date,
+       $3
+     )`,
+    [nextUuid(), acc.app, `wp107-opening-${tag}`],
+  );
   return { acc, person: p, recruiterId };
 }
 
