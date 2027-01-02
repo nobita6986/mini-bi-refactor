@@ -5,9 +5,9 @@
 --   1. Extends public.worker_accounts:
 --        - account_origin ('ADMIN_PROVISIONED' | 'SELF_REGISTERED', default 'ADMIN_PROVISIONED')
 --        - registration_phone (text NULL, CHECK '^0[0-9]{9}$') + unique partial index
---        - Drops NOT NULL on cccd_normalized, cccd_last4, provision_intent_id
+--        - Drops NOT NULL on cccd_normalized, cccd_last4 (provision_intent_id was already nullable)
 --        - Replaces CCCD CHECK constraints with origin-aware invariants
---          (ADMIN_PROVISIONED keeps 100% existing 12-digit CCCD & provision_intent_id rules)
+--          (ADMIN_PROVISIONED keeps 100% existing 12-digit CCCD rules)
 --        - Enforces login_username & registration_phone required for SELF_REGISTERED
 --   2. Creates Group B table public.worker_self_registration_intents
 --      (FORCE RLS, 0 client policies, REVOKE ALL from public/anon/authenticated/service_role).
@@ -67,8 +67,7 @@ create unique index if not exists worker_accounts_registration_phone_uidx
 
 alter table public.worker_accounts
   alter column cccd_normalized drop not null,
-  alter column cccd_last4 drop not null,
-  alter column provision_intent_id drop not null;
+  alter column cccd_last4 drop not null;
 
 alter table public.worker_accounts
   drop constraint if exists worker_accounts_cccd_chk,
@@ -95,19 +94,13 @@ alter table public.worker_accounts
   );
 
 alter table public.worker_accounts
-  add constraint worker_accounts_origin_intent_chk check (
-    account_origin = 'SELF_REGISTERED'
-    or provision_intent_id is not null
-  );
-
-alter table public.worker_accounts
   add constraint worker_accounts_self_reg_required_chk check (
     account_origin <> 'SELF_REGISTERED'
     or (login_username is not null and registration_phone is not null)
   );
 
 comment on column public.worker_accounts.account_origin is
-  'Account creation origin: ADMIN_PROVISIONED (requires 12-digit CCCD & provision_intent_id) or SELF_REGISTERED (requires login_username & registration_phone; CCCD optional).';
+  'Account creation origin: ADMIN_PROVISIONED (requires 12-digit CCCD) or SELF_REGISTERED (requires login_username & registration_phone; CCCD optional).';
 comment on column public.worker_accounts.registration_phone is
   'Normalized 10-digit Vietnam mobile number (^0[0-9]{9}$) provided at worker self-registration; unique among non-PROVISIONING accounts.';
 
@@ -3180,9 +3173,8 @@ begin
     select 1 from pg_catalog.pg_constraint con
      where con.conrelid = 'public.worker_accounts'::pg_catalog.regclass
        and con.conname in ('worker_accounts_origin_chk', 'worker_accounts_registration_phone_chk',
-                           'worker_accounts_cccd_chk', 'worker_accounts_origin_intent_chk',
-                           'worker_accounts_self_reg_required_chk')
-     having count(*) = 5
+                           'worker_accounts_cccd_chk', 'worker_accounts_self_reg_required_chk')
+     having count(*) = 4
   ) then
     raise exception 'MIGRATION_425_WORKER_ACCOUNTS_CONSTRAINTS_FAILED';
   end if;
