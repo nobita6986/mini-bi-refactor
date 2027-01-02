@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { createAuthLoginResponse } from "../src/lib/auth/auth-session-core.ts";
 import { resolveActor } from "../src/lib/auth/direct-entry-v2.ts";
+import { projectWorkerDirectoryRow } from "../src/lib/direct-entry/worker-directory-contract.ts";
 import { projectWorkerSearchResult } from "../src/lib/direct-entry/worker-identity-contract.ts";
 import { portalRoute, resolvePortalProxyDecision } from "../src/lib/portal/host.ts";
 import {
@@ -705,6 +706,70 @@ describe("null-safety and 10-digit phone login across auth, worker portal, refer
     });
     assert.ok(clientEntryStatus);
     assert.equal(clientEntryStatus.cccd_masked, null);
+
+    // Regression: worker_identity_list_workers_filtered returns 5 new worker_account_* keys in #425
+    const baseDirectoryRow = {
+      entry_id: "44444444-4444-4444-8444-444444444444",
+      entry_version: 1,
+      submission_state: "SUBMITTED",
+      employee_code: "hrp-2027-000001",
+      display_name: "Nguyễn Tự Đăng Ký",
+      project_id: "PRJ1",
+      project_display: "Dự án 1",
+      first_work_date: "2027-01-02",
+      labor_type: "CHINH_THUC",
+      labor_type_display: "Chính thức",
+      employment_status: "ON",
+      recruiter_id: "55555555-5555-4555-8555-555555555555",
+      recruiter_display: "Tuyển dụng A",
+      worker_profile_version: 1,
+      worker_account_linked: true,
+      can_reset_worker_password: true,
+      cccd_locked: true,
+      worker_account_state: "EXISTS",
+      payment: null,
+      pending_request: null,
+      last_decision: null,
+      is_project_manager: false,
+      allowed_actions: {
+        view: true,
+        view_pii: true,
+        view_payment: true,
+        propose_change: false,
+        propose_change_code: "NOT_PROJECT_MANAGER",
+        direct_edit: true,
+      },
+    };
+    const selfRegDirRow = projectWorkerDirectoryRow({
+      ...baseDirectoryRow,
+      worker_account_id: "22222222-2222-4222-8222-222222222222",
+      worker_account_origin: "SELF_REGISTERED",
+      worker_registration_phone: "0912345678",
+      worker_login_username: "tu.dang.ky",
+      worker_account_has_cccd: false,
+    });
+    assert.ok(selfRegDirRow);
+    assert.equal(selfRegDirRow.worker_account_id, "22222222-2222-4222-8222-222222222222");
+    assert.equal(selfRegDirRow.worker_account_origin, "SELF_REGISTERED");
+    assert.equal(selfRegDirRow.worker_registration_phone, "0912345678");
+    assert.equal(selfRegDirRow.worker_login_username, "tu.dang.ky");
+    assert.equal(selfRegDirRow.worker_account_has_cccd, false);
+
+    const nullAccountDirRow = projectWorkerDirectoryRow({
+      ...baseDirectoryRow,
+      worker_account_linked: false,
+      can_reset_worker_password: false,
+      cccd_locked: false,
+      worker_account_state: "AVAILABLE",
+      worker_account_id: null,
+      worker_account_origin: null,
+      worker_registration_phone: null,
+      worker_login_username: null,
+      worker_account_has_cccd: null,
+    });
+    assert.ok(nullAccountDirRow);
+    assert.equal(nullAccountDirRow.worker_account_id, null);
+    assert.equal(nullAccountDirRow.worker_account_has_cccd, null);
   });
 });
 

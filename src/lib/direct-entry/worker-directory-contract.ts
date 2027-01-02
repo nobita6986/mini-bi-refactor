@@ -287,6 +287,11 @@ export type WorkerDirectoryRow = {
   worker_account_linked?: boolean;
   can_reset_worker_password?: boolean;
   cccd_locked?: boolean;
+  worker_account_id?: string | null;
+  worker_account_origin?: string | null;
+  worker_registration_phone?: string | null;
+  worker_login_username?: string | null;
+  worker_account_has_cccd?: boolean | null;
   worker_id?: string | null;
   worker_code?: string | null;
   worker_profile_version?: number | null;
@@ -427,6 +432,11 @@ export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "worker_account_linked",
   "can_reset_worker_password",
   "cccd_locked",
+  "worker_account_id",
+  "worker_account_origin",
+  "worker_registration_phone",
+  "worker_login_username",
+  "worker_account_has_cccd",
   "worker_id",
   "worker_code",
   "worker_profile_version",
@@ -529,13 +539,25 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       value.assignment_kind !== "STANDARD" && value.assignment_kind !== "TEMPORARY_LOAN") {
     return null;
   }
-  for (const uuidOptKey of ["loan_home_entry_id", "pending_loan_target_entry_id"] as const) {
+  if (Object.hasOwn(value, "worker_account_has_cccd") &&
+      value.worker_account_has_cccd !== null &&
+      typeof value.worker_account_has_cccd !== "boolean") {
+    return null;
+  }
+  for (const uuidOptKey of [
+    "worker_account_id",
+    "loan_home_entry_id",
+    "pending_loan_target_entry_id",
+  ] as const) {
     if (Object.hasOwn(value, uuidOptKey) && value[uuidOptKey] !== null &&
         (typeof value[uuidOptKey] !== "string" || !UUID.test(value[uuidOptKey]))) {
       return null;
     }
   }
   for (const strOptKey of [
+    "worker_account_origin",
+    "worker_registration_phone",
+    "worker_login_username",
     "loan_home_project_name",
     "active_loan_out_project_name",
     "pending_loan_target_project_name",
@@ -621,6 +643,21 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "cccd_locked")
       ? { cccd_locked: value.cccd_locked as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "worker_account_id")
+      ? { worker_account_id: value.worker_account_id as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_account_origin")
+      ? { worker_account_origin: value.worker_account_origin as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_registration_phone")
+      ? { worker_registration_phone: value.worker_registration_phone as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_login_username")
+      ? { worker_login_username: value.worker_login_username as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_account_has_cccd")
+      ? { worker_account_has_cccd: value.worker_account_has_cccd as boolean | null }
       : {}),
     ...(Object.hasOwn(value, "worker_id")
       ? { worker_id: value.worker_id as string | null }
