@@ -1077,6 +1077,7 @@ export function WorkdayPayrollPayslipsTab({
         selectedProjectId={selectedProjectId}
         selectedPayslipBatchId={selectedBatch?.payslip_batch_id ?? null}
         canEdit={canUploadPayslip && canManageSelectedProject}
+        projects={projects}
         onImportedV2={async (newBatchId) => {
           await loadBatches(selectedPeriodId, selectedProjectId, newBatchId);
         }}

@@ -43,6 +43,7 @@ import {
   type WorkdayProjectOption,
   type WorkdayUserOption,
 } from "./workday-payroll-ui-model";
+import { WorkdayPayrollReconciliationPanel } from "./workday-payroll-reconciliation-panel";
 import { WorkdayPayrollSmartBccImporter } from "./workday-payroll-smart-bcc-importer";
 import styles from "./workday-payroll.module.css";
 
@@ -864,6 +865,19 @@ export function WorkdayPayrollUploadPanel({
                 ) : null}
               </ul>
             </StatusBanner>
+          ) : null}
+
+          {/* Wave 4: BCC Reconciliation Diff, Factory Code Backfill & ON -> OFF Sync */}
+          {selectedBatch.scope_project_id ? (
+            <WorkdayPayrollReconciliationPanel
+              key={selectedBatch.batch_id}
+              batchId={selectedBatch.batch_id}
+              canEdit={true}
+              onUpdated={async () => {
+                await onReloadBatchesAndAliases(selectedBatch.batch_id);
+                await loadPreviewRows(selectedBatch.batch_id, rowsOffset, tierFilter);
+              }}
+            />
           ) : null}
 
           {/* Inline Unmapped Aliases Block */}

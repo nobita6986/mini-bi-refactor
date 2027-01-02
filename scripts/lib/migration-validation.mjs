@@ -1678,6 +1678,20 @@ export const UNIFIED_PAYROLL_LEDGER_WAVE3_INTERNAL_SIGNATURES = Object.freeze([
   "public.workday_payroll__internal_period_worker_advances_v2(uuid)",
   "public.workday_payroll__internal_period_weekly_payouts(uuid)",
 ]);
+export const BCC_RECONCILIATION_WAVE4_MIGRATION_NAME =
+  "20270104100000_bcc_reconciliation_factory_code_and_bank_backfill.sql";
+export const BCC_RECONCILIATION_WAVE4_RPC_SIGNATURES = Object.freeze([
+  "public.workday_payroll_backfill_factory_codes_v1(text, uuid, uuid, jsonb, boolean)",
+  "public.workday_payroll_get_bcc_reconciliation_diff_v1(text, uuid, uuid)",
+  "public.workday_payroll_apply_bcc_offboarding_v1(text, uuid, uuid, jsonb, text)",
+  "public.workday_payroll_preview_bank_backfill_v1(text, uuid, text, jsonb)",
+  "public.workday_payroll_apply_bank_backfill_v1(text, uuid, text, jsonb, boolean)",
+]);
+export const BCC_RECONCILIATION_WAVE4_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_is_valid_factory_code(text)",
+  "public.workday_payroll__internal_resolve_vn_bank(text)",
+  "public.workday_payroll__internal_assert_project_reconciler(text, uuid, text)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2385,6 +2399,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     unifiedPayrollLedgerWave3Applied: has(
       UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME,
     ),
+    bccReconciliationWave4Applied: has(
+      BCC_RECONCILIATION_WAVE4_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2541,6 +2558,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     unifiedProjectPayCyclesBccAliasesApplied = false,
     weeklyPayrollModeSwitchAndEvidenceApplied = false,
     unifiedPayrollLedgerWave3Applied = false,
+    bccReconciliationWave4Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2871,6 +2889,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(unifiedPayrollLedgerWave3Applied
       ? UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES
+      : []),
+    ...(bccReconciliationWave4Applied
+      ? BCC_RECONCILIATION_WAVE4_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

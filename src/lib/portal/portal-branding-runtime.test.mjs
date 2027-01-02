@@ -237,7 +237,7 @@ describe("Public jobs portal runtime branding & isolation", () => {
     );
     assert.match(jobsDefaultHtml, /src="\/brand\/hrpartner-logo\.png"/);
     assert.match(jobsDefaultHtml, /class="xmas-brand-name">Việc làm HRPartner<\/span>/);
-    assert.match(jobsDefaultHtml, /© 2026 HRPartner/);
+    assert.match(jobsDefaultHtml, new RegExp(`© ${new Date().getFullYear()} HRPartner`));
     assert.match(jobsDefaultHtml, /<span>Việc làm HRPartner<\/span><\/footer>/);
 
     const jobsCustomHtml = renderToStaticMarkup(

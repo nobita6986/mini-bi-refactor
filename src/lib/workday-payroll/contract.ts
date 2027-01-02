@@ -1770,6 +1770,8 @@ export type UnifiedLedgerFrameRow = {
   source_workday_row_id: string | null;
   worker_code: string | null;
   employee_code: string | null;
+  factory_employee_code?: string | null;
+  factory_employee_code_history?: string[];
   full_name: string;
   recruiter_id: string | null;
   recruiter_name: string | null;
@@ -1931,6 +1933,8 @@ export type BankPayoutPayableItem = {
   worker_entry_id: string | null;
   worker_code: string | null;
   employee_code: string | null;
+  factory_employee_code?: string | null;
+  factory_employee_code_history?: string[];
   full_name: string;
   account_holder_name: string | null;
   account_number: string;
@@ -1946,6 +1950,8 @@ export type BankPayoutMissingWarningItem = {
   worker_entry_id: string | null;
   worker_code: string | null;
   employee_code: string | null;
+  factory_employee_code?: string | null;
+  factory_employee_code_history?: string[];
   full_name: string;
   recruiter_name: string | null;
   amount_vnd: string;
@@ -1982,6 +1988,8 @@ export type VendorSettlementRowItem = {
   worker_entry_id: string | null;
   worker_code: string | null;
   employee_code: string | null;
+  factory_employee_code?: string | null;
+  factory_employee_code_history?: string[];
   full_name: string;
   total_work_hours: number;
   total_workdays: number;
@@ -2043,6 +2051,217 @@ export type VendorSettlementSummaryResult = {
     advances_and_weekly_vnd: string;
     net_payable_vnd: string;
   };
+};
+
+// ---------------------------------------------------------------------------
+// Wave 4: Factory Employee Code, BCC Reconciliation & Bulk Bank STK Backfill
+// ---------------------------------------------------------------------------
+
+export type BccFactoryCodeChangeKind = "FILL_NULL" | "OVERWRITE_CHANGED";
+
+export type BccFactoryCodeCandidate = {
+  row_id: string;
+  entry_id: string;
+  worker_id: string | null;
+  employee_code: string | null;
+  worker_name: string;
+  current_factory_code: string | null;
+  candidate_factory_code: string;
+  change_kind: BccFactoryCodeChangeKind;
+  has_duplicate_name_in_project: boolean;
+  match_tier: string;
+  match_score: number | null;
+  factory_code_history: string[];
+};
+
+export type BccLeftButBiStillOnItem = {
+  row_id: string;
+  entry_id: string;
+  worker_id: string | null;
+  employee_code: string | null;
+  factory_employee_code: string | null;
+  worker_name: string;
+  labor_type: string | null;
+  bcc_leave_date: string;
+  bi_status: string;
+  bi_first_work_date: string | null;
+  total_hours: number | null;
+  total_workdays: number | null;
+};
+
+export type BiOffBeforePeriodButWorkedItem = {
+  row_id: string;
+  entry_id: string;
+  worker_id: string | null;
+  employee_code: string | null;
+  factory_employee_code: string | null;
+  worker_name: string;
+  labor_type: string | null;
+  bi_status: string;
+  bi_leave_date: string | null;
+  bi_effective_date: string | null;
+  total_hours: number | null;
+  total_workdays: number | null;
+};
+
+export type GhostOnInBiItem = {
+  entry_id: string;
+  worker_id: string | null;
+  employee_code: string | null;
+  factory_employee_code: string | null;
+  worker_name: string;
+  labor_type: string | null;
+  provider_type: string | null;
+  first_work_date: string | null;
+  bi_status: string;
+  has_valid_bank: boolean;
+};
+
+export type UnmatchedBccOtherProjectMatch = {
+  entry_id: string;
+  project_id: string;
+  project_name: string | null;
+  latest_status: string | null;
+  match_by: string;
+};
+
+export type UnmatchedBccRowItem = {
+  row_id: string;
+  row_index: number;
+  sheet_name: string | null;
+  worker_name_raw: string;
+  factory_worker_code_raw: string | null;
+  employee_code_raw: string | null;
+  join_date: string | null;
+  leave_date: string | null;
+  total_hours: number | null;
+  total_workdays: number | null;
+  match_tier: string;
+  has_duplicate_name_in_project: boolean;
+  other_project_match: UnmatchedBccOtherProjectMatch | null;
+  is_legacy_pre_bi_hint: boolean;
+};
+
+export type BccReconciliationSummary = {
+  factory_code_candidates_count: number;
+  factory_code_fill_null_count: number;
+  factory_code_overwrite_count: number;
+  bcc_left_but_bi_still_on_count: number;
+  bi_off_before_period_but_worked_count: number;
+  ghost_on_in_bi_count: number;
+  unmatched_bcc_rows_count: number;
+  unmatched_other_project_count: number;
+  unmatched_legacy_pre_bi_count: number;
+  missing_bank_count: number;
+};
+
+export type BccReconciliationDiffResult = {
+  batch_id: string;
+  project_id: string;
+  period_start: string;
+  period_end: string;
+  summary: BccReconciliationSummary;
+  factory_code_candidates: BccFactoryCodeCandidate[];
+  bcc_left_but_bi_still_on: BccLeftButBiStillOnItem[];
+  bi_off_before_period_but_worked: BiOffBeforePeriodButWorkedItem[];
+  ghost_on_in_bi: GhostOnInBiItem[];
+  unmatched_bcc_rows: UnmatchedBccRowItem[];
+};
+
+export type BackfillFactoryCodesInputItem = {
+  row_id?: string;
+  entry_id?: string;
+  factory_employee_code?: string;
+  overwrite?: boolean;
+};
+
+export type BackfillFactoryCodesResult = {
+  batch_id: string;
+  filled_count: number;
+  overwritten_count: number;
+  unchanged_count: number;
+  skipped_existing_count: number;
+  skipped_invalid_count: number;
+  skipped_ambiguous_count: number;
+  results: Array<Record<string, unknown>>;
+};
+
+export type BccOffboardingInputItem = {
+  entry_id: string;
+  leave_date?: string | null;
+  reason?: string | null;
+};
+
+export type BccOffboardingResult = {
+  batch_id: string;
+  applied_count: number;
+  already_off_count: number;
+  skipped_count: number;
+  results: Array<Record<string, unknown>>;
+};
+
+export const BANK_BACKFILL_CLASSIFICATIONS = [
+  "WILL_FILL",
+  "ALREADY_MATCHES",
+  "CONFLICT_EXISTING_BANK",
+  "AMBIGUOUS_NAME",
+  "UNMATCHED",
+] as const;
+export type BankBackfillClassification =
+  (typeof BANK_BACKFILL_CLASSIFICATIONS)[number];
+
+export type BankBackfillPreviewRow = {
+  row_index: number;
+  classification: BankBackfillClassification;
+  match_by: string | null;
+  match_count: number;
+  entry_id: string | null;
+  worker_id: string | null;
+  employee_code: string | null;
+  factory_employee_code: string | null;
+  worker_name: string | null;
+  input_worker_name: string;
+  account_number: string;
+  account_holder_name: string | null;
+  bank_raw: string;
+  resolved_bank_id: string | null;
+  resolved_bank_name: string | null;
+  existing_account_masked: string | null;
+  existing_bank_name: string | null;
+};
+
+export type BankBackfillPreviewSummary = {
+  total_rows: number;
+  will_fill_count: number;
+  already_matches_count: number;
+  conflict_existing_bank_count: number;
+  ambiguous_name_count: number;
+  unmatched_count: number;
+};
+
+export type BankBackfillPreviewResult = {
+  project_id: string;
+  summary: BankBackfillPreviewSummary;
+  rows: BankBackfillPreviewRow[];
+};
+
+export type BankBackfillApplyInputItem = {
+  entry_id: string;
+  account_number: string;
+  bank_id?: string | null;
+  bank_name?: string | null;
+  account_holder_name?: string | null;
+  overwrite?: boolean;
+};
+
+export type BankBackfillApplyResult = {
+  project_id: string;
+  filled_count: number;
+  overwritten_count: number;
+  skipped_conflict_count: number;
+  skipped_invalid_count: number;
+  unchanged_count: number;
+  results: Array<Record<string, unknown>>;
 };
 
 /**

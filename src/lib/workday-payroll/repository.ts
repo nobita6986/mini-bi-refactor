@@ -3,8 +3,16 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import type {
   AdvanceRecoveryDisposition,
+  BackfillFactoryCodesInputItem,
+  BackfillFactoryCodesResult,
+  BankBackfillApplyInputItem,
+  BankBackfillApplyResult,
+  BankBackfillPreviewResult,
   BankPayoutListResult,
+  BccOffboardingInputItem,
+  BccOffboardingResult,
   BccProfileArchetype,
+  BccReconciliationDiffResult,
   NegativeCarryoverDisposition,
   PaymentEvidenceAddResult,
   PaymentEvidenceContextRecord,
@@ -181,6 +189,7 @@ export type CreateBccBatchV2Result = {
     unmatched_count?: number;
     recruiter_mismatch_count?: number;
     borrowed_cccd_match_count?: number;
+    auto_backfilled_factory_codes_count?: number;
   };
 };
 
@@ -564,6 +573,36 @@ export type WorkdayPayrollRepository = {
       include_vendor?: boolean;
     },
   ): Promise<WorkdayOutcome<BankPayoutListResult>>;
+  getBccReconciliationDiff?(
+    input: WorkdayActorRef & { batch_id: string },
+  ): Promise<WorkdayOutcome<BccReconciliationDiffResult>>;
+  backfillFactoryCodes?(
+    input: WorkdayActorRef & {
+      batch_id: string;
+      items?: BackfillFactoryCodesInputItem[] | null;
+      overwrite_existing?: boolean;
+    },
+  ): Promise<WorkdayOutcome<BackfillFactoryCodesResult>>;
+  applyBccOffboarding?(
+    input: WorkdayActorRef & {
+      batch_id: string;
+      items: BccOffboardingInputItem[];
+      default_reason?: string | null;
+    },
+  ): Promise<WorkdayOutcome<BccOffboardingResult>>;
+  previewBankBackfill?(
+    input: WorkdayActorRef & {
+      project_id: string;
+      rows: ReadonlyArray<Record<string, unknown>>;
+    },
+  ): Promise<WorkdayOutcome<BankBackfillPreviewResult>>;
+  applyBankBackfill?(
+    input: WorkdayActorRef & {
+      project_id: string;
+      items: ReadonlyArray<BankBackfillApplyInputItem>;
+      allow_overwrite?: boolean;
+    },
+  ): Promise<WorkdayOutcome<BankBackfillApplyResult>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, WorkdayErrorCode]> = [
@@ -1708,6 +1747,166 @@ export function createWorkdayPayrollRepository(
                 t.missing_bank_vnd ?? t.missing_bank_total_vnd ?? "0",
               ),
             },
+          };
+        },
+      );
+    },
+
+    getBccReconciliationDiff(input) {
+      return invoke(
+        "workday_payroll_get_bcc_reconciliation_diff_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+        },
+        (d) => {
+          const raw = asObject(d);
+          const s = asObject(raw.summary);
+          return {
+            batch_id: String(raw.batch_id ?? input.batch_id),
+            project_id: String(raw.project_id ?? ""),
+            period_start: String(raw.period_start ?? ""),
+            period_end: String(raw.period_end ?? ""),
+            summary: {
+              factory_code_candidates_count: Number(s.factory_code_candidates_count ?? 0),
+              factory_code_fill_null_count: Number(s.factory_code_fill_null_count ?? 0),
+              factory_code_overwrite_count: Number(s.factory_code_overwrite_count ?? 0),
+              bcc_left_but_bi_still_on_count: Number(s.bcc_left_but_bi_still_on_count ?? 0),
+              bi_off_before_period_but_worked_count: Number(
+                s.bi_off_before_period_but_worked_count ?? 0,
+              ),
+              ghost_on_in_bi_count: Number(s.ghost_on_in_bi_count ?? 0),
+              unmatched_bcc_rows_count: Number(s.unmatched_bcc_rows_count ?? 0),
+              unmatched_other_project_count: Number(s.unmatched_other_project_count ?? 0),
+              unmatched_legacy_pre_bi_count: Number(s.unmatched_legacy_pre_bi_count ?? 0),
+              missing_bank_count: Number(s.missing_bank_count ?? 0),
+            },
+            factory_code_candidates: Array.isArray(raw.factory_code_candidates)
+              ? (raw.factory_code_candidates as BccReconciliationDiffResult["factory_code_candidates"])
+              : [],
+            bcc_left_but_bi_still_on: Array.isArray(raw.bcc_left_but_bi_still_on)
+              ? (raw.bcc_left_but_bi_still_on as BccReconciliationDiffResult["bcc_left_but_bi_still_on"])
+              : [],
+            bi_off_before_period_but_worked: Array.isArray(raw.bi_off_before_period_but_worked)
+              ? (raw.bi_off_before_period_but_worked as BccReconciliationDiffResult["bi_off_before_period_but_worked"])
+              : [],
+            ghost_on_in_bi: Array.isArray(raw.ghost_on_in_bi)
+              ? (raw.ghost_on_in_bi as BccReconciliationDiffResult["ghost_on_in_bi"])
+              : [],
+            unmatched_bcc_rows: Array.isArray(raw.unmatched_bcc_rows)
+              ? (raw.unmatched_bcc_rows as BccReconciliationDiffResult["unmatched_bcc_rows"])
+              : [],
+          };
+        },
+      );
+    },
+
+    backfillFactoryCodes(input) {
+      return invoke(
+        "workday_payroll_backfill_factory_codes_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_items: input.items ?? null,
+          p_overwrite_existing: Boolean(input.overwrite_existing),
+        },
+        (d) => {
+          const raw = asObject(d);
+          return {
+            batch_id: String(raw.batch_id ?? input.batch_id),
+            filled_count: Number(raw.filled_count ?? 0),
+            overwritten_count: Number(raw.overwritten_count ?? 0),
+            unchanged_count: Number(raw.unchanged_count ?? 0),
+            skipped_existing_count: Number(raw.skipped_existing_count ?? 0),
+            skipped_invalid_count: Number(raw.skipped_invalid_count ?? 0),
+            skipped_ambiguous_count: Number(raw.skipped_ambiguous_count ?? 0),
+            results: Array.isArray(raw.results)
+              ? (raw.results as Array<Record<string, unknown>>)
+              : [],
+          };
+        },
+      );
+    },
+
+    applyBccOffboarding(input) {
+      return invoke(
+        "workday_payroll_apply_bcc_offboarding_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_batch_id: input.batch_id,
+          p_items: input.items,
+          p_default_reason: input.default_reason ?? "Đồng bộ nghỉ việc theo BCC nhà máy",
+        },
+        (d) => {
+          const raw = asObject(d);
+          return {
+            batch_id: String(raw.batch_id ?? input.batch_id),
+            applied_count: Number(raw.applied_count ?? 0),
+            already_off_count: Number(raw.already_off_count ?? 0),
+            skipped_count: Number(raw.skipped_count ?? 0),
+            results: Array.isArray(raw.results)
+              ? (raw.results as Array<Record<string, unknown>>)
+              : [],
+          };
+        },
+      );
+    },
+
+    previewBankBackfill(input) {
+      return invoke(
+        "workday_payroll_preview_bank_backfill_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_rows: input.rows,
+        },
+        (d) => {
+          const raw = asObject(d);
+          const s = asObject(raw.summary);
+          return {
+            project_id: String(raw.project_id ?? input.project_id),
+            summary: {
+              total_rows: Number(s.total_rows ?? 0),
+              will_fill_count: Number(s.will_fill_count ?? 0),
+              already_matches_count: Number(s.already_matches_count ?? 0),
+              conflict_existing_bank_count: Number(s.conflict_existing_bank_count ?? 0),
+              ambiguous_name_count: Number(s.ambiguous_name_count ?? 0),
+              unmatched_count: Number(s.unmatched_count ?? 0),
+            },
+            rows: Array.isArray(raw.rows)
+              ? (raw.rows as BankBackfillPreviewResult["rows"])
+              : [],
+          };
+        },
+      );
+    },
+
+    applyBankBackfill(input) {
+      return invoke(
+        "workday_payroll_apply_bank_backfill_v1",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_project_id: input.project_id,
+          p_items: input.items,
+          p_allow_overwrite: Boolean(input.allow_overwrite),
+        },
+        (d) => {
+          const raw = asObject(d);
+          return {
+            project_id: String(raw.project_id ?? input.project_id),
+            filled_count: Number(raw.filled_count ?? 0),
+            overwritten_count: Number(raw.overwritten_count ?? 0),
+            skipped_conflict_count: Number(raw.skipped_conflict_count ?? 0),
+            skipped_invalid_count: Number(raw.skipped_invalid_count ?? 0),
+            unchanged_count: Number(raw.unchanged_count ?? 0),
+            results: Array.isArray(raw.results)
+              ? (raw.results as Array<Record<string, unknown>>)
+              : [],
           };
         },
       );
