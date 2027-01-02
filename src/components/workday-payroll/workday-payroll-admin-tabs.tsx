@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Plus, Search, Trash2 } from "lucide-react";
 
 import {
   WORKDAY_LABOR_TYPES,
   WORKDAY_POLICY_OPERATORS,
   type PayrollCompanyAlias,
   type PayrollRecruiterAlias,
+  type RecruiterDirectoryOption,
   type WorkdayLaborType,
   type WorkdayPolicyMetricKey,
   type WorkdayPolicyOperator,
@@ -24,6 +25,8 @@ import { DataTableContainer } from "@/components/ui/data-table";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
+  filterRecruiterAliasesList,
+  formatRecruiterAliasTargetLabel,
   formatVndCompact,
   WORKDAY_LABOR_TYPE_LABELS,
   WORKDAY_POLICY_METRIC_LABELS,
@@ -467,55 +470,115 @@ export function WorkdayRecruiterAliasesTab({
   const notify = useNotify();
   const { shortName } = useOrgBranding();
   const [rawAlias, setRawAlias] = useState("");
-  const [mode, setMode] = useState<"USER" | "SYSTEM_POOL">("USER");
+  const [mode, setMode] = useState<"RECRUITER" | "SYSTEM_POOL">("RECRUITER");
+  const [targetRecruiterId, setTargetRecruiterId] = useState("");
   const [targetUserId, setTargetUserId] = useState(users[0]?.app_user_id ?? "");
+  const [recruiterDirectory, setRecruiterDirectory] = useState<RecruiterDirectoryOption[]>(
+    [],
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [providerFilter, setProviderFilter] = useState<
+    "ALL" | "INTERNAL" | "VENDOR" | "SYSTEM_POOL"
+  >("ALL");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/workday-payroll/recruiter-aliases?include_directory=true", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          json: {
+            ok?: boolean;
+            data?: { recruiter_options?: RecruiterDirectoryOption[] };
+          } | null,
+        ) => {
+          if (cancelled || !json?.ok) return;
+          const opts = Array.isArray(json.data?.recruiter_options)
+            ? json.data!.recruiter_options!
+            : [];
+          setRecruiterDirectory(opts);
+        },
+      )
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const filteredAliases = useMemo(
+    () =>
+      filterRecruiterAliasesList(aliases, {
+        search: searchQuery,
+        providerFilter,
+      }),
+    [aliases, searchQuery, providerFilter],
+  );
 
   const handleAdd = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!rawAlias.trim()) {
-      setErr("Vui lòng nhập tên/mã nhân viên trên file bảng công.");
+      setErr("Vui lòng nhập tên/mã người tuyển trên file bảng công.");
       return;
     }
-    if (mode === "USER" && !targetUserId.trim()) {
+    const useDirectory = recruiterDirectory.length > 0;
+    if (mode === "RECRUITER" && useDirectory && !targetRecruiterId.trim()) {
+      setErr("Vui lòng chọn đích Nội bộ hoặc Vendor (hoặc chuyển sang SYSTEM_POOL).");
+      return;
+    }
+    if (mode === "RECRUITER" && !useDirectory && !targetUserId.trim()) {
       setErr("Vui lòng chọn nhân sự nội bộ hoặc chuyển sang SYSTEM_POOL.");
       return;
     }
     setBusy(true);
     setErr(null);
     try {
-      const res = await fetch("/api/workday-payroll/recruiter-aliases", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(
-          mode === "SYSTEM_POOL"
+      const payload =
+        mode === "SYSTEM_POOL"
+          ? {
+              raw_alias: rawAlias.trim(),
+              pool_code: "SYSTEM_POOL",
+              alias_source: "MANUAL",
+              active: true,
+            }
+          : useDirectory
             ? {
                 raw_alias: rawAlias.trim(),
-                pool_code: "SYSTEM_POOL",
+                target_recruiter_id: targetRecruiterId.trim(),
+                alias_source: "MANUAL",
                 active: true,
               }
             : {
                 raw_alias: rawAlias.trim(),
                 target_app_user_id: targetUserId.trim(),
+                alias_source: "MANUAL",
                 active: true,
-              },
-        ),
+              };
+
+      const res = await fetch("/api/workday-payroll/recruiter-aliases", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(payload),
       });
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         message?: string;
       } | null;
       if (!res.ok || !json?.ok) {
-        setErr(json?.message ?? "Không lưu được ánh xạ nhân viên.");
+        setErr(json?.message ?? "Không lưu được ánh xạ người tuyển / Vendor.");
         return;
       }
       setRawAlias("");
-      notify.success({ title: "Đã lưu ánh xạ nhân viên" });
+      notify.success({ title: "Đã lưu ánh xạ người tuyển / Vendor" });
       await onReload();
     } catch {
-      setErr("Mất kết nối khi lưu ánh xạ nhân viên.");
+      setErr("Mất kết nối khi lưu ánh xạ người tuyển.");
     } finally {
       setBusy(false);
     }
@@ -529,7 +592,7 @@ export function WorkdayRecruiterAliasesTab({
         { method: "DELETE", credentials: "same-origin" },
       );
       if (res.ok) {
-        notify.success({ title: "Đã xóa ánh xạ nhân viên" });
+        notify.success({ title: "Đã xóa ánh xạ người tuyển" });
         await onReload();
       }
     } finally {
@@ -537,61 +600,89 @@ export function WorkdayRecruiterAliasesTab({
     }
   };
 
+  const useDirectory = recruiterDirectory.length > 0;
+
   return (
     <div className="space-y-4" data-testid="workday-recruiter-aliases-tab">
       <form onSubmit={handleAdd} className={styles.panelCard}>
         <h3 className="mb-3 text-sm font-bold text-[var(--navy)]">
-          Ánh xạ Nhân viên hệ cũ ↔ Nhân sự mới / Nguồn SYSTEM_POOL
+          Từ điển Người tuyển &amp; Vendor ({shortName} nội bộ + Vendor + SYSTEM_POOL)
         </h3>
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_13rem_minmax(0,16rem)_auto] lg:items-end">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_13rem_minmax(0,18rem)_auto] lg:items-end">
           <div className={styles.field}>
             <label htmlFor="wp-rec-raw" className={styles.fieldLabel}>
-              Tên / Mã trên Excel (VD: Lan Anh, HR, MKT) *
+              Tên / Mã trên file BCC (VD: Hải HR1, TRƯỜNG HR1/2) *
             </label>
             <input
               id="wp-rec-raw"
+              data-testid="wp-recruiter-alias-raw-input"
               type="text"
               className={styles.control}
-              placeholder="VD: Hoàng Thị Lan Anh"
+              placeholder="VD: Hải HR1, ANH HR3, Vendor ABC..."
               value={rawAlias}
               onChange={(e) => setRawAlias(e.target.value)}
             />
           </div>
           <div className={styles.field}>
             <label htmlFor="wp-rec-mode" className={styles.fieldLabel}>
-              Đích ánh xạ
+              Loại đích
             </label>
             <select
               id="wp-rec-mode"
+              data-testid="wp-recruiter-alias-mode-select"
               className={styles.control}
               value={mode}
               onChange={(e) =>
-                setMode(e.target.value === "SYSTEM_POOL" ? "SYSTEM_POOL" : "USER")
+                setMode(e.target.value === "SYSTEM_POOL" ? "SYSTEM_POOL" : "RECRUITER")
               }
             >
-              <option value="USER">Nhân sự nội bộ</option>
-              <option value="SYSTEM_POOL">SYSTEM_POOL (HR/MKT/CTV/VENDOR)</option>
+              <option value="RECRUITER">Người tuyển (Nội bộ / Vendor)</option>
+              <option value="SYSTEM_POOL">SYSTEM_POOL (HR/MKT/CTV)</option>
             </select>
           </div>
           <div className={styles.field}>
             <label htmlFor="wp-rec-user" className={styles.fieldLabel}>
-              {mode === "USER" ? `Tài khoản ${shortName} *` : "Nguồn hệ thống"}
+              {mode === "RECRUITER"
+                ? useDirectory
+                  ? `Đích chuẩn ${shortName} / Vendor *`
+                  : `Tài khoản ${shortName} *`
+                : "Nguồn hệ thống"}
             </label>
-            {mode === "USER" ? (
-              <select
-                id="wp-rec-user"
-                className={styles.control}
-                value={targetUserId}
-                onChange={(e) => setTargetUserId(e.target.value)}
-              >
-                <option value="">-- Chọn nhân sự --</option>
-                {users.map((u) => (
-                  <option key={u.app_user_id} value={u.app_user_id}>
-                    {u.display_name}
-                    {u.employee_code ? ` (${u.employee_code})` : ""}
-                  </option>
-                ))}
-              </select>
+            {mode === "RECRUITER" ? (
+              useDirectory ? (
+                <select
+                  id="wp-rec-user"
+                  data-testid="wp-recruiter-alias-target-select"
+                  className={styles.control}
+                  value={targetRecruiterId}
+                  onChange={(e) => setTargetRecruiterId(e.target.value)}
+                >
+                  <option value="">-- Chọn đích Nội bộ hoặc Vendor --</option>
+                  {recruiterDirectory.map((opt) => (
+                    <option key={opt.recruiter_id} value={opt.recruiter_id}>
+                      {opt.provider_type === "vendor" ? "[Vendor] " : `[${shortName}] `}
+                      {opt.display_name}
+                      {opt.personnel_code ? ` (${opt.personnel_code})` : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  id="wp-rec-user"
+                  data-testid="wp-recruiter-alias-target-select"
+                  className={styles.control}
+                  value={targetUserId}
+                  onChange={(e) => setTargetUserId(e.target.value)}
+                >
+                  <option value="">-- Chọn nhân sự --</option>
+                  {users.map((u) => (
+                    <option key={u.app_user_id} value={u.app_user_id}>
+                      {u.display_name}
+                      {u.employee_code ? ` (${u.employee_code})` : ""}
+                    </option>
+                  ))}
+                </select>
+              )
             ) : (
               <div className="flex h-10 items-center rounded-xl border border-border bg-surface-muted px-3 text-xs font-semibold text-muted">
                 SYSTEM_POOL
@@ -613,24 +704,67 @@ export function WorkdayRecruiterAliasesTab({
       </form>
 
       <section className={styles.panelCard}>
-        {aliases.length === 0 ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "ALL", label: `Tất cả (${aliases.length})` },
+                { id: "INTERNAL", label: `${shortName} nội bộ` },
+                { id: "VENDOR", label: "Vendor" },
+                { id: "SYSTEM_POOL", label: "SYSTEM_POOL" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                data-testid={`wp-recruiter-filter-${f.id.toLowerCase()}`}
+                aria-pressed={providerFilter === f.id}
+                onClick={() => setProviderFilter(f.id)}
+                className={`h-8 rounded-lg border px-2.5 text-xs font-medium ${
+                  providerFilter === f.id
+                    ? "border-primary bg-primary text-white"
+                    : "border-border bg-surface text-foreground"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              data-testid="wp-recruiter-alias-search"
+              placeholder="Tìm alias, tên nhân sự, Vendor..."
+              className="h-8 w-full rounded-lg border border-border bg-surface pl-8 pr-2.5 text-xs"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {filteredAliases.length === 0 ? (
           <EmptyState
-            title="Chưa có ánh xạ nhân viên"
-            description="Khai báo các bí danh tuyển dụng (hoặc HR/MKT/CTV/VENDOR -> SYSTEM_POOL) để phân định trùng tên công nhân."
+            title="Không tìm thấy ánh xạ phù hợp"
+            description="Khai báo bí danh tuyển dụng (Nội bộ/Vendor/SYSTEM_POOL) hoặc điều chỉnh bộ lọc tìm kiếm."
           />
         ) : (
           <DataTableContainer>
-            <table className="w-full min-w-[600px] text-left text-xs">
+            <table className="w-full min-w-[680px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted">
                   <th className="px-3 py-2">Tên / Mã gốc</th>
                   <th className="px-3 py-2">Khóa chuẩn hóa</th>
-                  <th className="px-3 py-2">Nhân sự / Nguồn đích</th>
+                  <th className="px-3 py-2">Đích chuẩn (Nội bộ / Vendor)</th>
+                  <th className="px-3 py-2">Nguồn</th>
                   <th className="px-3 py-2 text-right">Xóa</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
-                {aliases.map((a) => (
+                {filteredAliases.map((a) => (
                   <tr key={a.alias_id ?? a.normalized_alias}>
                     <td className="px-3 py-2 font-medium text-foreground">
                       {a.raw_alias}
@@ -640,10 +774,20 @@ export function WorkdayRecruiterAliasesTab({
                       {a.pool_code === "SYSTEM_POOL" ? (
                         <StatusBadge tone="neutral">SYSTEM_POOL</StatusBadge>
                       ) : (
-                        <span className="font-semibold text-[var(--navy)]">
-                          {a.display_name || a.app_user_id || "—"}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge
+                            tone={a.provider_type === "vendor" ? "warning" : "info"}
+                          >
+                            {a.provider_type === "vendor" ? "Vendor" : shortName}
+                          </StatusBadge>
+                          <span className="font-semibold text-[var(--navy)]">
+                            {formatRecruiterAliasTargetLabel(a)}
+                          </span>
+                        </div>
                       )}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-muted">
+                      {a.alias_source ?? "MANUAL"}
                     </td>
                     <td className="px-3 py-2 text-right">
                       {a.alias_id ? (

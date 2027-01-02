@@ -16,11 +16,17 @@ import { XLSX_CONTENT_TYPE } from "../export/spreadsheet-security.ts";
 export type WorkdayPayrollStorage = {
   available(): boolean;
   environment(): DocumentEnvironment | null;
-  buildObjectKey(periodId: string, batchRef: string, sha256: string): string;
+  buildObjectKey(
+    periodId: string,
+    batchRef: string,
+    sha256: string,
+    ext?: "xlsx" | "xls",
+  ): string;
   putWorkbook(input: {
     objectKey: string;
     bytes: Uint8Array;
     sha256: string;
+    contentType?: string;
   }): Promise<void>;
   deleteWorkbook(objectKey: string): Promise<void>;
   buildPayslipEvidenceKey?(
@@ -106,7 +112,7 @@ export function createR2WorkdayPayrollStorage(dependencies: {
     environment() {
       return resolveConfig()?.environment ?? null;
     },
-    buildObjectKey(periodId, batchRef, sha256) {
+    buildObjectKey(periodId, batchRef, sha256, ext = "xlsx") {
       const env = resolveConfig()?.environment;
       if (!env) {
         throw new WorkdayStorageError("R2 storage is not configured");
@@ -114,9 +120,10 @@ export function createR2WorkdayPayrollStorage(dependencies: {
       if (!UUID_RE.test(periodId) || !UUID_RE.test(batchRef) || !SHA256_RE.test(sha256)) {
         throw new WorkdayStorageError("Invalid parameters for workday object key");
       }
-      return `${env}/workday-payroll/${periodId.toLowerCase()}/${batchRef.toLowerCase()}_${sha256.slice(0, 12)}.xlsx`;
+      const safeExt = ext === "xls" ? "xls" : "xlsx";
+      return `${env}/workday-payroll/${periodId.toLowerCase()}/${batchRef.toLowerCase()}_${sha256.slice(0, 12)}.${safeExt}`;
     },
-    async putWorkbook({ objectKey, bytes, sha256 }) {
+    async putWorkbook({ objectKey, bytes, sha256, contentType }) {
       const { config, client } = requireReady();
       const key = assertSafeKey(objectKey);
       if (!SHA256_RE.test(sha256) || bytes.byteLength === 0) {
@@ -128,7 +135,7 @@ export function createR2WorkdayPayrollStorage(dependencies: {
             Bucket: config.bucket,
             Key: key,
             Body: Buffer.from(bytes),
-            ContentType: XLSX_CONTENT_TYPE,
+            ContentType: contentType || XLSX_CONTENT_TYPE,
             ContentLength: bytes.byteLength,
             Metadata: { sha256 },
           }),

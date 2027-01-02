@@ -362,6 +362,20 @@ export type ProjectHubLocation = {
   confirmed_by_display_name: string | null;
 };
 
+export type ProjectHubPayCycleType = "CALENDAR_MONTH" | "CUSTOM_ANCHOR_DAY";
+
+export type ProjectHubPayCycleConfigFields = {
+  temp_cycle_type?: ProjectHubPayCycleType;
+  temp_cycle_anchor_day?: number;
+  perm_cycle_type?: ProjectHubPayCycleType;
+  perm_cycle_anchor_day?: number;
+  perm_fee_duration_days?: number;
+  weekly_payroll_enabled?: boolean;
+  weekly_holdback_workdays?: number;
+  advance_allowed_weekdays?: readonly number[] | null;
+  weekly_payroll_allowed_weekdays?: readonly number[] | null;
+};
+
 export type ProjectHubProfile = {
   project_id: string;
   display_name: string;
@@ -390,7 +404,7 @@ export type ProjectHubProfile = {
   location: ProjectHubLocation | null;
   created_at: string | null;
   updated_at: string | null;
-};
+} & ProjectHubPayCycleConfigFields;
 
 export type ProjectHubOrganizationManager = {
   assignment_id: string;
@@ -1614,6 +1628,83 @@ function hasOnlyAllowedKeys(
   return true;
 }
 
+const PAY_CYCLE_CONFIG_KEYS = [
+  "temp_cycle_type",
+  "temp_cycle_anchor_day",
+  "perm_cycle_type",
+  "perm_cycle_anchor_day",
+  "perm_fee_duration_days",
+  "weekly_payroll_enabled",
+  "weekly_holdback_workdays",
+  "advance_allowed_weekdays",
+  "weekly_payroll_allowed_weekdays",
+] as const;
+
+const PAY_CYCLE_TYPES = ["CALENDAR_MONTH", "CUSTOM_ANCHOR_DAY"] as const;
+
+function parseNullableWeekdays(value: unknown): number[] | null | undefined {
+  if (value === null) return null;
+  if (!Array.isArray(value)) return undefined;
+  const out: number[] = [];
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 1 || item > 7) {
+      return undefined;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function projectPayCycleConfigFields(
+  value: Record<string, unknown>,
+): ProjectHubPayCycleConfigFields | null {
+  const out: ProjectHubPayCycleConfigFields = {};
+  if ("temp_cycle_type" in value) {
+    if (!isOneOf(value.temp_cycle_type, PAY_CYCLE_TYPES)) return null;
+    out.temp_cycle_type = value.temp_cycle_type;
+  }
+  if ("temp_cycle_anchor_day" in value) {
+    const v = parseNullableIntInRange(value.temp_cycle_anchor_day, 1, 28);
+    if (v === undefined || v === null) return null;
+    out.temp_cycle_anchor_day = v;
+  }
+  if ("perm_cycle_type" in value) {
+    if (!isOneOf(value.perm_cycle_type, PAY_CYCLE_TYPES)) return null;
+    out.perm_cycle_type = value.perm_cycle_type;
+  }
+  if ("perm_cycle_anchor_day" in value) {
+    const v = parseNullableIntInRange(value.perm_cycle_anchor_day, 1, 28);
+    if (v === undefined || v === null) return null;
+    out.perm_cycle_anchor_day = v;
+  }
+  if ("perm_fee_duration_days" in value) {
+    const v = parseNullableIntInRange(value.perm_fee_duration_days, 30, 365);
+    if (v === undefined || v === null) return null;
+    out.perm_fee_duration_days = v;
+  }
+  if ("weekly_payroll_enabled" in value) {
+    const v = bool(value.weekly_payroll_enabled);
+    if (v === null) return null;
+    out.weekly_payroll_enabled = v;
+  }
+  if ("weekly_holdback_workdays" in value) {
+    const v = parseNullableIntInRange(value.weekly_holdback_workdays, 0, 14);
+    if (v === undefined || v === null) return null;
+    out.weekly_holdback_workdays = v;
+  }
+  if ("advance_allowed_weekdays" in value) {
+    const v = parseNullableWeekdays(value.advance_allowed_weekdays);
+    if (v === undefined) return null;
+    out.advance_allowed_weekdays = v;
+  }
+  if ("weekly_payroll_allowed_weekdays" in value) {
+    const v = parseNullableWeekdays(value.weekly_payroll_allowed_weekdays);
+    if (v === undefined) return null;
+    out.weekly_payroll_allowed_weekdays = v;
+  }
+  return out;
+}
+
 const SCHEDULE_KEYS = [
   "workday_cutoff_day",
   "workday_check_window_days",
@@ -2222,10 +2313,17 @@ function projectProfile(value: unknown): ProjectHubProfile | null {
     "created_at",
     "updated_at",
   ] as const;
-  const allowedKeys = new Set<string>([...keys, ...SCHEDULE_KEYS, "latest_payroll_cycle"]);
+  const allowedKeys = new Set<string>([
+    ...keys,
+    ...SCHEDULE_KEYS,
+    ...PAY_CYCLE_CONFIG_KEYS,
+    "latest_payroll_cycle",
+  ]);
   if (!isRecord(value) || !hasOnlyAllowedKeys(value, keys, allowedKeys)) return null;
   const schedule = projectScheduleFields(value);
   if (!schedule) return null;
+  const payCycleConfig = projectPayCycleConfigFields(value);
+  if (!payCycleConfig) return null;
   const latest_payroll_cycle =
     !("latest_payroll_cycle" in value) || value.latest_payroll_cycle === null
       ? null
@@ -2319,6 +2417,7 @@ function projectProfile(value: unknown): ProjectHubProfile | null {
     rehire_cooldown_days,
     operational_notes,
     ...schedule,
+    ...payCycleConfig,
     latest_payroll_cycle,
     location,
     created_at,

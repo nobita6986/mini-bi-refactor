@@ -1612,6 +1612,27 @@ export const WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_INTERNAL_SIGNATURES = Objec
   "public.worker_account__internal_assert_admin_or_bod_actor(uuid)",
   "public.worker_account__internal_assert_username_available(text, uuid, uuid)",
 ]);
+export const UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_MIGRATION_NAME =
+  "20270101100000_unified_project_pay_cycles_bcc_and_recruiter_aliases.sql";
+export const UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_RPC_SIGNATURES = Object.freeze([
+  "public.project_hub_update_pay_cycle_config_v1(uuid, uuid, text, integer, text, smallint, text, smallint, smallint, boolean, smallint, smallint[], smallint[], text, text)",
+  "public.workday_payroll_list_project_pay_periods_v1(text, uuid, text, text, text, text)",
+  "public.workday_payroll_upsert_project_pay_period_v1(text, uuid, text, text, text, date, date, text, boolean, uuid)",
+  "public.workday_payroll_upsert_project_pay_subperiods_v1(text, uuid, uuid, jsonb)",
+  "public.workday_payroll_list_bcc_profiles_v1(text, uuid, text, text, boolean)",
+  "public.workday_payroll_upsert_bcc_profile_v1(text, uuid, uuid, text, text, text, text, jsonb, boolean, boolean)",
+  "public.workday_payroll_resolve_recruiter_aliases_v1(text, uuid, text[], text, boolean)",
+  "public.workday_payroll_upsert_recruiter_alias_v2(text, uuid, uuid, text, text, uuid, uuid, text, text, text, boolean)",
+  "public.workday_payroll_create_bcc_batch_v2(text, uuid, uuid, uuid, text, uuid, text, text, text, bigint, text, text, text, jsonb, jsonb)",
+]);
+export const UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_valid_weekdays(smallint[])",
+  "public.workday_payroll__internal_guard_subperiod_bounds()",
+  "public.workday_payroll__internal_guard_parent_period_bounds()",
+  "public.workday_payroll__internal_seed_exact_recruiter_aliases()",
+  "public.workday_payroll__internal_pay_period_json(project_pay_periods)",
+  "public.workday_payroll__internal_bcc_profile_json(project_bcc_import_profiles)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2310,6 +2331,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerAccountUsernameAndMultiLoginApplied: has(
       WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_MIGRATION_NAME,
     ),
+    unifiedProjectPayCyclesBccAliasesApplied: has(
+      UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2463,6 +2487,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     accountingKpiQuantitativeEngineApplied = false,
     workerAppNotificationsV2Applied = false,
     workerAccountUsernameAndMultiLoginApplied = false,
+    unifiedProjectPayCyclesBccAliasesApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2784,6 +2809,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(workerAccountUsernameAndMultiLoginApplied
       ? WORKER_ACCOUNT_USERNAME_AND_MULTI_LOGIN_RPC_SIGNATURES
+      : []),
+    ...(unifiedProjectPayCyclesBccAliasesApplied
+      ? UNIFIED_PROJECT_PAY_CYCLES_BCC_ALIASES_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

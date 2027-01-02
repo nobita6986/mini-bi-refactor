@@ -7,11 +7,13 @@
  */
 
 export const WORKDAY_SCHEMA_VERSION = "schema_v1" as const;
+export const WORKDAY_UNIVERSAL_BCC_SCHEMA_VERSION = "bcc_universal_v2" as const;
 export const WORKDAY_TEMPLATE_FILENAME = "workday_payroll_template_v1.xlsx" as const;
 export const WORKDAY_TEMPLATE_SHEET_NAME = "Bang_Cong_Chuan" as const;
 export const WORKDAY_TEMPLATE_GUIDE_SHEET_NAME = "Huong_Dan" as const;
 
 export const WORKDAY_MAX_IMPORT_XLSX_BYTES = 10 * 1024 * 1024;
+export const WORKDAY_MAX_UNIVERSAL_BCC_BYTES = 15 * 1024 * 1024;
 export const WORKDAY_MAX_HOURS_WARNING_THRESHOLD = 450;
 export const WORKDAY_JOIN_LEAVE_TOLERANCE_DAYS = 3;
 export const WORKDAY_TIER1_AUTO_THRESHOLD = 75;
@@ -200,9 +202,163 @@ export type PayrollRecruiterAlias = {
   raw_alias: string;
   app_user_id: string | null;
   recruiter_id?: string | null;
+  target_recruiter_id?: string | null;
+  target_vendor_id?: string | null;
+  alias_source?: "SEED_EXACT" | "MANUAL" | "IMPORT_QUICK_MAP" | string | null;
+  provider_type?: "hrp" | "vendor" | string | null;
+  recruiter_display_name?: string | null;
+  vendor_display_name?: string | null;
+  personnel_code?: string | null;
   pool_code?: "SYSTEM_POOL" | null;
   display_name?: string | null;
   active?: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Wave 1: Project Pay Cycles, Subperiods, BCC Profiles & Recruiter Aliases v2
+// ---------------------------------------------------------------------------
+
+export const PROJECT_CYCLE_TYPES = ["CALENDAR_MONTH", "CUSTOM_ANCHOR_DAY"] as const;
+export type ProjectCycleType = (typeof PROJECT_CYCLE_TYPES)[number];
+
+export const PROJECT_PAY_TRACKS = ["TEMPORARY", "PERMANENT"] as const;
+export type ProjectPayTrack = (typeof PROJECT_PAY_TRACKS)[number];
+
+export const PROJECT_PAY_PERIOD_STATUSES = ["OPEN", "LOCKED", "CLOSED"] as const;
+export type ProjectPayPeriodStatus = (typeof PROJECT_PAY_PERIOD_STATUSES)[number];
+
+export const PROJECT_PAY_SUBPERIOD_STATUSES = ["OPEN", "CLOSED"] as const;
+export type ProjectPaySubperiodStatus = (typeof PROJECT_PAY_SUBPERIOD_STATUSES)[number];
+
+export const BCC_PROFILE_ARCHETYPES = [
+  "MULTI_ROW_SHIFT_MATRIX",
+  "DAILY_PUNCH_LOG",
+  "DAILY_TRIPLE_COL_MATRIX",
+  "FLAT_SUMMARY_ROW",
+] as const;
+export type BccProfileArchetype = (typeof BCC_PROFILE_ARCHETYPES)[number];
+
+export type ProjectPayCycleConfig = {
+  project_id?: string;
+  version?: number;
+  temp_cycle_type: ProjectCycleType;
+  temp_cycle_anchor_day: number;
+  perm_cycle_type: ProjectCycleType;
+  perm_cycle_anchor_day: number;
+  perm_fee_duration_days: number;
+  weekly_payroll_enabled: boolean;
+  weekly_holdback_workdays: number;
+  advance_allowed_weekdays: number[] | null;
+  weekly_payroll_allowed_weekdays: number[] | null;
+  updated_at?: string | null;
+};
+
+export type ProjectPaySubperiod = {
+  subperiod_id: string;
+  project_pay_period_id: string;
+  week_index: number;
+  label: string;
+  start_date: string;
+  end_date: string;
+  status: ProjectPaySubperiodStatus;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type ProjectPayPeriod = {
+  project_pay_period_id: string;
+  period_id: string;
+  period_code: string;
+  project_id: string;
+  project_name: string | null;
+  labor_track: ProjectPayTrack;
+  period_month: string; // YYYY-MM
+  cycle_start_date: string;
+  cycle_end_date: string;
+  status: ProjectPayPeriodStatus;
+  subperiods: ProjectPaySubperiod[];
+  project_cycle_config: ProjectPayCycleConfig | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type ProjectPayPeriodsListResult = {
+  periods: ProjectPayPeriod[];
+  can_manage_scoped_payroll: boolean;
+};
+
+export type ProjectBccProfile = {
+  profile_id: string;
+  project_id: string;
+  project_name?: string | null;
+  labor_track: "TEMPORARY" | "PERMANENT" | "ALL";
+  profile_name: string;
+  archetype: BccProfileArchetype;
+  config_json: Record<string, unknown>;
+  is_default: boolean;
+  active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type RecruiterAliasSuggestion = {
+  recruiter_id: string;
+  display_name: string;
+  recruiter_display_name: string;
+  personnel_code: string | null;
+  provider_type: "hrp" | "vendor" | string;
+  vendor_id: string | null;
+  vendor_display_name: string | null;
+  app_user_id: string | null;
+  project_entry_count: number;
+  match_score: number;
+  active: boolean;
+};
+
+export type RecruiterAliasResolutionItem = {
+  raw_alias: string;
+  normalized_alias: string;
+  status: "MAPPED" | "SYSTEM_POOL_DEFAULT" | "UNMAPPED";
+  alias_id: string | null;
+  target_recruiter_id: string | null;
+  target_vendor_id: string | null;
+  app_user_id: string | null;
+  pool_code: "SYSTEM_POOL" | null;
+  alias_source: string | null;
+  display_name: string | null;
+  provider_type: string | null;
+  personnel_code: string | null;
+  vendor_display_name: string | null;
+  suggestions: RecruiterAliasSuggestion[];
+};
+
+export type RecruiterDirectoryOption = {
+  recruiter_id: string;
+  display_name: string;
+  recruiter_display_name?: string | null;
+  personnel_code: string | null;
+  provider_type: "hrp" | "vendor" | string;
+  vendor_id: string | null;
+  vendor_display_name: string | null;
+  app_user_id: string | null;
+  active: boolean;
+};
+
+export type RecruiterAliasResolveResult = {
+  results: RecruiterAliasResolutionItem[];
+  mapped_count: number;
+  unmapped_count: number;
+  recruiter_options: RecruiterDirectoryOption[];
+};
+
+export type WorkdayDailyBreakdownEntry = {
+  regular_day: number;
+  regular_night: number;
+  ot_150: number;
+  ot_200: number;
+  sunday: number;
+  holiday: number;
+  leave_code: string | null;
 };
 
 export const WORKDAY_POLICY_OPERATORS = [">", ">=", "<", "<="] as const;
@@ -486,6 +642,15 @@ export const WORKDAY_ERROR_CODES = [
   "WORKDAY_PERIOD_CLOSED",
   "WORKDAY_PERIOD_NOT_FOUND",
   "WORKDAY_PROJECT_NOT_FOUND",
+  "PROJECT_PAY_PERIOD_NOT_FOUND",
+  "SUBPERIOD_OUT_OF_PARENT_BOUNDS",
+  "SUBPERIOD_DATE_OVERLAP",
+  "WORKDAY_SUBPERIOD_CLOSED_LOCKED",
+  "WORKDAY_BCC_PROFILE_NOT_FOUND",
+  "WORKDAY_RECRUITER_NOT_FOUND",
+  "WORKDAY_VENDOR_NOT_FOUND",
+  "PROJECT_PAY_CYCLE_CONFIG_INVALID",
+  "VERSION_CONFLICT",
   "WORKDAY_ALIAS_NOT_FOUND",
   "WORKDAY_BATCH_NOT_FOUND",
   "WORKDAY_BATCH_NOT_PUBLISHED",
@@ -530,6 +695,20 @@ const WORKDAY_ERROR_MESSAGES: Record<WorkdayErrorCode, string> = {
   WORKDAY_PERIOD_CLOSED: "Kỳ đối soát công đã đóng; không thể tải mới hoặc phát hành.",
   WORKDAY_PERIOD_NOT_FOUND: "Không tìm thấy kỳ đối soát công.",
   WORKDAY_PROJECT_NOT_FOUND: "Không tìm thấy dự án được chọn.",
+  PROJECT_PAY_PERIOD_NOT_FOUND: "Không tìm thấy chu kỳ công–lương của dự án.",
+  SUBPERIOD_OUT_OF_PARENT_BOUNDS:
+    "Ngày bắt đầu/kết thúc tuần con phải nằm gọn hoàn toàn bên trong chu kỳ tháng của dự án.",
+  SUBPERIOD_DATE_OVERLAP:
+    "Khoảng ngày giữa các tuần con trong cùng kỳ không được chồng lấn nhau.",
+  WORKDAY_SUBPERIOD_CLOSED_LOCKED:
+    "Tuần con đã đóng không thể chỉnh sửa khoảng ngày.",
+  WORKDAY_BCC_PROFILE_NOT_FOUND: "Không tìm thấy mẫu ánh xạ BCC nhà máy đã lưu.",
+  WORKDAY_RECRUITER_NOT_FOUND: "Không tìm thấy hồ sơ người tuyển được chọn.",
+  WORKDAY_VENDOR_NOT_FOUND: "Không tìm thấy nhà cung cấp (Vendor) được chọn.",
+  PROJECT_PAY_CYCLE_CONFIG_INVALID:
+    "Cấu hình chu kỳ công–lương dự án không hợp lệ (kiểm tra ngày chốt 1..28, hạn phí 30..365, ngày trong tuần 1..7).",
+  VERSION_CONFLICT:
+    "Cấu hình dự án vừa được người khác cập nhật. Vui lòng tải lại trước khi lưu.",
   WORKDAY_ALIAS_NOT_FOUND: "Không tìm thấy bản ghi ánh xạ.",
   WORKDAY_BATCH_NOT_FOUND: "Không tìm thấy lô bảng công.",
   WORKDAY_BATCH_NOT_PUBLISHED: "Chỉ có thể chốt công cho lô bảng công đã phát hành.",
@@ -573,6 +752,8 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
       return 403;
     case "WORKDAY_PAYSLIP_BATCH_NOT_FOUND":
     case "WORKDAY_EVIDENCE_NOT_FOUND":
+    case "PROJECT_PAY_PERIOD_NOT_FOUND":
+    case "WORKDAY_BCC_PROFILE_NOT_FOUND":
       return 404;
     case "WORKDAY_POLICY_IMMUTABLE":
     case "WORKDAY_BATCH_ALREADY_PUBLISHED":
@@ -583,6 +764,8 @@ export function workdayHttpStatusForError(code: WorkdayErrorCode): number {
     case "WORKDAY_PAYSLIP_STALE":
     case "WORKDAY_ROW_DISPUTED":
     case "WORKDAY_CHECK_FINALIZED":
+    case "WORKDAY_SUBPERIOD_CLOSED_LOCKED":
+    case "VERSION_CONFLICT":
       return 409;
     case "CONTENT_TYPE_INVALID":
       return 415;
@@ -904,13 +1087,17 @@ export type WorkdayBatchSummary = {
 export type WorkdayImportBatch = {
   batch_id: string;
   period_id: string;
+  project_pay_period_id?: string | null;
+  bcc_profile_id?: string | null;
+  source_file_ext?: "xlsx" | "xls" | "csv" | null;
+  invoice_split_label?: string | null;
   scope_project_id?: string | null;
   scope_project_name?: string | null;
   revision: number;
   file_name: string;
   file_sha256: string;
   file_size_bytes: number;
-  schema_version: typeof WORKDAY_SCHEMA_VERSION;
+  schema_version: typeof WORKDAY_SCHEMA_VERSION | typeof WORKDAY_UNIVERSAL_BCC_SCHEMA_VERSION | string;
   status: WorkdayBatchStatus;
   is_stale: boolean;
   summary_json: WorkdayBatchSummary;
@@ -939,6 +1126,7 @@ export type WorkdayImportRowRecord = {
   project_name: string | null;
   worker_name_raw: string;
   worker_name_norm: string;
+  employee_code_raw?: string | null;
   factory_worker_code_raw: string | null;
   has_extracted_cccd: boolean;
   join_date: string | null;
@@ -946,6 +1134,14 @@ export type WorkdayImportRowRecord = {
   recruiter_raw: string;
   resolved_recruiter_user_id: string | null;
   resolved_recruiter_name: string | null;
+  resolved_recruiter_id?: string | null;
+  resolved_recruiter_display_name?: string | null;
+  resolved_entry_id?: string | null;
+  bcc_recruiter_id?: string | null;
+  bcc_recruiter_name?: string | null;
+  bcc_recruiter_display_name?: string | null;
+  recruiter_mismatch?: boolean;
+  matched_via_borrowed_cccd?: boolean;
   recruiter_pool_code: "SYSTEM_POOL" | null;
   prev_month_workdays: number | null;
   hc_workdays: number | null;
@@ -953,6 +1149,23 @@ export type WorkdayImportRowRecord = {
   holiday_workdays: number | null;
   total_workdays: number | null;
   total_hours: number | null;
+  regular_day_100_h?: number | null;
+  regular_night_130_h?: number | null;
+  ot_day_150_h?: number | null;
+  ot_night_150_h?: number | null;
+  ot_night_200_h?: number | null;
+  sunday_day_200_h?: number | null;
+  sunday_night_270_h?: number | null;
+  holiday_day_300_h?: number | null;
+  holiday_night_390_h?: number | null;
+  night_allowance_30_h?: number | null;
+  paid_leave_h?: number | null;
+  unpaid_leave_h?: number | null;
+  absent_h?: number | null;
+  late_minutes?: number | null;
+  early_leave_minutes?: number | null;
+  meal_count?: number | null;
+  daily_breakdown_json?: Record<string, WorkdayDailyBreakdownEntry> | null;
   note_raw: string | null;
   resolved_worker_id: string | null;
   resolved_worker_code: string | null;

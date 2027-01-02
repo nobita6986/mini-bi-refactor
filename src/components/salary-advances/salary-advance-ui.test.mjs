@@ -830,3 +830,95 @@ test("SalaryAdvanceWorkspace transition action popup displays disbursement amoun
   assert.match(migrationSource, /salary_advance_reserve_evidence/);
   assert.match(migrationSource, /salary_advance_finalize_evidence/);
 });
+
+test("SalaryAdvanceWorkspace wires Quick Period Filter chips (Tuần này | Tháng này | Tháng trước | Tất cả), MM/YYYY month picker, and localStorage persistence helper", async () => {
+  const periodModule = await import("./salary-advance-period-filter.ts");
+  const periodSource = readFileSync(
+    new URL("./salary-advance-period-filter.ts", import.meta.url),
+    "utf8"
+  );
+
+  // Workspace UI hooks
+  assert.match(workspaceSource, /data-testid="salary-advance-quick-period-bar"/);
+  assert.match(workspaceSource, /SALARY_ADVANCE_QUICK_PERIOD_CHIPS/);
+  assert.match(workspaceSource, /data-testid="salary-advance-period-month-select"/);
+  assert.match(workspaceSource, /readSavedSalaryAdvancePeriodFilter/);
+  assert.match(workspaceSource, /writeSavedSalaryAdvancePeriodFilter/);
+  assert.match(periodSource, /localStorage/);
+
+  // Exact quick chip labels
+  assert.deepEqual(
+    periodModule.SALARY_ADVANCE_QUICK_PERIOD_CHIPS.map((c) => c.label),
+    ["Tuần này", "Tháng này", "Tháng trước", "Tất cả"]
+  );
+
+  // Quick period range calculations (2026-12-31 is Thursday)
+  const thisWeek = periodModule.computeQuickPeriodRange("THIS_WEEK", "2026-12-31");
+  assert.equal(thisWeek.fromDate, "2026-12-28");
+  assert.equal(thisWeek.toDate, "2027-01-03");
+
+  const thisMonth = periodModule.computeQuickPeriodRange("THIS_MONTH", "2026-12-31");
+  assert.equal(thisMonth.fromDate, "2026-12-01");
+  assert.equal(thisMonth.toDate, "2026-12-31");
+  assert.equal(thisMonth.month, "2026-12");
+
+  const lastMonth = periodModule.computeQuickPeriodRange("LAST_MONTH", "2026-01-15");
+  assert.equal(lastMonth.fromDate, "2025-12-01");
+  assert.equal(lastMonth.toDate, "2025-12-31");
+  assert.equal(lastMonth.month, "2025-12");
+
+  const allRange = periodModule.computeQuickPeriodRange("ALL", "2026-12-31");
+  assert.equal(allRange.fromDate, "");
+  assert.equal(allRange.toDate, "");
+
+  // Month picker normalization & MM/YYYY formatting
+  assert.equal(periodModule.normalizePeriodMonthInput("11/2026"), "2026-11");
+  assert.equal(periodModule.normalizePeriodMonthInput("2026-11"), "2026-11");
+  assert.equal(periodModule.formatPeriodMonthVi("2026-11"), "11/2026");
+  assert.deepEqual(periodModule.computeMonthPeriodRange("02/2024"), {
+    month: "2024-02",
+    fromDate: "2024-02-01",
+    toDate: "2024-02-29",
+  });
+
+  // Persistence round-trip + relative preset recomputation on subsequent visit
+  const store = new Map();
+  const fakeStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+  };
+  periodModule.writeSavedSalaryAdvancePeriodFilter(thisMonth, fakeStorage);
+  const restoredNextMonth = periodModule.readSavedSalaryAdvancePeriodFilter(
+    "2027-01-10",
+    fakeStorage
+  );
+  assert.deepEqual(restoredNextMonth, {
+    preset: "THIS_MONTH",
+    month: "2027-01",
+    fromDate: "2027-01-01",
+    toDate: "2027-01-31",
+  });
+
+  // Specific month persists exact month even when visiting later
+  periodModule.writeSavedSalaryAdvancePeriodFilter(
+    {
+      preset: "MONTH",
+      month: "2026-11",
+      fromDate: "2026-11-01",
+      toDate: "2026-11-30",
+    },
+    fakeStorage
+  );
+  const restoredFixedMonth = periodModule.readSavedSalaryAdvancePeriodFilter(
+    "2027-01-10",
+    fakeStorage
+  );
+  assert.deepEqual(restoredFixedMonth, {
+    preset: "MONTH",
+    month: "2026-11",
+    fromDate: "2026-11-01",
+    toDate: "2026-11-30",
+  });
+});

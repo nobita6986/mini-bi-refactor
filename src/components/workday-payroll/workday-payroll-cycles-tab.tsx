@@ -33,7 +33,9 @@ import {
   hasOverdueMilestone,
   milestoneStatusBadgeMeta,
   summarizeProjectCyclesMatrix,
+  type WorkdayProjectOption,
 } from "./workday-payroll-ui-model";
+import { WorkdayPayrollProjectCyclesConfig } from "./workday-payroll-project-cycles-config";
 import styles from "./workday-payroll.module.css";
 
 function MilestoneCell({
@@ -69,14 +71,21 @@ export function WorkdayPayrollCyclesTab({
   onSelectPeriodId,
   initialCycles = null,
   onBatchFinalized,
+  projects = [],
+  canManageCycles = false,
+  initialProjectId = "",
 }: {
   periods: readonly WorkdayReconPeriod[];
   selectedPeriodId: string;
   onSelectPeriodId: (periodId: string) => void;
   initialCycles?: WorkdayProjectCycleMatrixItem[] | null;
   onBatchFinalized?: () => Promise<void>;
+  projects?: readonly WorkdayProjectOption[];
+  canManageCycles?: boolean;
+  initialProjectId?: string;
 }) {
   const notify = useNotify();
+  const [subView, setSubView] = useState<"matrix" | "config">("matrix");
   const [cycles, setCycles] = useState<WorkdayProjectCycleMatrixItem[]>(
     initialCycles ?? [],
   );
@@ -231,7 +240,49 @@ export function WorkdayPayrollCyclesTab({
 
   return (
     <div className="space-y-4" data-testid="workday-project-cycles-tab">
-      <FilterToolbar>
+      {projects.length > 0 ? (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          data-testid="wp-cycles-subview-toggle"
+        >
+          <button
+            type="button"
+            data-testid="wp-cycles-subview-matrix"
+            aria-pressed={subView === "matrix"}
+            onClick={() => setSubView("matrix")}
+            className={`h-8 rounded-lg border px-3 text-xs font-medium ${
+              subView === "matrix"
+                ? "border-primary bg-primary text-white"
+                : "border-border bg-surface text-foreground"
+            }`}
+          >
+            Ma trận Tiến độ 4 mốc
+          </button>
+          <button
+            type="button"
+            data-testid="wp-cycles-subview-config"
+            aria-pressed={subView === "config"}
+            onClick={() => setSubView("config")}
+            className={`h-8 rounded-lg border px-3 text-xs font-medium ${
+              subView === "config"
+                ? "border-primary bg-primary text-white"
+                : "border-border bg-surface text-foreground"
+            }`}
+          >
+            Cấu hình Chu kỳ &amp; Tuần con 1..5
+          </button>
+        </div>
+      ) : null}
+
+      {subView === "config" && projects.length > 0 ? (
+        <WorkdayPayrollProjectCyclesConfig
+          projects={projects}
+          initialProjectId={initialProjectId}
+          canManage={canManageCycles}
+        />
+      ) : (
+        <>
+          <FilterToolbar>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
           <div className={styles.field}>
             <label htmlFor="wp-cycles-period" className={styles.fieldLabel}>
@@ -604,6 +655,8 @@ export function WorkdayPayrollCyclesTab({
           </div>
         ) : null}
       </FormDialog>
+        </>
+      )}
     </div>
   );
 }

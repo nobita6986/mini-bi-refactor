@@ -42,6 +42,17 @@ import {
   buildDisbursementBatchBillUrl,
   buildDisbursementBatchPrintUrl,
 } from "./salary-advance-disbursement-batch-modals";
+import {
+  SALARY_ADVANCE_QUICK_PERIOD_CHIPS,
+  buildRecentPeriodMonthOptions,
+  computeMonthPeriodRange,
+  computeQuickPeriodRange,
+  detectSalaryAdvancePeriodPreset,
+  readSavedSalaryAdvancePeriodFilter,
+  resolveSalaryAdvanceTodayIso,
+  writeSavedSalaryAdvancePeriodFilter,
+  type SalaryAdvanceQuickPeriodPreset,
+} from "./salary-advance-period-filter";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -293,6 +304,10 @@ export function SalaryAdvanceWorkspace() {
   >("ALL");
   const [fromDateFilter, setFromDateFilter] = useState<string>("");
   const [toDateFilter, setToDateFilter] = useState<string>("");
+  const [periodPreset, setPeriodPreset] =
+    useState<SalaryAdvanceQuickPeriodPreset>("ALL");
+  const [periodMonthFilter, setPeriodMonthFilter] = useState<string>("");
+  const periodFilterHydratedRef = useRef<boolean>(false);
   const [undisbursedOnlyFilter, setUndisbursedOnlyFilter] = useState(false);
   const [singleBillUploading, setSingleBillUploading] = useState(false);
   const singleBillInputRef = useRef<HTMLInputElement | null>(null);
@@ -1208,8 +1223,6 @@ export function SalaryAdvanceWorkspace() {
     setCreatedByFilter("ALL");
     setRequestStateFilter("ALL");
     setEvidenceStateFilter("ALL");
-    setFromDateFilter("");
-    setToDateFilter("");
     setSelectedBatchRequestIds([]);
     setSearchInput("");
     setAppliedSearch("");
@@ -2102,29 +2115,101 @@ export function SalaryAdvanceWorkspace() {
     setBatchPrintDialogOpen(true);
   };
 
+  const queueTodayIso = useMemo(
+    () => resolveSalaryAdvanceTodayIso(context?.authorization_date),
+    [context?.authorization_date],
+  );
+
+  const periodMonthOptions = useMemo(
+    () => buildRecentPeriodMonthOptions(queueTodayIso, 18, periodMonthFilter),
+    [queueTodayIso, periodMonthFilter],
+  );
+
+  useEffect(() => {
+    if (periodFilterHydratedRef.current) return;
+    periodFilterHydratedRef.current = true;
+    const saved = readSavedSalaryAdvancePeriodFilter(queueTodayIso);
+    if (!saved) return;
+    queueMicrotask(() => {
+      setPeriodPreset(saved.preset);
+      setPeriodMonthFilter(saved.month);
+      setFromDateFilter(saved.fromDate);
+      setToDateFilter(saved.toDate);
+    });
+  }, [queueTodayIso]);
+
+  const applyQuickPeriodPreset = (
+    preset: "THIS_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "ALL",
+  ) => {
+    const next = computeQuickPeriodRange(preset, queueTodayIso);
+    setPeriodPreset(next.preset);
+    setPeriodMonthFilter(next.month);
+    setFromDateFilter(next.fromDate);
+    setToDateFilter(next.toDate);
+    setListPage(1);
+    writeSavedSalaryAdvancePeriodFilter(next);
+  };
+
+  const applyPeriodMonthSelection = (rawYearMonth: string) => {
+    if (!rawYearMonth) {
+      applyQuickPeriodPreset("ALL");
+      return;
+    }
+    const range = computeMonthPeriodRange(rawYearMonth);
+    if (!range) return;
+    const detected = detectSalaryAdvancePeriodPreset(
+      range.fromDate,
+      range.toDate,
+      queueTodayIso,
+    );
+    const next = {
+      preset: detected.preset === "CUSTOM" ? ("MONTH" as const) : detected.preset,
+      month: range.month,
+      fromDate: range.fromDate,
+      toDate: range.toDate,
+    };
+    setPeriodPreset(next.preset);
+    setPeriodMonthFilter(next.month);
+    setFromDateFilter(next.fromDate);
+    setToDateFilter(next.toDate);
+    setListPage(1);
+    writeSavedSalaryAdvancePeriodFilter(next);
+  };
+
+  const applyManualDateRange = (nextFrom: string, nextTo: string) => {
+    const detected = detectSalaryAdvancePeriodPreset(
+      nextFrom,
+      nextTo,
+      queueTodayIso,
+    );
+    setFromDateFilter(nextFrom);
+    setToDateFilter(nextTo);
+    setPeriodPreset(detected.preset);
+    setPeriodMonthFilter(detected.month);
+    setListPage(1);
+    writeSavedSalaryAdvancePeriodFilter({
+      preset: detected.preset,
+      month: detected.month,
+      fromDate: nextFrom,
+      toDate: nextTo,
+    });
+  };
+
   const applyQueueDatePreset = (preset: "TODAY" | "LAST_7_DAYS" | "CLEAR") => {
     if (preset === "CLEAR") {
-      setFromDateFilter("");
-      setToDateFilter("");
+      applyQuickPeriodPreset("ALL");
       return;
     }
-    const todayHcm =
-      context?.authorization_date &&
-      /^\d{4}-\d{2}-\d{2}$/.test(context.authorization_date)
-        ? context.authorization_date
-        : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
     if (preset === "TODAY") {
-      setFromDateFilter(todayHcm);
-      setToDateFilter(todayHcm);
+      applyManualDateRange(queueTodayIso, queueTodayIso);
       return;
     }
-    const baseMs = Date.parse(`${todayHcm}T00:00:00Z`);
+    const baseMs = Date.parse(`${queueTodayIso}T00:00:00Z`);
     if (Number.isFinite(baseMs)) {
       const fromIso = new Date(baseMs - 6 * 24 * 60 * 60 * 1000)
         .toISOString()
         .slice(0, 10);
-      setFromDateFilter(fromIso);
-      setToDateFilter(todayHcm);
+      applyManualDateRange(fromIso, queueTodayIso);
     }
   };
 
@@ -3832,7 +3917,61 @@ export function SalaryAdvanceWorkspace() {
             </div>
           </div>
 
-          {/* Row 2: Date range + quick pills + expanding search input + aligned actions */}
+          {/* Row 2A: Quick Period Chips (Tuần này | Tháng này | Tháng trước | Tất cả) + Month Picker MM/YYYY */}
+          <div
+            data-testid="salary-advance-quick-period-bar"
+            className="pt-2.5 border-t border-[var(--color-border)]/70 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-[var(--color-text-secondary)] mr-1">
+                Kỳ nhanh:
+              </span>
+              {SALARY_ADVANCE_QUICK_PERIOD_CHIPS.map((chip) => {
+                const isActive = periodPreset === chip.preset;
+                return (
+                  <button
+                    key={chip.preset}
+                    type="button"
+                    data-testid={chip.testId}
+                    aria-pressed={isActive}
+                    onClick={() => applyQuickPeriodPreset(chip.preset)}
+                    className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white shadow-xs"
+                        : "border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/40 hover:text-[var(--color-primary)]"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="salary-advance-period-month-select"
+                className="text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap"
+              >
+                Chọn tháng:
+              </label>
+              <select
+                id="salary-advance-period-month-select"
+                data-testid="salary-advance-period-month-select"
+                value={periodMonthFilter}
+                onChange={(event) => applyPeriodMonthSelection(event.target.value)}
+                className="h-8 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs font-medium text-[var(--color-text-primary)]"
+              >
+                <option value="">-- MM/YYYY --</option>
+                {periodMonthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Row 2B: Date range + quick pills + expanding search input + aligned actions */}
           <div
             data-testid="salary-advance-date-filter-row"
             className="pt-2.5 border-t border-[var(--color-border)]/70 flex flex-col gap-2.5 lg:flex-row lg:items-end"
@@ -3849,7 +3988,7 @@ export function SalaryAdvanceWorkspace() {
                   id="salary-advance-from-date-filter"
                   data-testid="salary-advance-from-date-filter"
                   value={fromDateFilter}
-                  onChange={(iso) => setFromDateFilter(iso)}
+                  onChange={(iso) => applyManualDateRange(iso, toDateFilter)}
                   className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
                 />
               </div>
@@ -3864,7 +4003,7 @@ export function SalaryAdvanceWorkspace() {
                   id="salary-advance-to-date-filter"
                   data-testid="salary-advance-to-date-filter"
                   value={toDateFilter}
-                  onChange={(iso) => setToDateFilter(iso)}
+                  onChange={(iso) => applyManualDateRange(fromDateFilter, iso)}
                   className="h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
                 />
               </div>
