@@ -152,10 +152,16 @@ export type PartnerActorContext = {
 
 export type WorkerAccountState = "PROVISIONING" | "ACTIVE" | "LOCKED";
 
+export type WorkerAccountOrigin = "ADMIN_PROVISIONED" | "SELF_REGISTERED";
+
 export type WorkerActorContext = {
   worker_account_id: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
+  login_username?: string | null;
+  account_origin?: WorkerAccountOrigin | string | null;
+  registration_phone?: string | null;
+  referral_code?: string | null;
   account_state: WorkerAccountState;
   activated_at: string | null;
   must_change_password: boolean;
@@ -981,16 +987,48 @@ async function resolveSessionIdFromIdentity(session: SessionIdentity): Promise<s
 function isWorkerActorContext(value: unknown): value is WorkerActorContext {
   if (!isRecord(value)) return false;
   if (!UUID.test(String(value.worker_account_id))) return false;
+  if (value.cccd_masked !== null && value.cccd_masked !== undefined) {
+    if (
+      typeof value.cccd_masked !== "string" ||
+      value.cccd_masked.trim().length < 4 ||
+      value.cccd_masked.trim().length > 32 ||
+      !value.cccd_masked.includes("*") ||
+      /^[0-9]{12}$/.test(value.cccd_masked.trim())
+    ) {
+      return false;
+    }
+  }
+  if (value.cccd_last4 !== null && value.cccd_last4 !== undefined) {
+    if (typeof value.cccd_last4 !== "string" || !/^[0-9]{4}$/.test(value.cccd_last4)) {
+      return false;
+    }
+  }
   if (
-    typeof value.cccd_masked !== "string" ||
-    value.cccd_masked.trim().length < 4 ||
-    value.cccd_masked.trim().length > 32 ||
-    !value.cccd_masked.includes("*") ||
-    /^[0-9]{12}$/.test(value.cccd_masked.trim())
+    value.login_username !== undefined &&
+    value.login_username !== null &&
+    typeof value.login_username !== "string"
   ) {
     return false;
   }
-  if (typeof value.cccd_last4 !== "string" || !/^[0-9]{4}$/.test(value.cccd_last4)) {
+  if (
+    value.account_origin !== undefined &&
+    value.account_origin !== null &&
+    typeof value.account_origin !== "string"
+  ) {
+    return false;
+  }
+  if (
+    value.registration_phone !== undefined &&
+    value.registration_phone !== null &&
+    typeof value.registration_phone !== "string"
+  ) {
+    return false;
+  }
+  if (
+    value.referral_code !== undefined &&
+    value.referral_code !== null &&
+    typeof value.referral_code !== "string"
+  ) {
     return false;
   }
   if (
@@ -1017,8 +1055,21 @@ function isWorkerActorContext(value: unknown): value is WorkerActorContext {
 function normalizeWorkerActorContext(value: WorkerActorContext): WorkerActorContext {
   return {
     worker_account_id: value.worker_account_id,
-    cccd_masked: value.cccd_masked.trim(),
-    cccd_last4: value.cccd_last4,
+    cccd_masked:
+      typeof value.cccd_masked === "string" ? value.cccd_masked.trim() : null,
+    cccd_last4: typeof value.cccd_last4 === "string" ? value.cccd_last4 : null,
+    ...(value.login_username !== undefined
+      ? { login_username: value.login_username }
+      : {}),
+    ...(value.account_origin !== undefined
+      ? { account_origin: value.account_origin }
+      : {}),
+    ...(value.registration_phone !== undefined
+      ? { registration_phone: value.registration_phone }
+      : {}),
+    ...(value.referral_code !== undefined
+      ? { referral_code: value.referral_code }
+      : {}),
     account_state: value.account_state,
     activated_at: value.activated_at,
     must_change_password: value.must_change_password,

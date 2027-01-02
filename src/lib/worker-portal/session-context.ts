@@ -10,8 +10,12 @@ export type WorkerPortalSessionActor = {
   worker_account_id: string;
   session_id?: string;
   display_name: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
+  login_username?: string | null;
+  account_origin?: string | null;
+  registration_phone?: string | null;
+  referral_code?: string | null;
   account_state: WorkerAccountState;
   activated_at: string | null;
   must_change_password: boolean;
@@ -106,8 +110,14 @@ export async function resolveWorkerPortalSession(
         ? { session_id: actor.verified_session_id }
         : {}),
       display_name: actor.display_name,
-      cccd_masked: wa.cccd_masked,
-      cccd_last4: wa.cccd_last4,
+      cccd_masked: wa.cccd_masked ?? null,
+      cccd_last4: wa.cccd_last4 ?? null,
+      ...(wa.login_username !== undefined ? { login_username: wa.login_username } : {}),
+      ...(wa.account_origin !== undefined ? { account_origin: wa.account_origin } : {}),
+      ...(wa.registration_phone !== undefined
+        ? { registration_phone: wa.registration_phone }
+        : {}),
+      ...(wa.referral_code !== undefined ? { referral_code: wa.referral_code } : {}),
       account_state: wa.account_state,
       activated_at: wa.activated_at,
       must_change_password: wa.must_change_password,

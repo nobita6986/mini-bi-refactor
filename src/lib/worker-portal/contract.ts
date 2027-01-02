@@ -654,8 +654,10 @@ export type WorkerAccountSummaryDto = {
   app_user_id: string | null;
   display_name: string;
   login_username?: string | null;
-  cccd_masked: string;
-  cccd_last4: string;
+  account_origin?: string | null;
+  registration_phone?: string | null;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
   account_state: WorkerAccountState;
   must_change_password: boolean;
   activated_at: string | null;
@@ -687,7 +689,7 @@ export type WorkerEntryAccountStatusDto = {
   display_name: string;
   project_id: string;
   employee_code: string;
-  cccd_masked: string;
+  cccd_masked: string | null;
   cccd_last4: string | null;
   cccd_valid: boolean;
   ui_state: WorkerEntryUiState;
@@ -705,7 +707,7 @@ export type WorkerProfileAccountStatusDto = {
   profile_version: number;
   identity_status: WorkerIdentityStatus;
   display_name: string;
-  cccd_masked: string;
+  cccd_masked: string | null;
   cccd_last4: string | null;
   cccd_valid: boolean;
   ui_state: WorkerEntryUiState;
@@ -790,8 +792,8 @@ export type WorkerSetLockedResult = {
   ok: true;
   worker_account_id: string;
   app_user_id: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
   account_state: WorkerAccountState;
   enabled: boolean;
   locked_at: string | null;
@@ -809,8 +811,8 @@ export type WorkerPasswordResetBeginResult = {
   worker_account_id: string;
   app_user_id: string;
   auth_subject: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
   account_state: WorkerAccountState;
   session_revoked_before: string;
   version: number;
@@ -823,8 +825,8 @@ export type WorkerPasswordResetFinalizeResult = {
   worker_account_id: string;
   app_user_id: string;
   auth_subject: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
   account_state: WorkerAccountState;
   session_revoked_before: string;
   version: number;
@@ -845,7 +847,8 @@ export type WorkerCorrectCccdResult = {
   worker_account_id: string;
   cccd_masked: string;
   cccd_last4: string;
-  previous_cccd_masked: string;
+  previous_cccd_masked: string | null;
+  identity_status?: WorkerIdentityStatus | null;
   preserved_verified_link_count: number;
   version: number;
 };
@@ -856,8 +859,12 @@ export type WorkerPortalProfile = {
   worker_code?: string | null;
   app_user_id: string;
   display_name: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
+  login_username?: string | null;
+  account_origin?: string | null;
+  registration_phone?: string | null;
+  referral_code?: string | null;
   account_state: WorkerAccountState;
   activated_at: string | null;
   must_change_password: boolean;
@@ -911,8 +918,8 @@ export type WorkerPortalEpisodeDetail = {
   display_name: string;
   gender: string | null;
   date_of_birth: string | null;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
   address_masked: string | null;
   phone_masked: string | null;
   entry_version: number;
@@ -962,6 +969,11 @@ function cccdMaskedVal(v: unknown): string | null {
 
 function cccdLast4Val(v: unknown): string | null {
   return typeof v === "string" && /^[0-9]{4}$/.test(v) ? v : null;
+}
+
+function nullableCccdMaskedVal(v: unknown): string | null | undefined {
+  if (v === null || v === undefined) return null;
+  return cccdMaskedVal(v) ?? undefined;
 }
 
 function nullableCccdLast4Val(v: unknown): string | null | undefined {
@@ -1037,8 +1049,12 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
   const display_name = nonEmptyStr(raw.display_name);
   const login_username =
     raw.login_username !== undefined ? nullableStr(raw.login_username) : undefined;
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
-  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const account_origin =
+    raw.account_origin !== undefined ? nullableStr(raw.account_origin) : undefined;
+  const registration_phone =
+    raw.registration_phone !== undefined ? nullableStr(raw.registration_phone) : undefined;
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
   const activated_at = nullableStr(raw.activated_at);
   const password_changed_at = nullableStr(raw.password_changed_at);
@@ -1052,8 +1068,10 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
     app_user_id === undefined ||
     !display_name ||
     (raw.login_username !== undefined && login_username === undefined) ||
-    !cccd_masked ||
-    !cccd_last4 ||
+    (raw.account_origin !== undefined && account_origin === undefined) ||
+    (raw.registration_phone !== undefined && registration_phone === undefined) ||
+    cccd_masked === undefined ||
+    cccd_last4 === undefined ||
     !account_state ||
     typeof raw.must_change_password !== "boolean" ||
     activated_at === undefined ||
@@ -1072,6 +1090,12 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
     display_name,
     ...(raw.login_username !== undefined
       ? { login_username: login_username as string | null }
+      : {}),
+    ...(raw.account_origin !== undefined
+      ? { account_origin: account_origin as string | null }
+      : {}),
+    ...(raw.registration_phone !== undefined
+      ? { registration_phone: registration_phone as string | null }
       : {}),
     cccd_masked,
     cccd_last4,
@@ -1132,7 +1156,7 @@ export function projectEntryWorkerAccountStatus(
   const display_name = nonEmptyStr(raw.display_name);
   const project_id = nonEmptyStr(raw.project_id);
   const employee_code = nonEmptyStr(raw.employee_code);
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const ui_state = uiStateVal(raw.ui_state);
   if (
@@ -1142,7 +1166,7 @@ export function projectEntryWorkerAccountStatus(
     !display_name ||
     !project_id ||
     !employee_code ||
-    !cccd_masked ||
+    cccd_masked === undefined ||
     cccd_last4 === undefined ||
     typeof raw.cccd_valid !== "boolean" ||
     !ui_state ||
@@ -1199,7 +1223,7 @@ export function projectProfileWorkerAccountStatus(
   const profile_version = posInt(raw.profile_version);
   const identity_status = identityStatusVal(raw.identity_status);
   const display_name = nonEmptyStr(raw.display_name);
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const ui_state = uiStateVal(raw.ui_state);
   const eligible_episode_count = nonNegInt(raw.eligible_episode_count);
@@ -1210,7 +1234,7 @@ export function projectProfileWorkerAccountStatus(
     profile_version === null ||
     !identity_status ||
     !display_name ||
-    !cccd_masked ||
+    cccd_masked === undefined ||
     cccd_last4 === undefined ||
     typeof raw.cccd_valid !== "boolean" ||
     !ui_state ||
@@ -1464,8 +1488,8 @@ export function projectWorkerSetLocked(
   raw: unknown,
 ): WorkerSetLockedResult | null {
   if (!isRecord(raw) || raw.ok !== true) return null;
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
-  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
   const locked_at = nullableStr(raw.locked_at);
   const lock_reason = nullableStr(raw.lock_reason);
@@ -1474,8 +1498,8 @@ export function projectWorkerSetLocked(
   if (
     !isUuid(raw.worker_account_id) ||
     !isUuid(raw.app_user_id) ||
-    !cccd_masked ||
-    !cccd_last4 ||
+    cccd_masked === undefined ||
+    cccd_last4 === undefined ||
     !account_state ||
     typeof raw.enabled !== "boolean" ||
     locked_at === undefined ||
@@ -1506,8 +1530,8 @@ export function projectWorkerPasswordResetBegin(
   if (!isRecord(raw) || raw.ok !== true) return null;
   if (raw.mode !== "RESET_AUTH" && raw.mode !== "ALREADY_APPLIED") return null;
   if (typeof raw.replayed !== "boolean") return null;
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
-  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
   const session_revoked_before = nonEmptyStr(raw.session_revoked_before);
   const version = posInt(raw.version);
@@ -1517,8 +1541,8 @@ export function projectWorkerPasswordResetBegin(
     !isUuid(raw.worker_account_id) ||
     !isUuid(raw.app_user_id) ||
     !isUuid(raw.auth_subject) ||
-    !cccd_masked ||
-    !cccd_last4 ||
+    cccd_masked === undefined ||
+    cccd_last4 === undefined ||
     !account_state ||
     !session_revoked_before ||
     version === null
@@ -1553,8 +1577,8 @@ export function projectWorkerPasswordResetFinalize(
   ) {
     return null;
   }
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
-  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
   const session_revoked_before = nonEmptyStr(raw.session_revoked_before);
   const version = posInt(raw.version);
@@ -1563,8 +1587,8 @@ export function projectWorkerPasswordResetFinalize(
     !isUuid(raw.worker_account_id) ||
     !isUuid(raw.app_user_id) ||
     !isUuid(raw.auth_subject) ||
-    !cccd_masked ||
-    !cccd_last4 ||
+    cccd_masked === undefined ||
+    cccd_last4 === undefined ||
     !account_state ||
     !session_revoked_before ||
     version === null
@@ -1592,14 +1616,19 @@ export function projectWorkerCorrectCccd(
   if (!isRecord(raw) || raw.ok !== true) return null;
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
-  const previous_cccd_masked = cccdMaskedVal(raw.previous_cccd_masked);
+  const previous_cccd_masked = nullableCccdMaskedVal(raw.previous_cccd_masked);
+  const identity_status =
+    raw.identity_status !== undefined
+      ? nullableIdentityStatusVal(raw.identity_status)
+      : undefined;
   const preserved_verified_link_count = nonNegInt(raw.preserved_verified_link_count);
   const version = posInt(raw.version);
   if (
     !isUuid(raw.worker_account_id) ||
     !cccd_masked ||
     !cccd_last4 ||
-    !previous_cccd_masked ||
+    previous_cccd_masked === undefined ||
+    (raw.identity_status !== undefined && identity_status === undefined) ||
     preserved_verified_link_count === null ||
     version === null
   ) {
@@ -1611,6 +1640,9 @@ export function projectWorkerCorrectCccd(
     cccd_masked,
     cccd_last4,
     previous_cccd_masked,
+    ...(raw.identity_status !== undefined
+      ? { identity_status: identity_status as WorkerIdentityStatus | null }
+      : {}),
     preserved_verified_link_count,
     version,
   };
@@ -1622,9 +1654,17 @@ export function projectWorkerPortalProfile(
   if (!isRecord(raw)) return null;
   const worker_id = raw.worker_id !== undefined ? nullableUuid(raw.worker_id) : undefined;
   const worker_code = raw.worker_code !== undefined ? nullableStr(raw.worker_code) : undefined;
+  const login_username =
+    raw.login_username !== undefined ? nullableStr(raw.login_username) : undefined;
+  const account_origin =
+    raw.account_origin !== undefined ? nullableStr(raw.account_origin) : undefined;
+  const registration_phone =
+    raw.registration_phone !== undefined ? nullableStr(raw.registration_phone) : undefined;
+  const referral_code =
+    raw.referral_code !== undefined ? nullableStr(raw.referral_code) : undefined;
   const display_name = nonEmptyStr(raw.display_name);
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
-  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
   const activated_at = nullableStr(raw.activated_at);
   const password_changed_at = nullableStr(raw.password_changed_at);
@@ -1635,10 +1675,14 @@ export function projectWorkerPortalProfile(
     (raw.worker_id !== undefined && worker_id === undefined) ||
     (raw.worker_code !== undefined &&
       (worker_code === undefined || (worker_code !== null && worker_code.trim() === ""))) ||
+    (raw.login_username !== undefined && login_username === undefined) ||
+    (raw.account_origin !== undefined && account_origin === undefined) ||
+    (raw.registration_phone !== undefined && registration_phone === undefined) ||
+    (raw.referral_code !== undefined && referral_code === undefined) ||
     !isUuid(raw.app_user_id) ||
     !display_name ||
-    !cccd_masked ||
-    !cccd_last4 ||
+    cccd_masked === undefined ||
+    cccd_last4 === undefined ||
     !account_state ||
     activated_at === undefined ||
     typeof raw.must_change_password !== "boolean" ||
@@ -1652,6 +1696,18 @@ export function projectWorkerPortalProfile(
     worker_account_id: raw.worker_account_id,
     ...(raw.worker_id !== undefined ? { worker_id: worker_id as string | null } : {}),
     ...(raw.worker_code !== undefined ? { worker_code: worker_code as string | null } : {}),
+    ...(raw.login_username !== undefined
+      ? { login_username: login_username as string | null }
+      : {}),
+    ...(raw.account_origin !== undefined
+      ? { account_origin: account_origin as string | null }
+      : {}),
+    ...(raw.registration_phone !== undefined
+      ? { registration_phone: registration_phone as string | null }
+      : {}),
+    ...(raw.referral_code !== undefined
+      ? { referral_code: referral_code as string | null }
+      : {}),
     app_user_id: raw.app_user_id,
     display_name,
     cccd_masked,
@@ -1776,8 +1832,8 @@ export function projectWorkerPortalEpisodeDetail(
   const display_name = nonEmptyStr(raw.display_name);
   const gender = nullableStr(raw.gender);
   const date_of_birth = nullableStr(raw.date_of_birth);
-  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
-  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const cccd_masked = nullableCccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
   const address_masked = nullableStr(raw.address_masked);
   const phone_masked = nullableStr(raw.phone_masked);
   const entry_version = posInt(raw.entry_version);
@@ -1801,8 +1857,8 @@ export function projectWorkerPortalEpisodeDetail(
     !display_name ||
     gender === undefined ||
     date_of_birth === undefined ||
-    !cccd_masked ||
-    !cccd_last4 ||
+    cccd_masked === undefined ||
+    cccd_last4 === undefined ||
     address_masked === undefined ||
     phone_masked === undefined ||
     entry_version === null ||

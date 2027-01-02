@@ -263,7 +263,11 @@ export function WorkerProfileView({
                   <p className="font-mono text-xs text-muted sm:text-sm">
                     {state.data.latestEpisode
                       ? `Mã NV: ${sanitizeWorkerSensitiveText(state.data.latestEpisode.employee_code)}`
-                      : `CCCD: ${sanitizeWorkerSensitiveText(state.data.profile.cccd_masked)}`}
+                      : state.data.profile.cccd_masked
+                        ? `CCCD: ${sanitizeWorkerSensitiveText(state.data.profile.cccd_masked)}`
+                        : state.data.profile.worker_code
+                          ? `Mã NLĐ: ${sanitizeWorkerSensitiveText(state.data.profile.worker_code)}`
+                          : "CCCD: Chưa cập nhật"}
                   </p>
                 </div>
               </div>
@@ -298,12 +302,24 @@ export function WorkerProfileView({
                 />
                 <ProfileFieldRow
                   label="Số CCCD"
-                  value={sanitizeWorkerSensitiveText(
-                    state.data.latestDetail?.cccd_masked ??
-                      state.data.profile.cccd_masked,
-                  )}
+                  value={
+                    (state.data.latestDetail?.cccd_masked ??
+                      state.data.profile.cccd_masked)
+                      ? sanitizeWorkerSensitiveText(
+                          state.data.latestDetail?.cccd_masked ??
+                            state.data.profile.cccd_masked,
+                        )
+                      : "Chưa cập nhật"
+                  }
                   mono
                 />
+                {state.data.profile.login_username ? (
+                  <ProfileFieldRow
+                    label="Username đăng nhập"
+                    value={sanitizeWorkerSensitiveText(state.data.profile.login_username)}
+                    mono
+                  />
+                ) : null}
                 <ProfileFieldRow
                   label="Mã nhân viên đợt gần nhất"
                   value={
@@ -335,7 +351,9 @@ export function WorkerProfileView({
                       ? sanitizeWorkerSensitiveText(
                           state.data.latestDetail.phone_masked,
                         )
-                      : "Chưa cập nhật"
+                      : state.data.profile.registration_phone
+                        ? sanitizeWorkerSensitiveText(state.data.profile.registration_phone)
+                        : "Chưa cập nhật"
                   }
                   mono
                 />

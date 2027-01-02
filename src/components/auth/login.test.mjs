@@ -43,10 +43,10 @@ test("login form: native form, allowedModes toggle (BI HRP-only, Public NLD+Part
   assert.match(form, /rawNext\.startsWith\("\/worker"\) && allowedModes\.includes\("worker"\)/);
 
   assert.match(form, /aria-pressed=\{loginMode === mode\}/);
-  assert.match(form, /loginMode === "worker"\s*\?\s*"CCCD, mã NLĐ hoặc username"/);
+  assert.match(form, /loginMode === "worker"\s*\?\s*"CCCD, SĐT, mã NLĐ hoặc username"/);
   assert.match(form, /loginMode === "partner"\s*\?\s*"Mã Vendor\/CTV"\s*:\s*"Mã đăng nhập hoặc Email"/);
   assert.match(form, /inputMode="text"/);
-  assert.match(form, /loginMode === "worker"\s*\?\s*"Nhập CCCD, mã NLĐ hoặc username"/);
+  assert.match(form, /loginMode === "worker"\s*\?\s*"CCCD, SĐT, mã NLĐ hoặc username"/);
   assert.match(form, /login_mode: loginMode/);
   assert.match(form, /normalizeWorkerLoginCccd\(trimmedIdentifier\)/);
   assert.match(form, /trimmedIdentifier\.toLowerCase\(\)/);

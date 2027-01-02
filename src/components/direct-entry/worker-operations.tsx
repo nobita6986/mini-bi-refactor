@@ -3127,7 +3127,12 @@ export function WorkerOperations({
               {outsideListProfiles.map((profile) => {
                 const birthYear = formatBirthYear(profile.date_of_birth);
                 const genderLabel = genderUiLabel(profile.gender);
-                const cccdDisplay = profile.national_id_masked ?? profile.national_id ?? "—";
+                const cccdDisplay =
+                  profile.national_id_masked ??
+                  profile.national_id ??
+                  (profile.worker_account_origin === "SELF_REGISTERED"
+                    ? "Chưa cập nhật CCCD"
+                    : "—");
                 const phoneDisplay = profile.phone ?? "—";
                 return (
                   <li
@@ -5959,6 +5964,10 @@ type RootProfileSearchResultItem = {
   worker_account_linked?: boolean;
   can_reset_worker_password?: boolean;
   worker_account_state?: WorkerSearchAccountState | null;
+  worker_account_origin?: string | null;
+  worker_registration_phone?: string | null;
+  worker_login_username?: string | null;
+  worker_account_has_cccd?: boolean;
   episode_count: number;
   active_episode_count?: number;
   off_episode_count?: number;
@@ -6072,6 +6081,18 @@ export function parseRootProfileSearchResponse(payload: unknown): RootProfileSea
         ? { can_reset_worker_password: row.can_reset_worker_password }
         : {}),
       ...(accountState !== undefined ? { worker_account_state: accountState } : {}),
+      ...(typeof row.worker_account_origin === "string" || row.worker_account_origin === null
+        ? { worker_account_origin: row.worker_account_origin }
+        : {}),
+      ...(typeof row.worker_registration_phone === "string" || row.worker_registration_phone === null
+        ? { worker_registration_phone: row.worker_registration_phone }
+        : {}),
+      ...(typeof row.worker_login_username === "string" || row.worker_login_username === null
+        ? { worker_login_username: row.worker_login_username }
+        : {}),
+      ...(typeof row.worker_account_has_cccd === "boolean"
+        ? { worker_account_has_cccd: row.worker_account_has_cccd }
+        : {}),
       episode_count: row.episode_count,
       ...(isNonNegativeInt(row.active_episode_count)
         ? { active_episode_count: row.active_episode_count }
@@ -6142,16 +6163,40 @@ function makeStableKey(): string {
 function RootProfileAccountStatusBadge({
   item,
 }: {
-  item: Pick<RootProfileSearchResultItem, "worker_code" | "worker_account_state">;
+  item: Pick<
+    RootProfileSearchResultItem,
+    "worker_code" | "worker_account_state" | "worker_account_origin" | "worker_account_has_cccd"
+  >;
 }) {
+  const isSelfRegistered = item.worker_account_origin === "SELF_REGISTERED";
+  const missingCccdAfterSelfReg =
+    isSelfRegistered && item.worker_account_has_cccd === false;
   if (item.worker_account_state === "EXISTS") {
     return (
-      <StatusBadge
-        tone="success"
-        dataTestId={`root-profile-account-exists-${item.worker_code}`}
-      >
-        Đã có tài khoản
-      </StatusBadge>
+      <>
+        <StatusBadge
+          tone="success"
+          dataTestId={`root-profile-account-exists-${item.worker_code}`}
+        >
+          Đã có tài khoản
+        </StatusBadge>
+        {isSelfRegistered ? (
+          <StatusBadge
+            tone="info"
+            dataTestId={`root-profile-self-registered-${item.worker_code}`}
+          >
+            Tự đăng ký
+          </StatusBadge>
+        ) : null}
+        {missingCccdAfterSelfReg ? (
+          <StatusBadge
+            tone="warning"
+            dataTestId={`root-profile-missing-cccd-${item.worker_code}`}
+          >
+            Chưa cập nhật CCCD
+          </StatusBadge>
+        ) : null}
+      </>
     );
   }
   if (item.worker_account_state === "MISSING_CCCD") {
@@ -6470,7 +6515,12 @@ function RootProfileSearchPanel({
         <>
           <ul className={styles.rootSearchList} data-testid="root-profile-search-results">
             {visibleItems.map((item) => {
-              const cccdText = item.national_id_masked ?? item.national_id ?? "—";
+              const cccdText =
+                item.national_id_masked ??
+                item.national_id ??
+                (item.worker_account_origin === "SELF_REGISTERED"
+                  ? "Chưa cập nhật CCCD"
+                  : "—");
               const birthYear = formatBirthYear(item.date_of_birth);
               const genderLabel = genderUiLabel(item.gender);
               return (

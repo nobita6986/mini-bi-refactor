@@ -94,6 +94,11 @@ export type WorkerReferralBiItem = {
   referred_by_worker_id: string | null;
   referred_by_worker_name: string;
   referred_by_worker_code: string | null;
+  referred_by_account_origin?: string | null;
+  referred_by_registration_phone?: string | null;
+  referred_by_login_username?: string | null;
+  referred_by_cccd_masked?: string | null;
+  referred_by_cccd_last4?: string | null;
   referral_code_used: string;
   candidate_name: string;
   candidate_phone_masked: string;
@@ -523,6 +528,26 @@ export function projectWorkerReferralBiItem(raw: unknown): WorkerReferralBiItem 
   const application_id = readNullableString(raw.application_id);
   const referred_by_worker_id = readNullableString(raw.referred_by_worker_id);
   const referred_by_worker_code = readNullableString(raw.referred_by_worker_code);
+  const referred_by_account_origin =
+    raw.referred_by_account_origin !== undefined
+      ? readNullableString(raw.referred_by_account_origin)
+      : undefined;
+  const referred_by_registration_phone =
+    raw.referred_by_registration_phone !== undefined
+      ? readNullableString(raw.referred_by_registration_phone)
+      : undefined;
+  const referred_by_login_username =
+    raw.referred_by_login_username !== undefined
+      ? readNullableString(raw.referred_by_login_username)
+      : undefined;
+  const referred_by_cccd_masked =
+    raw.referred_by_cccd_masked !== undefined
+      ? readNullableString(raw.referred_by_cccd_masked)
+      : undefined;
+  const referred_by_cccd_last4 =
+    raw.referred_by_cccd_last4 !== undefined
+      ? readNullableString(raw.referred_by_cccd_last4)
+      : undefined;
   const brief_id = readNullableString(raw.brief_id);
   const project_id = readNullableString(raw.project_id);
   const project_name = readNullableString(raw.project_name);
@@ -537,6 +562,12 @@ export function projectWorkerReferralBiItem(raw: unknown): WorkerReferralBiItem 
     referred_by_worker_id === undefined ||
     typeof raw.referred_by_worker_name !== "string" ||
     referred_by_worker_code === undefined ||
+    (raw.referred_by_account_origin !== undefined && referred_by_account_origin === undefined) ||
+    (raw.referred_by_registration_phone !== undefined &&
+      referred_by_registration_phone === undefined) ||
+    (raw.referred_by_login_username !== undefined && referred_by_login_username === undefined) ||
+    (raw.referred_by_cccd_masked !== undefined && referred_by_cccd_masked === undefined) ||
+    (raw.referred_by_cccd_last4 !== undefined && referred_by_cccd_last4 === undefined) ||
     typeof raw.referral_code_used !== "string" ||
     typeof raw.candidate_name !== "string" ||
     typeof raw.candidate_phone_masked !== "string" ||
@@ -561,6 +592,21 @@ export function projectWorkerReferralBiItem(raw: unknown): WorkerReferralBiItem 
     referred_by_worker_id,
     referred_by_worker_name: raw.referred_by_worker_name,
     referred_by_worker_code,
+    ...(raw.referred_by_account_origin !== undefined
+      ? { referred_by_account_origin: referred_by_account_origin as string | null }
+      : {}),
+    ...(raw.referred_by_registration_phone !== undefined
+      ? { referred_by_registration_phone: referred_by_registration_phone as string | null }
+      : {}),
+    ...(raw.referred_by_login_username !== undefined
+      ? { referred_by_login_username: referred_by_login_username as string | null }
+      : {}),
+    ...(raw.referred_by_cccd_masked !== undefined
+      ? { referred_by_cccd_masked: referred_by_cccd_masked as string | null }
+      : {}),
+    ...(raw.referred_by_cccd_last4 !== undefined
+      ? { referred_by_cccd_last4: referred_by_cccd_last4 as string | null }
+      : {}),
     referral_code_used: raw.referral_code_used,
     candidate_name: raw.candidate_name,
     candidate_phone_masked: raw.candidate_phone_masked,

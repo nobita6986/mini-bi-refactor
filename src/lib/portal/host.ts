@@ -18,6 +18,7 @@ const publicJobMediaApi = new RegExp(`^/api/public/jobs/${SEGMENT}/media/?$`);
 const publicProjectPhotoApi =
   /^\/api\/public\/project-photos\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
 const publicApplyApi = new RegExp(`^/api/public/jobs/${SEGMENT}/apply/?$`);
+const publicWorkerRegisterApi = /^\/api\/public\/worker-register\/?$/;
 const publicBrandingAssetApi =
   /^\/api\/branding\/assets\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
 const legacyRedirectPath = new RegExp(
@@ -69,6 +70,7 @@ export type PortalRouteAction =
   | "public-apply"
   | "public-push-devices"
   | "public-notification-track-open"
+  | "worker-register"
   | "portal-auth-read"
   | "portal-auth-write"
   | "worker-read"
@@ -214,7 +216,7 @@ export function portalRoute(
     return "deny";
   }
   if (role === "bi") {
-    return /^\/(?:portal|viec-lam|api\/public\/jobs|api\/public\/project-photos|worker|api\/worker|partner|api\/partner|activate|api\/auth\/activate-partner)(?:\/|$)/.test(
+    return /^\/(?:portal|viec-lam|api\/public\/jobs|api\/public\/project-photos|api\/public\/worker-register|worker|api\/worker|partner|api\/partner|activate|api\/auth\/activate-partner)(?:\/|$)/.test(
       path,
     )
       ? "deny"
@@ -234,6 +236,7 @@ export function portalRoute(
   }
 
   if (workerEnabled) {
+    if (publicWorkerRegisterApi.test(path)) return "worker-register";
     if (workerDisputesApi.test(path)) return "worker-disputes";
     if (workerComplaintsApi.test(path)) return "worker-complaints";
     if (workerReferralsApi.test(path)) return "worker-referrals";
@@ -342,6 +345,7 @@ export function resolvePortalProxyDecision(input: {
   if (
     action === "public-apply" ||
     action === "public-notification-track-open" ||
+    action === "worker-register" ||
     action === "portal-auth-write" ||
     action === "worker-write" ||
     action === "partner-write"
@@ -378,6 +382,7 @@ export function resolvePortalProxyDecision(input: {
     headers["X-Robots-Tag"] = "noindex, nofollow";
   }
   if (
+    action === "worker-register" ||
     action.startsWith("portal-auth-") ||
     action.startsWith("worker-") ||
     action.startsWith("partner-")

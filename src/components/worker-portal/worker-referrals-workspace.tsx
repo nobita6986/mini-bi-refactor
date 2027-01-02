@@ -89,8 +89,10 @@ async function copyTextSafe(text: string): Promise<boolean> {
 
 export function WorkerReferralsWorkspace({
   initialState,
+  welcome = false,
 }: {
   initialState?: WorkerReferralsLoadState;
+  welcome?: boolean;
 } = {}) {
   const { brandName } = useOrgBranding();
   const notify = useNotify();
@@ -357,6 +359,48 @@ export function WorkerReferralsWorkspace({
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5" data-testid="worker-referrals-workspace">
+      {welcome ? (
+        <div
+          role="status"
+          data-testid="worker-referral-welcome-banner"
+          className="flex flex-col gap-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-50/80 px-4 py-3.5 text-sm text-emerald-950 dark:bg-emerald-950/35 dark:text-emerald-100 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              Chào mừng! Tài khoản của bạn đã sẵn sàng.
+            </p>
+            <p className="text-xs sm:text-sm">
+              Mã giới thiệu của bạn:{" "}
+              <span className="font-mono font-bold tracking-wider">
+                {payload.referral_code}
+              </span>
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                void handleCopy(payload.referral_code, `Đã sao chép mã ${payload.referral_code}.`)
+              }
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              <span>Sao chép mã</span>
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => void handleShare(generalShareUrl, payload.referral_code)}
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden />
+              <span>Chia sẻ</span>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {/* Single clean header + giant Referral Code card */}
       <Card className="p-4 sm:p-6">
         <div className="space-y-1">

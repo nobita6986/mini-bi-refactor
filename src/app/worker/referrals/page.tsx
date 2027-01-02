@@ -21,9 +21,17 @@ export const metadata = {
   title: "Giới thiệu bạn bè — Cổng Người lao động",
 };
 
-export default async function WorkerReferralsPage() {
+export default async function WorkerReferralsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+} = {}) {
   await connection();
   const host = (await headers()).get("host");
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const welcomeRaw = resolvedSearchParams?.welcome;
+  const welcome =
+    welcomeRaw === "1" || (Array.isArray(welcomeRaw) && welcomeRaw[0] === "1");
   const publicPortalHost = isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST);
   const actor = await resolveActorForRequest().catch(() => null);
   const workerPortalEnabled = isWorkerPortalEnabled(
@@ -56,7 +64,7 @@ export default async function WorkerReferralsPage() {
           activeTab="referrals"
           attendanceEnabled={attendanceEnabled}
         >
-          <WorkerReferralsWorkspace />
+          <WorkerReferralsWorkspace welcome={welcome} />
         </WorkerPortalShell>
       );
   }

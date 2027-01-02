@@ -100,6 +100,21 @@ export function normalizeWorkerLoginCccd(raw: string): string | null {
 }
 
 /**
+ * Normalizes a 10-digit Vietnamese phone number (`0xxxxxxxxx`, `+84xxxxxxxxx`, `84xxxxxxxxx`),
+ * returning null if not a valid 10-digit VN phone.
+ */
+export function normalizeWorkerLoginPhone(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  let cleaned = raw.replace(/[\s.-]+/g, "");
+  if (cleaned.startsWith("+84")) {
+    cleaned = `0${cleaned.slice(3)}`;
+  } else if (/^84[0-9]{9}$/.test(cleaned)) {
+    cleaned = `0${cleaned.slice(2)}`;
+  }
+  return /^0[0-9]{9}$/.test(cleaned) ? cleaned : null;
+}
+
+/**
  * Masks any 12-digit CCCD or already-masked CCCD for safe client display (`********XXXX`).
  */
 export function maskWorkerCccdClient(value: string | null | undefined): string | null {

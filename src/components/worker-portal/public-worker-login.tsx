@@ -42,9 +42,9 @@ export function PublicWorkerLogin({
 
   const subtitle =
     resolvedWorkerEnabled && resolvedPartnerEnabled
-      ? "Đăng nhập tài khoản NLĐ (12 số CCCD) hoặc Đối tác Vendor/CTV."
+      ? "Đăng nhập tài khoản NLĐ (CCCD, SĐT, mã NLĐ hoặc username) hoặc Đối tác Vendor/CTV."
       : resolvedWorkerEnabled
-        ? "Đăng nhập bằng 12 số CCCD để xem hồ sơ, lịch sử làm việc và chấm công."
+        ? "Đăng nhập bằng CCCD, SĐT, mã NLĐ hoặc username để xem hồ sơ, lịch sử làm việc và chấm công."
         : "Đăng nhập bằng Mã Vendor/CTV để truy cập cổng đối tác.";
 
   return (

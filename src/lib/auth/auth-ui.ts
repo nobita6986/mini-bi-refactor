@@ -486,6 +486,15 @@ export const AUTH_UI_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.f
   WORKER_PORTAL_DISABLED: "Cổng Người lao động hiện chưa được mở.",
   WORKER_ACCOUNT_NOT_AVAILABLE: "Tài khoản Người lao động hiện chưa sẵn sàng hoặc đã bị tạm khóa.",
   WORKER_CCCD_INVALID: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số.",
+  WORKER_CCCD_TAKEN: "Số CCCD này đã được đăng ký tài khoản. Vui lòng đăng nhập hoặc liên hệ quản lý.",
+  WORKER_DISPLAY_NAME_INVALID: "Họ và tên chưa hợp lệ (tối thiểu 2 ký tự).",
+  WORKER_PHONE_INVALID: "Số điện thoại chưa hợp lệ. Vui lòng nhập đúng 10 chữ số Việt Nam (VD: 0912345678).",
+  WORKER_PHONE_TAKEN: "Số điện thoại này đã được đăng ký tài khoản.",
+  WORKER_USERNAME_INVALID: "Username không hợp lệ (3–32 ký tự chữ thường, số, ., _, -; không dấu, không khoảng trắng).",
+  WORKER_USERNAME_TAKEN: "Username này đã được sử dụng. Vui lòng chọn username khác.",
+  WORKER_PASSWORD_WEAK: "Mật khẩu cần tối thiểu 8 ký tự.",
+  RATE_LIMITED: "Bạn đã thử đăng ký quá nhiều lần. Vui lòng chờ ít phút rồi thử lại.",
+  REGISTRATION_UNAVAILABLE: "Đăng ký tài khoản tạm thời chưa khả dụng. Vui lòng thử lại sau.",
   WORKER_FORBIDDEN: "Tài khoản của bạn không có quyền truy cập cổng Người lao động.",
   WORKER_PASSWORD_INVALID: "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
   MAINTENANCE_MODE: "Hệ thống đang bảo trì. Vui lòng quay lại sau.",
@@ -508,10 +517,10 @@ export function authUiLoginErrorMessage(
     return "Mã Vendor/CTV hoặc mật khẩu không đúng.";
   }
   if (code === "AUTH_INVALID_CREDENTIALS" && loginMode === "worker") {
-    return "CCCD, mã NLĐ, username hoặc mật khẩu không đúng.";
+    return "CCCD, SĐT, mã NLĐ, username hoặc mật khẩu không đúng.";
   }
   if (code === "AUTH_REQUEST_INVALID" && loginMode === "worker") {
-    return "CCCD, mã NLĐ hoặc username chưa hợp lệ (không dấu, không khoảng trắng).";
+    return "CCCD, SĐT, mã NLĐ hoặc username chưa hợp lệ (không dấu, không khoảng trắng).";
   }
   return authUiErrorMessage(code);
 }

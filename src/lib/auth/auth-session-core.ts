@@ -26,6 +26,7 @@ const MAX_PASSWORD_BYTES = 1024;
 const PARTNER_LOGIN_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PARTNER_RESERVED_CODE = "__system_vendor__";
 const WORKER_CCCD_PATTERN = /^[0-9]{12}$/;
+const WORKER_PHONE_PATTERN = /^0[0-9]{9}$/;
 const WORKER_LOGIN_IDENTIFIER_PATTERN = /^[a-z0-9][a-z0-9._-]{2,47}$/;
 const WORKER_DUMMY_LOGIN_EMAIL =
   "nld_00000000000000000000000000000000@hrpartner.vn";
@@ -105,8 +106,20 @@ function actorProjection(actor: DirectEntryActor) {
     return {
       ...base,
       worker_account: {
-        cccd_masked: actor.worker_account.cccd_masked,
-        cccd_last4: actor.worker_account.cccd_last4,
+        cccd_masked: actor.worker_account.cccd_masked ?? null,
+        cccd_last4: actor.worker_account.cccd_last4 ?? null,
+        ...(actor.worker_account.login_username !== undefined
+          ? { login_username: actor.worker_account.login_username }
+          : {}),
+        ...(actor.worker_account.account_origin !== undefined
+          ? { account_origin: actor.worker_account.account_origin }
+          : {}),
+        ...(actor.worker_account.registration_phone !== undefined
+          ? { registration_phone: actor.worker_account.registration_phone }
+          : {}),
+        ...(actor.worker_account.referral_code !== undefined
+          ? { referral_code: actor.worker_account.referral_code }
+          : {}),
         account_state: actor.worker_account.account_state,
         must_change_password: actor.worker_account.must_change_password,
         verified_episode_count: actor.worker_account.verified_episode_count,
@@ -210,6 +223,26 @@ function projectCredentials(value: unknown): ProjectedCredentials | null {
     const trimmed = record.email.trim();
     if (WORKER_CCCD_PATTERN.test(trimmed)) {
       return { kind: "worker", cccd: trimmed, password: record.password, loginMode: "worker" };
+    }
+    const strippedPhone = trimmed.replace(/[\s.-]+/g, "");
+    if (strippedPhone.startsWith("+84") && WORKER_PHONE_PATTERN.test("0" + strippedPhone.slice(3))) {
+      return {
+        kind: "worker",
+        cccd: "0" + strippedPhone.slice(3),
+        password: record.password,
+        loginMode: "worker",
+      };
+    }
+    if (/^84[0-9]{9}$/.test(strippedPhone)) {
+      return {
+        kind: "worker",
+        cccd: "0" + strippedPhone.slice(2),
+        password: record.password,
+        loginMode: "worker",
+      };
+    }
+    if (WORKER_PHONE_PATTERN.test(strippedPhone)) {
+      return { kind: "worker", cccd: strippedPhone, password: record.password, loginMode: "worker" };
     }
     const lowered = trimmed.toLowerCase();
     if (

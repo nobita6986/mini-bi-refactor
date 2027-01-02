@@ -109,7 +109,7 @@ export function WorkerAccountView({
           <Card>
             <CardHeader
               title="Tóm tắt tài khoản NLĐ"
-              description="Tài khoản đăng nhập bằng 12 số CCCD đã cấp trên hệ thống."
+              description="Tài khoản đăng nhập bằng CCCD, SĐT, mã NLĐ hoặc username."
               action={
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
                   <ShieldCheck className="h-4 w-4" aria-hidden />
@@ -120,9 +120,9 @@ export function WorkerAccountView({
               <div className="flex flex-col gap-1 border-b border-border/60 pb-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <dt className="text-muted">Số CCCD đăng nhập</dt>
                 <dd className="font-mono font-semibold text-foreground">
-                  {summaryState.cccdMasked
+                  {summaryState.cccdMasked && summaryState.cccdMasked.trim()
                     ? sanitizeWorkerSensitiveText(summaryState.cccdMasked)
-                    : "••••••••"}
+                    : "Chưa cập nhật"}
                 </dd>
               </div>
               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">

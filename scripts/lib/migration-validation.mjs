@@ -1692,6 +1692,16 @@ export const BCC_RECONCILIATION_WAVE4_INTERNAL_SIGNATURES = Object.freeze([
   "public.workday_payroll__internal_resolve_vn_bank(text)",
   "public.workday_payroll__internal_assert_project_reconciler(text, uuid, text)",
 ]);
+export const WORKER_GUEST_SELF_REGISTRATION_MIGRATION_NAME =
+  "20270105100000_worker_guest_self_registration.sql";
+export const WORKER_GUEST_SELF_REGISTRATION_RPC_SIGNATURES = Object.freeze([
+  "public.worker_account_self_register_begin(text, text, text, text, text)",
+  "public.worker_account_self_register_finalize(uuid, text, uuid)",
+  "public.worker_account_self_register_fail(uuid, text, text)",
+]);
+export const WORKER_GUEST_SELF_REGISTRATION_INTERNAL_SIGNATURES = Object.freeze([
+  "public.worker_portal__internal_worker_matches_phone(uuid, uuid, text)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2402,6 +2412,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     bccReconciliationWave4Applied: has(
       BCC_RECONCILIATION_WAVE4_MIGRATION_NAME,
     ),
+    workerGuestSelfRegistrationApplied: has(
+      WORKER_GUEST_SELF_REGISTRATION_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2559,6 +2572,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     weeklyPayrollModeSwitchAndEvidenceApplied = false,
     unifiedPayrollLedgerWave3Applied = false,
     bccReconciliationWave4Applied = false,
+    workerGuestSelfRegistrationApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2892,6 +2906,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(bccReconciliationWave4Applied
       ? BCC_RECONCILIATION_WAVE4_RPC_SIGNATURES
+      : []),
+    ...(workerGuestSelfRegistrationApplied
+      ? WORKER_GUEST_SELF_REGISTRATION_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

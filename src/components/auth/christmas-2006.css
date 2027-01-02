@@ -553,6 +553,41 @@
   text-align: center;
 }
 
+.xmas-login-shell .xmas-register-form {
+  gap: 10px;
+}
+
+.xmas-login-shell .xmas-register-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.xmas-login-shell .xmas-privacy-notice {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+  color: #f4dfcb;
+}
+
+.xmas-login-shell .xmas-privacy-link {
+  color: #ffe1ad;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.xmas-login-shell .xmas-privacy-link:hover {
+  color: #fff3d6;
+}
+
+@media (max-width: 520px) {
+  .xmas-login-shell .xmas-register-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .xmas-login-shell .xmas-gate-status {
   margin: 0;
   font-size: 14px;

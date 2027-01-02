@@ -647,8 +647,8 @@ function sanitizeResetFailureCode(code: string | undefined): string {
 function projectResetResponsePayload(data: {
   worker_account_id: string;
   app_user_id: string;
-  cccd_masked: string;
-  cccd_last4: string;
+  cccd_masked: string | null;
+  cccd_last4: string | null;
   account_state: string;
   session_revoked_before: string;
   version: number;
@@ -656,8 +656,8 @@ function projectResetResponsePayload(data: {
   return {
     worker_account_id: data.worker_account_id,
     app_user_id: data.app_user_id,
-    cccd_masked: data.cccd_masked,
-    cccd_last4: data.cccd_last4,
+    cccd_masked: data.cccd_masked ?? null,
+    cccd_last4: data.cccd_last4 ?? null,
     account_state: data.account_state,
     session_revoked_before: data.session_revoked_before,
     version: data.version,
