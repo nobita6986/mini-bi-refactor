@@ -8,6 +8,7 @@ import {
   inspectSalaryAdvanceEvidenceContent,
   type SalaryAdvanceEvidenceStorage,
 } from "../salary-advance/r2-salary-advance-evidence-storage.ts";
+import type { WorkdayPayrollStorage } from "../workday-payroll/r2-storage.ts";
 import {
   WORKER_DISALLOWED_AUTHORITY_HEADERS,
   WORKER_MAX_BODY_BYTES,
@@ -1250,11 +1251,164 @@ export async function handleWorkerPortalListPayslips(
     return workerFail(outcome.code, undefined, outcome.details);
   }
 
+  // Apply Wave 3 filters (batch_kind: ALL|WEEKLY|MONTHLY, period_month: YYYY-MM)
+  // while preserving 100% backward compatibility with unfiltered callers.
+  let filteredItems = outcome.data.items;
+  if (query.value.batch_kind !== "ALL") {
+    filteredItems = filteredItems.filter(
+      (item) => (item.batch_kind ?? "MONTHLY") === query.value.batch_kind,
+    );
+  }
+  if (query.value.period_month !== null) {
+    filteredItems = filteredItems.filter((item) => {
+      const itemMonth =
+        item.period_month ??
+        (/^\d{4}-(0[1-9]|1[0-2])/.test(item.period_code)
+          ? item.period_code.slice(0, 7)
+          : null);
+      return itemMonth === query.value.period_month;
+    });
+  }
+
   return workerOk({
     worker: outcome.data.worker,
     periods: outcome.data.periods,
-    items: outcome.data.items,
+    items: filteredItems,
   });
+}
+
+const WORKER_PAYSLIP_EVIDENCE_MAX_BYTES = 10 * 1024 * 1024;
+
+function detectSafePayslipEvidenceMime(bytes: Uint8Array): string | null {
+  if (bytes.byteLength < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  if (
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return "application/pdf";
+  }
+  return null;
+}
+
+/**
+ * Ironclad Worker Payslip Evidence Preview Handler:
+ * Streams ONLY `visibility === 'WORKER_VISIBLE' && evidence_role === 'PM_INDIVIDUAL_PROOF'`
+ * owned by the authenticated worker. NEVER serves `PM_GROUP_SHEET` or `DISBURSEMENT_BILL`.
+ */
+export async function handleWorkerPortalPreviewPayslipEvidence(
+  request: Request,
+  rowId: string,
+  evidenceId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository"> & {
+    storage?: WorkdayPayrollStorage;
+  },
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const url = parseRequestUrl(request);
+  if (!url || url.searchParams.size > 0) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  if (!isUuid(rowId) || !isUuid(evidenceId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const worker = await resolvePortalWorker(deps, enabledFlag);
+  if (!worker.ok) return worker.response;
+
+  if (!deps.repository.getPortalPayslipEvidenceContext) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const contextResult = await deps.repository.getPortalPayslipEvidenceContext({
+    auth_subject: worker.worker.auth_subject,
+    payslip_row_id: rowId,
+    evidence_id: evidenceId,
+  });
+  if (!contextResult.ok) {
+    return workerFail(contextResult.code, undefined, contextResult.details);
+  }
+
+  const meta = contextResult.data;
+  // Defense-in-depth PII isolation check (mirrors DB RPC & CHECK constraint)
+  if (
+    meta.visibility !== "WORKER_VISIBLE" ||
+    meta.evidence_role !== "PM_INDIVIDUAL_PROOF" ||
+    meta.payslip_row_id !== rowId ||
+    meta.evidence_id !== evidenceId
+  ) {
+    return workerFail("WORKER_FORBIDDEN", 403);
+  }
+
+  if (
+    !deps.storage ||
+    !deps.storage.available() ||
+    !deps.storage.getObjectBounded
+  ) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  try {
+    const bytes = await deps.storage.getObjectBounded(
+      meta.storage_key,
+      WORKER_PAYSLIP_EVIDENCE_MAX_BYTES,
+    );
+    if (!bytes) {
+      return workerFail("NOT_FOUND", 404);
+    }
+
+    const detectedMime = detectSafePayslipEvidenceMime(bytes);
+    if (!detectedMime) {
+      return workerFail("WORKER_UNAVAILABLE", 503);
+    }
+
+    return new Response(Buffer.from(bytes), {
+      status: 200,
+      headers: {
+        ...WORKER_SECURITY_HEADERS,
+        "Content-Type": detectedMime,
+        "Content-Length": String(bytes.byteLength),
+        "Content-Disposition": "inline",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  } catch {
+    console.error("[worker-portal] payslip evidence preview failed");
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
 }
 
 export async function handleWorkerPortalConfirmPayslip(

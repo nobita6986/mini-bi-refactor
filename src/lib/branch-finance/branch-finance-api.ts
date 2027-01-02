@@ -15,6 +15,7 @@ import {
   parseCreateFinanceEntryBody,
   parsePeriodMonthQuery,
   parseSavePeriodPlanBody,
+  parseSyncPayrollPeriodBody,
   parseVoidFinanceEntryBody,
   resolveBranchFinanceIdempotencyKey,
   type BranchFinanceErrorCode,
@@ -327,6 +328,65 @@ export async function handleCopyBranchRecurringEntries(
       ...actor,
       payload: parsed.value,
       idempotency_key: idem.key,
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 6. GET /api/branch-finance/payroll-cashout (?branch_id=&period_month=)
+//    & POST /api/branch-finance/payroll-sync
+// ---------------------------------------------------------------------------
+
+export async function handleGetBranchPayrollCashout(
+  request: Request,
+  dependencies: BranchFinanceApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return branchFinanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+  const url = parseRequestUrl(request);
+  if (!url) return branchFinanceError("BRANCH_FINANCE_INPUT_INVALID");
+
+  const periodRes = parsePeriodMonthQuery(url.searchParams);
+  if (!periodRes.ok) return branchFinanceError(periodRes.code);
+
+  const rawBranchId = url.searchParams.get("branch_id")?.trim() || null;
+  if (rawBranchId !== null && !isAssetUuid(rawBranchId)) {
+    return branchFinanceError("BRANCH_NOT_FOUND");
+  }
+
+  if (!dependencies.repository.getPayrollCashoutSummary) {
+    return branchFinanceError("BRANCH_FINANCE_UNAVAILABLE");
+  }
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.getPayrollCashoutSummary!({
+      ...actor,
+      branch_id: rawBranchId ? rawBranchId.toLowerCase() : null,
+      period_month: periodRes.value,
+    }),
+  );
+}
+
+export async function handleSyncBranchPayrollPeriod(
+  request: Request,
+  dependencies: BranchFinanceApiDependencies,
+): Promise<Response> {
+  const json = await parseMutationJson(request);
+  if (!json.ok) return json.response;
+
+  const parsed = parseSyncPayrollPeriodBody(json.body);
+  if (!parsed.ok) return branchFinanceError(parsed.code);
+
+  if (!dependencies.repository.syncPayrollPeriod) {
+    return branchFinanceError("BRANCH_FINANCE_UNAVAILABLE");
+  }
+
+  return executeWithActor(dependencies, (actor) =>
+    dependencies.repository.syncPayrollPeriod!({
+      ...actor,
+      project_pay_period_id: parsed.value.project_pay_period_id,
+      note: parsed.value.note,
     }),
   );
 }

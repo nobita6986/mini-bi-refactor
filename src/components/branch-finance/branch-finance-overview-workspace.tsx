@@ -31,6 +31,10 @@ import { cn } from "@/lib/utils";
 
 import styles from "./branch-finance.module.css";
 import {
+  BranchPayrollCashoutSyncCard,
+  type BranchPayrollCashoutSummaryData,
+} from "./branch-payroll-cashout-sync-card";
+import {
   classifyFinanceApiFailure,
   computeCostPerActiveWorker,
   evaluateBudgetBand,
@@ -64,9 +68,11 @@ function useOptionalSearchParams() {
 export function BranchFinanceOverviewWorkspace({
   initialPeriodMonth,
   initialDataForTest,
+  initialCashoutDataForTest,
 }: {
   initialPeriodMonth?: string | null;
   initialDataForTest?: BranchFinanceOverviewData | null;
+  initialCashoutDataForTest?: BranchPayrollCashoutSummaryData | null;
 }) {
   const { shortName } = useOrgBranding();
   const router = useOptionalRouter();
@@ -340,6 +346,19 @@ export function BranchFinanceOverviewWorkspace({
           </div>
         </section>
       ) : null}
+
+      {/* Wave 3: Non-P&L Payroll Cash Out Tracking + 1-click AUTO_SYNC to Branch P&L */}
+      <BranchPayrollCashoutSyncCard
+        periodMonth={periodMonth}
+        initialDataForTest={
+          initialCashoutDataForTest !== undefined
+            ? initialCashoutDataForTest
+            : initialDataForTest !== undefined
+              ? null
+              : undefined
+        }
+        onSynced={() => fetchOverview(periodMonth)}
+      />
 
       {/* Company-Wide Comparison + Phase 5 Mini Branch Efficiency Table */}
       <section

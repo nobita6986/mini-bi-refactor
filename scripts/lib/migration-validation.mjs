@@ -1657,6 +1657,27 @@ export const WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_INTERNAL_SIGNATURES = Objec
   "public.workday_payroll__internal_build_mode_switch_snapshot(uuid)",
   "public.workday_payroll__internal_batch_proof_progress(uuid)",
 ]);
+export const UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME =
+  "20270103100000_unified_payroll_ledger_bank_vendor_and_branch_pnl.sql";
+export const UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES = Object.freeze([
+  "public.workday_payroll_get_unified_ledger_frame_v2(text, uuid, uuid)",
+  "public.workday_payroll_list_deduction_items_v1(text, uuid, uuid, text)",
+  "public.workday_payroll_upsert_deduction_items_v1(text, uuid, uuid, jsonb)",
+  "public.workday_payroll_delete_deduction_item_v1(text, uuid, uuid)",
+  "public.workday_payroll_set_advance_deduct_period_v1(text, uuid, uuid, text, text, text)",
+  "public.workday_payroll_save_negative_carryover_disposition_v1(text, uuid, uuid, text, text)",
+  "public.workday_payroll_import_unified_payslip_batch_v2(text, uuid, uuid, uuid, text, text, text, bigint, jsonb)",
+  "public.workday_payroll_get_vendor_settlement_summary_v1(text, uuid, uuid, uuid)",
+  "public.workday_payroll_get_bank_payout_list_v1(text, uuid, uuid, boolean)",
+  "public.branch_finance_get_payroll_cashout_summary_v1(uuid, uuid, uuid, text)",
+  "public.branch_finance_sync_payroll_period_v1(uuid, uuid, uuid, text)",
+  "public.worker_portal_get_payslip_evidence_context_v1(text, uuid, uuid)",
+]);
+export const UNIFIED_PAYROLL_LEDGER_WAVE3_INTERNAL_SIGNATURES = Object.freeze([
+  "public.workday_payroll__internal_resolve_entry_provider(uuid)",
+  "public.workday_payroll__internal_period_worker_advances_v2(uuid)",
+  "public.workday_payroll__internal_period_weekly_payouts(uuid)",
+]);
 export const WORKER_COMPLAINTS_AND_REFERRALS_RPC_SIGNATURES = Object.freeze([
   "public.worker_portal_list_complaints_v1(uuid, uuid, text, integer, integer)",
   "public.worker_portal_create_complaint_v1(uuid, uuid, text, text, text, uuid, boolean, jsonb, text, uuid)",
@@ -2361,6 +2382,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     weeklyPayrollModeSwitchAndEvidenceApplied: has(
       WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_MIGRATION_NAME,
     ),
+    unifiedPayrollLedgerWave3Applied: has(
+      UNIFIED_PAYROLL_LEDGER_WAVE3_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -2516,6 +2540,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerAccountUsernameAndMultiLoginApplied = false,
     unifiedProjectPayCyclesBccAliasesApplied = false,
     weeklyPayrollModeSwitchAndEvidenceApplied = false,
+    unifiedPayrollLedgerWave3Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -2843,6 +2868,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(weeklyPayrollModeSwitchAndEvidenceApplied
       ? WEEKLY_PAYROLL_MODE_SWITCH_AND_EVIDENCE_RPC_SIGNATURES
+      : []),
+    ...(unifiedPayrollLedgerWave3Applied
+      ? UNIFIED_PAYROLL_LEDGER_WAVE3_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

@@ -31,7 +31,7 @@ const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
 const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances|complaints|referrals|notifications))?\/?$/;
 const workerReadApis =
-  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?|salary-advances(?:\/[a-fA-F0-9-]{36}\/evidence\/[1-9][0-9]{0,6}\/preview)?|workday-check|payslips|notifications)\/?$/;
+  /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36})|disputes\/[a-fA-F0-9-]{36}|complaints\/[a-fA-F0-9-]{36}(?:\/photos\/[a-fA-F0-9-]{36})?|salary-advances(?:\/[a-fA-F0-9-]{36}\/evidence\/[1-9][0-9]{0,6}\/preview)?|workday-check|payslips(?:\/[a-fA-F0-9-]{36}\/evidence\/[a-fA-F0-9-]{36}\/preview)?|notifications)\/?$/;
 const workerWriteApis =
   /^\/api\/worker\/(?:attendance\/punch|disputes\/[a-fA-F0-9-]{36}\/attachments|complaints\/[a-fA-F0-9-]{36}\/(?:messages|appeal)|workday-check\/confirm|payslips\/[a-fA-F0-9-]{36}\/confirm|notifications\/(?:[a-fA-F0-9-]{36}\/read|read-all))\/?$/;
 const workerDisputesApi = /^\/api\/worker\/disputes\/?$/;

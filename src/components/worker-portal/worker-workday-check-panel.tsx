@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   MessageSquareWarning,
   RefreshCw,
@@ -142,6 +144,9 @@ export function WorkerWorkdayCheckPanel({
   const [nowMs, setNowMs] = useState<number>(() => initialNowMs ?? Date.now());
 
   const [confirmingRowId, setConfirmingRowId] = useState<string | null>(null);
+  const [expandedDetailRowIds, setExpandedDetailRowIds] = useState<
+    Record<string, boolean>
+  >({});
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Inline WORKER_DISPUTE dialog state
@@ -565,6 +570,152 @@ export function WorkerWorkdayCheckPanel({
                       </strong>
                     </div>
                   </div>
+
+                  {/* Expandable Shift Hours & Daily Breakdown (Wave 3) */}
+                  {(() => {
+                    const shiftObj = item.shift_hours_json ?? null;
+                    const dailyEntries =
+                      item.daily_breakdown_json &&
+                      typeof item.daily_breakdown_json === "object"
+                        ? Object.entries(item.daily_breakdown_json).sort(([a], [b]) =>
+                            a.localeCompare(b),
+                          )
+                        : [];
+                    const shiftBadges: Array<{ label: string; value: string }> = [];
+                    if (shiftObj) {
+                      const addShift = (key: string, label: string, suffix = "h") => {
+                        const val = shiftObj[key];
+                        if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+                          shiftBadges.push({
+                            label,
+                            value: `${formatWorkdayNum(val)}${suffix}`,
+                          });
+                        }
+                      };
+                      addShift("regular_day_100_h", "Ca ngày 100%");
+                      addShift("regular_night_130_h", "Ca đêm 130%");
+                      addShift("ot_day_150_h", "TC ngày 150%");
+                      addShift("ot_night_150_h", "TC đêm 150%");
+                      addShift("ot_night_200_h", "TC đêm 200%");
+                      addShift("sunday_day_200_h", "CN ngày 200%");
+                      addShift("sunday_night_270_h", "CN đêm 270%");
+                      addShift("holiday_day_300_h", "Lễ ngày 300%");
+                      addShift("holiday_night_390_h", "Lễ đêm 390%");
+                      addShift("night_allowance_30_h", "PC đêm 30%");
+                      addShift("paid_leave_h", "Phép năm");
+                      addShift("meal_count", "Suất ăn", "");
+                      addShift("late_minutes", "Đi muộn", "p");
+                      addShift("early_leave_minutes", "Về sớm", "p");
+                    }
+                    const hasDetail = shiftBadges.length > 0 || dailyEntries.length > 0;
+                    if (!hasDetail) return null;
+                    const isExpanded = Boolean(expandedDetailRowIds[item.row_id]);
+                    return (
+                      <div
+                        className="rounded-xl border border-border/70 bg-surface p-3 space-y-2.5"
+                        data-testid={`worker-workday-breakdown-${item.row_id}`}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          data-testid={`worker-workday-breakdown-toggle-${item.row_id}`}
+                          className="flex w-full items-center justify-between text-xs font-semibold text-primary"
+                          onClick={() =>
+                            setExpandedDetailRowIds((prev) => ({
+                              ...prev,
+                              [item.row_id]: !prev[item.row_id],
+                            }))
+                          }
+                        >
+                          <span>
+                            Chi tiết giờ theo loại ca &amp; từng ngày (
+                            {dailyEntries.length > 0
+                              ? `${dailyEntries.length} ngày`
+                              : `${shiftBadges.length} mục ca`}
+                            )
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+
+                        {isExpanded ? (
+                          <div className="space-y-2.5 pt-1">
+                            {shiftBadges.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {shiftBadges.map((b) => (
+                                  <span
+                                    key={b.label}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface-muted/50 px-2 py-1 text-[11px]"
+                                  >
+                                    <span className="text-muted">{b.label}:</span>
+                                    <strong className="font-mono text-foreground">
+                                      {b.value}
+                                    </strong>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+
+                            {dailyEntries.length > 0 ? (
+                              <div className="max-h-56 overflow-y-auto rounded-lg border border-border/60">
+                                <table className="w-full text-left text-[11px]">
+                                  <thead>
+                                    <tr className="border-b border-border bg-surface-muted/50 text-muted">
+                                      <th className="px-2.5 py-1.5">Ngày</th>
+                                      <th className="px-2.5 py-1.5 text-right">Ca ngày</th>
+                                      <th className="px-2.5 py-1.5 text-right">Ca đêm</th>
+                                      <th className="px-2.5 py-1.5 text-right">Tăng ca</th>
+                                      <th className="px-2.5 py-1.5 text-right">CN / Lễ</th>
+                                      <th className="px-2.5 py-1.5">Ghi chú</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-border/50">
+                                    {dailyEntries.map(([dayKey, entry]) => {
+                                      const regDay = Number(entry.regular_day ?? 0);
+                                      const regNight = Number(entry.regular_night ?? 0);
+                                      const ot =
+                                        Number(entry.ot_150 ?? 0) +
+                                        Number(entry.ot_200 ?? 0);
+                                      const sunHol =
+                                        Number(entry.sunday ?? 0) +
+                                        Number(entry.holiday ?? 0);
+                                      const leaveCode =
+                                        typeof entry.leave_code === "string"
+                                          ? entry.leave_code
+                                          : null;
+                                      return (
+                                        <tr key={dayKey}>
+                                          <td className="px-2.5 py-1 font-mono">{dayKey}</td>
+                                          <td className="px-2.5 py-1 text-right font-mono">
+                                            {regDay > 0 ? `${formatWorkdayNum(regDay)}h` : "—"}
+                                          </td>
+                                          <td className="px-2.5 py-1 text-right font-mono">
+                                            {regNight > 0 ? `${formatWorkdayNum(regNight)}h` : "—"}
+                                          </td>
+                                          <td className="px-2.5 py-1 text-right font-mono">
+                                            {ot > 0 ? `${formatWorkdayNum(ot)}h` : "—"}
+                                          </td>
+                                          <td className="px-2.5 py-1 text-right font-mono">
+                                            {sunHol > 0 ? `${formatWorkdayNum(sunHol)}h` : "—"}
+                                          </td>
+                                          <td className="px-2.5 py-1 text-muted">
+                                            {leaveCode ?? "—"}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
 
                   {/* Worker Check Actions */}
                   <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end">

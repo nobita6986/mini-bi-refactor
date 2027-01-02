@@ -51,6 +51,18 @@ export type BranchFinanceRepository = {
       idempotency_key: string;
     },
   ): Promise<BranchFinanceOutcome<Record<string, unknown>>>;
+  getPayrollCashoutSummary?(
+    input: BranchFinanceActorRef & {
+      branch_id: string | null;
+      period_month: string | null;
+    },
+  ): Promise<BranchFinanceOutcome<Record<string, unknown>>>;
+  syncPayrollPeriod?(
+    input: BranchFinanceActorRef & {
+      project_pay_period_id: string;
+      note: string | null;
+    },
+  ): Promise<BranchFinanceOutcome<Record<string, unknown>>>;
 };
 
 const MESSAGE_TOKENS: ReadonlyArray<readonly [string, BranchFinanceErrorCode]> = [
@@ -63,6 +75,9 @@ const MESSAGE_TOKENS: ReadonlyArray<readonly [string, BranchFinanceErrorCode]> =
   ["BRANCH_PERIOD_LOCKED", "BRANCH_PERIOD_LOCKED"],
   ["BRANCH_ENTRY_ALREADY_VOIDED", "BRANCH_ENTRY_ALREADY_VOIDED"],
   ["BRANCH_FINANCE_ENTRY_NOT_FOUND", "BRANCH_FINANCE_ENTRY_NOT_FOUND"],
+  ["PROJECT_PAY_PERIOD_NOT_FOUND", "PROJECT_PAY_PERIOD_NOT_FOUND"],
+  ["BRANCH_FINANCE_PROJECT_NO_BRANCH", "BRANCH_FINANCE_PROJECT_NO_BRANCH"],
+  ["BRANCH_FINANCE_NO_FINALIZED_PAYSLIP", "BRANCH_FINANCE_NO_FINALIZED_PAYSLIP"],
   ["BRANCH_NOT_FOUND", "BRANCH_NOT_FOUND"],
   ["BRANCH_FINANCE_INPUT_INVALID", "BRANCH_FINANCE_INPUT_INVALID"],
 ];
@@ -173,6 +188,24 @@ export function createBranchFinanceRepository(
         p_app_user_id: input.app_user_id,
         p_payload: input.payload,
         p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    getPayrollCashoutSummary(input) {
+      return callRecordRpc("branch_finance_get_payroll_cashout_summary_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_branch_id: input.branch_id,
+        p_period_month: input.period_month,
+      });
+    },
+
+    syncPayrollPeriod(input) {
+      return callRecordRpc("branch_finance_sync_payroll_period_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_project_pay_period_id: input.project_pay_period_id,
+        p_note: input.note,
       });
     },
   };

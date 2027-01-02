@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import type {
+  NegativeCarryoverDisposition,
   WorkdayActorAccess,
   WorkdayPayslipBatch,
   WorkdayPayslipBatchDetailResult,
@@ -35,7 +36,9 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { WorkerPayrollModeSwitchDialog } from "./worker-payroll-mode-switch-dialog";
 import { WorkdayPayrollEvidencePanel } from "./workday-payroll-evidence-panel";
+import { WorkdayPayrollUnifiedLedgerPanel } from "./workday-payroll-unified-ledger-panel";
 import {
+  buildBankPayoutOrderUrl,
   buildPayslipPrintUrl,
   buildPayslipSignSheetUrl,
   buildPayslipTemplateDownloadUrl,
@@ -43,6 +46,7 @@ import {
   formatVndDecimalText,
   formatWorkdayNumeric,
   isAdvanceReconcileMismatch,
+  netDispositionBadgeMeta,
   payslipBatchStatusBadgeMeta,
   type WorkdayProjectOption,
 } from "./workday-payroll-ui-model";
@@ -129,6 +133,9 @@ export function WorkdayPayrollPayslipsTab({
     workerEntryId: string;
     displayName: string;
   } | null>(null);
+  const [updatingCarryoverRowId, setUpdatingCarryoverRowId] = useState<string | null>(
+    null,
+  );
   const canSwitchMode = canSwitchWorkerPayrollMode(access);
 
   const activePeriod = useMemo(
@@ -241,6 +248,40 @@ export function WorkdayPayrollPayslipsTab({
     batches.find((b) => b.payslip_batch_id === selectedBatchId) ??
     null;
   const rows: WorkdayPayslipRowRecord[] = detail?.rows ?? [];
+
+  const handleQuickCarryoverDisposition = async (
+    row: WorkdayPayslipRowRecord,
+    nextDisposition: NegativeCarryoverDisposition,
+  ) => {
+    if (!selectedBatch?.payslip_batch_id) return;
+    setUpdatingCarryoverRowId(row.payslip_row_id);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/workday-payroll/payslips/${encodeURIComponent(selectedBatch.payslip_batch_id)}/rows/${encodeURIComponent(row.payslip_row_id)}/carryover-disposition`,
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ disposition: nextDisposition }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        setErrorMsg(json?.message ?? "Không cập nhật được hướng xử lý âm lương.");
+        return;
+      }
+      notify.success({ title: "Đã cập nhật hướng xử lý âm lương" });
+      await loadDetail(selectedBatch.payslip_batch_id);
+    } catch {
+      setErrorMsg("Mất kết nối máy chủ khi cập nhật xử lý âm lương.");
+    } finally {
+      setUpdatingCarryoverRowId(null);
+    }
+  };
 
   const handleUploadPayslip = async () => {
     if (!selectedPeriodId || !selectedProjectId) {
@@ -606,6 +647,16 @@ export function WorkdayPayrollPayslipsTab({
             {selectedBatch ? (
               <div className="flex flex-wrap items-center gap-2">
                 <a
+                  href={buildBankPayoutOrderUrl(selectedBatch.payslip_batch_id, "xlsx")}
+                  download
+                  data-testid="wp-payslip-bank-order-link"
+                  className={buttonClasses({ variant: "outline", size: "sm" })}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Lệnh Ngân hàng (.xlsx)</span>
+                </a>
+
+                <a
                   href={buildPayslipSignSheetUrl(selectedBatch.payslip_batch_id)}
                   download
                   data-testid="wp-payslip-sign-sheet-link"
@@ -884,12 +935,73 @@ export function WorkdayPayrollPayslipsTab({
                             )}
                           </td>
                           <td className={`${styles.tableCellNumeric} px-3 py-2`}>
-                            {formatVndDecimalText(row.other_deduction_vnd)}
+                            {formatVndDecimalText(
+                              String(
+                                (Number(row.uniform_gear_deduction_vnd ?? 0) || 0) +
+                                  (Number(row.late_penalty_deduction_vnd ?? 0) || 0) +
+                                  (Number(row.prev_negative_carryover_vnd ?? 0) || 0) +
+                                  (Number(row.other_deduction_vnd ?? 0) || 0),
+                              ),
+                            )}
                           </td>
                           <td
                             className={`${styles.tableCellNumeric} px-3 py-2 font-bold text-[var(--navy)]`}
                           >
-                            {formatVndDecimalText(row.net_pay_vnd)}
+                            <div>{formatVndDecimalText(row.net_pay_vnd)}</div>
+                            {row.overpaid_weekly_warning ? (
+                              <div className="mt-1">
+                                <StatusBadge
+                                  tone="danger"
+                                  dataTestId={`wp-payslip-overpaid-badge-${row.row_index}`}
+                                >
+                                  OVERPAID_WEEKLY_VS_BCC
+                                </StatusBadge>
+                              </div>
+                            ) : null}
+                            {Number(row.net_pay_vnd) < 0 ? (
+                              <div className="mt-1 flex flex-col items-end gap-1">
+                                <StatusBadge
+                                  tone={
+                                    netDispositionBadgeMeta(
+                                      row.negative_carryover_disposition ??
+                                        row.net_disposition,
+                                    ).tone
+                                  }
+                                  dataTestId={`wp-payslip-negative-badge-${row.row_index}`}
+                                >
+                                  {
+                                    netDispositionBadgeMeta(
+                                      row.negative_carryover_disposition ??
+                                        row.net_disposition,
+                                    ).label
+                                  }
+                                </StatusBadge>
+                                {canManageSelectedProject ? (
+                                  <select
+                                    aria-label="Xử lý âm lương"
+                                    data-testid={`wp-payslip-carryover-select-${row.row_index}`}
+                                    className="h-7 rounded border border-border bg-surface px-1.5 text-[11px]"
+                                    disabled={updatingCarryoverRowId === row.payslip_row_id}
+                                    value={
+                                      row.negative_carryover_disposition ??
+                                      (row.net_disposition === "PM_RECOVERY"
+                                        ? "PM_RECOVERY"
+                                        : "CARRYOVER_NEXT_PERIOD")
+                                    }
+                                    onChange={(e) =>
+                                      void handleQuickCarryoverDisposition(
+                                        row,
+                                        e.target.value as NegativeCarryoverDisposition,
+                                      )
+                                    }
+                                  >
+                                    <option value="CARRYOVER_NEXT_PERIOD">Gối kỳ sau</option>
+                                    <option value="PM_RECOVERY">Trừ QLDA</option>
+                                    <option value="SETTLED">Đã tất toán</option>
+                                  </select>
+                                ) : null}
+                              </div>
+                            ) : null}
                           </td>
                           <td className="px-3 py-2">
                             <div className="flex flex-col gap-1">
@@ -959,6 +1071,16 @@ export function WorkdayPayrollPayslipsTab({
           description="Nhấn “Xuất khung bảng lương” để lấy sẵn danh sách NLĐ đã chốt công cùng tổng ứng lương BI, điền số tiền rồi tải lên."
         />
       )}
+
+      {/* Wave 3: Unified Ledger, Template 2.0, Bank Order & Vendor Settlement */}
+      <WorkdayPayrollUnifiedLedgerPanel
+        selectedProjectId={selectedProjectId}
+        selectedPayslipBatchId={selectedBatch?.payslip_batch_id ?? null}
+        canEdit={canUploadPayslip && canManageSelectedProject}
+        onImportedV2={async (newBatchId) => {
+          await loadBatches(selectedPeriodId, selectedProjectId, newBatchId);
+        }}
+      />
 
       {/* Reject Payslip Batch Dialog */}
       <FormDialog

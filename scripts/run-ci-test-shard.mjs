@@ -125,6 +125,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-account-username-multi-login-db.test.mjs",
   "scripts/unified-payroll-wave1-db.test.mjs",
   "scripts/unified-payroll-wave2-db.test.mjs",
+  "scripts/unified-payroll-wave3-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #517, #518, #519, #522, #523
 // (49071627960, 49074183288, 49075086111, 49090835940, 49091314951);
@@ -333,6 +334,8 @@ const PGLITE_TEST_WEIGHTS = {
   "test:worker-notifications-ui": 1.2,
   "test:factory-bcc-engine": 2.5,
   "test:unified-payroll-wave1-api-ui": 2.0,
+  "test:wave3-excel-outputs": 2.0,
+  "test:unified-payroll-wave3-api-ui": 2.5,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 241.1,
@@ -437,6 +440,8 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:accounting-kpi-db": 10,
   "test:worker-account-username-multi-login-db": 10,
   "test:unified-payroll-wave1-db": 12,
+  "test:unified-payroll-wave2-db": 12,
+  "test:unified-payroll-wave3-db": 12,
 };
 
 const rawArgs = process.argv.slice(2);

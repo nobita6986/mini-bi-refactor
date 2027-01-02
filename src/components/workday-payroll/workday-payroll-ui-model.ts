@@ -11,7 +11,11 @@ import {
   WORKDAY_POLICY_OPERATORS,
   type BccProfileArchetype,
   type BatchProofProgress,
+  type NegativeCarryoverDisposition,
   type PaymentEvidenceRole,
+  type PayrollDeductionItemType,
+  type PayrollDeductionRoutingTarget,
+  type PayrollNetDisposition,
   type PayrollRecruiterAlias,
   type PayslipBatchKind,
   type PmProofStatus,
@@ -1060,4 +1064,76 @@ export function rotateLightboxDegrees(currentDeg: number): number {
 export function clampLightboxZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
   return Math.min(3, Math.max(0.5, Math.round(zoom * 100) / 100));
+}
+
+// ---------------------------------------------------------------------------
+// Wave 3: Unified Ledger, Template 2.0, Deductions, Bank Order & Vendor UI
+// ---------------------------------------------------------------------------
+
+export const PAYROLL_DEDUCTION_TYPE_LABELS: Readonly<
+  Record<PayrollDeductionItemType, string>
+> = {
+  UNIFORM: "Đồng phục",
+  IC_CARD: "Thẻ IC / Thẻ ra vào",
+  LOCKER_KEY: "Chìa khóa tủ",
+  UNDER_3_DAYS_PENALTY: "Phạt dưới 3 công",
+  LATE_EARLY: "Đi muộn / Về sớm",
+  OTHER: "Khấu trừ khác",
+};
+
+export function deductionRoutingBadgeMeta(
+  routingTarget: PayrollDeductionRoutingTarget | string,
+): { label: string; tone: "primary" | "warning" } {
+  if (routingTarget === "VENDOR_SETTLEMENT_DEDUCTION") {
+    return { label: "Vendor (trừ bảng kê Vendor)", tone: "warning" };
+  }
+  return { label: "Nội bộ (trừ LCN)", tone: "primary" };
+}
+
+export function netDispositionBadgeMeta(
+  disposition: PayrollNetDisposition | NegativeCarryoverDisposition | string | null | undefined,
+): {
+  label: string;
+  tone: "success" | "warning" | "danger" | "info" | "neutral" | "primary";
+} {
+  switch (disposition) {
+    case "NEGATIVE_CARRYOVER_NEXT":
+    case "CARRYOVER_NEXT_PERIOD":
+      return { label: "Gối kỳ sau", tone: "warning" };
+    case "PM_RECOVERY":
+      return { label: "Trừ QLDA", tone: "danger" };
+    case "ZERO_SETTLED":
+    case "SETTLED":
+      return { label: "Đã tất toán", tone: "neutral" };
+    case "PAYABLE":
+    default:
+      return { label: "Chi lương", tone: "success" };
+  }
+}
+
+export function buildCanonicalTemplateV2Url(projectPayPeriodId: string): string {
+  return `/api/workday-payroll/unified-ledger/template-v2?project_pay_period_id=${encodeURIComponent(projectPayPeriodId)}`;
+}
+
+export function buildBankPayoutOrderUrl(
+  payslipBatchId: string,
+  format: "xlsx" | "json" = "xlsx",
+  includeVendor = false,
+): string {
+  const sp = new URLSearchParams();
+  sp.set("format", format);
+  if (includeVendor) sp.set("include_vendor", "true");
+  return `/api/workday-payroll/payslips/${encodeURIComponent(payslipBatchId)}/bank-payout-order?${sp.toString()}`;
+}
+
+export function buildVendorSettlementUrl(
+  projectPayPeriodId: string,
+  format: "json" | "xlsx" = "json",
+  payslipBatchId?: string | null,
+): string {
+  const sp = new URLSearchParams();
+  sp.set("project_pay_period_id", projectPayPeriodId);
+  sp.set("format", format);
+  if (payslipBatchId) sp.set("payslip_batch_id", payslipBatchId);
+  return `/api/workday-payroll/vendor-settlement?${sp.toString()}`;
 }

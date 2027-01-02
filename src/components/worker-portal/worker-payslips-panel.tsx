@@ -6,6 +6,7 @@ import {
   Banknote,
   CheckCircle2,
   ExternalLink,
+  Image as ImageIcon,
   MessageSquareWarning,
   RefreshCw,
   Send,
@@ -13,11 +14,14 @@ import {
 
 import type {
   WorkerPortalConfirmPayslipResult,
+  WorkerPortalPayslipBatchKindFilter,
   WorkerPortalPayslipConfirmationState,
   WorkerPortalPayslipItem,
   WorkerPortalPayslipList,
   WorkerPortalPayslipPaymentStatus,
+  WorkerPortalPayslipVisibleEvidence,
 } from "@/lib/worker-portal/client";
+import { cn } from "@/lib/utils";
 import { formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -90,6 +94,22 @@ export function buildWorkerSalaryAdvancesHref(periodCode?: string | null): strin
   return "/worker/salary-advances";
 }
 
+export function buildWorkerPayslipEvidencePreviewUrl(
+  payslipRowId: string,
+  evidenceId: string,
+): string {
+  return `/api/worker/payslips/${encodeURIComponent(payslipRowId)}/evidence/${encodeURIComponent(evidenceId)}/preview`;
+}
+
+const BATCH_KIND_CHIPS: ReadonlyArray<{
+  id: WorkerPortalPayslipBatchKindFilter;
+  label: string;
+}> = [
+  { id: "ALL", label: "Tất cả" },
+  { id: "WEEKLY", label: "Lương tuần" },
+  { id: "MONTHLY", label: "Lương tháng" },
+];
+
 export function WorkerPayslipsPanel({
   initialData = null,
 }: {
@@ -104,9 +124,20 @@ export function WorkerPayslipsPanel({
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>(
     initialData?.periods[0]?.period_id ?? "",
   );
+  const [batchKindFilter, setBatchKindFilter] =
+    useState<WorkerPortalPayslipBatchKindFilter>("ALL");
+  const [periodMonthFilter, setPeriodMonthFilter] = useState<string>("");
 
   const [confirmingRowId, setConfirmingRowId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Worker-visible individual receipt evidence lightbox
+  const [evidenceLightbox, setEvidenceLightbox] = useState<{
+    payslipRowId: string;
+    projectName: string;
+    evidences: WorkerPortalPayslipVisibleEvidence[];
+    activeIndex: number;
+  } | null>(null);
 
   // Inline "Báo sai lương" dialog (PAYROLL_AMOUNT_MISMATCH via /api/worker/payslips/[rowId]/confirm)
   const [disputeTarget, setDisputeTarget] = useState<WorkerPortalPayslipItem | null>(
@@ -117,49 +148,60 @@ export function WorkerPayslipsPanel({
   const [disputeError, setDisputeError] = useState<string | null>(null);
   const [disputeIdemKey, setDisputeIdemKey] = useState(() => newUuidKey());
 
-  const loadPayslips = useCallback(async (periodId?: string) => {
-    setLoadState((prev) => (prev === "loaded" ? "loaded" : "loading"));
-    setActionError(null);
-    try {
-      const sp = new URLSearchParams();
-      if (periodId) sp.set("period_id", periodId);
-      const url = `/api/worker/payslips${sp.toString() ? `?${sp.toString()}` : ""}`;
-      const res = await fetch(url, {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      if (res.status === 401) {
-        setLoadState("session_expired");
-        return;
-      }
-      if (res.status === 403) {
-        setLoadState("forbidden");
-        return;
-      }
-      const json = (await res.json().catch(() => null)) as
-        | ({ ok?: boolean; message?: string } & Partial<WorkerPortalPayslipList>)
-        | null;
-      if (!res.ok || !json?.ok || !json.worker || !Array.isArray(json.items)) {
-        setErrorMsg(json?.message ?? "Không tải được phiếu lương của bạn.");
+  const loadPayslips = useCallback(
+    async (
+      periodId?: string,
+      batchKind: WorkerPortalPayslipBatchKindFilter = "ALL",
+      periodMonth?: string,
+    ) => {
+      setLoadState((prev) => (prev === "loaded" ? "loaded" : "loading"));
+      setActionError(null);
+      try {
+        const sp = new URLSearchParams();
+        if (periodId) sp.set("period_id", periodId);
+        if (batchKind && batchKind !== "ALL") sp.set("batch_kind", batchKind);
+        if (periodMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(periodMonth)) {
+          sp.set("period_month", periodMonth);
+        }
+        const url = `/api/worker/payslips${sp.toString() ? `?${sp.toString()}` : ""}`;
+        const res = await fetch(url, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (res.status === 401) {
+          setLoadState("session_expired");
+          return;
+        }
+        if (res.status === 403) {
+          setLoadState("forbidden");
+          return;
+        }
+        const json = (await res.json().catch(() => null)) as
+          | ({ ok?: boolean; message?: string } & Partial<WorkerPortalPayslipList>)
+          | null;
+        if (!res.ok || !json?.ok || !json.worker || !Array.isArray(json.items)) {
+          setErrorMsg(json?.message ?? "Không tải được phiếu lương của bạn.");
+          setLoadState("network_error");
+          return;
+        }
+        const payload: WorkerPortalPayslipList = {
+          worker: json.worker,
+          periods: Array.isArray(json.periods) ? json.periods : [],
+          items: json.items,
+        };
+        setData(payload);
+        setLoadState("loaded");
+        if (!periodId && !periodMonth && payload.periods.length > 0) {
+          setSelectedPeriodId((prev) => prev || payload.periods[0].period_id);
+        }
+      } catch {
+        setErrorMsg("Mất kết nối máy chủ khi tải phiếu lương.");
         setLoadState("network_error");
-        return;
       }
-      const payload: WorkerPortalPayslipList = {
-        worker: json.worker,
-        periods: Array.isArray(json.periods) ? json.periods : [],
-        items: json.items,
-      };
-      setData(payload);
-      setLoadState("loaded");
-      if (!periodId && payload.periods.length > 0) {
-        setSelectedPeriodId((prev) => prev || payload.periods[0].period_id);
-      }
-    } catch {
-      setErrorMsg("Mất kết nối máy chủ khi tải phiếu lương.");
-      setLoadState("network_error");
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (initialData) return;
@@ -208,7 +250,11 @@ export function WorkerPayslipsPanel({
           : "Đã xác nhận phiếu lương đúng",
         description: `${item.project_name} · ${item.period_label}`,
       });
-      await loadPayslips(selectedPeriodId || undefined);
+      await loadPayslips(
+        selectedPeriodId || undefined,
+        batchKindFilter,
+        periodMonthFilter || undefined,
+      );
     } catch {
       setActionError("Mất kết nối máy chủ khi xác nhận phiếu lương.");
     } finally {
@@ -261,7 +307,11 @@ export function WorkerPayslipsPanel({
         title: code ? `Đã gửi báo sai lương (${code})` : "Đã gửi báo sai lương",
         description: "Kế toán dự án sẽ kiểm tra lại phiếu lương và phản hồi cho bạn.",
       });
-      await loadPayslips(selectedPeriodId || undefined);
+      await loadPayslips(
+        selectedPeriodId || undefined,
+        batchKindFilter,
+        periodMonthFilter || undefined,
+      );
     } catch {
       setDisputeError("Mất kết nối máy chủ khi gửi báo sai lương.");
     } finally {
@@ -300,47 +350,114 @@ export function WorkerPayslipsPanel({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-1">
             <h2 className="text-lg font-bold tracking-tight text-[var(--navy)] sm:text-xl">
-              Phiếu lương hàng tháng
+              Phiếu lương của tôi
             </h2>
             <p className="text-sm text-muted">
-              Xem chi tiết thu nhập, khoản đã trừ ứng lương, thực lĩnh và trạng thái thanh toán.
+              Xem rõ lương tuần, lương tháng, khoản trừ ứng lương, thực lĩnh và ảnh xác nhận nhận lương.
             </p>
           </div>
 
-          {data.periods.length > 0 ? (
-            <div className="flex items-center gap-2">
-              <label htmlFor="worker-payslip-period" className="sr-only">
-                Chọn kỳ lương
-              </label>
-              <select
-                id="worker-payslip-period"
-                data-testid="worker-payslips-period-select"
-                className="h-10 rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground"
-                value={selectedPeriodId}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setSelectedPeriodId(next);
-                  void loadPayslips(next || undefined);
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="worker-payslip-month" className="sr-only">
+              Lọc theo tháng
+            </label>
+            <input
+              id="worker-payslip-month"
+              type="month"
+              data-testid="worker-payslips-month-input"
+              className="h-10 rounded-xl border border-border bg-surface px-2.5 font-mono text-xs font-medium text-foreground"
+              value={periodMonthFilter}
+              onChange={(e) => {
+                const nextMonth = e.target.value;
+                setPeriodMonthFilter(nextMonth);
+                if (nextMonth) setSelectedPeriodId("");
+                void loadPayslips(
+                  nextMonth ? undefined : selectedPeriodId || undefined,
+                  batchKindFilter,
+                  nextMonth || undefined,
+                );
+              }}
+            />
+
+            {data.periods.length > 0 ? (
+              <>
+                <label htmlFor="worker-payslip-period" className="sr-only">
+                  Chọn kỳ lương
+                </label>
+                <select
+                  id="worker-payslip-period"
+                  data-testid="worker-payslips-period-select"
+                  className="h-10 rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground"
+                  value={selectedPeriodId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSelectedPeriodId(next);
+                    setPeriodMonthFilter("");
+                    void loadPayslips(next || undefined, batchKindFilter, undefined);
+                  }}
+                >
+                  <option value="">Tất cả các kỳ gần đây</option>
+                  {data.periods.map((p) => (
+                    <option key={p.period_id} value={p.period_id}>
+                      {p.label} ({p.period_code})
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : null}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Làm mới phiếu lương"
+              onClick={() =>
+                void loadPayslips(
+                  selectedPeriodId || undefined,
+                  batchKindFilter,
+                  periodMonthFilter || undefined,
+                )
+              }
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Batch Kind Filter Chips: Tất cả | Lương tuần | Lương tháng */}
+        <div
+          className="mt-3 flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Lọc loại phiếu lương"
+          data-testid="worker-payslips-kind-chips"
+        >
+          {BATCH_KIND_CHIPS.map((chip) => {
+            const active = batchKindFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`worker-payslips-chip-${chip.id.toLowerCase()}`}
+                className={cn(
+                  "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                  active
+                    ? "border-primary bg-primary text-white shadow-sm"
+                    : "border-border bg-surface text-foreground hover:bg-surface-muted",
+                )}
+                onClick={() => {
+                  setBatchKindFilter(chip.id);
+                  void loadPayslips(
+                    selectedPeriodId || undefined,
+                    chip.id,
+                    periodMonthFilter || undefined,
+                  );
                 }}
               >
-                <option value="">Tất cả các kỳ gần đây</option>
-                {data.periods.map((p) => (
-                  <option key={p.period_id} value={p.period_id}>
-                    {p.label} ({p.period_code})
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label="Làm mới phiếu lương"
-                onClick={() => void loadPayslips(selectedPeriodId || undefined)}
-              >
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </div>
-          ) : null}
+                {chip.label}
+              </button>
+            );
+          })}
         </div>
 
         {actionError ? (
@@ -395,9 +512,30 @@ export function WorkerPayslipsPanel({
                         <span className="font-mono font-semibold text-foreground">
                           {formatWorkdayNum(item.total_workdays)}
                         </span>
+                        {item.total_work_hours !== undefined &&
+                        item.total_work_hours !== null ? (
+                          <>
+                            {" "}
+                            · Tổng giờ:{" "}
+                            <span
+                              data-testid={`worker-payslip-hours-${item.payslip_row_id}`}
+                              className="font-mono font-semibold text-foreground"
+                            >
+                              {formatWorkdayNum(item.total_work_hours)}h
+                            </span>
+                          </>
+                        ) : null}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge
+                        tone={item.batch_kind === "WEEKLY" ? "warning" : "primary"}
+                        dataTestId={`worker-payslip-kind-badge-${item.payslip_row_id}`}
+                      >
+                        {item.batch_kind === "WEEKLY"
+                          ? item.subperiod_label || "Lương tuần"
+                          : "Lương tháng"}
+                      </StatusBadge>
                       <StatusBadge tone="primary">
                         {item.period_label || item.period_code}
                       </StatusBadge>
@@ -474,8 +612,17 @@ export function WorkerPayslipsPanel({
                       </dd>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <dt className="text-muted">Trừ Lương tuần (W1..W5)</dt>
+                      <dd
+                        data-testid={`worker-payslip-weekly-deduct-${item.payslip_row_id}`}
+                        className="font-mono font-semibold tabular-nums text-rose-700 dark:text-rose-300"
+                      >
+                        -{formatPayslipVnd(item.system_weekly_paid_total_vnd ?? "0")}
+                      </dd>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-1.5">
                       <dt className="flex flex-wrap items-center gap-1.5 text-muted">
-                        <span>Đã trừ ứng lương</span>
+                        <span>Trừ Ứng lương</span>
                         <Link
                           href={advancesHref}
                           data-testid={`worker-payslip-advances-link-${item.payslip_row_id}`}
@@ -490,9 +637,26 @@ export function WorkerPayslipsPanel({
                       </dd>
                     </div>
                     <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
-                      <dt className="text-muted">Khấu trừ khác</dt>
-                      <dd className="font-mono font-semibold tabular-nums text-foreground">
-                        -{formatPayslipVnd(item.other_deduction_vnd)}
+                      <dt className="text-muted">Trừ đồ/Khác</dt>
+                      <dd
+                        data-testid={`worker-payslip-gear-other-deduct-${item.payslip_row_id}`}
+                        className="font-mono font-semibold tabular-nums text-foreground"
+                      >
+                        -
+                        {formatPayslipVnd(
+                          Number(item.uniform_gear_deduction_vnd ?? 0) +
+                            Number(item.late_penalty_deduction_vnd ?? 0) +
+                            Number(item.other_deduction_vnd ?? 0),
+                        )}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <dt className="text-muted">Gối âm kỳ trước</dt>
+                      <dd
+                        data-testid={`worker-payslip-prev-negative-${item.payslip_row_id}`}
+                        className="font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-300"
+                      >
+                        -{formatPayslipVnd(item.prev_negative_carryover_vnd ?? "0")}
                       </dd>
                     </div>
                   </dl>
@@ -507,6 +671,29 @@ export function WorkerPayslipsPanel({
 
                   {/* Actions */}
                   <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end">
+                    {Array.isArray(item.worker_visible_evidences) &&
+                    item.worker_visible_evidences.length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        data-testid={`worker-payslip-evidence-btn-${item.payslip_row_id}`}
+                        className="min-h-11 w-full sm:w-auto"
+                        onClick={() =>
+                          setEvidenceLightbox({
+                            payslipRowId: item.payslip_row_id,
+                            projectName: item.project_name,
+                            evidences: item.worker_visible_evidences!,
+                            activeIndex: 0,
+                          })
+                        }
+                      >
+                        <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          Xem ảnh nhận lương ({item.worker_visible_evidences.length})
+                        </span>
+                      </Button>
+                    ) : null}
+
                     {item.can_confirm ? (
                       <Button
                         type="button"
@@ -627,6 +814,71 @@ export function WorkerPayslipsPanel({
               </Button>
             </div>
           </form>
+        ) : null}
+      </FormDialog>
+
+      {/* Worker-Visible Individual Receipt Evidence Lightbox */}
+      <FormDialog
+        open={evidenceLightbox !== null}
+        onOpenChange={(next) => {
+          if (!next) setEvidenceLightbox(null);
+        }}
+        dataTestId="worker-payslip-evidence-lightbox"
+        title={
+          evidenceLightbox
+            ? `Ảnh nhận lương — ${evidenceLightbox.projectName}`
+            : "Ảnh nhận lương"
+        }
+      >
+        {evidenceLightbox && evidenceLightbox.evidences[evidenceLightbox.activeIndex] ? (
+          <div className="space-y-3">
+            {(() => {
+              const activeEv =
+                evidenceLightbox.evidences[evidenceLightbox.activeIndex];
+              const previewUrl = buildWorkerPayslipEvidencePreviewUrl(
+                evidenceLightbox.payslipRowId,
+                activeEv.evidence_id,
+              );
+              return (
+                <>
+                  <div className="overflow-hidden rounded-xl border border-border bg-surface-muted/40">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewUrl}
+                      alt={activeEv.file_name}
+                      className="max-h-[65vh] w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                    <span>{activeEv.file_name}</span>
+                    {evidenceLightbox.evidences.length > 1 ? (
+                      <div className="flex items-center gap-1.5">
+                        {evidenceLightbox.evidences.map((ev, idx) => (
+                          <button
+                            key={ev.evidence_id}
+                            type="button"
+                            className={cn(
+                              "rounded-lg border px-2 py-1 text-xs font-semibold",
+                              idx === evidenceLightbox.activeIndex
+                                ? "border-primary bg-primary text-white"
+                                : "border-border bg-surface text-foreground",
+                            )}
+                            onClick={() =>
+                              setEvidenceLightbox((prev) =>
+                                prev ? { ...prev, activeIndex: idx } : null,
+                              )
+                            }
+                          >
+                            Ảnh {idx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         ) : null}
       </FormDialog>
     </div>

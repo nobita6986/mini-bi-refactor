@@ -51,6 +51,9 @@ export type BranchFinanceErrorCode =
   | "BRANCH_FINANCE_INPUT_INVALID"
   | "BRANCH_NOT_FOUND"
   | "BRANCH_FINANCE_ENTRY_NOT_FOUND"
+  | "PROJECT_PAY_PERIOD_NOT_FOUND"
+  | "BRANCH_FINANCE_PROJECT_NO_BRANCH"
+  | "BRANCH_FINANCE_NO_FINALIZED_PAYSLIP"
   | "VERSION_CONFLICT"
   | "BRANCH_PERIOD_LOCKED"
   | "BRANCH_ENTRY_ALREADY_VOIDED"
@@ -74,11 +77,14 @@ export function branchFinanceHttpStatusForError(code: BranchFinanceErrorCode): n
       return 403;
     case "BRANCH_NOT_FOUND":
     case "BRANCH_FINANCE_ENTRY_NOT_FOUND":
+    case "PROJECT_PAY_PERIOD_NOT_FOUND":
       return 404;
     case "IDEMPOTENCY_CONFLICT":
     case "VERSION_CONFLICT":
     case "BRANCH_PERIOD_LOCKED":
     case "BRANCH_ENTRY_ALREADY_VOIDED":
+    case "BRANCH_FINANCE_PROJECT_NO_BRANCH":
+    case "BRANCH_FINANCE_NO_FINALIZED_PAYSLIP":
       return 409;
     case "CONTENT_TYPE_INVALID":
       return 415;
@@ -121,6 +127,12 @@ export function branchFinanceErrorMessage(code: BranchFinanceErrorCode): string 
       return "Không tìm thấy chi nhánh yêu cầu.";
     case "BRANCH_FINANCE_ENTRY_NOT_FOUND":
       return "Không tìm thấy bút toán tài chính chi nhánh.";
+    case "PROJECT_PAY_PERIOD_NOT_FOUND":
+      return "Không tìm thấy chu kỳ công–lương của dự án để đồng bộ P&L.";
+    case "BRANCH_FINANCE_PROJECT_NO_BRANCH":
+      return "Dự án này chưa được gán vào chi nhánh vận hành; hãy gán chi nhánh trước khi đồng bộ P&L.";
+    case "BRANCH_FINANCE_NO_FINALIZED_PAYSLIP":
+      return "Dự án chưa có bảng lương cuối kỳ ở trạng thái Đã phát hành hoặc Đã chi lương để đồng bộ P&L.";
     case "VERSION_CONFLICT":
       return "Kế hoạch kỳ tài chính vừa thay đổi ở phiên khác. Vui lòng tải lại trước khi lưu.";
     case "BRANCH_PERIOD_LOCKED":
@@ -412,6 +424,40 @@ export function parseCopyRecurringBody(
       branch_id: body.branch_id.trim().toLowerCase(),
       period_month: body.period_month.trim(),
       include_lease_rent: body.include_lease_rent !== false,
+    },
+  };
+}
+
+const SYNC_PAYROLL_PERIOD_KEYS = new Set(["project_pay_period_id", "note"]);
+
+export function parseSyncPayrollPeriodBody(
+  body: unknown,
+): BranchFinanceParseResult<{ project_pay_period_id: string; note: string | null }> {
+  if (!isPlainObject(body) || !hasOnlyAllowedKeys(body, SYNC_PAYROLL_PERIOD_KEYS)) {
+    return { ok: false, code: "BRANCH_FINANCE_INPUT_INVALID" };
+  }
+  if (hasForbiddenSecretInUnknown(body)) {
+    return { ok: false, code: "ASSET_SECRET_FORBIDDEN" };
+  }
+  if (!isAssetUuid(body.project_pay_period_id)) {
+    return { ok: false, code: "BRANCH_FINANCE_INPUT_INVALID" };
+  }
+  let note: string | null = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== "string") {
+      return { ok: false, code: "BRANCH_FINANCE_INPUT_INVALID" };
+    }
+    const trimmed = body.note.trim();
+    if (trimmed.length > 500) {
+      return { ok: false, code: "BRANCH_FINANCE_INPUT_INVALID" };
+    }
+    note = trimmed || null;
+  }
+  return {
+    ok: true,
+    value: {
+      project_pay_period_id: body.project_pay_period_id.trim().toLowerCase(),
+      note,
     },
   };
 }
